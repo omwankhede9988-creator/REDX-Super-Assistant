@@ -22,6 +22,9 @@ version = 0.1
 # comma separated e.g. requirements = sqlite3,kivy
 requirements = python3,kivy,charset-normalizer<3.5
 
+# (list) Gradle dependencies to add
+android.gradle_dependencies = androidx.core:core:1.12.0
+
 # (str) Supported orientations
 # valid options are: landscape, portrait, portrait-reverse or landscape-reverse
 orientation = portrait
@@ -31,7 +34,7 @@ orientation = portrait
 android.permissions = INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE
 
 # (int) Target Android API, should be as high as possible.
-android.api = 33
+android.api = 34
 
 # (int) Minimum API your APK / APB will support.
 android.minapi = 21

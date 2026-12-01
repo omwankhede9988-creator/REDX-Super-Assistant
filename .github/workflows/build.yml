@@ -34,7 +34,7 @@ jobs:
           buildozer android debug > buildozer_full.log 2>&1
           EXIT_CODE=$?
           echo "=== BUILD EXIT CODE: $EXIT_CODE ==="
-          tail -n 50 buildozer_full.log
+          grep -iE "error|exception|failed|no such file|not found|permission denied|clang:|ld:" buildozer_full.log | tail -n 35
           exit $EXIT_CODE
 
       - name: Upload APK artifact
@@ -50,4 +50,3 @@ jobs:
         with:
           name: buildozer-failure-log
           path: buildozer_full.log
-

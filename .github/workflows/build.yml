@@ -30,11 +30,11 @@ jobs:
 
       - name: Build Android APK
         run: |
-          set -o pipefail
-          buildozer android debug 2>&1 | tee buildozer_full.log
-          EXIT_CODE=${PIPESTATUS[0]}
-          echo "=== LAST 40 LINES OF LOG ==="
-          tail -n 40 buildozer_full.log
+          set +e
+          buildozer android debug > buildozer_full.log 2>&1
+          EXIT_CODE=$?
+          echo "=== BUILD EXIT CODE: $EXIT_CODE ==="
+          tail -n 50 buildozer_full.log
           exit $EXIT_CODE
 
       - name: Upload APK artifact

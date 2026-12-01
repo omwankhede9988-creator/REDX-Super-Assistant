@@ -18,10 +18,16 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
+          sudo apt-get install -y git zip unzip python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
 
       - name: Install Buildozer and Cython
         run: |
@@ -35,7 +41,7 @@ jobs:
           buildozer android debug > buildozer_full.log 2>&1
           EXIT_CODE=$?
           echo "=== BUILD EXIT CODE: $EXIT_CODE ==="
-          grep -iE "error|exception|failed|no such file|not found|permission denied|clang:|ld:" buildozer_full.log | tail -n 35
+          grep -iE "error|exception|failed|caused by|could not|no such file|not found" buildozer_full.log | tail -n 35
           exit $EXIT_CODE
 
       - name: Upload APK artifact
@@ -51,3 +57,4 @@ jobs:
         with:
           name: buildozer-failure-log
           path: buildozer_full.log
+

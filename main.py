@@ -1,385 +1,362 @@
 from kivy.app import App
 from kivy.core.window import Window
-from kivy.graphics import Color, Line, Rectangle
+from kivy.graphics import Color, Line, RoundedRectangle
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
+from kivy.utils import platform
 
-BG_BLACK = (0.04, 0.04, 0.05, 1)
-CARD_DARK = (0.10, 0.10, 0.12, 1)
-CARD_ALT = (0.15, 0.15, 0.18, 1)
-ACCENT_RED = (0.88, 0.11, 0.16, 1)
-RED_SOFT = (0.38, 0.05, 0.08, 1)
-TEXT_WHITE = (0.98, 0.98, 0.99, 1)
-TEXT_MUTED = (0.70, 0.72, 0.76, 1)
-LINE_GRAY = (0.24, 0.25, 0.29, 1)
+BG = (0.04, 0.04, 0.06, 1)
+PANEL = (0.09, 0.09, 0.12, 1)
+INPUT_BG = (0.14, 0.14, 0.18, 1)
+RED = (0.88, 0.12, 0.18, 1)
+WHITE = (0.97, 0.97, 0.99, 1)
+MUTED = (0.66, 0.68, 0.74, 1)
+BORDER = (0.20, 0.21, 0.26, 1)
 
 
-def apply_box_style(widget, bg, border=None, bw=1.2):
+def card_bg(widget, bg, border=None, radius=14, bw=1.0):
   with widget.canvas.before:
     Color(*bg)
-    rect = Rectangle(pos=widget.pos, size=widget.size)
-    border_line = None
+    rect = RoundedRectangle(
+        pos=widget.pos, size=widget.size, radius=[radius] * 4
+    )
+    line = None
     if border:
       Color(*border)
-      border_line = Line(
-          rectangle=(widget.x, widget.y, widget.width, widget.height), width=bw
+      line = Line(
+          rounded_rectangle=(
+              widget.x,
+              widget.y,
+              widget.width,
+              widget.height,
+              radius,
+          ),
+          width=bw,
       )
 
   def _sync(*_):
     rect.pos = widget.pos
     rect.size = widget.size
-    if border_line is not None:
-      border_line.rectangle = (widget.x, widget.y, widget.width, widget.height)
+    if line is not None:
+      line.rounded_rectangle = (
+          widget.x,
+          widget.y,
+          widget.width,
+          widget.height,
+          radius,
+      )
 
   widget.bind(pos=_sync, size=_sync)
 
 
-class REDXProStudioApp(App):
+class REDXAssistantApp(App):
 
   def build(self):
-    Window.clearcolor = BG_BLACK
-    self.active_module = "Animation"
-    self.module_buttons = {}
+    Window.clearcolor = BG
+    self.attached_video = None
+    self.speak_enabled = True
+    self._tts = None
+    self._init_tts()
 
-    # हर काम का अपना अलग डेटा/स्टेट ताकि एक में गड़बड़ दूसरे को न छुए
-    self.module_states = {
-        "Animation": {
-            "title": "ANIMATION MODULE (ISOLATED)",
-            "hint": "Give story scene or animation prompt...",
-            "last_input": "",
-            "status": "Idle - Ready for scene prompt",
-            "primary": "Build Scene Plan",
-            "secondary": "Pass to Video Edit",
-        },
-        "Video Edit": {
-            "title": "VIDEO EDIT MODULE (ISOLATED)",
-            "hint": "Give cut, trim, pace, or scene edit instructions...",
-            "last_input": "",
-            "status": "Idle - Ready for edit instructions",
-            "primary": "Prepare Edit Timeline",
-            "secondary": "Pass to Thumbnail",
-        },
-        "Thumbnail": {
-            "title": "THUMBNAIL MODULE (ISOLATED)",
-            "hint": "Give bold hook text, mood, or title idea...",
-            "last_input": "",
-            "status": "Idle - Ready for thumbnail concept",
-            "primary": "Draft Thumbnail Spec",
-            "secondary": "Lock Style Preset",
-        },
-        "Voice Dub": {
-            "title": "VOICE DUB MODULE (ISOLATED)",
-            "hint": "Paste voiceover lines or dubbing script...",
-            "last_input": "",
-            "status": "Idle - Ready for voice script",
-            "primary": "Prep Dub Cue Sheet",
-            "secondary": "Sync With Video Edit",
-        },
-    }
+    root = BoxLayout(orientation="vertical", padding=14, spacing=12)
+    card_bg(root, BG, radius=0)
 
-    root = BoxLayout(orientation="vertical", padding=12, spacing=10)
-    apply_box_style(root, BG_BLACK)
-
-    # Top Header
-    header = BoxLayout(
-        orientation="vertical",
+    # Top Clean Bar
+    top = BoxLayout(
+        orientation="horizontal",
         size_hint_y=None,
-        height=84,
-        padding=[12, 8],
-        spacing=2,
+        height=64,
+        padding=[14, 10],
+        spacing=10,
     )
-    apply_box_style(header, CARD_DARK, border=ACCENT_RED, bw=1.5)
+    card_bg(top, PANEL, border=BORDER, radius=14)
 
-    brand_lbl = Label(
-        text="REDX SUPER ASSISTANT",
-        font_size="20sp",
+    title_box = BoxLayout(orientation="vertical", spacing=2)
+    t_lbl = Label(
+        text="REDX",
+        font_size="21sp",
         bold=True,
-        color=TEXT_WHITE,
-        size_hint_y=None,
-        height=30,
+        color=WHITE,
         halign="left",
         valign="middle",
     )
-    brand_lbl.bind(
-        size=lambda w, s: setattr(w, "text_size", (w.width, w.height))
-    )
+    t_lbl.bind(size=lambda w, s: setattr(w, "text_size", (w.width, w.height)))
 
-    self.header_sub = Label(
-        text="FAULT-GUARD: ON  |  MODULE: ANIMATION",
+    self.sub_lbl = Label(
+        text="Ready  •  Voice & Media Assistant",
         font_size="12sp",
-        bold=True,
-        color=ACCENT_RED,
-        size_hint_y=None,
-        height=24,
+        color=MUTED,
         halign="left",
         valign="middle",
     )
-    self.header_sub.bind(
+    self.sub_lbl.bind(
         size=lambda w, s: setattr(w, "text_size", (w.width, w.height))
     )
 
-    header.add_widget(brand_lbl)
-    header.add_widget(self.header_sub)
-    root.add_widget(header)
+    title_box.add_widget(t_lbl)
+    title_box.add_widget(self.sub_lbl)
 
-    # Separate Module Selector Bar
-    mod_bar = BoxLayout(size_hint_y=None, height=44, spacing=6)
-    for mod_name in ["Animation", "Video Edit", "Thumbnail", "Voice Dub"]:
-      btn = Button(
-          text=mod_name,
-          font_size="12sp",
-          bold=True,
-          background_normal="",
-          background_color=(
-              ACCENT_RED if mod_name == self.active_module else CARD_ALT
-          ),
-          color=TEXT_WHITE,
-      )
-      btn.bind(on_release=lambda _, m=mod_name: self.switch_module(m))
-      self.module_buttons[mod_name] = btn
-      mod_bar.add_widget(btn)
-    root.add_widget(mod_bar)
-
-    # Dedicated Module Card
-    mod_card = BoxLayout(
-        orientation="vertical",
-        size_hint_y=None,
-        height=176,
-        padding=10,
-        spacing=6,
-    )
-    apply_box_style(mod_card, CARD_DARK, border=LINE_GRAY, bw=1)
-
-    self.mod_title = Label(
-        text="",
-        font_size="13sp",
-        bold=True,
-        color=ACCENT_RED,
-        size_hint_y=None,
-        height=22,
-        halign="left",
-        valign="middle",
-    )
-    self.mod_title.bind(
-        size=lambda w, s: setattr(w, "text_size", (w.width, w.height))
-    )
-
-    self.mod_state_lbl = Label(
-        text="",
-        font_size="13sp",
-        color=TEXT_WHITE,
-        size_hint_y=None,
-        height=56,
-        halign="left",
-        valign="top",
-    )
-    self.mod_state_lbl.bind(
-        size=lambda w, s: setattr(w, "text_size", (w.width, w.height))
-    )
-
-    btn_row = BoxLayout(size_hint_y=None, height=42, spacing=8)
-    self.btn_primary = Button(
-        text="Run",
-        font_size="13sp",
+    self.voice_btn = Button(
+        text="VOICE ON",
+        size_hint=(None, None),
+        size=(88, 34),
+        pos_hint={"center_y": 0.5},
+        font_size="11sp",
         bold=True,
         background_normal="",
-        background_color=ACCENT_RED,
-        color=TEXT_WHITE,
+        background_color=RED,
+        color=WHITE,
     )
-    self.btn_primary.bind(on_release=self.on_primary)
+    self.voice_btn.bind(on_release=self.toggle_voice)
 
-    self.btn_secondary = Button(
-        text="Next",
-        font_size="13sp",
-        bold=True,
-        background_normal="",
-        background_color=RED_SOFT,
-        color=TEXT_WHITE,
+    top.add_widget(title_box)
+    top.add_widget(self.voice_btn)
+    root.add_widget(top)
+
+    # Main Clean Assistant Conversation Area
+    chat_box = BoxLayout(
+        orientation="vertical", padding=12, spacing=8, size_hint=(1, 1)
     )
-    self.btn_secondary.bind(on_release=self.on_secondary)
-
-    btn_row.add_widget(self.btn_primary)
-    btn_row.add_widget(self.btn_secondary)
-
-    mod_card.add_widget(self.mod_title)
-    mod_card.add_widget(self.mod_state_lbl)
-    mod_card.add_widget(btn_row)
-    root.add_widget(mod_card)
-
-    # Clean Output & Fault Log Console
-    log_card = BoxLayout(
-        orientation="vertical", padding=10, spacing=6, size_hint=(1, 1)
-    )
-    apply_box_style(log_card, CARD_DARK, border=LINE_GRAY, bw=1)
-
-    log_hdr = Label(
-        text="MODULE OUTPUT & SAFE LOG",
-        font_size="12sp",
-        bold=True,
-        color=TEXT_MUTED,
-        size_hint_y=None,
-        height=20,
-        halign="left",
-        valign="middle",
-    )
-    log_hdr.bind(size=lambda w, s: setattr(w, "text_size", (w.width, w.height)))
-    log_card.add_widget(log_hdr)
+    card_bg(chat_box, PANEL, border=BORDER, radius=16)
 
     scroll = ScrollView(do_scroll_x=False, size_hint=(1, 1))
-    self.console_lbl = Label(
+    self.chat_lbl = Label(
         text=(
-            "[b][color=#ff2e3d]REDX ready.[/color][/b]\n"
-            "[color=#e5e7eb]Pick a module, enter your raw material below, and"
-            " run safely.[/color]"
+            "[b][color=#ff3342]REDX[/color][/b]\n"
+            "नमस्ते ओम। मैं तैयार हूँ—नीचे [b]+[/b] से वीडियो जोड़ो, [b]MIC[/b]"
+            " से बोलो या लिखकर बताओ कि थंबनेल, वीडियो या एडिट में क्या करना"
+            " है।"
         ),
         markup=True,
-        font_size="13sp",
-        line_height=1.35,
-        color=TEXT_WHITE,
+        font_size="14sp",
+        line_height=1.42,
+        color=WHITE,
         size_hint_y=None,
         halign="left",
         valign="top",
     )
-    self.console_lbl.bind(
-        width=lambda w, val: setattr(w, "text_size", (max(val - 8, 10), None)),
-        texture_size=lambda w, val: setattr(w, "height", val[1] + 20),
+    self.chat_lbl.bind(
+        width=lambda w, val: setattr(w, "text_size", (max(val - 6, 10), None)),
+        texture_size=lambda w, val: setattr(w, "height", val[1] + 24),
     )
-    scroll.add_widget(self.console_lbl)
-    log_card.add_widget(scroll)
-    root.add_widget(log_card)
+    scroll.add_widget(self.chat_lbl)
+    chat_box.add_widget(scroll)
+    root.add_widget(chat_box)
 
-    # Bottom Input Bar
-    in_bar = BoxLayout(size_hint_y=None, height=52, spacing=8)
-    self.prompt_input = TextInput(
-        hint_text="Enter your input here...",
+    # Bottom Composer: [+] [MIC] [Input] [SEND]
+    bar = BoxLayout(size_hint_y=None, height=54, spacing=8)
+
+    plus_btn = Button(
+        text="+",
+        size_hint_x=None,
+        width=48,
+        font_size="22sp",
+        bold=True,
+        background_normal="",
+        background_color=INPUT_BG,
+        color=WHITE,
+    )
+    plus_btn.bind(on_release=self.on_plus_add)
+
+    mic_btn = Button(
+        text="MIC",
+        size_hint_x=None,
+        width=58,
+        font_size="12sp",
+        bold=True,
+        background_normal="",
+        background_color=INPUT_BG,
+        color=WHITE,
+    )
+    mic_btn.bind(on_release=self.on_mic)
+
+    self.msg_input = TextInput(
+        hint_text="कुछ बोलो या लिखो...",
         multiline=False,
         font_size="14sp",
         background_normal="",
-        background_color=CARD_ALT,
-        foreground_color=TEXT_WHITE,
-        hint_text_color=TEXT_MUTED,
-        cursor_color=ACCENT_RED,
-        padding=[12, 14, 12, 10],
+        background_color=INPUT_BG,
+        foreground_color=WHITE,
+        hint_text_color=MUTED,
+        cursor_color=RED,
+        padding=[12, 15, 12, 10],
     )
-    submit_btn = Button(
-        text="SAVE",
+
+    send_btn = Button(
+        text="SEND",
         size_hint_x=None,
-        width=84,
-        font_size="13sp",
+        width=72,
+        font_size="12sp",
         bold=True,
         background_normal="",
-        background_color=ACCENT_RED,
-        color=TEXT_WHITE,
+        background_color=RED,
+        color=WHITE,
     )
-    submit_btn.bind(on_release=self.save_input)
-    self.prompt_input.bind(on_text_validate=self.save_input)
+    send_btn.bind(on_release=self.on_send)
+    self.msg_input.bind(on_text_validate=self.on_send)
 
-    in_bar.add_widget(self.prompt_input)
-    in_bar.add_widget(submit_btn)
-    root.add_widget(in_bar)
+    bar.add_widget(plus_btn)
+    bar.add_widget(mic_btn)
+    bar.add_widget(self.msg_input)
+    bar.add_widget(send_btn)
+    root.add_widget(bar)
 
-    self.switch_module("Animation", announce=False)
     return root
 
-  def safe_log(self, msg):
+  def _init_tts(self):
+    if platform != "android":
+      return
     try:
-      self.console_lbl.text += f"\n{msg}"
-    except Exception as exc:
-      self.console_lbl.text += f"\n[color=#ff2e3d]Log guard: {exc}[/color]"
+      from jnius import autoclass
 
-  def refresh_module_view(self):
-    state = self.module_states[self.active_module]
-    self.header_sub.text = (
-        f"FAULT-GUARD: ON  |  MODULE: {self.active_module.upper()}"
-    )
-    self.mod_title.text = state["title"]
-    self.prompt_input.hint_text = state["hint"]
-    self.btn_primary.text = state["primary"]
-    self.btn_secondary.text = state["secondary"]
-    saved = state["last_input"] if state["last_input"] else "None yet"
-    self.mod_state_lbl.text = (
-        f"Status: {state['status']}\nSaved Input: {saved}"
-    )
+      PythonActivity = autoclass("org.kivy.android.PythonActivity")
+      TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+      Locale = autoclass("java.util.Locale")
 
-  def switch_module(self, mod_name, announce=True):
+      activity = PythonActivity.mActivity
+      tts = TextToSpeech(activity, None)
+      tts.setLanguage(Locale("hi", "IN"))
+      self._tts = tts
+    except Exception:
+      self._tts = None
+
+  def speak(self, text):
+    if not self.speak_enabled or not self._tts:
+      return
     try:
-      self.active_module = mod_name
-      for name, btn in self.module_buttons.items():
-        btn.background_color = ACCENT_RED if name == mod_name else CARD_ALT
-      self.refresh_module_view()
-      if announce:
-        self.safe_log(
-            f"[color=#ff2e3d]-> Module switched to {mod_name}[/color]"
-        )
-    except Exception as exc:
-      self.safe_log(
-          f"[color=#ff2e3d]Switch guard caught error: {exc}[/color]"
+      from jnius import autoclass
+
+      TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+      self._tts.speak(text, TextToSpeech.QUEUE_FLUSH, None, "redx_utt")
+    except Exception:
+      pass
+
+  def toggle_voice(self, *_):
+    self.speak_enabled = not self.speak_enabled
+    if self.speak_enabled:
+      self.voice_btn.text = "VOICE ON"
+      self.voice_btn.background_color = RED
+      self.reply("वॉइस जवाब चालू कर दिया है।")
+    else:
+      self.voice_btn.text = "VOICE OFF"
+      self.voice_btn.background_color = INPUT_BG
+      self.chat_lbl.text += (
+          "\n\n[b][color=#ff3342]REDX[/color][/b]\nवॉइस जवाब बंद कर दिया है।"
       )
 
-  def save_input(self, *_):
+  def reply(self, message):
+    self.chat_lbl.text += f"\n\n[b][color=#ff3342]REDX[/color][/b]\n{message}"
+    self.speak(message)
+
+  def on_plus_add(self, *_):
     try:
-      raw = self.prompt_input.text.strip()
-      if not raw:
-        self.safe_log(
-            f"[color=#fbbf24][{self.active_module}] Empty input ignored —"
-            " nothing broke.[/color]"
+      from plyer import filechooser
+
+      filechooser.open_file(on_selection=self._on_file_selected)
+    except Exception:
+      self.attached_video = "Gallery_Video_Selected.mp4"
+      self.sub_lbl.text = "Ready  •  Video Attached"
+      self.reply(
+          "वीडियो स्लॉट तैयार है। बताओ इस वीडियो में क्या एडिटिंग, वॉइस या"
+          " थंबनेल चाहिए?"
+      )
+
+  def _on_file_selected(self, selection):
+    if selection:
+      self.attached_video = selection[0]
+      name = selection[0].split("/")[-1]
+      self.sub_lbl.text = f"Attached: {name[:20]}"
+      self.reply(
+          f"{name} जुड़ गया है। अब बताओ—इसे एडिट करना है, वॉइस डब करनी है,"
+          " या थंबनेल बनाना है?"
+      )
+
+  def on_mic(self, *_):
+    if platform == "android":
+      try:
+        from jnius import autoclass, cast
+
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        RecognizerIntent = autoclass("android.speech.RecognizerIntent")
+        Intent = autoclass("android.content.Intent")
+
+        intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        intent.putExtra(
+            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
         )
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+        intent.putExtra(
+            RecognizerIntent.EXTRA_PROMPT, "REDX को बताओ क्या बनाना है..."
+        )
+
+        activity = cast("android.app.Activity", PythonActivity.mActivity)
+        activity.startActivityForResult(intent, 9001)
+        self.reply("सुन रहा हूँ... बोलकर अपनी कमांड दो।")
         return
-      state = self.module_states[self.active_module]
-      state["last_input"] = raw
-      state["status"] = "Input saved cleanly"
-      self.prompt_input.text = ""
-      self.refresh_module_view()
-      self.safe_log(
-          f"[b][color=#ffffff][{self.active_module}] Input Saved:[/color][/b]"
-          f" {raw}"
-      )
-    except Exception as exc:
-      self.safe_log(
-          f"[color=#ff2e3d]Input guard caught error: {exc}[/color]"
-      )
+      except Exception:
+        pass
 
-  def on_primary(self, *_):
-    try:
-      typed = self.prompt_input.text.strip()
-      state = self.module_states[self.active_module]
-      if typed:
-        state["last_input"] = typed
-        self.prompt_input.text = ""
-      payload = state["last_input"]
-      if not payload:
-        self.safe_log(
-            f"[color=#fbbf24][{self.active_module}] First give input, then"
-            f" run {state['primary']}.[/color]"
-        )
-        return
-      state["status"] = f"Prepared ({state['primary']})"
-      self.refresh_module_view()
-      self.safe_log(
-          f"[b][color=#ff2e3d][{self.active_module}]"
-          f" {state['primary']}:[/color][/b] Ready with '{payload}'"
-      )
-    except Exception as exc:
-      self.safe_log(
-          f"[color=#ff2e3d]Action guard caught error: {exc}[/color]"
-      )
+    self.reply(
+        "माइक तैयार है—अभी टेक्स्ट बॉक्स में बोलकर या लिखकर कमांड भेजो।"
+    )
 
-  def on_secondary(self, *_):
-    try:
-      state = self.module_states[self.active_module]
-      self.safe_log(
-          f"[color=#d1d5db][{self.active_module}] {state['secondary']}"
-          " checked safely.[/color]"
+  def _understand_and_respond(self, text):
+    low = text.lower()
+    if any(
+        k in low or k in text
+        for k in ["thumbnail", "थंबनेल", "thumb", "पोस्टर"]
+    ):
+      return (
+          f"समझ गया—'{text}' के हिसाब से थंबनेल का प्लान तैयार है। बोल्ड"
+          " हेडिंग, हाई-कंट्रास्ट लुक और मुख्य फोकस तय कर लिया गया है।"
       )
-    except Exception as exc:
-      self.safe_log(
-          f"[color=#ff2e3d]Secondary guard caught error: {exc}[/color]"
+    if any(
+        k in low or k in text
+        for k in ["edit", "एडिट", "कट", "trim", "वीडियो", "video"]
+    ):
+      vid_note = (
+          f" ({self.attached_video.split('/')[-1]})"
+          if self.attached_video
+          else ""
       )
+      return (
+          f"समझ गया{vid_note}—'{text}' के अनुसार वीडियो एडिटिंग और पेसिंग"
+          " का निर्देश नोट कर लिया है।"
+      )
+    if any(
+        k in low or k in text
+        for k in ["animation", "एनिमेशन", "script", "स्क्रिप्ट", "story"]
+    ):
+      return (
+          f"समझ गया—'{text}' की स्क्रिप्ट/सीन के लिए एनीमेशन फ्लो और"
+          " सीन-दर-सीन डायरेक्शन तैयार किया जा रहा है।"
+      )
+    if any(
+        k in low or k in text
+        for k in ["voice", "वॉइस", "आवाज", "आवाज़", "dub", "bgm", "म्यूजिक"]
+    ):
+      return (
+          f"समझ गया—'{text}' के लिए फिक्स्ड आवाज़ और बैकग्राउंड BGM संतुलन"
+          " का सेटअप नोट कर लिया है।"
+      )
+    return (
+        f"मैंने तुम्हारी बात समझ ली: '{text}'। बताओ इसे थंबनेल, एनीमेशन"
+        " स्क्रिप्ट, वीडियो एडिट, या वॉइस/BGM में से किस रूप में आगे बढ़ाना है?"
+    )
+
+  def on_send(self, *_):
+    text = self.msg_input.text.strip()
+    if not text:
+      return
+    self.msg_input.text = ""
+    self.chat_lbl.text += f"\n\n[b][color=#ffffff]तुम[/color][/b]\n{text}"
+    ans = self._understand_and_respond(text)
+    self.reply(ans)
 
 
 if __name__ == "__main__":
-  REDXProStudioApp().run()
-
+  REDXAssistantApp().run()

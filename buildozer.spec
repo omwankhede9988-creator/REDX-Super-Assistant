@@ -20,7 +20,7 @@ version = 0.1
 
 # (list) Application requirements
 # comma separated e.g. requirements = sqlite3,kivy
-requirements = python3,kivy
+requirements = python3,kivy,charset-normalizer<3.5
 
 # (str) Supported orientations
 # valid options are: landscape, portrait, portrait-reverse or landscape-reverse
@@ -64,4 +64,3 @@ warn_on_root = 1
 
 # (str) Path to build artifact storage, relative to `./bin`
 #bin.dir = ./bin
-

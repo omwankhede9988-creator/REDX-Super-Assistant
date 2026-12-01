@@ -1,59 +1,67 @@
-name: Build REDX APK
+[app]
 
-on:
-  push:
-    branches: [ main ]
-  workflow_dispatch:
+# (str) Title of your application
+title = REDX Super Assistant
 
-jobs:
-  build:
-    runs-on: ubuntu-22.04
+# (str) Package name
+package.name = redxassistant
 
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+# (str) Package domain (needed for android/ios packaging)
+package.domain = org.omredx.assistant
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+# (str) Source code where the main.py live
+source.dir = .
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
+# (list) Source files to include (let empty to include all the files)
+source.include_exts = py,png,jpg,kv,atlas,json,txt
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y git zip unzip python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
+# (str) Application versioning (method 1)
+version = 0.1
 
-      - name: Install Buildozer and Cython
-        run: |
-          pip install --upgrade pip
-          pip install buildozer cython==0.29.36 setuptools wheel
+# (list) Application requirements
+# comma separated e.g. requirements = sqlite3,kivy
+requirements = python3,kivy,charset-normalizer<3.5
 
-      - name: Build Android APK
-        run: |
-          set +e
-          rm -rf .buildozer/android/platform/build-arm64-v8a
-          buildozer android debug > buildozer_full.log 2>&1
-          EXIT_CODE=$?
-          echo "=== BUILD EXIT CODE: $EXIT_CODE ==="
-          grep -iE "error|exception|failed|no such file|not found|permission denied|clang:|ld:|caused by" buildozer_full.log | tail -n 35
-          exit $EXIT_CODE
+# (str) Supported orientations
+# valid options are: landscape, portrait, portrait-reverse or landscape-reverse
+orientation = portrait
 
-      - name: Upload APK artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: REDX-Super-Assistant-APK
-          path: bin/*.apk
+# (list) Permissions
+# (See https://python-for-android.readthedocs.io/en/latest/permission/)
+android.permissions = INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE
 
-      - name: Upload build log on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: buildozer-failure-log
-          path: buildozer_full.log
+# (int) Target Android API, should be as high as possible.
+android.api = 33
+
+# (int) Minimum API your APK / APB will support.
+android.minapi = 21
+
+# (str) Android NDK version to use
+android.ndk = 28c
+
+# (bool) Indicate if the APK should be signed release version
+release = False
+
+# (list) The Android archs to build for, choices: armeabi-v7a, arm64-v8a, x86, x86_64
+android.archs = arm64-v8a
+
+# (bool) enables Android auto backup feature (Android API >= 23)
+android.allow_backup = True
+
+# (bool) If True, then skip trying to update the Android SDK
+android.skip_update = False
+
+# (bool) If True, then automatically accept SDK license
+android.accept_sdk_license = True
+
+[buildozer]
+
+# (int) Log level (0 = error only, 1 = info, 2 = debug (with command output))
+log_level = 2
+
+# (int) Display warning if buildozer is run as root (0 = False, 1 = True)
+warn_on_root = 1
+
+# (str) Path to build artifact storage, relative to `./bin`
+#bin.dir = ./bin
+

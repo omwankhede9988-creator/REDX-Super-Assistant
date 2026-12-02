@@ -4,20 +4,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>REDX</title>
-  <!-- हिंदी (Devanagari) के बॉक्स ☒ ठीक करने के लिए Google Font -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+Devanagari:wght@400;500;600&display=swap" rel="stylesheet">
-  
+
   <style>
     :root {
       --bg-main: #131314;
       --bg-surface: #1e1f20;
       --bg-surface-hover: #282a2c;
+      --bg-user-bubble: #282a2c;
       --text-primary: #e3e3e3;
-      --text-secondary: #9aa0a6;
+      --text-secondary: #a8abb0;
       --accent-red: #ff3b3b;
-      --accent-gradient: linear-gradient(135deg, #ff3b3b 0%, #ff8a8a 50%, #ffffff 100%);
+      --gemini-gradient: linear-gradient(90deg, #4285f4 0%, #9b72cb 45%, #d96570 75%, #ff6b6b 100%);
       --border-color: #333537;
     }
 
@@ -26,7 +26,6 @@
       margin: 0;
       padding: 0;
       -webkit-tap-highlight-color: transparent;
-      /* रोटेशन या टेढ़ेपन को परमानेंट ब्लॉक करने के लिए */
       transform: none !important;
     }
 
@@ -41,52 +40,44 @@
       flex-direction: column;
     }
 
-    /* टॉप हेडर (बिल्कुल Gemini जैसा, ऊपर REDX लिखा हुआ) */
+    /* टॉप हेडर (Gemini जैसी स्टाइल में REDX) */
     .top-bar {
-      height: 60px;
-      padding: 0 16px;
+      height: 58px;
+      padding: 0 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       background-color: var(--bg-main);
-      z-index: 10;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      flex-shrink: 0;
     }
 
-    .brand-dropdown {
+    .brand-left {
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 6px 12px;
-      border-radius: 12px;
-      cursor: pointer;
     }
 
-    .brand-title {
+    .brand-name {
       font-size: 20px;
       font-weight: 600;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.4px;
       color: var(--text-primary);
     }
 
-    .brand-badge {
+    .brand-tag {
       font-size: 11px;
       font-weight: 600;
       padding: 2px 7px;
-      border-radius: 6px;
-      background: rgba(255, 59, 59, 0.15);
-      color: var(--accent-red);
-      border: 1px solid rgba(255, 59, 59, 0.3);
-    }
-
-    .header-actions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
+      border-radius: 999px;
+      background: rgba(255, 59, 59, 0.16);
+      color: #ff6b6b;
+      border: 1px solid rgba(255, 59, 59, 0.35);
     }
 
     .icon-btn {
-      width: 40px;
-      height: 40px;
+      width: 38px;
+      height: 38px;
       border-radius: 50%;
       border: none;
       background: transparent;
@@ -95,207 +86,201 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      transition: background 0.2s;
     }
 
     .icon-btn:active {
       background: var(--bg-surface-hover);
     }
 
-    /* बैकग्राउंड टास्क स्टेटस बार (जब ऐप बंद हो तब भी काम दिखे) */
-    .bg-status-bar {
-      display: none;
-      margin: 0 16px 8px;
-      padding: 8px 14px;
-      background: var(--bg-surface);
-      border-left: 3px solid var(--accent-red);
-      border-radius: 8px;
-      font-size: 13px;
-      color: var(--text-secondary);
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .bg-status-bar.active {
-      display: flex;
-    }
-
-    /* मुख्य चैट और वेलकम एरिया */
-    .chat-container {
+    /* मुख्य चैट फ्रेम */
+    .chat-frame {
       flex: 1;
       overflow-y: auto;
-      padding: 16px;
+      padding: 18px 14px 24px;
       display: flex;
       flex-direction: column;
-      gap: 20px;
+      gap: 22px;
       scroll-behavior: smooth;
     }
 
-    /* Gemini जैसी वेलकम स्क्रीन */
-    .welcome-screen {
+    /* वेलकम स्क्रीन */
+    .welcome-box {
       margin: auto 0;
-      padding: 10px 8px;
+      padding: 8px 4px;
       display: flex;
       flex-direction: column;
-      gap: 24px;
+      gap: 20px;
     }
 
-    .welcome-greeting h1 {
-      font-size: 32px;
+    .welcome-title {
+      font-size: 30px;
       font-weight: 600;
       line-height: 1.3;
-      background: var(--accent-gradient);
+      background: var(--gemini-gradient);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
     }
 
-    .welcome-greeting p {
-      font-size: 22px;
+    .welcome-sub {
+      font-size: 20px;
       color: var(--text-secondary);
       margin-top: 4px;
       font-weight: 500;
     }
 
-    /* फीचर चिप्स (आगे जोड़ने वाले सभी फीचर्स के लिए शॉर्टकट) */
-    .chips-grid {
+    .prompt-suggestions {
       display: flex;
       gap: 10px;
       overflow-x: auto;
-      padding-bottom: 6px;
+      padding-bottom: 4px;
       scrollbar-width: none;
     }
 
-    .chips-grid::-webkit-scrollbar {
+    .prompt-suggestions::-webkit-scrollbar {
       display: none;
     }
 
-    .chip-card {
-      min-width: 155px;
+    .suggestion-card {
+      min-width: 150px;
       background: var(--bg-surface);
       border: 1px solid var(--border-color);
       border-radius: 16px;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 12px;
+      padding: 12px;
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text-primary);
       cursor: pointer;
+      flex-shrink: 0;
     }
 
-    .chip-card:active {
+    .suggestion-card:active {
       background: var(--bg-surface-hover);
     }
 
-    .chip-card span {
-      font-size: 13.5px;
-      line-height: 1.4;
+    /* यूज़र मैसेज */
+    .msg-user {
+      align-self: flex-end;
+      max-width: 85%;
+      background: var(--bg-user-bubble);
       color: var(--text-primary);
+      padding: 11px 16px;
+      border-radius: 20px 20px 4px 20px;
+      font-size: 15px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
     }
 
-    .chip-icon {
-      width: 32px;
-      height: 32px;
-      border-radius: 50%;
-      background: #131314;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 16px;
-    }
-
-    /* चैट मैसेज बबल्स */
-    .message {
+    /* REDX / AI मैसेज फ्रेम (Gemini जैसा लेआउट) */
+    .msg-ai {
+      align-self: flex-start;
+      width: 100%;
       display: flex;
       flex-direction: column;
-      max-width: 88%;
-      line-height: 1.55;
-      font-size: 15px;
+      gap: 10px;
     }
 
-    .message.user {
-      align-self: flex-end;
-      background: var(--bg-surface-hover);
-      color: var(--text-primary);
-      padding: 12px 16px;
-      border-radius: 20px 20px 4px 20px;
-    }
-
-    .message.ai {
-      align-self: flex-start;
-      gap: 8px;
-      width: 100%;
-      max-width: 100%;
-    }
-
-    .ai-header {
+    .ai-top-row {
       display: flex;
       align-items: center;
       gap: 8px;
       font-size: 13px;
       font-weight: 600;
-      color: var(--accent-red);
-    }
-
-    .ai-body {
-      color: var(--text-primary);
-      padding-left: 2px;
-      white-space: pre-wrap;
-    }
-
-    .msg-actions {
-      display: flex;
-      gap: 8px;
-      margin-top: 4px;
-    }
-
-    .mini-btn {
-      background: transparent;
-      border: 1px solid var(--border-color);
       color: var(--text-secondary);
-      font-size: 12px;
-      padding: 4px 10px;
-      border-radius: 12px;
+    }
+
+    .sparkle {
+      font-size: 16px;
+      background: var(--gemini-gradient);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .ai-content {
+      font-size: 15.5px;
+      line-height: 1.65;
+      color: var(--text-primary);
+      white-space: pre-wrap;
+      word-break: break-word;
+      padding-left: 2px;
+    }
+
+    /* हर रिस्पॉन्स के नीचे Gemini जैसे एक्शन बटन: Share, Copy, Speaker */
+    .ai-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding-left: 2px;
+    }
+
+    .action-chip {
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       cursor: pointer;
     }
 
-    /* नीचे का पिल-शेप इनपुट बार (बिल्कुल Gemini जैसा) */
-    .bottom-area {
-      padding: 8px 14px 16px;
-      background: var(--bg-main);
+    .action-chip:hover,
+    .action-chip:active {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      border-color: var(--border-color);
     }
 
-    .input-pill {
+    .action-chip.speaking {
+      color: #ff6b6b;
+      background: rgba(255, 59, 59, 0.14);
+      border-color: rgba(255, 59, 59, 0.35);
+    }
+
+    /* निचला इनपुट पिल फ्रेम */
+    .composer-wrap {
+      padding: 8px 12px 14px;
+      background: var(--bg-main);
+      flex-shrink: 0;
+    }
+
+    .composer-pill {
       background: var(--bg-surface);
       border: 1px solid var(--border-color);
       border-radius: 28px;
-      padding: 8px 12px;
+      padding: 8px 10px;
       display: flex;
       flex-direction: column;
       gap: 6px;
     }
 
-    .file-preview {
+    .attached-bar {
       display: none;
-      padding: 6px 10px;
-      background: #131314;
-      border-radius: 12px;
-      font-size: 12.5px;
-      color: var(--text-secondary);
       align-items: center;
       justify-content: space-between;
+      background: #131314;
+      padding: 6px 12px;
+      border-radius: 14px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
     }
 
-    .file-preview.show {
+    .attached-bar.visible {
       display: flex;
     }
 
-    .input-row {
+    .composer-row {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
     }
 
-    #promptInput {
+    #promptBox {
       flex: 1;
       background: transparent;
       border: none;
@@ -303,16 +288,17 @@
       color: var(--text-primary);
       font-family: inherit;
       font-size: 15px;
+      line-height: 1.45;
       padding: 6px 8px;
       resize: none;
       max-height: 110px;
     }
 
-    #promptInput::placeholder {
+    #promptBox::placeholder {
       color: var(--text-secondary);
     }
 
-    .pill-btn {
+    .tool-btn {
       width: 38px;
       height: 38px;
       border-radius: 50%;
@@ -326,21 +312,21 @@
       flex-shrink: 0;
     }
 
-    .pill-btn:active {
+    .tool-btn:active {
       background: var(--bg-surface-hover);
     }
 
-    .pill-btn.recording {
+    .tool-btn.listening {
       background: rgba(255, 59, 59, 0.2);
-      color: var(--accent-red);
+      color: #ff6b6b;
     }
 
-    .send-btn {
+    .btn-send {
       background: var(--text-primary);
       color: #131314;
     }
 
-    .stop-btn {
+    .btn-stop {
       background: var(--accent-red);
       color: #ffffff;
       display: none;
@@ -351,92 +337,73 @@
 
   <!-- टॉप बार -->
   <header class="top-bar">
-    <div class="brand-dropdown">
-      <span class="brand-title">REDX</span>
-      <span class="brand-badge">PRO</span>
+    <div class="brand-left">
+      <span class="brand-name">REDX</span>
+      <span class="brand-tag">LIVE</span>
     </div>
-    <div class="header-actions">
-      <button class="icon-btn" onclick="resetChat()" title="नई चैट">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M12 5v14M5 12h14"/>
-        </svg>
-      </button>
-    </div>
+    <button class="icon-btn" onclick="newChat()" title="नई चैट">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M12 5v14M5 12h14"/>
+      </svg>
+    </button>
   </header>
 
-  <!-- बैकग्राउंड रेंडरिंग/एडिटिंग स्टेटस -->
-  <div class="bg-status-bar" id="bgStatusBar">
-    <span id="bgStatusText">बैकग्राउंड प्रोसेस तैयार है...</span>
-    <span style="color: #ff3b3b; font-weight: 600;">ACTIVE</span>
-  </div>
-
   <!-- चैट एरिया -->
-  <main class="chat-container" id="chatContainer">
-    <div class="welcome-screen" id="welcomeScreen">
-      <div class="welcome-greeting">
-        <h1>नमस्ते ओम,</h1>
-        <p>आज क्या बनाना या एडिट करना है?</p>
+  <main class="chat-frame" id="chatFrame">
+    <div class="welcome-box" id="welcomeBox">
+      <div>
+        <div class="welcome-title">नमस्ते ओम,</div>
+        <div class="welcome-sub">आज किस कहानी या काम पर आगे बढ़ना है?</div>
       </div>
 
-      <!-- रेडीमेड फीचर शॉर्टकट्स -->
-      <div class="chips-grid">
-        <div class="chip-card" onclick="quickPrompt('नॉटी स्टाइल कॉमेडी एनिमेशन बनाओ (सेम कैरेक्टर वॉइस और कपड़ों के साथ)')">
-          <div class="chip-icon">🎬</div>
-          <span>नॉटी कॉमेडी एनिमेशन बनाओ</span>
+      <div class="prompt-suggestions">
+        <div class="suggestion-card" onclick="useSuggestion('मेरी कहानी की स्क्रिप्ट से सीन तैयार करो')">
+          मेरी कहानी की स्क्रिप्ट से सीन तैयार करो
         </div>
-        <div class="chip-card" onclick="quickPrompt('गैलरी से 1-2 घंटे का लंबा वीडियो एडिट करो और बैकग्राउंड BGM लगाओ')">
-          <div class="chip-icon">✂️</div>
-          <span>लंबा वीडियो एडिट + BGM</span>
+        <div class="suggestion-card" onclick="useSuggestion('मेन कैरेक्टर की आवाज़ और लुक लॉक करने का नियम बनाओ')">
+          मेन कैरेक्टर की आवाज़ और लुक लॉक करो
         </div>
-        <div class="chip-card" onclick="quickPrompt('इस वीडियो के लिए हाई-क्लिक 3D कार्टून थंबनेल बनाओ')">
-          <div class="chip-icon">🖼️</div>
-          <span>3D कार्टून थंबनेल बनाओ</span>
+        <div class="suggestion-card" onclick="useSuggestion('वीडियो और थंबनेल प्लान तैयार करो')">
+          वीडियो और थंबनेल प्लान तैयार करो
         </div>
       </div>
     </div>
   </main>
 
-  <!-- निचला पिल इनपुट बार -->
-  <footer class="bottom-area">
-    <div class="input-pill">
-      <!-- चुनी गई फ़ाइल दिखाने के लिए -->
-      <div class="file-preview" id="filePreview">
-        <span id="fileName">कोई फ़ाइल नहीं</span>
-        <span onclick="clearFile()" style="cursor:pointer; color:#ff3b3b;">✕ हटाएं</span>
+  <!-- निचला इनपुट बार -->
+  <footer class="composer-wrap">
+    <div class="composer-pill">
+      <div class="attached-bar" id="attachedBar">
+        <span id="attachedName">कोई फ़ाइल नहीं</span>
+        <span onclick="clearAttachment()" style="color:#ff6b6b; cursor:pointer; font-weight:600;">हटाएं</span>
       </div>
 
-      <div class="input-row">
-        <!-- छिपा हुआ फ़ाइल इनपुट (1-2 घंटे के वीडियो/ऑडियो के लिए) -->
-        <input type="file" id="mediaInput" accept="video/*,image/*,audio/*" style="display:none" onchange="handleFileSelect(event)">
-        
-        <!-- + बटन -->
-        <button class="pill-btn" onclick="document.getElementById('mediaInput').click()" title="वीडियो या फ़ोटो चुनें">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <div class="composer-row">
+        <input type="file" id="filePicker" accept="video/*,image/*,audio/*" style="display:none" onchange="onFilePicked(event)">
+
+        <button class="tool-btn" onclick="document.getElementById('filePicker').click()" title="फ़ाइल जोड़ें">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 5v14M5 12h14"/>
           </svg>
         </button>
 
-        <!-- टेक्स्ट बॉक्स -->
-        <textarea id="promptInput" rows="1" placeholder="REDX को निर्देश दें..." oninput="autoResize(this)"></textarea>
+        <textarea id="promptBox" rows="1" placeholder="REDX से पूछें या बोलें..." oninput="resizeBox(this)"></textarea>
 
-        <!-- MIC बटन -->
-        <button class="pill-btn" id="micBtn" onclick="toggleMic()" title="बोलकर लिखें">
+        <button class="tool-btn" id="micButton" onclick="toggleVoiceInput()" title="बोलकर लिखें">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
             <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/>
           </svg>
         </button>
 
-        <!-- SEND बटन -->
-        <button class="pill-btn send-btn" id="sendBtn" onclick="sendMessage()" title="भेजें">
+        <button class="tool-btn btn-send" id="sendButton" onclick="handleSend()" title="भेजें">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <path d="M5 12h14M12 5l7 7-7 7"/>
           </svg>
         </button>
 
-        <!-- STOP बटन (प्रोसेसिंग के समय दिखेगा) -->
-        <button class="pill-btn stop-btn" id="stopBtn" onclick="stopProcess()" title="रोकें">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+        <button class="tool-btn btn-stop" id="stopButton" onclick="stopGenerating()" title="रोकें">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
             <rect x="6" y="6" width="12" height="12" rx="2"/>
           </svg>
         </button>
@@ -445,150 +412,224 @@
   </footer>
 
   <script>
-    let selectedFile = null;
-    let isProcessing = false;
-    let currentTimer = null;
+    let currentFile = null;
+    let replyTimer = null;
+    let activeSpeakBtn = null;
 
-    // स्क्रीन ओरिएंटेशन लॉक करने की कोशिश (ताकि स्क्रीन घूमे नहीं)
     if (screen.orientation && screen.orientation.lock) {
       screen.orientation.lock('portrait').catch(() => {});
     }
 
-    function autoResize(el) {
+    function resizeBox(el) {
       el.style.height = 'auto';
       el.style.height = Math.min(el.scrollHeight, 110) + 'px';
     }
 
-    function handleFileSelect(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-      selectedFile = file;
-      const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
-      document.getElementById('fileName').textContent = `📎 ${file.name} (${sizeMB} MB)`;
-      document.getElementById('filePreview').classList.add('show');
+    function onFilePicked(e) {
+      const f = e.target.files[0];
+      if (!f) return;
+      currentFile = f;
+      const mb = (f.size / (1024 * 1024)).toFixed(1);
+      document.getElementById('attachedName').textContent = `${f.name} (${mb} MB)`;
+      document.getElementById('attachedBar').classList.add('visible');
     }
 
-    function clearFile() {
-      selectedFile = null;
-      document.getElementById('mediaInput').value = '';
-      document.getElementById('filePreview').classList.remove('show');
+    function clearAttachment() {
+      currentFile = null;
+      document.getElementById('filePicker').value = '';
+      document.getElementById('attachedBar').classList.remove('visible');
     }
 
-    function quickPrompt(text) {
-      const input = document.getElementById('promptInput');
-      input.value = text;
-      autoResize(input);
-      sendMessage();
+    function useSuggestion(text) {
+      const box = document.getElementById('promptBox');
+      box.value = text;
+      resizeBox(box);
+      handleSend();
     }
 
-    function resetChat() {
-      stopProcess();
-      const chat = document.getElementById('chatContainer');
-      const welcome = document.getElementById('welcomeScreen');
-      chat.innerHTML = '';
+    function stopSpeech() {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      if (activeSpeakBtn) {
+        activeSpeakBtn.classList.remove('speaking');
+        activeSpeakBtn = null;
+      }
+    }
+
+    function newChat() {
+      stopGenerating();
+      stopSpeech();
+      clearAttachment();
+      const frame = document.getElementById('chatFrame');
+      const welcome = document.getElementById('welcomeBox');
+      frame.innerHTML = '';
       welcome.style.display = 'flex';
-      chat.appendChild(welcome);
-      clearFile();
+      frame.appendChild(welcome);
     }
 
-    function appendMessage(role, text) {
-      const welcome = document.getElementById('welcomeScreen');
-      if (welcome) welcome.style.display = 'none';
+    function addUserBubble(text) {
+      document.getElementById('welcomeBox').style.display = 'none';
+      const frame = document.getElementById('chatFrame');
+      const div = document.createElement('div');
+      div.className = 'msg-user';
+      div.textContent = text;
+      frame.appendChild(div);
+      frame.scrollTop = frame.scrollHeight;
+    }
 
-      const chat = document.getElementById('chatContainer');
-      const msgDiv = document.createElement('div');
-      msgDiv.className = `message ${role}`;
+    function addAiFrame(text) {
+      document.getElementById('welcomeBox').style.display = 'none';
+      const frame = document.getElementById('chatFrame');
+      const wrap = document.createElement('div');
+      wrap.className = 'msg-ai';
 
-      if (role === 'user') {
-        msgDiv.textContent = text;
-      } else {
-        const id = 'msg_' + Date.now();
-        msgDiv.innerHTML = `
-          <div class="ai-header">✦ REDX</div>
-          <div class="ai-body" id="${id}">${text}</div>
-          <div class="msg-actions">
-            <button class="mini-btn" onclick="copyText('${id}')">Copy</button>
-          </div>
-        `;
+      const textId = 'ai_txt_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+      const speakId = 'spk_btn_' + textId;
+
+      wrap.innerHTML = `
+        <div class="ai-top-row">
+          <span class="sparkle">✦</span>
+          <span>REDX</span>
+        </div>
+        <div class="ai-content" id="${textId}">${escapeHtml(text)}</div>
+        <div class="ai-toolbar">
+          <button class="action-chip" onclick="copyReply('${textId}', this)" title="कॉपी करें">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="9" width="13" height="13" rx="2"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <span>Copy</span>
+          </button>
+
+          <button class="action-chip" onclick="shareReply('${textId}')" title="शेयर करें">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="18" cy="5" r="3"/>
+              <circle cx="6" cy="12" r="3"/>
+              <circle cx="18" cy="19" r="3"/>
+              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+            </svg>
+            <span>Share</span>
+          </button>
+
+          <button class="action-chip" id="${speakId}" onclick="toggleSpeak('${textId}', this)" title="सुनाएं">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+            <span>Listen</span>
+          </button>
+        </div>
+      `;
+
+      frame.appendChild(wrap);
+      frame.scrollTop = frame.scrollHeight;
+    }
+
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function copyReply(id, btn) {
+      const txt = document.getElementById(id).innerText;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).catch(() => {});
       }
-
-      chat.appendChild(msgDiv);
-      chat.scrollTop = chat.scrollHeight;
+      const label = btn.querySelector('span');
+      const old = label.textContent;
+      label.textContent = 'Copied';
+      setTimeout(() => { label.textContent = old; }, 1200);
     }
 
-    function copyText(elementId) {
-      const text = document.getElementById(elementId).innerText;
-      navigator.clipboard.writeText(text);
-    }
-
-    function sendMessage() {
-      const input = document.getElementById('promptInput');
-      const text = input.value.trim();
-      if (!text && !selectedFile) return;
-
-      let userDisplay = text;
-      if (selectedFile) {
-        userDisplay = `[फ़ाइल: ${selectedFile.name}]\n${text}`;
+    function shareReply(id) {
+      const txt = document.getElementById(id).innerText;
+      if (navigator.share) {
+        navigator.share({ title: 'REDX', text: txt }).catch(() => {});
+      } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).catch(() => {});
       }
-
-      appendMessage('user', userDisplay);
-      input.value = '';
-      input.style.height = 'auto';
-
-      // प्रोसेसिंग स्टेट चालू करें (Send छिपेगा, Stop दिखेगा)
-      isProcessing = true;
-      document.getElementById('sendBtn').style.display = 'none';
-      document.getElementById('stopBtn').style.display = 'flex';
-
-      // बैकग्राउंड स्टेटस बार दिखाएं
-      const bgBar = document.getElementById('bgStatusBar');
-      const bgText = document.getElementById('bgStatusText');
-      bgBar.classList.add('active');
-      bgText.textContent = selectedFile 
-        ? `बैकग्राउंड में "${selectedFile.name}" प्रोसेस हो रहा है...` 
-        : 'REDX कमांड तैयार कर रहा है...';
-
-      clearFile();
-
-      // डेमो रिस्पॉन्स (अगले स्टेप में यहाँ असली API/Engine जोड़ा जाएगा)
-      currentTimer = setTimeout(() => {
-        appendMessage('ai', 'REDX का मुख्य इंटरफ़ेस अब सेट है। आप बताएं कि सबसे पहले कौन-सा मॉड्यूल (एनिमेशन इंजन, बैकग्राउंड वीडियो एडिटर, या थंबनेल जेनरेटर) इसमें जोड़ना है?');
-        stopProcess();
-      }, 1000);
     }
 
-    function stopProcess() {
-      isProcessing = false;
-      clearTimeout(currentTimer);
-      document.getElementById('sendBtn').style.display = 'flex';
-      document.getElementById('stopBtn').style.display = 'none';
-      document.getElementById('bgStatusBar').classList.remove('active');
-    }
+    function toggleSpeak(id, btn) {
+      if (!('speechSynthesis' in window)) return;
 
-    // वॉइस इनपुट (Mic)
-    function toggleMic() {
-      const micBtn = document.getElementById('micBtn');
-      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-      
-      if (!SpeechRecognition) {
-        alert('इस ब्राउज़र/WebView में वॉइस टाइपिंग उपलब्ध नहीं है।');
+      if (activeSpeakBtn === btn) {
+        stopSpeech();
         return;
       }
 
-      const recognition = new SpeechRecognition();
-      recognition.lang = 'hi-IN';
-      micBtn.classList.add('recording');
-
-      recognition.onresult = (event) => {
-        const transcript = event.results[0][0].transcript;
-        const input = document.getElementById('promptInput');
-        input.value += (input.value ? ' ' : '') + transcript;
-        autoResize(input);
+      stopSpeech();
+      const txt = document.getElementById(id).innerText;
+      const utter = new SpeechSynthesisUtterance(txt);
+      utter.lang = 'hi-IN';
+      utter.onend = () => {
+        btn.classList.remove('speaking');
+        if (activeSpeakBtn === btn) activeSpeakBtn = null;
+      };
+      utter.onerror = () => {
+        btn.classList.remove('speaking');
+        if (activeSpeakBtn === btn) activeSpeakBtn = null;
       };
 
-      recognition.onend = () => micBtn.classList.remove('recording');
-      recognition.onerror = () => micBtn.classList.remove('recording');
-      recognition.start();
+      activeSpeakBtn = btn;
+      btn.classList.add('speaking');
+      window.speechSynthesis.speak(utter);
+    }
+
+    function handleSend() {
+      const box = document.getElementById('promptBox');
+      const text = box.value.trim();
+      if (!text && !currentFile) return;
+
+      let shown = text;
+      if (currentFile) {
+        shown = `[फ़ाइल: ${currentFile.name}]\n${text}`;
+      }
+
+      addUserBubble(shown);
+      box.value = '';
+      box.style.height = 'auto';
+      clearAttachment();
+
+      document.getElementById('sendButton').style.display = 'none';
+      document.getElementById('stopButton').style.display = 'flex';
+
+      replyTimer = setTimeout(() => {
+        addAiFrame('REDX का नया इन-चैट फ्रेम तैयार है—हर जवाब के नीचे Copy, Share और Listen बटन काम कर रहे हैं। अब आप बताएं कि अगला कौन-सा फीचर लॉजिक जोड़ना है?');
+        stopGenerating();
+      }, 700);
+    }
+
+    function stopGenerating() {
+      clearTimeout(replyTimer);
+      document.getElementById('sendButton').style.display = 'flex';
+      document.getElementById('stopButton').style.display = 'none';
+    }
+
+    function toggleVoiceInput() {
+      const micBtn = document.getElementById('micButton');
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) return;
+
+      const rec = new SpeechRec();
+      rec.lang = 'hi-IN';
+      micBtn.classList.add('listening');
+
+      rec.onresult = (event) => {
+        const spoken = event.results[0][0].transcript;
+        const box = document.getElementById('promptBox');
+        box.value += (box.value ? ' ' : '') + spoken;
+        resizeBox(box);
+      };
+
+      rec.onend = () => micBtn.classList.remove('listening');
+      rec.onerror = () => micBtn.classList.remove('listening');
+      rec.start();
     }
   </script>
 </body>

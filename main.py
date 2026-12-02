@@ -1,362 +1,384 @@
-from kivy.app import App
-from kivy.core.window import Window
-from kivy.graphics import Color, Line, RoundedRectangle
-from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.button import Button
-from kivy.uix.label import Label
-from kivy.uix.scrollview import ScrollView
-from kivy.uix.textinput import TextInput
-from kivy.utils import platform
-
-BG = (0.04, 0.04, 0.06, 1)
-PANEL = (0.09, 0.09, 0.12, 1)
-INPUT_BG = (0.14, 0.14, 0.18, 1)
-RED = (0.88, 0.12, 0.18, 1)
-WHITE = (0.97, 0.97, 0.99, 1)
-MUTED = (0.66, 0.68, 0.74, 1)
-BORDER = (0.20, 0.21, 0.26, 1)
+import json
+import os
+import re
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field, asdict
+from datetime import datetime
+from typing import Callable, Dict, List, Optional
 
 
-def card_bg(widget, bg, border=None, radius=14, bw=1.0):
-  with widget.canvas.before:
-    Color(*bg)
-    rect = RoundedRectangle(
-        pos=widget.pos, size=widget.size, radius=[radius] * 4
-    )
-    line = None
-    if border:
-      Color(*border)
-      line = Line(
-          rounded_rectangle=(
-              widget.x,
-              widget.y,
-              widget.width,
-              widget.height,
-              radius,
-          ),
-          width=bw,
-      )
-
-  def _sync(*_):
-    rect.pos = widget.pos
-    rect.size = widget.size
-    if line is not None:
-      line.rounded_rectangle = (
-          widget.x,
-          widget.y,
-          widget.width,
-          widget.height,
-          radius,
-      )
-
-  widget.bind(pos=_sync, size=_sync)
+@dataclass
+class ScriptScene:
+    scene_number: int
+    speaker: str
+    line_text: str
+    emotion: str
+    animation_action: str
+    camera_style: str
+    visual_cue: str
+    estimated_seconds: float
 
 
-class REDXAssistantApp(App):
+@dataclass
+class JobRecord:
+    job_id: str
+    job_type: str  # "animation" | "long_video_edit" | "gallery_edit" | "thumbnail"
+    channel_or_email: str
+    status: str  # "queued" | "running" | "completed" | "failed"
+    progress: int
+    created_at: str
+    completed_at: Optional[str] = None
+    summary: str = ""
+    message_alert: str = ""
+    payload: Dict = field(default_factory=dict)
 
-  def build(self):
-    Window.clearcolor = BG
-    self.attached_video = None
-    self.speak_enabled = True
-    self._tts = None
-    self._init_tts()
 
-    root = BoxLayout(orientation="vertical", padding=14, spacing=12)
-    card_bg(root, BG, radius=0)
+class REDXCoreEngine:
+    """
+    REDX का कोर इंजन:
+    - लंबी स्क्रिप्ट का पूरा एनिमेशन/सीन प्लान (हर लाइन के हिसाब से कैरेक्टर व एक्शन)
+    - 1-2 घंटे के वीडियो या गैलरी वीडियो की कट/मीम/ट्रोल-फेस एडिटिंग प्लानिंग
+    - बैकग्राउंड जॉब एक्ज़ीक्यूशन और काम पूरा होने पर मैसेज/नोटिफिकेशन अलर्ट
+    """
 
-    # Top Clean Bar
-    top = BoxLayout(
-        orientation="horizontal",
-        size_hint_y=None,
-        height=64,
-        padding=[14, 10],
-        spacing=10,
-    )
-    card_bg(top, PANEL, border=BORDER, radius=14)
+    def __init__(
+        self,
+        workspace_dir: str = "redx_workspace",
+        on_notify: Optional[Callable[[str, JobRecord], None]] = None,
+        external_renderer: Optional[Callable[[JobRecord], Dict]] = None,
+    ):
+        self.workspace_dir = workspace_dir
+        self.jobs_dir = os.path.join(self.workspace_dir, "jobs")
+        os.makedirs(self.jobs_dir, exist_ok=True)
 
-    title_box = BoxLayout(orientation="vertical", spacing=2)
-    t_lbl = Label(
-        text="REDX",
-        font_size="21sp",
-        bold=True,
-        color=WHITE,
-        halign="left",
-        valign="middle",
-    )
-    t_lbl.bind(size=lambda w, s: setattr(w, "text_size", (w.width, w.height)))
+        self.on_notify = on_notify or self._default_notify
+        self.external_renderer = external_renderer
 
-    self.sub_lbl = Label(
-        text="Ready  •  Voice & Media Assistant",
-        font_size="12sp",
-        color=MUTED,
-        halign="left",
-        valign="middle",
-    )
-    self.sub_lbl.bind(
-        size=lambda w, s: setattr(w, "text_size", (w.width, w.height))
-    )
+        self.jobs: Dict[str, JobRecord] = {}
+        self._lock = threading.Lock()
 
-    title_box.add_widget(t_lbl)
-    title_box.add_widget(self.sub_lbl)
+    def _default_notify(self, message: str, job: JobRecord) -> None:
+        print("\n" + "=" * 60)
+        print(f"[REDX ALERT | {job.job_type.upper()} | {job.job_id}]")
+        print(message)
+        print("=" * 60 + "\n")
 
-    self.voice_btn = Button(
-        text="VOICE ON",
-        size_hint=(None, None),
-        size=(88, 34),
-        pos_hint={"center_y": 0.5},
-        font_size="11sp",
-        bold=True,
-        background_normal="",
-        background_color=RED,
-        color=WHITE,
-    )
-    self.voice_btn.bind(on_release=self.toggle_voice)
+    # ---------------------------------------------------------
+    # 1. लंबी स्क्रिप्ट -> कैरेक्टर + एनिमेशन सीन प्लानर
+    # ---------------------------------------------------------
+    def parse_script_to_animation(
+        self,
+        script_text: str,
+        default_cast: Optional[List[str]] = None,
+        style_reference: str = "High-Impact Story & Comedy Animation",
+    ) -> Dict:
+        """
+        पूरी स्क्रिप्ट को (चाहे 1 मिनट की हो या 20+ मिनट की) लाइन-बाय-लाइन प्रोसेस करता है।
+        यदि लाइन में 'कैरेक्टर: डायलॉग' लिखा है तो उसे पहचानता है, वरना संदर्भ के हिसाब से
+        कैरेक्टर असाइन करता है ताकि कोई भी लाइन छूटे नहीं।
+        """
+        cast = default_cast or ["Lead", "Roaster", "Narrator", "Sidekick"]
+        raw_lines = [line.strip() for line in script_text.splitlines() if line.strip()]
 
-    top.add_widget(title_box)
-    top.add_widget(self.voice_btn)
-    root.add_widget(top)
+        # यदि पूरा पैराग्राफ एक ही लाइन में हो तो वाक्यों में तोड़ें
+        expanded_lines: List[str] = []
+        for line in raw_lines:
+            if len(line) > 220 and ":" not in line[:25]:
+                parts = re.split(r"(?<=[.!?।])\s+", line)
+                expanded_lines.extend([p.strip() for p in parts if p.strip()])
+            else:
+                expanded_lines.append(line)
 
-    # Main Clean Assistant Conversation Area
-    chat_box = BoxLayout(
-        orientation="vertical", padding=12, spacing=8, size_hint=(1, 1)
-    )
-    card_bg(chat_box, PANEL, border=BORDER, radius=16)
+        scenes: List[ScriptScene] = []
+        last_speaker = cast[0]
+        total_seconds = 0.0
 
-    scroll = ScrollView(do_scroll_x=False, size_hint=(1, 1))
-    self.chat_lbl = Label(
-        text=(
-            "[b][color=#ff3342]REDX[/color][/b]\n"
-            "नमस्ते ओम। मैं तैयार हूँ—नीचे [b]+[/b] से वीडियो जोड़ो, [b]MIC[/b]"
-            " से बोलो या लिखकर बताओ कि थंबनेल, वीडियो या एडिट में क्या करना"
-            " है।"
-        ),
-        markup=True,
-        font_size="14sp",
-        line_height=1.42,
-        color=WHITE,
-        size_hint_y=None,
-        halign="left",
-        valign="top",
-    )
-    self.chat_lbl.bind(
-        width=lambda w, val: setattr(w, "text_size", (max(val - 6, 10), None)),
-        texture_size=lambda w, val: setattr(w, "height", val[1] + 24),
-    )
-    scroll.add_widget(self.chat_lbl)
-    chat_box.add_widget(scroll)
-    root.add_widget(chat_box)
+        for idx, raw in enumerate(expanded_lines, start=1):
+            speaker = last_speaker
+            dialogue = raw
 
-    # Bottom Composer: [+] [MIC] [Input] [SEND]
-    bar = BoxLayout(size_hint_y=None, height=54, spacing=8)
+            # "Character: line" या "Character - line" पैटर्न पहचानें
+            match = re.match(r"^([A-Za-z0-9_\u0900-\u097F\s]{1,28})\s*[:\-]\s*(.+)$", raw)
+            if match:
+                candidate = match.group(1).strip()
+                possible_line = match.group(2).strip()
+                if possible_line:
+                    speaker = candidate
+                    dialogue = possible_line
+                    last_speaker = speaker
+            else:
+                # बिना नाम वाली लाइन में बारी-बारी से कैरेक्टर रोटेट करें (नरेटर/लीड/साइडकिक)
+                speaker = cast[(idx - 1) % len(cast)]
+                last_speaker = speaker
 
-    plus_btn = Button(
-        text="+",
-        size_hint_x=None,
-        width=48,
-        font_size="22sp",
-        bold=True,
-        background_normal="",
-        background_color=INPUT_BG,
-        color=WHITE,
-    )
-    plus_btn.bind(on_release=self.on_plus_add)
+            emotion, action, camera, cue = self._infer_performance(dialogue, idx)
+            word_count = max(1, len(dialogue.split()))
+            # औसत बोलने की गति ~2.4 शब्द/सेकंड + एनिमेशन बीट बफर
+            duration = round(max(2.2, (word_count / 2.4) + 0.8), 2)
+            total_seconds += duration
 
-    mic_btn = Button(
-        text="MIC",
-        size_hint_x=None,
-        width=58,
-        font_size="12sp",
-        bold=True,
-        background_normal="",
-        background_color=INPUT_BG,
-        color=WHITE,
-    )
-    mic_btn.bind(on_release=self.on_mic)
+            scenes.append(
+                ScriptScene(
+                    scene_number=idx,
+                    speaker=speaker,
+                    line_text=dialogue,
+                    emotion=emotion,
+                    animation_action=action,
+                    camera_style=camera,
+                    visual_cue=cue,
+                    estimated_seconds=duration,
+                )
+            )
 
-    self.msg_input = TextInput(
-        hint_text="कुछ बोलो या लिखो...",
-        multiline=False,
-        font_size="14sp",
-        background_normal="",
-        background_color=INPUT_BG,
-        foreground_color=WHITE,
-        hint_text_color=MUTED,
-        cursor_color=RED,
-        padding=[12, 15, 12, 10],
-    )
+        plan = {
+            "style_reference": style_reference,
+            "total_scenes": len(scenes),
+            "estimated_total_seconds": round(total_seconds, 2),
+            "estimated_minutes": round(total_seconds / 60.0, 2),
+            "cast_detected": sorted(list({s.speaker for s in scenes})),
+            "scenes": [asdict(s) for s in scenes],
+        }
+        return plan
 
-    send_btn = Button(
-        text="SEND",
-        size_hint_x=None,
-        width=72,
-        font_size="12sp",
-        bold=True,
-        background_normal="",
-        background_color=RED,
-        color=WHITE,
-    )
-    send_btn.bind(on_release=self.on_send)
-    self.msg_input.bind(on_text_validate=self.on_send)
+    def _infer_performance(self, text: str, scene_idx: int) -> tuple[str, str, str, str]:
+        lower = text.lower()
 
-    bar.add_widget(plus_btn)
-    bar.add_widget(mic_btn)
-    bar.add_widget(self.msg_input)
-    bar.add_widget(send_btn)
-    root.add_widget(bar)
+        if any(k in lower for k in ["?", "क्या", "क्यों", "कैसे", "कौन", "why", "what", "how"]):
+            return (
+                "Curious / Shocked",
+                "Tilt head, raised eyebrow, expressive hand gesture, micro-zoom",
+                "Medium Close-Up (Dynamic Push-In)",
+                "Question pop-effect + subtle sound hit",
+            )
+        if any(k in text for k in ["!", "खतरनाक", "बकवास", "भाई", "अरे", "सच", "देख"]):
+            return (
+                "Hyped / Intense",
+                "Sharp body recoil, wide eyes, punchy arm/head motion, fast lip-sync",
+                "Punch-In / Whip-Pan",
+                "Impact frame + high-energy SFX & meme/reaction cut",
+            )
+        if any(k in lower for k in ["sad", "dard", "याद", "अकेला", "miss", "दुख", "हार"]):
+            return (
+                "Emotional / Reflective",
+                "Slow posture shift, downward gaze, subtle breathing motion",
+                "Slow Dolly-In",
+                "Soft ambient BGM swell + warm/moody lighting shift",
+            )
 
-    return root
-
-  def _init_tts(self):
-    if platform != "android":
-      return
-    try:
-      from jnius import autoclass
-
-      PythonActivity = autoclass("org.kivy.android.PythonActivity")
-      TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-      Locale = autoclass("java.util.Locale")
-
-      activity = PythonActivity.mActivity
-      tts = TextToSpeech(activity, None)
-      tts.setLanguage(Locale("hi", "IN"))
-      self._tts = tts
-    except Exception:
-      self._tts = None
-
-  def speak(self, text):
-    if not self.speak_enabled or not self._tts:
-      return
-    try:
-      from jnius import autoclass
-
-      TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-      self._tts.speak(text, TextToSpeech.QUEUE_FLUSH, None, "redx_utt")
-    except Exception:
-      pass
-
-  def toggle_voice(self, *_):
-    self.speak_enabled = not self.speak_enabled
-    if self.speak_enabled:
-      self.voice_btn.text = "VOICE ON"
-      self.voice_btn.background_color = RED
-      self.reply("वॉइस जवाब चालू कर दिया है।")
-    else:
-      self.voice_btn.text = "VOICE OFF"
-      self.voice_btn.background_color = INPUT_BG
-      self.chat_lbl.text += (
-          "\n\n[b][color=#ff3342]REDX[/color][/b]\nवॉइस जवाब बंद कर दिया है।"
-      )
-
-  def reply(self, message):
-    self.chat_lbl.text += f"\n\n[b][color=#ff3342]REDX[/color][/b]\n{message}"
-    self.speak(message)
-
-  def on_plus_add(self, *_):
-    try:
-      from plyer import filechooser
-
-      filechooser.open_file(on_selection=self._on_file_selected)
-    except Exception:
-      self.attached_video = "Gallery_Video_Selected.mp4"
-      self.sub_lbl.text = "Ready  •  Video Attached"
-      self.reply(
-          "वीडियो स्लॉट तैयार है। बताओ इस वीडियो में क्या एडिटिंग, वॉइस या"
-          " थंबनेल चाहिए?"
-      )
-
-  def _on_file_selected(self, selection):
-    if selection:
-      self.attached_video = selection[0]
-      name = selection[0].split("/")[-1]
-      self.sub_lbl.text = f"Attached: {name[:20]}"
-      self.reply(
-          f"{name} जुड़ गया है। अब बताओ—इसे एडिट करना है, वॉइस डब करनी है,"
-          " या थंबनेल बनाना है?"
-      )
-
-  def on_mic(self, *_):
-    if platform == "android":
-      try:
-        from jnius import autoclass, cast
-
-        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-        RecognizerIntent = autoclass("android.speech.RecognizerIntent")
-        Intent = autoclass("android.content.Intent")
-
-        intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        intent.putExtra(
-            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
-        )
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-        intent.putExtra(
-            RecognizerIntent.EXTRA_PROMPT, "REDX को बताओ क्या बनाना है..."
+        # डिफ़ॉल्ट प्रोफेशनल एनिमेशन बीट (हर सीन में जीवंत मूवमेंट)
+        cameras = [
+            "Medium Shot (Smooth Pan)",
+            "Over-the-Shoulder / Dynamic Angle",
+            "Medium Close-Up (Expressive)",
+            "Wide Scene Cut with Character Focus",
+        ]
+        return (
+            "Engaging / Confident",
+            "Natural expressive posture, hand emphasis, clean lip-sync & secondary motion",
+            cameras[(scene_idx - 1) % len(cameras)],
+            "Clean scene transition + expressive background detail",
         )
 
-        activity = cast("android.app.Activity", PythonActivity.mActivity)
-        activity.startActivityForResult(intent, 9001)
-        self.reply("सुन रहा हूँ... बोलकर अपनी कमांड दो।")
-        return
-      except Exception:
-        pass
+    # ---------------------------------------------------------
+    # 2. लंबे वीडियो (1-2 घंटे) और गैलरी वीडियो एडिटिंग प्लानर
+    # ---------------------------------------------------------
+    def build_video_edit_blueprint(
+        self,
+        source_path: str,
+        source_duration_minutes: float = 90.0,
+        target_mode: str = "highlights_and_shorts",
+        include_memes_and_trollface: bool = True,
+    ) -> Dict:
+        """
+        लंबे वीडियो (जैसे 60-120 मिनट की स्ट्रीम/रिकॉर्डिंग) या गैलरी क्लिप के लिए
+        प्रोफेशनल एडिटिंग ब्लूप्रिंट तैयार करता है।
+        """
+        segment_minutes = 10.0 if source_duration_minutes >= 30 else max(1.0, source_duration_minutes / 3.0)
+        num_blocks = max(1, int(source_duration_minutes // segment_minutes))
 
-    self.reply(
-        "माइक तैयार है—अभी टेक्स्ट बॉक्स में बोलकर या लिखकर कमांड भेजो।"
-    )
+        edit_blocks = []
+        for i in range(num_blocks):
+            start_min = round(i * segment_minutes, 1)
+            end_min = round(min(source_duration_minutes, (i + 1) * segment_minutes), 1)
+            edit_blocks.append(
+                {
+                    "block": i + 1,
+                    "source_window_min": f"{start_min}m - {end_min}m",
+                    "action": "Trim dead air, keep high-retention peaks, tight J/L cuts",
+                    "overlays": (
+                        ["Troll Face reaction hit", "Timed meme cut", "Dynamic zoom & SFX"]
+                        if include_memes_and_trollface
+                        else ["Clean cuts", "Captions & BGM ducking"]
+                    ),
+                }
+            )
 
-  def _understand_and_respond(self, text):
-    low = text.lower()
-    if any(
-        k in low or k in text
-        for k in ["thumbnail", "थंबनेल", "thumb", "पोस्टर"]
-    ):
-      return (
-          f"समझ गया—'{text}' के हिसाब से थंबनेल का प्लान तैयार है। बोल्ड"
-          " हेडिंग, हाई-कंट्रास्ट लुक और मुख्य फोकस तय कर लिया गया है।"
-      )
-    if any(
-        k in low or k in text
-        for k in ["edit", "एडिट", "कट", "trim", "वीडियो", "video"]
-    ):
-      vid_note = (
-          f" ({self.attached_video.split('/')[-1]})"
-          if self.attached_video
-          else ""
-      )
-      return (
-          f"समझ गया{vid_note}—'{text}' के अनुसार वीडियो एडिटिंग और पेसिंग"
-          " का निर्देश नोट कर लिया है।"
-      )
-    if any(
-        k in low or k in text
-        for k in ["animation", "एनिमेशन", "script", "स्क्रिप्ट", "story"]
-    ):
-      return (
-          f"समझ गया—'{text}' की स्क्रिप्ट/सीन के लिए एनीमेशन फ्लो और"
-          " सीन-दर-सीन डायरेक्शन तैयार किया जा रहा है।"
-      )
-    if any(
-        k in low or k in text
-        for k in ["voice", "वॉइस", "आवाज", "आवाज़", "dub", "bgm", "म्यूजिक"]
-    ):
-      return (
-          f"समझ गया—'{text}' के लिए फिक्स्ड आवाज़ और बैकग्राउंड BGM संतुलन"
-          " का सेटअप नोट कर लिया है।"
-      )
-    return (
-        f"मैंने तुम्हारी बात समझ ली: '{text}'। बताओ इसे थंबनेल, एनीमेशन"
-        " स्क्रिप्ट, वीडियो एडिट, या वॉइस/BGM में से किस रूप में आगे बढ़ाना है?"
-    )
+        return {
+            "source_path": source_path,
+            "source_duration_minutes": source_duration_minutes,
+            "target_mode": target_mode,
+            "include_memes_and_trollface": include_memes_and_trollface,
+            "total_blocks": len(edit_blocks),
+            "edit_blocks": edit_blocks,
+        }
 
-  def on_send(self, *_):
-    text = self.msg_input.text.strip()
-    if not text:
-      return
-    self.msg_input.text = ""
-    self.chat_lbl.text += f"\n\n[b][color=#ffffff]तुम[/color][/b]\n{text}"
-    ans = self._understand_and_respond(text)
-    self.reply(ans)
+    # ---------------------------------------------------------
+    # 3. बैकग्राउंड जॉब क्यू + मैसेज नोटिफिकेशन
+    # ---------------------------------------------------------
+    def start_background_job(
+        self,
+        job_type: str,
+        channel_or_email: str,
+        payload: Dict,
+        simulated_steps: int = 4,
+        step_delay_sec: float = 0.25,
+    ) -> JobRecord:
+        """
+        काम को बैकग्राउंड थ्रेड में शुरू करता है ताकि यूज़र ऐप से बाहर भी जाए तो
+        काम चलता रहे और पूरा होते ही मैसेज/नोटिफिकेशन मिले।
+        """
+        job_id = f"REDX-{uuid.uuid4().hex[:8].upper()}"
+        record = JobRecord(
+            job_id=job_id,
+            job_type=job_type,
+            channel_or_email=channel_or_email,
+            status="queued",
+            progress=0,
+            created_at=datetime.now().isoformat(timespec="seconds"),
+            payload=payload,
+        )
+
+        with self._lock:
+            self.jobs[job_id] = record
+            self._save_job_locked(record)
+
+        worker = threading.Thread(
+            target=self._run_job_worker,
+            args=(job_id, simulated_steps, step_delay_sec),
+            daemon=False,  # प्रोसेस में बैकग्राउंड टास्क पूरा होने तक जीवित रहे
+        )
+        worker.start()
+        return record
+
+    def _run_job_worker(self, job_id: str, simulated_steps: int, step_delay_sec: float) -> None:
+        with self._lock:
+            job = self.jobs[job_id]
+            job.status = "running"
+            job.progress = 5
+            self._save_job_locked(job)
+
+        try:
+            if self.external_renderer is not None:
+                result = self.external_renderer(job)
+                summary = result.get("summary", f"{job.job_type} काम पूरा हो गया।")
+                extra_info = result.get("details", "")
+            else:
+                steps = max(1, simulated_steps)
+                for step in range(1, steps + 1):
+                    time.sleep(step_delay_sec)
+                    pct = min(95, int((step / steps) * 95))
+                    with self._lock:
+                        job.progress = pct
+                        self._save_job_locked(job)
+
+                if job.job_type == "animation":
+                    total_scenes = job.payload.get("total_scenes", 0)
+                    est_min = job.payload.get("estimated_minutes", 0)
+                    summary = (
+                        f"एनिमेशन प्लान और पैकेज तैयार: {total_scenes} सीन "
+                        f"(अनुमानित लंबाई: {est_min} मिनट) | चैनल/ईमेल: {job.channel_or_email}"
+                    )
+                elif job.job_type in ("long_video_edit", "gallery_edit"):
+                    blocks = job.payload.get("total_blocks", 0)
+                    src = job.payload.get("source_path", "video")
+                    summary = (
+                        f"वीडियो एडिटिंग ब्लूप्रिंट तैयार ({src}): {blocks} हाई-रिटेंशन ब्लॉक "
+                        f"| चैनल/ईमेल: {job.channel_or_email}"
+                    )
+                elif job.job_type == "thumbnail":
+                    title = job.payload.get("title", "Video Thumbnail")
+                    summary = f"थंबनेल कॉन्सेप्ट/एसेट तैयार: '{title}' | चैनल/ईमेल: {job.channel_or_email}"
+                else:
+                    summary = f"{job.job_type} पूरा हुआ | चैनल/ईमेल: {job.channel_or_email}"
+                extra_info = ""
+
+            with self._lock:
+                job.status = "completed"
+                job.progress = 100
+                job.completed_at = datetime.now().isoformat(timespec="seconds")
+                job.summary = summary
+                job.message_alert = (
+                    f"ओम, तुम्हारा '{job.job_type}' काम पूरा हो गया है!\n"
+                    f"विवरण: {summary}"
+                    + (f"\n{extra_info}" if extra_info else "")
+                )
+                self._save_job_locked(job)
+                alert_text = job.message_alert
+
+            self.on_notify(alert_text, job)
+
+        except Exception as exc:
+            with self._lock:
+                job.status = "failed"
+                job.completed_at = datetime.now().isoformat(timespec="seconds")
+                job.summary = f"त्रुटि: {exc}"
+                job.message_alert = f"ओम, '{job.job_type}' काम में दिक्कत आई: {exc}"
+                self._save_job_locked(job)
+                alert_text = job.message_alert
+            self.on_notify(alert_text, job)
+
+    def get_job(self, job_id: str) -> Optional[JobRecord]:
+        with self._lock:
+            return self.jobs.get(job_id)
+
+    def _save_job_locked(self, job: JobRecord) -> None:
+        out_path = os.path.join(self.jobs_dir, f"{job.job_id}.json")
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(asdict(job), f, ensure_ascii=False, indent=2)
 
 
+# =========================================================
+# तुरंत टेस्ट करने के लिए उदाहरण (Sample Run)
+# =========================================================
 if __name__ == "__main__":
-  REDXAssistantApp().run()
+    engine = REDXCoreEngine()
+
+    sample_script = """
+    Hero: आज की कहानी शुरू होती है, और यह स्क्रिप्ट जितनी लंबी होगी उतना बड़ा एनिमेशन बनेगा!
+    Roaster: अरे भाई, बाकी लोग साल में एक वीडियो डालते हैं, तू हर हफ्ते धमाका करेगा?
+    Hero: बिल्कुल! स्क्रिप्ट में जान होगी तो हर सीन खुद बोलेगा कि किस कैरेक्टर का क्या मूड है!
+    Narrator: और इस तरह एक के बाद एक सीन जुड़ते गए और वीडियो लंबा, तेज़ और ज़बरदस्त बनता गया।
+    """
+
+    anim_plan = engine.parse_script_to_animation(
+        script_text=sample_script,
+        cast_defaults := ["Hero", "Roaster", "Narrator"],
+        style_reference="High-Energy Animation + Sharp Editing",
+    )
+    anim_job = engine.start_background_job(
+        job_type="animation",
+        channel_or_email="creator@example.com",
+        payload=anim_plan,
+    )
+
+    edit_plan = engine.build_video_edit_blueprint(
+        source_path="/sdcard/DCIM/stream_2hr.mp4",
+        source_duration_minutes=120.0,
+        target_mode="full_edit_plus_shorts",
+        include_memes_and_trollface=True,
+    )
+    edit_job = engine.start_background_job(
+        job_type="long_video_edit",
+        channel_or_email="creator@example.com",
+        payload=edit_plan,
+    )
+
+    anim_job_thread_wait = [anim_job, edit_job]
+    for j in anim_job_thread_wait:
+        while True:
+            current = engine.get_job(j.job_id)
+            if current and current.status in ("completed", "failed"):
+                break
+            time.sleep(0.1)

@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>REDX</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --bg-app: #131314;
+      --bg-elevated: #1e1f20;
+      --bg-hover: #282a2c;
+      --bg-user: #282a2c;
+      --text-main: #e3e3e3;
+      --text-muted: #9aa0a6;
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --gem-grad: linear-gradient(90deg, #4285f4 0%, #9b72cb 45%, #d96570 78%, #f28b82 100%);
+      --red-alert: #ff4d4d;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      transform: none !important;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: var(--bg-app);
+      color: var(--text-main);
+      font-family: 'Noto Sans Devanagari', 'Inter', sans-serif;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* टॉप हेडर */
+    .header {
+      height: 58px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--bg-app);
+      border-bottom: 1px solid var(--border-subtle);
+      flex-shrink: 0;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand-title {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+      color: var(--text-main);
+    }
+
+    .model-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--bg-elevated);
+      color: var(--text-muted);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: var(--text-main);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .icon-btn:active {
+      background: var(--bg-hover);
+    }
+
+    /* चैट एरिया */
+    .chat-container {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 14px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+      scroll-behavior: smooth;
+    }
+
+    /* होम / वेलकम स्क्रीन */
+    .home-screen {
+      margin: auto 0;
+      padding: 8px 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+
+    .greet-heading {
+      font-size: 30px;
+      font-weight: 600;
+      line-height: 1.28;
+      background: var(--gem-grad);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .greet-sub {
+      font-size: 21px;
+      font-weight: 500;
+      line-height: 1.35;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .chips-row {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+      scrollbar-width: none;
+    }
+
+    .chips-row::-webkit-scrollbar {
+      display: none;
+    }
+
+    .prompt-chip {
+      min-width: 158px;
+      max-width: 190px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 18px;
+      padding: 13px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .prompt-chip:active {
+      background: var(--bg-hover);
+    }
+
+    .chip-text {
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: var(--text-main);
+    }
+
+    .chip-icon {
+      align-self: flex-end;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.06);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    /* यूज़र मैसेज बबल */
+    .user-msg {
+      align-self: flex-end;
+      max-width: 85%;
+      background: var(--bg-user);
+      color: var(--text-main);
+      padding: 12px 16px;
+      border-radius: 20px 20px 4px 20px;
+      font-size: 15px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* AI / REDX रिस्पॉन्स ब्लॉक */
+    .ai-msg {
+      align-self: flex-start;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .ai-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .ai-star {
+      font-size: 17px;
+      background: var(--gem-grad);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .ai-body {
+      font-size: 15.5px;
+      line-height: 1.65;
+      color: var(--text-main);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* इन-चैट एक्शन बार: Copy, Share, Listen */
+    .ai-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 2px;
+    }
+
+    .action-btn {
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+
+    .action-btn:active,
+    .action-btn:hover {
+      background: var(--bg-elevated);
+      color: var(--text-main);
+    }
+
+    .action-btn.active-speak {
+      background: rgba(255, 77, 77, 0.14);
+      color: var(--red-alert);
+    }
+
+    /* नीचे पिल इनपुट बार */
+    .footer-composer {
+      padding: 8px 12px 14px;
+      background: var(--bg-app);
+      flex-shrink: 0;
+    }
+
+    .input-capsule {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 28px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .file-strip {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--bg-app);
+      border-radius: 14px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    .file-strip.show {
+      display: flex;
+    }
+
+    .input-main-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    #promptInput {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 15px;
+      line-height: 1.45;
+      padding: 6px 8px;
+      resize: none;
+      max-height: 112px;
+    }
+
+    #promptInput::placeholder {
+      color: var(--text-muted);
+    }
+
+    .ctrl-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: var(--text-main);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .ctrl-btn:active {
+      background: var(--bg-hover);
+    }
+
+    .ctrl-btn.mic-active {
+      background: rgba(255, 77, 77, 0.18);
+      color: var(--red-alert);
+    }
+
+    .send-btn {
+      background: var(--text-main);
+      color: var(--bg-app);
+    }
+
+    .stop-btn {
+      background: var(--red-alert);
+      color: #ffffff;
+      display: none;
+    }
+
+    .toast-note {
+      position: fixed;
+      bottom: 84px;
+      left: 50%;
+      transform: translateX(-50%) !important;
+      background: var(--bg-hover);
+      color: var(--text-main);
+      border: 1px solid var(--border-subtle);
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      z-index: 99;
+    }
+
+    .toast-note.visible {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- हेडर -->
+  <header class="header">
+    <div class="brand-group">
+      <span class="brand-title">REDX</span>
+      <span class="model-pill">Studio UI</span>
+    </div>
+    <div class="header-actions">
+      <button class="icon-btn" onclick="resetChat()" title="नई चैट">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 5v14M5 12h14"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- मुख्य चैट कंटेनर -->
+  <main class="chat-container" id="chatContainer">
+    <section class="home-screen" id="homeScreen">
+      <div>
+        <div class="greet-heading">नमस्ते ओम,</div>
+        <div class="greet-sub">आपकी कहानी को आकार देने के लिए तैयार</div>
+      </div>
+
+      <div class="chips-row">
+        <div class="prompt-chip" onclick="sendPreset('मेरी स्क्रिप्ट के लिए सीन-बाय-सीन ढाँचा तैयार करो')">
+          <div class="chip-text">स्क्रिप्ट से सीन-बाय-सीन ढाँचा तैयार करो</div>
+          <div class="chip-icon">✦</div>
+        </div>
+        <div class="prompt-chip" onclick="sendPreset('मेन कैरेक्टर की आवाज़, लुक और कपड़े लॉक करने का नियम बनाओ')">
+          <div class="chip-text">मेन कैरेक्टर की आवाज़ और लुक लॉक करो</div>
+          <div class="chip-icon">✦</div>
+        </div>
+        <div class="prompt-chip" onclick="sendPreset('वीडियो और थंबनेल के लिए अगला स्टेप बताओ')">
+          <div class="chip-text">वीडियो और थंबनेल का अगला स्टेप बताओ</div>
+          <div class="chip-icon">✦</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- निचला पिल कंपोज़र -->
+  <footer class="footer-composer">
+    <div class="input-capsule">
+      <div class="file-strip" id="fileStrip">
+        <span id="fileLabel">कोई फ़ाइल नहीं</span>
+        <span onclick="removeFile()" style="color:#ff4d4d; font-weight:600; cursor:pointer;">हटाएं</span>
+      </div>
+
+      <div class="input-main-row">
+        <input type="file" id="mediaInput" accept="video/*,image/*,audio/*" style="display:none" onchange="handleFileChange(event)">
+
+        <button class="ctrl-btn" onclick="document.getElementById('mediaInput').click()" title="मीडिया जोड़ें">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+        </button>
+
+        <textarea id="promptInput" rows="1" placeholder="REDX से पूछें या अपनी स्क्रिप्ट लिखें..." oninput="autoGrow(this)"></textarea>
+
+        <button class="ctrl-btn" id="micBtn" onclick="startVoice()" title="बोलकर लिखें">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/>
+          </svg>
+        </button>
+
+        <button class="ctrl-btn send-btn" id="sendBtn" onclick="submitPrompt()" title="भेजें">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <path d="M5 12h14M12 5l7 7-7 7"/>
+          </svg>
+        </button>
+
+        <button class="ctrl-btn stop-btn" id="stopBtn" onclick="cancelReply()" title="रोकें">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+            <rect x="6" y="6" width="12" height="12" rx="2"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast-note" id="toastNote"></div>
+
+  <script>
+    let pickedFile = null;
+    let pendingTimeout = null;
+    let speakingBtn = null;
+    let toastTimer = null;
+
+    if (screen.orientation && screen.orientation.lock) {
+      screen.orientation.lock('portrait').catch(() => {});
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toastNote');
+      el.textContent = msg;
+      el.classList.add('visible');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('visible'), 1500);
+    }
+
+    function autoGrow(textarea) {
+      textarea.style.height = 'auto';
+      textarea.style.height = Math.min(textarea.scrollHeight, 112) + 'px';
+    }
+
+    function handleFileChange(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      pickedFile = file;
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+      document.getElementById('fileLabel').textContent = `${file.name} (${sizeMb} MB)`;
+      document.getElementById('fileStrip').classList.add('show');
+    }
+
+    function removeFile() {
+      pickedFile = null;
+      document.getElementById('mediaInput').value = '';
+      document.getElementById('fileStrip').classList.remove('show');
+    }
+
+    function sendPreset(text) {
+      const input = document.getElementById('promptInput');
+      input.value = text;
+      autoGrow(input);
+      submitPrompt();
+    }
+
+    function stopAudio() {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      if (speakingBtn) {
+        speakingBtn.classList.remove('active-speak');
+        speakingBtn = null;
+      }
+    }
+
+    function cancelReply() {
+      clearTimeout(pendingTimeout);
+      document.getElementById('sendBtn').style.display = 'inline-flex';
+      document.getElementById('stopBtn').style.display = 'none';
+    }
+
+    function resetChat() {
+      cancelReply();
+      stopAudio();
+      removeFile();
+      const container = document.getElementById('chatContainer');
+      const home = document.getElementById('homeScreen');
+      container.innerHTML = '';
+      home.style.display = 'flex';
+      container.appendChild(home);
+    }
+
+    function escapeHtml(raw) {
+      return raw
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function appendUserMessage(text) {
+      document.getElementById('homeScreen').style.display = 'none';
+      const container = document.getElementById('chatContainer');
+      const bubble = document.createElement('div');
+      bubble.className = 'user-msg';
+      bubble.textContent = text;
+      container.appendChild(bubble);
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function appendAiMessage(text) {
+      document.getElementById('homeScreen').style.display = 'none';
+      const container = document.getElementById('chatContainer');
+      const block = document.createElement('div');
+      block.className = 'ai-msg';
+
+      const bodyId = 'msg_body_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+
+      block.innerHTML = `
+        <div class="ai-header">
+          <span class="ai-star">✦</span>
+          <span>REDX</span>
+        </div>
+        <div class="ai-body" id="${bodyId}">${escapeHtml(text)}</div>
+        <div class="ai-actions">
+          <button class="action-btn" onclick="copyText('${bodyId}')" title="कॉपी करें">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="9" width="13" height="13" rx="2"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <span>Copy</span>
+          </button>
+
+          <button class="action-btn" onclick="shareText('${bodyId}')" title="शेयर करें">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="18" cy="5" r="3"/>
+              <circle cx="6" cy="12" r="3"/>
+              <circle cx="18" cy="19" r="3"/>
+              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+            </svg>
+            <span>Share</span>
+          </button>
+
+          <button class="action-btn" onclick="speakText('${bodyId}', this)" title="सुनाएं">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+            <span>Listen</span>
+          </button>
+        </div>
+      `;
+
+      container.appendChild(block);
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function copyText(id) {
+      const content = document.getElementById(id).innerText;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(content).catch(() => {});
+      }
+      showToast('कॉपी हो गया');
+    }
+
+    function shareText(id) {
+      const content = document.getElementById(id).innerText;
+      if (navigator.share) {
+        navigator.share({ title: 'REDX', text: content }).catch(() => {});
+      } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(content).catch(() => {});
+        showToast('टेक्स्ट कॉपी हो गया');
+      }
+    }
+
+    function speakText(id, btn) {
+      if (!('speechSynthesis' in window)) {
+        showToast('इस डिवाइस पर वॉइस उपलब्ध नहीं है');
+        return;
+      }
+
+      if (speakingBtn === btn) {
+        stopAudio();
+        return;
+      }
+
+      stopAudio();
+      const content = document.getElementById(id).innerText;
+      const utterance = new SpeechSynthesisUtterance(content);
+      utterance.lang = 'hi-IN';
+      utterance.onend = () => {
+        btn.classList.remove('active-speak');
+        if (speakingBtn === btn) speakingBtn = null;
+      };
+      utterance.onerror = () => {
+        btn.classList.remove('active-speak');
+        if (speakingBtn === btn) speakingBtn = null;
+      };
+
+      speakingBtn = btn;
+      btn.classList.add('active-speak');
+      window.speechSynthesis.speak(utterance);
+    }
+
+    function submitPrompt() {
+      const input = document.getElementById('promptInput');
+      const text = input.value.trim();
+      if (!text && !pickedFile) return;
+
+      const displayText = pickedFile ? `[फ़ाइल: ${pickedFile.name}]\n${text}` : text;
+      appendUserMessage(displayText);
+
+      input.value = '';
+      input.style.height = 'auto';
+      removeFile();
+
+      document.getElementById('sendBtn').style.display = 'none';
+      document.getElementById('stopBtn').style.display = 'inline-flex';
+
+      pendingTimeout = setTimeout(() => {
+        appendAiMessage('REDX का नया होम और इन-चैट UI जुड़ चुका है। अब हम स्क्रिप्ट-टू-सीन, कैरेक्टर लॉक या आगे के फीचर पर काम बढ़ा सकते हैं।');
+        cancelReply();
+      }, 650);
+    }
+
+    function startVoice() {
+      const micBtn = document.getElementById('micBtn');
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        showToast('वॉइस इनपुट समर्थित नहीं है');
+        return;
+      }
+
+      const rec = new SpeechRecognition();
+      rec.lang = 'hi-IN';
+      micBtn.classList.add('mic-active');
+
+      rec.onresult = (e) => {
+        const transcript = e.results[0][0].transcript;
+        const input = document.getElementById('promptInput');
+        input.value += (input.value ? ' ' : '') + transcript;
+        autoGrow(input);
+      };
+
+      rec.onend = () => micBtn.classList.remove('mic-active');
+      rec.onerror = () => micBtn.classList.remove('mic-active');
+      rec.start();
+    }
+  </script>
+</body>
+</html>
+

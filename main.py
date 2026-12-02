@@ -41,6 +41,8 @@ class SelectableTextBlock(TextInput):
         super().__init__(
             readonly=True,
             multiline=True,
+            size_hint_x=1,
+            size_hint_y=None,
             background_normal="",
             background_active="",
             background_color=(0, 0, 0, 0),
@@ -48,7 +50,6 @@ class SelectableTextBlock(TextInput):
             cursor_color=(1.0, 1.0, 1.0, 1),
             selection_color=(0.35, 0.35, 0.40, 0.55),
             padding=[dp(2), dp(2)],
-            size_hint_y=None,
             **kwargs,
         )
         self.bind(width=self._recalc_height, text=self._recalc_height)
@@ -117,6 +118,9 @@ class AvanthReddyCanvas(BoxLayout):
         self._build_stream()
         self._build_composer()
 
+        self.bind(size=self._sync_layout)
+        Window.bind(on_resize=self._on_window_resize)
+
         if platform == "android":
             self._bind_activity()
 
@@ -124,6 +128,26 @@ class AvanthReddyCanvas(BoxLayout):
             "एवंत रेडडी तैयार है। सीधा लिखें या बोलें — आगे के फ़ीचर हम इसी बेस पर जोड़ेंगे।",
             speak=False,
         )
+
+    def _on_window_resize(self, *_):
+        Clock.schedule_once(lambda *_: self._sync_layout(), 0.05)
+
+    def _sync_layout(self, *_):
+        if not hasattr(self, "stream"):
+            return
+        inner_w = max(dp(120), self.width - dp(32))
+        self.stream.width = inner_w
+        for child in self.stream.children:
+            child.width = inner_w
+            if hasattr(child, "do_layout"):
+                child.do_layout()
+            for sub in child.children:
+                if hasattr(sub, "width"):
+                    sub.width = inner_w
+                if hasattr(sub, "_recalc_height"):
+                    sub._recalc_height()
+        self.stream.do_layout()
+        Clock.schedule_once(lambda *_: setattr(self.scroll, "scroll_y", 0), 0.05)
 
     def _build_header(self):
         bar = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
@@ -177,6 +201,7 @@ class AvanthReddyCanvas(BoxLayout):
         self.scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False)
         self.stream = BoxLayout(
             orientation="vertical",
+            size_hint_x=1,
             size_hint_y=None,
             spacing=dp(14),
             padding=[dp(2), dp(6)],
@@ -268,7 +293,7 @@ class AvanthReddyCanvas(BoxLayout):
     def _on_input_focus(self, _inst, focused):
         if focused:
             Window.softinput_mode = "pan"
-            Clock.schedule_once(lambda *_: setattr(self.scroll, "scroll_y", 0), 0.12)
+            Clock.schedule_once(lambda *_: self._sync_layout(), 0.15)
 
     def _stop_tts(self):
         if tts is not None:
@@ -391,6 +416,7 @@ class AvanthReddyCanvas(BoxLayout):
 
     def _on_activity_result(self, request_code, result_code, intent):
         self._set_busy(False)
+        Clock.schedule_once(lambda *_: self._sync_layout(), 0.15)
         if request_code != self.REQUEST_GALLERY or intent is None:
             return
         try:
@@ -406,6 +432,7 @@ class AvanthReddyCanvas(BoxLayout):
 
     def _on_file_picked(self, selection):
         self._set_busy(False)
+        Clock.schedule_once(lambda *_: self._sync_layout(), 0.15)
         if not selection:
             return
         chosen = selection[0]
@@ -415,7 +442,13 @@ class AvanthReddyCanvas(BoxLayout):
 
     def _post_media_preview(self, local_or_path: str, raw_label: str):
         is_video = any(local_or_path.lower().endswith(ext) for ext in (".mp4", ".mkv", ".mov", ".avi", ".webm"))
-        card = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(10), dp(10)], spacing=dp(8))
+        card = BoxLayout(
+            orientation="vertical",
+            size_hint_x=1,
+            size_hint_y=None,
+            padding=[dp(10), dp(10)],
+            spacing=dp(8),
+        )
         with card.canvas.before:
             Color(0.05, 0.05, 0.07, 1)
             bg = Rectangle(pos=card.pos, size=card.size)
@@ -434,6 +467,7 @@ class AvanthReddyCanvas(BoxLayout):
             color=(0.92, 0.92, 0.96, 1),
             halign="left",
             valign="top",
+            size_hint_x=1,
             size_hint_y=None,
         )
         lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
@@ -441,7 +475,16 @@ class AvanthReddyCanvas(BoxLayout):
         card.add_widget(lbl)
 
         if not is_video:
-            card.add_widget(Image(source=local_or_path, size_hint_y=None, height=dp(220), allow_stretch=True, keep_ratio=True))
+            card.add_widget(
+                Image(
+                    source=local_or_path,
+                    size_hint_x=1,
+                    size_hint_y=None,
+                    height=dp(220),
+                    allow_stretch=False,
+                    keep_ratio=True,
+                )
+            )
         else:
             vid_lbl = Label(
                 text="[वीडियो तैयार]",
@@ -450,6 +493,7 @@ class AvanthReddyCanvas(BoxLayout):
                 color=(1.0, 1.0, 1.0, 1),
                 halign="left",
                 valign="middle",
+                size_hint_x=1,
                 size_hint_y=None,
                 height=dp(32),
             )
@@ -458,7 +502,7 @@ class AvanthReddyCanvas(BoxLayout):
 
         card.bind(minimum_height=card.setter("height"))
         self.stream.add_widget(card)
-        Clock.schedule_once(lambda *_: setattr(self.scroll, "scroll_y", 0), 0.05)
+        Clock.schedule_once(lambda *_: self._sync_layout(), 0.08)
 
     def _on_mic(self, *_):
         self._post_bot("हाँ कहो क्या है?", speak=True)
@@ -491,7 +535,7 @@ class AvanthReddyCanvas(BoxLayout):
             self._speak(text)
 
     def _add_entry(self, who: str, text: str, color):
-        block = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(4))
+        block = BoxLayout(orientation="vertical", size_hint_x=1, size_hint_y=None, spacing=dp(4))
 
         lbl_who = Label(
             text=f"{who}  •  {datetime.now().strftime('%H:%M')}",
@@ -500,6 +544,7 @@ class AvanthReddyCanvas(BoxLayout):
             color=color,
             halign="left",
             valign="middle",
+            size_hint_x=1,
             size_hint_y=None,
             height=dp(18),
         )
@@ -510,7 +555,7 @@ class AvanthReddyCanvas(BoxLayout):
         block.bind(minimum_height=block.setter("height"))
 
         self.stream.add_widget(block)
-        Clock.schedule_once(lambda *_: setattr(self.scroll, "scroll_y", 0), 0.05)
+        Clock.schedule_once(lambda *_: self._sync_layout(), 0.05)
 
 
 class AvanthReddyApp(App):
@@ -518,6 +563,12 @@ class AvanthReddyApp(App):
         self.title = "एवंत रेडडी"
         return AvanthReddyCanvas()
 
+    def on_resume(self):
+        if hasattr(self.root, "_sync_layout"):
+            Clock.schedule_once(lambda *_: self.root._sync_layout(), 0.15)
+        return True
+
 
 if __name__ == "__main__":
     AvanthReddyApp().run()
+

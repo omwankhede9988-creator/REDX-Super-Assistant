@@ -28,7 +28,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk python3-pip autoconf automake libtool libtool-bin pkg-config \
+            git zip unzip openjdk-17-jdk python3-pip autoconf automake libtool libtool-bin libltdl-dev pkg-config \
             zlib1g-dev libncurses-dev cmake \
             libffi-dev libssl-dev ffmpeg
 
@@ -47,6 +47,17 @@ jobs:
           ffmpeg -y -f lavfi -i sine=frequency=440:duration=1 redx_assets_pack/sfx/hit_440.wav >/dev/null 2>&1 || true
           ffmpeg -y -f lavfi -i sine=frequency=880:duration=1 redx_assets_pack/sfx/alert_880.wav >/dev/null 2>&1 || true
           du -sh redx_assets_pack || true
+
+      - name: Fix libtool m4 macros before Buildozer run
+        run: |
+          M4_DIR="/usr/share/aclocal"
+          LT_M4_DIR="$(dirname "$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1)")"
+          if [ -n "$LT_M4_DIR" ] && [ "$LT_M4_DIR" != "." ]; then
+            for f in "$LT_M4_DIR"/*.m4; do
+              [ -e "$f" ] && ln -sf "$f" "$M4_DIR/$(basename "$f")" || true
+            done
+          fi
+          rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
 
       - name: Build Android APK with Buildozer
         run: |

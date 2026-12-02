@@ -1,70 +1,29 @@
 [app]
+title = REDX
+package.name = redxstudio
+package.domain = org.redx.studio
 
-# (str) Title of your application
-title = REDX Super Assistant
-
-# (str) Package name
-package.name = redxassistant
-
-# (str) Package domain (needed for android/ios packaging)
-package.domain = org.omredx.assistant
-
-# (str) Source code where the main.py live
 source.dir = .
+source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,mp4,ttf,yml,yaml
+source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
 
-# (list) Source files to include (let empty to include all the files)
-source.include_exts = py,png,jpg,kv,atlas,json,txt
+version = 1.0.0
 
-# (str) Application versioning (method 1)
-version = 0.1
+requirements = python3,kivy,plyer,pyjnius,android,urllib3,certifi,idna,charset-normalizer
 
-# (list) Application requirements
-# comma separated e.g. requirements = sqlite3,kivy
-requirements = python3,kivy,charset-normalizer<3.5
-
-# (list) Gradle dependencies to add
-android.gradle_dependencies = androidx.core:core:1.12.0
-
-# (str) Supported orientations
-# valid options are: landscape, portrait, portrait-reverse or landscape-reverse
 orientation = portrait
+fullscreen = 0
 
-# (list) Permissions
-# (See https://python-for-android.readthedocs.io/en/latest/permission/)
-android.permissions = INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE
-
-# (int) Target Android API, should be as high as possible.
-android.api = 34
-
-# (int) Minimum API your APK / APB will support.
+android.permissions = INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO,RECORD_AUDIO
+android.api = 33
 android.minapi = 21
-
-# (str) Android NDK version to use
-android.ndk = 28c
-
-# (bool) Indicate if the APK should be signed release version
-release = False
-
-# (list) The Android archs to build for, choices: armeabi-v7a, arm64-v8a, x86, x86_64
+android.ndk = 25b
+android.accept_sdk_license = True
 android.archs = arm64-v8a
 
-# (bool) enables Android auto backup feature (Android API >= 23)
-android.allow_backup = True
-
-# (bool) If True, then skip trying to update the Android SDK
-android.skip_update = False
-
-# (bool) If True, then automatically accept SDK license
-android.accept_sdk_license = True
+p4a.branch = master
 
 [buildozer]
-
-# (int) Log level (0 = error only, 1 = info, 2 = debug (with command output))
 log_level = 2
-
-# (int) Display warning if buildozer is run as root (0 = False, 1 = True)
 warn_on_root = 1
-
-# (str) Path to build artifact storage, relative to `./bin`
-#bin.dir = ./bin
 

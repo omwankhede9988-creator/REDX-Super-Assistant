@@ -29,7 +29,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config \
-            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake \
+            zlib1g-dev libncurses-dev cmake \
             libffi-dev libssl-dev ffmpeg
 
       - name: Install Python build packages
@@ -39,13 +39,11 @@ jobs:
       - name: Prepare REDX creator asset pack
         run: |
           mkdir -p redx_assets_pack/sfx redx_assets_pack/memes redx_assets_pack/scenes
-          # यदि repo में कोई zip/asset फ़ाइलें हैं तो उन्हें निकालें
           if ls redx_assets_pack/*.zip 1> /dev/null 2>&1; then
             for z in redx_assets_pack/*.zip; do
               unzip -o "$z" -d redx_assets_pack/
             done
           fi
-          # हल्की साउंड/टेस्ट वेव फ़ाइलें तैयार करें ताकि ऑडियो/एडिटिंग पैक मौजूद रहे
           ffmpeg -y -f lavfi -i sine=frequency=440:duration=1 redx_assets_pack/sfx/hit_440.wav >/dev/null 2>&1 || true
           ffmpeg -y -f lavfi -i sine=frequency=880:duration=1 redx_assets_pack/sfx/alert_880.wav >/dev/null 2>&1 || true
           du -sh redx_assets_pack || true
@@ -59,4 +57,3 @@ jobs:
         with:
           name: REDX-Studio-APK
           path: bin/*.apk
-

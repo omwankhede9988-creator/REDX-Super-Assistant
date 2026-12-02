@@ -1,6 +1,8 @@
 import os
+import traceback
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.scrollview import ScrollView
 from kivy.uix.label import Label
 from kivy.core.window import Window
 from kivy.utils import platform
@@ -10,117 +12,83 @@ try:
     from jnius import autoclass
     from android.runnable import run_on_ui_thread
     HAS_JNIUS = True
-except Exception:
+except Exception as e:
     HAS_JNIUS = False
+    JNIUS_ERR = traceback.format_exc()
 
 
-FALLBACK_HTML = """<!DOCTYPE html>
-<html lang="hi">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>REDX</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
-      width: 100%; height: 100%; background: #131314; color: #e3e3e3;
-      font-family: sans-serif; display: flex; flex-direction: column; justify-content: center;
-      padding: 20px;
-    }
-    .card { background: #1e1f20; border-radius: 18px; padding: 18px; }
-    h2 { font-size: 22px; margin-bottom: 8px; }
-    p { font-size: 15px; color: #9aa0a6; line-height: 1.5; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h2>REDX</h2>
-    <p>index.html लोड नहीं हो सकी। कृपया रिपॉजिटरी में index.html फ़ाइल जांचें।</p>
-  </div>
-</body>
-</html>"""
-
-
-class RedxScreen(BoxLayout):
+class DebugRoot(BoxLayout):
     def __init__(self, **kwargs):
-        super().__init__(orientation="vertical", **kwargs)
-        self.launched = False
-        if platform == "android" and HAS_JNIUS:
-            Clock.schedule_once(self._launch_webview, 0.1)
-        else:
-            self.add_widget(Label(text="REDX Ready"))
+        super().__init__(orientation="vertical", padding=12, spacing=8, **kwargs)
+        self.scroll = ScrollView()
+        self.err_label = Label(
+            text="",
+            size_hint_y=None,
+            halign="left",
+            valign="top",
+            font_size="13sp",
+        )
+        self.err_label.bind(
+            texture_size=lambda inst, val: setattr(inst, "height", val[1] + 20),
+            width=lambda inst, val: setattr(inst, "text_size", (val, None)),
+        )
+        self.scroll.add_widget(self.err_label)
+        self.add_widget(self.scroll)
 
-    def _load_html(self):
-        candidates = [
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"),
-            "index.html",
-        ]
-        for path in candidates:
-            if path and os.path.exists(path):
-                try:
-                    with open(path, "r", encoding="utf-8") as f:
-                        content = f.read()
-                        if content.strip():
-                            return content
-                except Exception:
-                    pass
-        return FALLBACK_HTML
+        if platform == "android":
+            Clock.schedule_once(self._start_webview, 0.2)
+        else:
+            self.err_label.text = "Non-Android mode"
+
+    def show_error(self, msg):
+        self.err_label.text += msg + "\n\n"
+
+    def _get_html(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read()
+        return "<h1>REDX</h1><p>index.html not found</p>"
+
+    def _start_webview(self, *args):
+        if not HAS_JNIUS:
+            self.show_error("JNIUS import failed:\n" + JNIUS_ERR)
+            return
+        self._open_on_ui()
 
     if HAS_JNIUS:
         @run_on_ui_thread
-        def _launch_webview(self, *args):
-            if self.launched:
-                return
-            self.launched = True
+        def _open_on_ui(self):
             try:
                 PythonActivity = autoclass("org.kivy.android.PythonActivity")
                 WebView = autoclass("android.webkit.WebView")
                 WebViewClient = autoclass("android.webkit.WebViewClient")
-                WebChromeClient = autoclass("android.webkit.WebChromeClient")
                 ActivityInfo = autoclass("android.content.pm.ActivityInfo")
                 Color = autoclass("android.graphics.Color")
 
-                activity = PythonActivity.mActivity
-                if activity is None:
-                    return
+                act = PythonActivity.mActivity
+                act.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
 
-                activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
-
-                wv = WebView(activity)
+                wv = WebView(act)
                 wv.setBackgroundColor(Color.parseColor("#131314"))
-
-                settings = wv.getSettings()
-                settings.setJavaScriptEnabled(True)
-                settings.setDomStorageEnabled(True)
-                settings.setAllowFileAccess(True)
-                settings.setAllowContentAccess(True)
-                settings.setMediaPlaybackRequiresUserGesture(False)
-
+                wv.getSettings().setJavaScriptEnabled(True)
+                wv.getSettings().setDomStorageEnabled(True)
                 wv.setWebViewClient(WebViewClient())
-                wv.setWebChromeClient(WebChromeClient())
 
-                html_content = self._load_html()
-                wv.loadDataWithBaseURL(
-                    "https://redx.local/",
-                    html_content,
-                    "text/html",
-                    "UTF-8",
-                    None,
-                )
-                activity.setContentView(wv)
+                html_str = self._get_html()
+                wv.loadDataWithBaseURL("https://redx.local/", html_str, "text/html", "UTF-8", None)
+                act.setContentView(wv)
             except Exception:
-                pass
+                tb = traceback.format_exc()
+                Clock.schedule_once(lambda dt: self.show_error(tb), 0)
 
 
 class REDXApp(App):
     def build(self):
         Window.clearcolor = (0.0745, 0.0745, 0.0784, 1)
-        return RedxScreen()
+        return DebugRoot()
 
 
 if __name__ == "__main__":
-    try:
-        REDXApp().run()
-    except Exception:
-        pass
+    REDXApp().run()
 

@@ -9,7 +9,7 @@ source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
 
 version = 1.0.0
 
-requirements = python3,kivy,plyer,pyjnius,android,urllib3,certifi,idna,charset-normalizer
+requirements = python3,kivy,plyer,pyjnius,android
 
 orientation = portrait
 fullscreen = 0

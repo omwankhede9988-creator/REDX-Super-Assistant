@@ -37,8 +37,6 @@ Window.softinput_mode = "pan"
 
 
 class SelectableTextBlock(TextInput):
-    """Read-only text box that lets the user select text by hand and auto-sizes cleanly."""
-
     def __init__(self, **kwargs):
         super().__init__(
             readonly=True,
@@ -59,11 +57,8 @@ class SelectableTextBlock(TextInput):
         w = max(dp(40), self.width - dp(6))
         lines = self.text.split("\n") if self.text else [""]
         avg_chars = max(14, int(w / max(dp(7), self.font_size * 0.56)))
-        total_lines = 0
-        for ln in lines:
-            total_lines += max(1, (len(ln) + avg_chars - 1) // avg_chars)
-        line_h = self.font_size * 1.40
-        self.height = max(dp(26), total_lines * line_h + dp(10))
+        total_lines = sum(max(1, (len(ln) + avg_chars - 1) // avg_chars) for ln in lines)
+        self.height = max(dp(26), total_lines * (self.font_size * 1.40) + dp(10))
 
 
 class CircularSpinner(Widget):
@@ -92,7 +87,7 @@ class CircularSpinner(Widget):
 
     def start(self):
         if self._ev is None:
-            self._ev = Clock.schedule_interval(self._tick, 1 / 45.0)
+            self._ev = Clock.schedule_interval(self._tick, 1 / 40.0)
 
     def stop(self):
         if self._ev is not None:
@@ -104,7 +99,7 @@ class CircularSpinner(Widget):
         self._rot.angle = self._angle
 
 
-class REDXCleanCanvas(BoxLayout):
+class AvanthReddyCanvas(BoxLayout):
     REQUEST_GALLERY = 7001
 
     def __init__(self, **kwargs):
@@ -114,7 +109,7 @@ class REDXCleanCanvas(BoxLayout):
         self.gallery_items = []
         self.channel_or_email = "creator@example.com"
         self._last_gallery_ts = 0.0
-        self._busy_timeout_ev = None
+        self._busy_ev = None
         self.last_bot_text = ""
         self.engine = REDXCoreEngine(on_notify=self._on_notify) if REDXCoreEngine else None
 
@@ -126,11 +121,7 @@ class REDXCleanCanvas(BoxLayout):
             self._bind_activity()
 
         self._post_bot(
-            "एवंत रेडडी तैयार है।\n"
-            "• 'hi' या कोई भी बात लिखो या भेजो।\n"
-            "• '+' से गैलरी की फ़ोटो/वीडियो चुनें — स्पिनर तुरंत रुककर प्रीव्यू दिखेगा।\n"
-            "• ऊपर STOP/PLAY से आवाज़ रोकें या चालू करें।\n"
-            "• नीचे COPY से आखिरी जवाब कॉपी करें या टेक्स्ट को हाथ से सिलेक्ट करें।",
+            "एवंत रेडडी तैयार है। सीधा लिखें या बोलें — आगे के फ़ीचर हम इसी बेस पर जोड़ेंगे।",
             speak=False,
         )
 
@@ -147,9 +138,9 @@ class REDXCleanCanvas(BoxLayout):
         )
         brand.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
 
-        self.header_spinner = CircularSpinner(size_dp=20)
-        self.header_spinner.pos_hint = {"center_y": 0.5}
-        self.header_spinner.opacity = 0
+        self.spinner = CircularSpinner(size_dp=20)
+        self.spinner.pos_hint = {"center_y": 0.5}
+        self.spinner.opacity = 0
 
         self.audio_btn = Button(
             text="STOP",
@@ -165,23 +156,22 @@ class REDXCleanCanvas(BoxLayout):
         self.audio_btn.bind(on_press=self._toggle_play_stop)
 
         bar.add_widget(brand)
-        bar.add_widget(self.header_spinner)
+        bar.add_widget(self.spinner)
         bar.add_widget(self.audio_btn)
         self.add_widget(bar)
 
-    def _set_busy(self, busy: bool, auto_stop_sec: float = 2.5):
-        if self._busy_timeout_ev is not None:
-            self._busy_timeout_ev.cancel()
-            self._busy_timeout_ev = None
-
+    def _set_busy(self, busy: bool, timeout_sec: float = 2.0):
+        if self._busy_ev is not None:
+            self._busy_ev.cancel()
+            self._busy_ev = None
         if busy:
-            self.header_spinner.opacity = 1
-            self.header_spinner.start()
-            if auto_stop_sec and auto_stop_sec > 0:
-                self._busy_timeout_ev = Clock.schedule_once(lambda *_: self._set_busy(False), auto_stop_sec)
+            self.spinner.opacity = 1
+            self.spinner.start()
+            if timeout_sec > 0:
+                self._busy_ev = Clock.schedule_once(lambda *_: self._set_busy(False), timeout_sec)
         else:
-            self.header_spinner.stop()
-            self.header_spinner.opacity = 0
+            self.spinner.stop()
+            self.spinner.opacity = 0
 
     def _build_stream(self):
         self.scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False)
@@ -278,27 +268,24 @@ class REDXCleanCanvas(BoxLayout):
     def _on_input_focus(self, _inst, focused):
         if focused:
             Window.softinput_mode = "pan"
-            Clock.schedule_once(lambda *_: setattr(self.scroll, "scroll_y", 0), 0.15)
+            Clock.schedule_once(lambda *_: setattr(self.scroll, "scroll_y", 0), 0.12)
 
     def _stop_tts(self):
-        if tts is None:
-            return
-        try:
-            if hasattr(tts, "stop"):
-                tts.stop()
-        except Exception:
-            pass
+        if tts is not None:
+            try:
+                if hasattr(tts, "stop"):
+                    tts.stop()
+            except Exception:
+                pass
 
     def _toggle_play_stop(self, *_):
         if self.voice_enabled:
             self.voice_enabled = False
             self._stop_tts()
             self.audio_btn.text = "PLAY"
-            self.audio_btn.color = (0.75, 0.95, 0.80, 1)
         else:
             self.voice_enabled = True
             self.audio_btn.text = "STOP"
-            self.audio_btn.color = (1.0, 1.0, 1.0, 1)
             if self.last_bot_text:
                 self._speak(self.last_bot_text)
 
@@ -307,7 +294,7 @@ class REDXCleanCanvas(BoxLayout):
             return
         try:
             self._stop_tts()
-            tts.speak(text[:260])
+            tts.speak(text[:240])
         except Exception:
             pass
 
@@ -319,7 +306,7 @@ class REDXCleanCanvas(BoxLayout):
             Clipboard.copy(target)
             orig = self.copy_btn.text
             self.copy_btn.text = "COPIED"
-            Clock.schedule_once(lambda *_: setattr(self.copy_btn, "text", orig), 1.2)
+            Clock.schedule_once(lambda *_: setattr(self.copy_btn, "text", orig), 1.0)
         except Exception:
             pass
 
@@ -328,8 +315,7 @@ class REDXCleanCanvas(BoxLayout):
         if now - self._last_gallery_ts < 1.0:
             return
         self._last_gallery_ts = now
-
-        self._set_busy(True, auto_stop_sec=2.5)
+        self._set_busy(True, timeout_sec=2.0)
 
         if platform == "android":
             try:
@@ -342,11 +328,11 @@ class REDXCleanCanvas(BoxLayout):
                 intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
                 intent.addCategory(Intent.CATEGORY_OPENABLE)
                 mActivity.startActivityForResult(intent, self.REQUEST_GALLERY)
-                self._post_bot("गैलरी खोली जा रही है...", speak=False)
                 return
             except Exception as exc:
                 self._set_busy(False)
                 self._post_bot(f"गैलरी त्रुटि: {exc}", speak=False)
+                return
 
         if filechooser is not None:
             try:
@@ -381,16 +367,9 @@ class REDXCleanCanvas(BoxLayout):
             if scheme == "content":
                 cr = mActivity.getContentResolver()
                 cache_dir = mActivity.getCacheDir().getAbsolutePath()
-                ext = ".jpg"
                 mime = cr.getType(parsed) or ""
-                if "png" in mime:
-                    ext = ".png"
-                elif "webp" in mime:
-                    ext = ".webp"
-                elif "video" in mime:
-                    ext = ".mp4"
-
-                out_path = f"{cache_dir}/avant_preview_{int(time.time() * 1000)}{ext}"
+                ext = ".png" if "png" in mime else ".webp" if "webp" in mime else ".mp4" if "video" in mime else ".jpg"
+                out_path = f"{cache_dir}/avant_media_{int(time.time() * 1000)}{ext}"
                 ins = cr.openInputStream(parsed)
                 if ins is None:
                     return None
@@ -418,11 +397,10 @@ class REDXCleanCanvas(BoxLayout):
             uri = intent.getData()
             if uri is not None:
                 raw_uri = uri.toString()
-                local_path = self._resolve_android_uri_to_file(raw_uri)
-                chosen = local_path or raw_uri
+                chosen = self._resolve_android_uri_to_file(raw_uri) or raw_uri
                 self.gallery_items.append(chosen)
                 self._post_media_preview(chosen, raw_uri)
-                self._post_bot("मीडिया जुड़ गया है। 'edit', 'dub', या 'thumbnail' लिखें।", speak=True)
+                self._post_bot("मीडिया जुड़ गया है।", speak=True)
         except Exception as exc:
             self._post_bot(f"मीडिया नहीं पढ़ा जा सका: {exc}", speak=False)
 
@@ -433,33 +411,27 @@ class REDXCleanCanvas(BoxLayout):
         chosen = selection[0]
         self.gallery_items.append(chosen)
         self._post_media_preview(chosen, chosen)
-        self._post_bot("मीडिया जुड़ गया है। 'edit', 'dub', या 'thumbnail' लिखें।", speak=True)
+        self._post_bot("मीडिया जुड़ गया है।", speak=True)
 
     def _post_media_preview(self, local_or_path: str, raw_label: str):
         is_video = any(local_or_path.lower().endswith(ext) for ext in (".mp4", ".mkv", ".mov", ".avi", ".webm"))
-        card = BoxLayout(
-            orientation="vertical",
-            size_hint_y=None,
-            padding=[dp(10), dp(10)],
-            spacing=dp(8),
-        )
+        card = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(10), dp(10)], spacing=dp(8))
         with card.canvas.before:
             Color(0.05, 0.05, 0.07, 1)
             bg = Rectangle(pos=card.pos, size=card.size)
             Color(0.26, 0.26, 0.30, 0.8)
             border = Line(rectangle=(card.x, card.y, card.width, card.height), width=dp(1))
 
-        def _sync_card(inst, *_):
-            bg.pos = inst.pos
-            bg.size = inst.size
+        def _sync(inst, *_):
+            bg.pos, bg.size = inst.pos, inst.size
             border.rectangle = (inst.x, inst.y, inst.width, inst.height)
 
-        card.bind(pos=_sync_card, size=_sync_card)
+        card.bind(pos=_sync, size=_sync)
 
         lbl = Label(
-            text=f"चुना गया मीडिया  •  {datetime.now().strftime('%H:%M')}\n{raw_label}",
+            text=f"मीडिया  •  {datetime.now().strftime('%H:%M')}\n{raw_label}",
             font_size=dp(12),
-            color=(0.90, 0.90, 0.94, 1),
+            color=(0.92, 0.92, 0.96, 1),
             halign="left",
             valign="top",
             size_hint_y=None,
@@ -469,27 +441,20 @@ class REDXCleanCanvas(BoxLayout):
         card.add_widget(lbl)
 
         if not is_video:
-            img = Image(
-                source=local_or_path,
-                size_hint_y=None,
-                height=dp(220),
-                allow_stretch=True,
-                keep_ratio=True,
-            )
-            card.add_widget(img)
+            card.add_widget(Image(source=local_or_path, size_hint_y=None, height=dp(220), allow_stretch=True, keep_ratio=True))
         else:
-            vid_note = Label(
-                text="[वीडियो एडिटिंग के लिए तैयार]",
+            vid_lbl = Label(
+                text="[वीडियो तैयार]",
                 bold=True,
                 font_size=dp(12),
                 color=(1.0, 1.0, 1.0, 1),
                 halign="left",
                 valign="middle",
                 size_hint_y=None,
-                height=dp(36),
+                height=dp(32),
             )
-            vid_note.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
-            card.add_widget(vid_note)
+            vid_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+            card.add_widget(vid_lbl)
 
         card.bind(minimum_height=card.setter("height"))
         self.stream.add_widget(card)
@@ -508,95 +473,16 @@ class REDXCleanCanvas(BoxLayout):
         low = text.lower().strip(" .!?")
         if low in ("hi", "hii", "hiii", "hello", "hey", "hai", "haay", "हाय", "हेलो"):
             self._post_bot("हाँ कहो क्या है?", speak=True)
-            return
-
-        if any(k in low for k in ("naam kya hai", "tumhara naam", "your name", "who are you", "kaun ho", "नाम क्या है", "तुम्हारा नाम")):
-            self._post_bot("मैं एवंत रेडडी हूँ — तुम्हारा क्रिएटर असिस्टेंट।", speak=True)
-            return
-
-        if "@" in text and " " not in text:
-            self.channel_or_email = text
-            self._post_bot(f"टारगेट सेट हो गया: {text}", speak=True)
-            return
-
-        if "thumb" in low or "थंबनेल" in text:
-            self._start_job(
-                "thumbnail",
-                {"title": text, "style": "3D High-Contrast Black & White"},
-                f"थंबनेल पैक शुरू: {text}",
-            )
-        elif "dub" in low or "voice" in low or "डब" in text or "आवाज" in text:
-            self._start_job("voice_dubbing", {"note": text}, "वॉइस डबिंग शुरू हो गई है।")
-        elif "edit" in low or "cut" in low or "video" in low or "stream" in low or "एडिट" in text or "वीडियो" in text:
-            src = self.gallery_items[-1] if self.gallery_items else "/sdcard/DCIM/stream_2hr.mp4"
-            bp = (
-                self.engine.build_video_edit_blueprint(source_path=src)
-                if self.engine
-                else {"source_path": src, "total_blocks": 1}
-            )
-            self._start_job("long_video_edit", bp, f"वीडियो एडिटिंग शुरू: {src}")
+        elif any(k in low for k in ("naam kya hai", "tumhara naam", "your name", "who are you", "kaun ho", "नाम क्या है", "तुम्हारा नाम")):
+            self._post_bot("मैं एवंत रेडडी हूँ।", speak=True)
         else:
-            lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-            is_explicit_script = low.startswith("script:") or low.startswith("animate:") or text.startswith("स्क्रिप्ट:")
-            has_dialogue_colon = ":" in text and not low.startswith(
-                ("kya ", "kyun ", "kaise ", "kab ", "kahan ", "what ", "why ", "how ")
-            )
-            if is_explicit_script or len(lines) >= 2 or has_dialogue_colon or len(text) >= 80:
-                self._process_script_and_animate(text)
-            else:
-                self._post_bot(
-                    f"मैंने सुना: '{text}'। एनिमेशन के लिए 'script:' के साथ या 2+ लाइनों में स्क्रिप्ट भेजें।",
-                    speak=True,
-                )
-
-    def _process_script_and_animate(self, script_text: str):
-        clean_script = script_text
-        for prefix in ("script:", "animate:", "स्क्रिप्ट:"):
-            if clean_script.lower().startswith(prefix):
-                clean_script = clean_script[len(prefix) :].strip()
-
-        if self.engine:
-            plan = self.engine.parse_script_to_animation(script_text=clean_script)
-            preview_lines = []
-            for sc in plan["scenes"][:8]:
-                preview_lines.append(
-                    f"Line {sc['scene_number']} -> [{sc['speaker']}] ({sc['emotion']})\n"
-                    f"   Action: {sc['animation_action']} | Camera: {sc['camera_style']}"
-                )
-            if plan["total_scenes"] > 8:
-                preview_lines.append(f"... +{plan['total_scenes'] - 8} more scenes mapped.")
-
-            breakdown = "\n".join(preview_lines)
-            self._post_bot(
-                f"Script Mapped ({plan['total_scenes']} scenes, ~{plan['estimated_minutes']} min):\n{breakdown}",
-                speak=False,
-            )
-            self._start_job(
-                "animation",
-                plan,
-                f"एनिमेशन जॉब चल रहा है ({plan['total_scenes']} सीन)।",
-            )
-        else:
-            lines = [ln.strip() for ln in clean_script.splitlines() if ln.strip()]
-            self._post_bot(f"स्क्रिप्ट मैप हो गई ({len(lines)} लाइन)। एनिमेशन शुरू।", speak=True)
-
-    def _start_job(self, job_type: str, payload: dict, start_msg: str):
-        self._set_busy(True, auto_stop_sec=1.5)
-        if self.engine:
-            job = self.engine.start_background_job(
-                job_type=job_type,
-                channel_or_email=self.channel_or_email,
-                payload=payload,
-            )
-            self._post_bot(f"{start_msg} [{job.job_id}]", speak=True)
-        else:
-            self._post_bot(start_msg, speak=True)
+            self._post_bot(f"मैंने सुना: {text}", speak=True)
 
     def _on_notify(self, message: str, job):
-        Clock.schedule_once(lambda *_: self._post_bot(f"पूरा हुआ [{job.job_id}]: {job.summary}", speak=True), 0)
+        Clock.schedule_once(lambda *_: self._post_bot(f"पूरा हुआ: {job.summary}", speak=True), 0)
 
     def _post_user(self, text: str):
-        self._add_entry("आप", text, color=(0.75, 0.85, 1.0, 1))
+        self._add_entry("आप", text, color=(0.78, 0.86, 1.0, 1))
 
     def _post_bot(self, text: str, speak: bool = True):
         self.last_bot_text = text
@@ -619,21 +505,19 @@ class REDXCleanCanvas(BoxLayout):
         )
         lbl_who.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
 
-        body_box = SelectableTextBlock(text=text, font_size=dp(13.5))
-
         block.add_widget(lbl_who)
-        block.add_widget(body_box)
+        block.add_widget(SelectableTextBlock(text=text, font_size=dp(13.5)))
         block.bind(minimum_height=block.setter("height"))
 
         self.stream.add_widget(block)
         Clock.schedule_once(lambda *_: setattr(self.scroll, "scroll_y", 0), 0.05)
 
 
-class REDXApp(App):
+class AvanthReddyApp(App):
     def build(self):
         self.title = "एवंत रेडडी"
-        return REDXCleanCanvas()
+        return AvanthReddyCanvas()
 
 
 if __name__ == "__main__":
-    REDXApp().run()
+    AvanthReddyApp().run()

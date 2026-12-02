@@ -1,8 +1,8 @@
-name: Build REDX Android APK
+name: Build REDX APK
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ "main" ]
   workflow_dispatch:
 
 jobs:
@@ -16,56 +16,40 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: '3.11'
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: "temurin"
-          java-version: "17"
-
-      - name: Install system dependencies for Buildozer & media tools
+      - name: Install system dependencies for Buildozer
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk python3-pip autoconf automake libtool libtool-bin libltdl-dev pkg-config \
-            zlib1g-dev libncurses-dev cmake \
-            libffi-dev libssl-dev ffmpeg
+            git zip unzip openjdk-17-jdk autoconf libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake \
+            libffi-dev libssl-dev
 
-      - name: Install Python build packages
+      - name: Install Buildozer and Cython
         run: |
-          python -m pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
+          pip install --upgrade pip
+          pip install buildozer cython==0.29.36 virtualenv
 
-      - name: Prepare REDX creator asset pack
+      - name: Ensure buildozer.spec exists
         run: |
-          mkdir -p redx_assets_pack/sfx redx_assets_pack/memes redx_assets_pack/scenes
-          if ls redx_assets_pack/*.zip 1> /dev/null 2>&1; then
-            for z in redx_assets_pack/*.zip; do
-              unzip -o "$z" -d redx_assets_pack/
-            done
+          if [ ! -f buildozer.spec ]; then
+            buildozer init
           fi
-          ffmpeg -y -f lavfi -i sine=frequency=440:duration=1 redx_assets_pack/sfx/hit_440.wav >/dev/null 2>&1 || true
-          ffmpeg -y -f lavfi -i sine=frequency=880:duration=1 redx_assets_pack/sfx/alert_880.wav >/dev/null 2>&1 || true
-          du -sh redx_assets_pack || true
-
-      - name: Fix libtool m4 macros before Buildozer run
-        run: |
-          M4_DIR="/usr/share/aclocal"
-          LT_M4_DIR="$(dirname "$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1)")"
-          if [ -n "$LT_M4_DIR" ] && [ "$LT_M4_DIR" != "." ]; then
-            for f in "$LT_M4_DIR"/*.m4; do
-              [ -e "$f" ] && ln -sf "$f" "$M4_DIR/$(basename "$f")" || true
-            done
-          fi
-          rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
+          sed -i 's/^title = .*/title = REDX/' buildozer.spec
+          sed -i 's/^package.name = .*/package.name = redx/' buildozer.spec
+          sed -i 's/^package.domain = .*/package.domain = org.redx/' buildozer.spec
+          sed -i 's/^orientation = .*/orientation = portrait/' buildozer.spec
+          sed -i 's/^requirements = .*/requirements = python3,kivy,pyjnius/' buildozer.spec
+          sed -i 's/#android.permissions = INTERNET/android.permissions = INTERNET/' buildozer.spec
 
       - name: Build Android APK with Buildozer
         run: |
-          buildozer android debug
+          yes | buildozer android debug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: REDX-Studio-APK
+          name: REDX-APK
           path: bin/*.apk
-

@@ -32,13 +32,41 @@ except Exception:
     REDXCoreEngine = None
 
 
-# Clean Gemini-style deep black canvas
 Window.clearcolor = (0.015, 0.015, 0.02, 1)
+Window.softinput_mode = "pan"
+
+
+class SelectableTextBlock(TextInput):
+    """Read-only text box that lets the user select text by hand and auto-sizes cleanly."""
+
+    def __init__(self, **kwargs):
+        super().__init__(
+            readonly=True,
+            multiline=True,
+            background_normal="",
+            background_active="",
+            background_color=(0, 0, 0, 0),
+            foreground_color=(0.95, 0.96, 0.98, 1),
+            cursor_color=(1.0, 0.28, 0.34, 1),
+            selection_color=(0.85, 0.18, 0.25, 0.45),
+            padding=[dp(2), dp(2)],
+            size_hint_y=None,
+            **kwargs,
+        )
+        self.bind(width=self._recalc_height, text=self._recalc_height)
+
+    def _recalc_height(self, *_):
+        w = max(dp(40), self.width - dp(6))
+        lines = self.text.split("\n") if self.text else [""]
+        avg_chars = max(14, int(w / max(dp(7), self.font_size * 0.56)))
+        total_lines = 0
+        for ln in lines:
+            total_lines += max(1, (len(ln) + avg_chars - 1) // avg_chars)
+        line_h = self.font_size * 1.38
+        self.height = max(dp(26), total_lines * line_h + dp(10))
 
 
 class CircularSpinner(Widget):
-    """Smooth rotating circular loader for gallery & media processing."""
-
     def __init__(self, size_dp=22, **kwargs):
         super().__init__(size_hint=(None, None), size=(dp(size_dp), dp(size_dp)), **kwargs)
         self._angle = 0.0
@@ -98,10 +126,10 @@ class REDXCleanCanvas(BoxLayout):
         self._post_bot(
             "REDX Ready.\n"
             "• Say 'hi' anytime.\n"
-            "• Ask anything directly, or paste a multi-line script / start with 'script:' to map character, emotion & action line-by-line.\n"
+            "• Long-press/drag to select any text by hand, or tap COPY.\n"
+            "• Paste a multi-line script or start with 'script:' to map character, emotion & action line-by-line.\n"
             "• Type 'thumbnail', 'dub', or 'edit' for studio tools.\n"
-            "• Tap '+' to pick photos/videos from Gallery with live preview.\n"
-            "• Tap 'COPY' on any message to copy the complete text without cutting.",
+            "• Tap '+' to pick photos/videos from Gallery with live preview.",
             speak=False,
         )
 
@@ -161,7 +189,7 @@ class REDXCleanCanvas(BoxLayout):
         self.add_widget(self.scroll)
 
     def _build_composer(self):
-        box = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        box = BoxLayout(size_hint_y=None, height=dp(52), spacing=dp(8))
 
         plus_btn = Button(
             text="+",
@@ -190,16 +218,22 @@ class REDXCleanCanvas(BoxLayout):
         mic_btn.bind(on_press=self._on_mic)
 
         self.input_field = TextInput(
-            hint_text="Ask REDX, paste script, thumbnail, dub or edit...",
+            hint_text="Type here, paste script, thumbnail, dub or edit...",
             multiline=False,
             background_normal="",
-            background_color=(0.06, 0.06, 0.08, 1),
-            foreground_color=(0.96, 0.97, 0.99, 1),
-            hint_text_color=(0.45, 0.48, 0.55, 1),
-            padding=[dp(12), dp(12)],
-            font_size=dp(13),
+            background_active="",
+            background_color=(0.07, 0.075, 0.095, 1),
+            foreground_color=(0.98, 0.98, 1.0, 1),
+            hint_text_color=(0.48, 0.52, 0.60, 1),
+            cursor_color=(1.0, 0.28, 0.34, 1),
+            padding=[dp(12), dp(14)],
+            font_size=dp(13.5),
+            size_hint_y=None,
+            height=dp(46),
+            pos_hint={"center_y": 0.5},
         )
         self.input_field.bind(on_text_validate=lambda *_: self._on_send())
+        self.input_field.bind(focus=self._on_input_focus)
 
         send_btn = Button(
             text="SEND",
@@ -219,6 +253,11 @@ class REDXCleanCanvas(BoxLayout):
         box.add_widget(self.input_field)
         box.add_widget(send_btn)
         self.add_widget(box)
+
+    def _on_input_focus(self, _inst, focused):
+        if focused:
+            Window.softinput_mode = "pan"
+            Clock.schedule_once(lambda *_: setattr(self.scroll, "scroll_y", 0), 0.15)
 
     def _toggle_voice(self, *_):
         self.voice_enabled = not self.voice_enabled
@@ -409,3 +448,170 @@ class REDXCleanCanvas(BoxLayout):
                 color=(1.0, 0.45, 0.35, 1),
                 halign="left",
                 valign="middle",
+                size_hint_y=None,
+                height=dp(36),
+            )
+            vid_note.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+            card.add_widget(vid_note)
+
+        card.bind(minimum_height=card.setter("height"))
+        self.stream.add_widget(card)
+        Clock.schedule_once(lambda *_: setattr(self.scroll, "scroll_y", 0), 0.05)
+
+    def _on_mic(self, *_):
+        self._post_bot("Haan kaho kya hai?", speak=True)
+
+    def _on_send(self, *_):
+        text = self.input_field.text.strip()
+        if not text:
+            return
+        self._post_user(text)
+
+        low = text.lower().strip(" .!?")
+        if low in ("hi", "hii", "hiii", "hello", "hey", "hai", "haay"):
+            self._post_bot("Haan kaho kya hai?", speak=True)
+            return
+
+        if any(k in low for k in ("naam kya hai", "tumhara naam", "your name", "who are you", "kaun ho")):
+            self._post_bot("Main REDX hoon — tumhara creator assistant.", speak=True)
+            return
+
+        if "@" in text and " " not in text:
+            self.channel_or_email = text
+            self._post_bot(f"Target set: {text}", speak=True)
+            return
+
+        if "thumb" in low:
+            self._start_job(
+                "thumbnail",
+                {"title": text, "style": "3D High-Contrast Neon & Matte Black"},
+                f"Pro thumbnail pack started for: {text}",
+            )
+        elif "dub" in low or "voice" in low:
+            self._start_job("voice_dubbing", {"note": text}, "Pro voice dubbing started.")
+        elif "edit" in low or "cut" in low or "video" in low or "stream" in low:
+            src = self.gallery_items[-1] if self.gallery_items else "/sdcard/DCIM/stream_2hr.mp4"
+            bp = (
+                self.engine.build_video_edit_blueprint(source_path=src)
+                if self.engine
+                else {"source_path": src, "total_blocks": 1}
+            )
+            self._start_job("long_video_edit", bp, f"Pro editing started for {src}.")
+        else:
+            lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+            is_explicit_script = low.startswith("script:") or low.startswith("animate:")
+            has_dialogue_colon = ":" in text and not low.startswith(
+                ("kya ", "kyun ", "kaise ", "kab ", "kahan ", "what ", "why ", "how ")
+            )
+            if is_explicit_script or len(lines) >= 2 or has_dialogue_colon or len(text) >= 80:
+                self._process_script_and_animate(text)
+            else:
+                self._post_bot(
+                    f"Maine suna: '{text}'. Agar isse animation banana hai to 'script:' ke saath ya 2+ lines mein bhejo.",
+                    speak=True,
+                )
+
+    def _process_script_and_animate(self, script_text: str):
+        clean_script = script_text
+        if script_text.lower().startswith("script:"):
+            clean_script = script_text[7:].strip()
+        elif script_text.lower().startswith("animate:"):
+            clean_script = script_text[8:].strip()
+
+        if self.engine:
+            plan = self.engine.parse_script_to_animation(script_text=clean_script)
+            preview_lines = []
+            for sc in plan["scenes"][:8]:
+                preview_lines.append(
+                    f"Line {sc['scene_number']} -> [{sc['speaker']}] ({sc['emotion']})\n"
+                    f"   Action: {sc['animation_action']} | Camera: {sc['camera_style']}"
+                )
+            if plan["total_scenes"] > 8:
+                preview_lines.append(f"... +{plan['total_scenes'] - 8} more scenes mapped.")
+
+            breakdown = "\n".join(preview_lines)
+            self._post_bot(
+                f"Script Mapped ({plan['total_scenes']} scenes, ~{plan['estimated_minutes']} min):\n{breakdown}",
+                speak=False,
+            )
+            self._start_job(
+                "animation",
+                plan,
+                f"High-impact animation job running ({plan['total_scenes']} scenes).",
+            )
+        else:
+            lines = [ln.strip() for ln in clean_script.splitlines() if ln.strip()]
+            self._post_bot(f"Script mapped ({len(lines)} lines). Animation started.", speak=True)
+
+    def _start_job(self, job_type: str, payload: dict, start_msg: str):
+        self._set_busy(True)
+        Clock.schedule_once(lambda *_: self._set_busy(False), 2.0)
+        if self.engine:
+            job = self.engine.start_background_job(
+                job_type=job_type,
+                channel_or_email=self.channel_or_email,
+                payload=payload,
+            )
+            self._post_bot(f"{start_msg} [{job.job_id}]", speak=True)
+        else:
+            self._post_bot(start_msg, speak=True)
+
+    def _on_notify(self, message: str, job):
+        Clock.schedule_once(lambda *_: self._post_bot(f"Completed [{job.job_id}]: {job.summary}", speak=True), 0)
+
+    def _post_user(self, text: str):
+        self._add_entry("You", text, color=(0.50, 0.80, 1.0, 1))
+
+    def _post_bot(self, text: str, speak: bool = True):
+        self._add_entry("REDX", text, color=(1.0, 0.28, 0.34, 1))
+        if speak:
+            self._speak(text)
+
+    def _add_entry(self, who: str, text: str, color):
+        block = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(4))
+
+        top_bar = BoxLayout(size_hint_y=None, height=dp(24), spacing=dp(8))
+        lbl_who = Label(
+            text=f"{who}  •  {datetime.now().strftime('%H:%M')}",
+            bold=True,
+            font_size=dp(11),
+            color=color,
+            halign="left",
+            valign="middle",
+        )
+        lbl_who.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+
+        copy_btn = Button(
+            text="COPY",
+            size_hint=(None, None),
+            size=(dp(56), dp(22)),
+            pos_hint={"center_y": 0.5},
+            background_normal="",
+            background_color=(0.10, 0.11, 0.14, 1),
+            color=(0.75, 0.80, 0.90, 1),
+            font_size=dp(10),
+            bold=True,
+        )
+        copy_btn.bind(on_press=lambda btn, t=text: self._copy_full_text(t, btn))
+
+        top_bar.add_widget(lbl_who)
+        top_bar.add_widget(copy_btn)
+
+        body_box = SelectableTextBlock(text=text, font_size=dp(13.5))
+
+        block.add_widget(top_bar)
+        block.add_widget(body_box)
+        block.bind(minimum_height=block.setter("height"))
+
+        self.stream.add_widget(block)
+        Clock.schedule_once(lambda *_: setattr(self.scroll, "scroll_y", 0), 0.05)
+
+
+class REDXApp(App):
+    def build(self):
+        self.title = "REDX"
+        return REDXCleanCanvas()
+
+
+if __name__ == "__main__":
+    REDXApp().run()

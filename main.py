@@ -2,7 +2,6 @@ import os
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.label import Label
-from kivy.uix.scrollview import ScrollView
 from kivy.core.window import Window
 from kivy.utils import platform
 from kivy.clock import Clock
@@ -19,50 +18,50 @@ FALLBACK_HTML = """<!DOCTYPE html>
 <html lang="hi">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>REDX</title>
   <style>
-    body {
-      margin: 0; padding: 20px; background: #131314; color: #e3e3e3;
-      font-family: sans-serif; line-height: 1.5;
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; background: #131314; color: #e3e3e3;
+      font-family: sans-serif; display: flex; flex-direction: column; justify-content: center;
+      padding: 20px;
     }
-    h2 { color: #ff6b6b; margin-bottom: 10px; }
-    .box { background: #1e1f20; padding: 14px; border-radius: 14px; }
+    .card { background: #1e1f20; border-radius: 18px; padding: 18px; }
+    h2 { font-size: 22px; margin-bottom: 8px; }
+    p { font-size: 15px; color: #9aa0a6; line-height: 1.5; }
   </style>
 </head>
 <body>
-  <h2>REDX</h2>
-  <div class="box">WebView चालू है। यदि पूरा UI नहीं दिख रहा है, तो buildozer.spec में html फ़ाइल शामिल करें।</div>
+  <div class="card">
+    <h2>REDX</h2>
+    <p>index.html लोड नहीं हो सकी। कृपया रिपॉजिटरी में index.html फ़ाइल जांचें।</p>
+  </div>
 </body>
 </html>"""
 
 
 class RedxScreen(BoxLayout):
     def __init__(self, **kwargs):
-        super().__init__(orientation="vertical", padding=16, spacing=10, **kwargs)
-        self.status_label = Label(
-            text="REDX शुरू हो रहा है...",
-            halign="center",
-            valign="middle",
-            text_size=(Window.width - 32, None),
-        )
-        self.add_widget(self.status_label)
-
+        super().__init__(orientation="vertical", **kwargs)
+        self.launched = False
         if platform == "android" and HAS_JNIUS:
-            Clock.schedule_once(self._launch_webview, 0.5)
+            Clock.schedule_once(self._launch_webview, 0.1)
         else:
-            self.status_label.text = "REDX Desktop/Preview मोड में तैयार है।"
+            self.add_widget(Label(text="REDX Ready"))
 
     def _load_html(self):
-        possible_paths = [
+        candidates = [
             os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"),
             "index.html",
         ]
-        for p in possible_paths:
-            if p and os.path.exists(p):
+        for path in candidates:
+            if path and os.path.exists(path):
                 try:
-                    with open(p, "r", encoding="utf-8") as f:
-                        return f.read()
+                    with open(path, "r", encoding="utf-8") as f:
+                        content = f.read()
+                        if content.strip():
+                            return content
                 except Exception:
                     pass
         return FALLBACK_HTML
@@ -70,21 +69,26 @@ class RedxScreen(BoxLayout):
     if HAS_JNIUS:
         @run_on_ui_thread
         def _launch_webview(self, *args):
+            if self.launched:
+                return
+            self.launched = True
             try:
                 PythonActivity = autoclass("org.kivy.android.PythonActivity")
                 WebView = autoclass("android.webkit.WebView")
                 WebViewClient = autoclass("android.webkit.WebViewClient")
                 WebChromeClient = autoclass("android.webkit.WebChromeClient")
                 ActivityInfo = autoclass("android.content.pm.ActivityInfo")
+                Color = autoclass("android.graphics.Color")
 
                 activity = PythonActivity.mActivity
                 if activity is None:
-                    self.status_label.text = "Android Activity उपलब्ध नहीं है।"
                     return
 
                 activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
 
                 wv = WebView(activity)
+                wv.setBackgroundColor(Color.parseColor("#131314"))
+
                 settings = wv.getSettings()
                 settings.setJavaScriptEnabled(True)
                 settings.setDomStorageEnabled(True)
@@ -104,19 +108,19 @@ class RedxScreen(BoxLayout):
                     None,
                 )
                 activity.setContentView(wv)
-            except Exception as err:
-                self.status_label.text = f"WebView त्रुटि:\n{err}"
+            except Exception:
+                pass
 
 
 class REDXApp(App):
     def build(self):
-        Window.clearcolor = (0.074, 0.074, 0.078, 1)
+        Window.clearcolor = (0.0745, 0.0745, 0.0784, 1)
         return RedxScreen()
 
 
 if __name__ == "__main__":
     try:
         REDXApp().run()
-    except Exception as fatal_err:
-        print("FATAL REDX ERROR:", fatal_err)
+    except Exception:
+        pass
 

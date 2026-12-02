@@ -1,16 +1,17 @@
 import os
-import threading
 from datetime import datetime
 
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
+from kivy.graphics import Color, Rectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
+from kivy.utils import platform
 
 try:
     from plyer import tts
@@ -18,382 +19,418 @@ except Exception:
     tts = None
 
 try:
+    from plyer import filechooser
+except Exception:
+    filechooser = None
+
+try:
     from redx_engine import REDXCoreEngine
 except Exception:
     REDXCoreEngine = None
 
 
-Window.clearcolor = (0.05, 0.05, 0.07, 1)
+Window.clearcolor = (0.02, 0.02, 0.025, 1)
 
 
-class REDXStudioUI(BoxLayout):
+class MessageCard(BoxLayout):
+    def __init__(self, sender: str, body: str, is_user: bool = False, **kwargs):
+        super().__init__(
+            orientation="vertical",
+            size_hint_y=None,
+            padding=[dp(12), dp(10)],
+            spacing=dp(4),
+            **kwargs,
+        )
+        bg = (0.09, 0.10, 0.14, 1) if is_user else (0.055, 0.055, 0.065, 1)
+        with self.canvas.before:
+            Color(*bg)
+            self._rect = Rectangle(pos=self.pos, size=self.size)
+
+        self.bind(pos=self._sync_rect, size=self._sync_rect)
+
+        head = Label(
+            text=f"{sender}  •  {datetime.now().strftime('%H:%M')}",
+            bold=True,
+            font_size=dp(11),
+            color=(0.45, 0.78, 1.0, 1) if is_user else (1.0, 0.25, 0.32, 1),
+            halign="left",
+            valign="top",
+            size_hint_y=None,
+            height=dp(16),
+        )
+        head.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+
+        msg = Label(
+            text=body,
+            font_size=dp(13),
+            color=(0.95, 0.96, 0.98, 1),
+            halign="left",
+            valign="top",
+            size_hint_y=None,
+        )
+        msg.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
+        msg.bind(texture_size=lambda inst, val: setattr(inst, "height", max(dp(22), val[1])))
+
+        self.add_widget(head)
+        self.add_widget(msg)
+        self.bind(minimum_height=self.setter("height"))
+
+    def _sync_rect(self, *_):
+        self._rect.pos = self.pos
+        self._rect.size = self.size
+
+
+class REDXStudio(BoxLayout):
+    REQUEST_GALLERY = 7001
+
     def __init__(self, **kwargs):
-        super().__init__(orientation="vertical", padding=dp(12), spacing=dp(10), **kwargs)
+        super().__init__(orientation="vertical", padding=dp(10), spacing=dp(8), **kwargs)
 
         self.voice_enabled = True
-        self.attached_media_path = ""
+        self.gallery_items = []
         self.channel_or_email = "creator@example.com"
+        self.engine = REDXCoreEngine(on_notify=self._on_notify) if REDXCoreEngine else None
 
-        self.engine = None
-        if REDXCoreEngine is not None:
-            self.engine = REDXCoreEngine(on_notify=self._on_engine_notify)
+        self._build_top()
+        self._build_feed()
+        self._build_three_core_buttons()
+        self._build_bottom_bar()
 
-        self._build_top_bar()
-        self._build_chat_area()
-        self._build_action_strip()
-        self._build_input_bar()
+        if platform == "android":
+            self._bind_activity_result()
 
-        self._append_message(
-            "REDX",
-            "REDX Studio Ready.\n"
-            "- Paste script for full line-by-line character & animation plan.\n"
-            "- Attach video (+) for long/gallery edit blueprint.\n"
-            "- Background jobs alert you automatically when finished."
-        )
+        self._bot_say("REDX तैयार है। हाय बोलो या अपनी स्क्रिप्ट/वीडियो भेजकर काम शुरू करो।", speak=False)
 
-    def _build_top_bar(self):
-        top = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+    def _build_top(self):
+        row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
 
-        title_lbl = Label(
+        title = Label(
             text="REDX",
             bold=True,
-            font_size=dp(20),
-            color=(1, 0.22, 0.28, 1),
+            font_size=dp(21),
+            color=(1.0, 0.24, 0.30, 1),
             halign="left",
             valign="middle",
-            size_hint_x=0.45,
+            size_hint_x=0.35,
         )
-        title_lbl.bind(size=self._sync_text_size)
+        title.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
 
         self.status_lbl = Label(
             text="READY",
-            font_size=dp(12),
-            color=(0.65, 0.85, 0.70, 1),
+            bold=True,
+            font_size=dp(11),
+            color=(0.45, 0.85, 0.62, 1),
             halign="center",
             valign="middle",
-            size_hint_x=0.25,
+            size_hint_x=0.35,
         )
-        self.status_lbl.bind(size=self._sync_text_size)
+        self.status_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", (val[0], None)))
 
         self.voice_btn = Button(
             text="VOICE ON",
             size_hint_x=0.30,
             background_normal="",
-            background_color=(0.16, 0.55, 0.32, 1),
+            background_color=(0.12, 0.52, 0.30, 1),
             color=(1, 1, 1, 1),
             bold=True,
+            font_size=dp(11),
         )
         self.voice_btn.bind(on_press=self._toggle_voice)
 
-        top.add_widget(title_lbl)
-        top.add_widget(self.status_lbl)
-        top.add_widget(self.voice_btn)
-        self.add_widget(top)
+        row.add_widget(title)
+        row.add_widget(self.status_lbl)
+        row.add_widget(self.voice_btn)
+        self.add_widget(row)
 
-    def _build_chat_area(self):
+    def _build_feed(self):
         self.scroll = ScrollView(size_hint=(1, 1), do_scroll_x=False)
-        self.chat_box = BoxLayout(
+        self.feed_box = BoxLayout(
             orientation="vertical",
             size_hint_y=None,
-            spacing=dp(10),
-            padding=(dp(4), dp(4)),
+            spacing=dp(8),
+            padding=[dp(2), dp(4)],
         )
-        self.chat_box.bind(minimum_height=self.chat_box.setter("height"))
-        self.scroll.add_widget(self.chat_box)
+        self.feed_box.bind(minimum_height=self.feed_box.setter("height"))
+        self.scroll.add_widget(self.feed_box)
         self.add_widget(self.scroll)
 
-    def _build_action_strip(self):
-        strip = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(6))
+    def _build_three_core_buttons(self):
+        # सिर्फ 3 मुख्य फीचर: एनिमेशन, वॉइस डबिंग, प्रोफेशनल एडिटिंग
+        bar = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(6))
 
-        anim_btn = Button(
-            text="ANIMATION PLAN",
+        btn_anim = Button(
+            text="ANIMATION",
             background_normal="",
-            background_color=(0.14, 0.16, 0.24, 1),
-            color=(0.95, 0.95, 1, 1),
-            font_size=dp(11),
+            background_color=(0.10, 0.11, 0.15, 1),
+            color=(1, 1, 1, 1),
             bold=True,
+            font_size=dp(11),
         )
-        anim_btn.bind(on_press=lambda *_: self._run_animation_job())
+        btn_anim.bind(on_press=lambda *_: self._run_animation())
 
-        edit_btn = Button(
-            text="VIDEO EDIT PLAN",
+        btn_dub = Button(
+            text="VOICE DUBBING",
             background_normal="",
-            background_color=(0.14, 0.16, 0.24, 1),
-            color=(0.95, 0.95, 1, 1),
-            font_size=dp(11),
+            background_color=(0.10, 0.11, 0.15, 1),
+            color=(1, 1, 1, 1),
             bold=True,
+            font_size=dp(11),
         )
-        edit_btn.bind(on_press=lambda *_: self._run_video_edit_job())
+        btn_dub.bind(on_press=lambda *_: self._run_dubbing())
 
-        thumb_btn = Button(
-            text="THUMBNAIL",
+        btn_edit = Button(
+            text="PRO EDITING",
             background_normal="",
-            background_color=(0.14, 0.16, 0.24, 1),
-            color=(0.95, 0.95, 1, 1),
-            font_size=dp(11),
+            background_color=(0.10, 0.11, 0.15, 1),
+            color=(1, 1, 1, 1),
             bold=True,
+            font_size=dp(11),
         )
-        thumb_btn.bind(on_press=lambda *_: self._run_thumbnail_job())
+        btn_edit.bind(on_press=lambda *_: self._run_pro_editing())
 
-        strip.add_widget(anim_btn)
-        strip.add_widget(edit_btn)
-        strip.add_widget(thumb_btn)
-        self.add_widget(strip)
+        bar.add_widget(btn_anim)
+        bar.add_widget(btn_dub)
+        bar.add_widget(btn_edit)
+        self.add_widget(bar)
 
-    def _build_input_bar(self):
-        bar = BoxLayout(size_hint_y=None, height=dp(52), spacing=dp(6))
+    def _build_bottom_bar(self):
+        row = BoxLayout(size_hint_y=None, height=dp(50), spacing=dp(6))
 
         plus_btn = Button(
             text="+",
             size_hint_x=None,
             width=dp(44),
             background_normal="",
-            background_color=(0.18, 0.18, 0.24, 1),
+            background_color=(0.13, 0.14, 0.19, 1),
             color=(1, 1, 1, 1),
-            font_size=dp(18),
+            font_size=dp(20),
             bold=True,
         )
-        plus_btn.bind(on_press=self._on_attach_press)
+        plus_btn.bind(on_press=self._open_gallery)
 
         mic_btn = Button(
             text="MIC",
             size_hint_x=None,
-            width=dp(54),
+            width=dp(52),
             background_normal="",
-            background_color=(0.22, 0.22, 0.30, 1),
+            background_color=(0.15, 0.16, 0.22, 1),
             color=(1, 1, 1, 1),
-            font_size=dp(12),
+            font_size=dp(11),
             bold=True,
         )
-        mic_btn.bind(on_press=self._on_mic_press)
+        mic_btn.bind(on_press=self._on_mic)
 
         self.input_box = TextInput(
-            hint_text="Enter script, channel/email, or prompt...",
+            hint_text="Say hi, paste script, or type command...",
             multiline=False,
             background_normal="",
-            background_color=(0.11, 0.12, 0.16, 1),
+            background_color=(0.07, 0.075, 0.095, 1),
             foreground_color=(1, 1, 1, 1),
-            hint_text_color=(0.55, 0.58, 0.65, 1),
+            hint_text_color=(0.50, 0.53, 0.60, 1),
             padding=[dp(10), dp(14)],
+            font_size=dp(13),
         )
-        self.input_box.bind(on_text_validate=lambda *_: self._on_send_press())
+        self.input_box.bind(on_text_validate=lambda *_: self._on_send())
 
         send_btn = Button(
             text="SEND",
             size_hint_x=None,
             width=dp(68),
             background_normal="",
-            background_color=(0.85, 0.18, 0.24, 1),
+            background_color=(0.86, 0.18, 0.25, 1),
             color=(1, 1, 1, 1),
-            font_size=dp(12),
+            font_size=dp(11),
             bold=True,
         )
-        send_btn.bind(on_press=self._on_send_press)
+        send_btn.bind(on_press=self._on_send)
 
-        bar.add_widget(plus_btn)
-        bar.add_widget(mic_btn)
-        bar.add_widget(self.input_box)
-        bar.add_widget(send_btn)
-        self.add_widget(bar)
-
-    def _sync_text_size(self, instance, value):
-        instance.text_size = (value[0], None)
+        row.add_widget(plus_btn)
+        row.add_widget(mic_btn)
+        row.add_widget(self.input_box)
+        row.add_widget(send_btn)
+        self.add_widget(row)
 
     def _toggle_voice(self, *_):
         self.voice_enabled = not self.voice_enabled
         if self.voice_enabled:
             self.voice_btn.text = "VOICE ON"
-            self.voice_btn.background_color = (0.16, 0.55, 0.32, 1)
+            self.voice_btn.background_color = (0.12, 0.52, 0.30, 1)
         else:
             self.voice_btn.text = "VOICE OFF"
-            self.voice_btn.background_color = (0.35, 0.35, 0.40, 1)
+            self.voice_btn.background_color = (0.28, 0.28, 0.32, 1)
 
     def _speak(self, text: str):
         if not self.voice_enabled or tts is None:
             return
         try:
-            tts.speak(text[:240])
+            tts.speak(text)
         except Exception:
             pass
 
-    def _on_attach_press(self, *_):
-        sample_candidates = [
-            "/sdcard/DCIM/Camera",
-            "/sdcard/Download",
-            os.getcwd(),
-        ]
-        found_file = ""
-        for folder in sample_candidates:
-            if os.path.isdir(folder):
-                for fname in sorted(os.listdir(folder)):
-                    if fname.lower().endswith((".mp4", ".mkv", ".mov", ".txt", ".json")):
-                        found_file = os.path.join(folder, fname)
-                        break
-            if found_file:
-                break
+    def _open_gallery(self, *_):
+        if platform == "android":
+            try:
+                from android import mActivity
+                from jnius import autoclass
 
-        if found_file:
-            self.attached_media_path = found_file
-            self._append_message("YOU", f"Attached: {found_file}")
-        else:
-            self.attached_media_path = "/sdcard/DCIM/long_session.mp4"
-            self._append_message(
-                "REDX",
-                f"No file found on scan; set target path: {self.attached_media_path}"
-            )
+                Intent = autoclass("android.content.Intent")
+                intent = Intent(Intent.ACTION_GET_CONTENT)
+                intent.setType("*/*")
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
+                intent.addCategory(Intent.CATEGORY_OPENABLE)
+                chooser = Intent.createChooser(intent, "Gallery: Photo / Video")
+                mActivity.startActivityForResult(chooser, self.REQUEST_GALLERY)
+                self._bot_say("गैलरी खोली जा रही है...", speak=False)
+                return
+            except Exception as exc:
+                self._bot_say(f"गैलरी खोलने में त्रुटि: {exc}", speak=False)
 
-    def _on_mic_press(self, *_):
+        if filechooser is not None:
+            try:
+                filechooser.open_file(on_selection=self._on_file_selected)
+                return
+            except Exception:
+                pass
+
+        self._bot_say("गैलरी पिकर उपलब्ध नहीं है।", speak=False)
+
+    def _bind_activity_result(self):
+        try:
+            from android import activity
+
+            activity.bind(on_activity_result=self._on_activity_result)
+        except Exception:
+            pass
+
+    def _on_activity_result(self, request_code, result_code, intent):
+        if request_code != self.REQUEST_GALLERY or intent is None:
+            return
+        uri = intent.getData()
+        if uri is not None:
+            path_str = uri.toString()
+            self.gallery_items.append(path_str)
+            self._user_say(f"Gallery selected: {path_str}")
+            self._bot_say("फोटो/वीडियो जुड़ गया। PRO EDITING या VOICE DUBBING चलाओ।", speak=True)
+
+    def _on_file_selected(self, selection):
+        if not selection:
+            return
+        self.gallery_items.extend(selection)
+        self._user_say(f"Gallery selected: {selection[0]}")
+        self._bot_say("फोटो/वीडियो जुड़ गया। PRO EDITING या VOICE DUBBING चलाओ।", speak=True)
+
+    def _on_mic(self, *_):
         self.status_lbl.text = "MIC READY"
-        self._append_message(
-            "REDX",
-            "Mic trigger ready. Type or dictate your script/command and press SEND."
-        )
+        self._bot_say("हाँ कहो क्या है?", speak=True)
 
-    def _on_send_press(self, *_):
+    def _on_send(self, *_):
         text = self.input_box.text.strip()
         if not text:
             return
         self.input_box.text = ""
+        self._user_say(text)
+
+        cleaned = text.lower().strip(" .!?")
+        if cleaned in ("hi", "hii", "hiii", "hello", "hey", "हाय", "हैलो", "नमस्ते"):
+            self._bot_say("हाँ कहो क्या है?", speak=True)
+            return
 
         if "@" in text and " " not in text:
             self.channel_or_email = text
-            self._append_message("YOU", f"Channel/Email set: {text}")
-            self._append_message("REDX", f"Active target updated to {text}.")
+            self._bot_say(f"चैनल/ईमेल सेट हो गया: {text}", speak=True)
             return
 
-        self._append_message("YOU", text)
-        self._run_animation_job(custom_script=text)
+        if "\n" in text or ":" in text or "anim" in cleaned or "एनिमेशन" in text:
+            self._run_animation(script_text=text)
+        elif "dub" in cleaned or "voice" in cleaned or "आवाज" in text or "डब" in text:
+            self._run_dubbing(note=text)
+        elif "edit" in cleaned or "cut" in cleaned or "video" in cleaned or "एडिट" in text:
+            self._run_pro_editing(note=text)
+        else:
+            self._bot_say("हाँ कहो क्या है? स्क्रिप्ट दो, वॉइस डबिंग करो या प्रो एडिटिंग चलाओ।", speak=True)
 
-    def _run_animation_job(self, custom_script: str = ""):
-        script = custom_script.strip() or self.input_box.text.strip()
-        if not script:
-            script = (
-                "Lead: Every single week we drop a full animation episode.\n"
-                "Roaster: Others take months, you turn long scripts into action.\n"
-                "Narrator: Scene by scene, character by character, built to scale."
+    def _run_animation(self, script_text: str = ""):
+        script = script_text.strip() or (
+            "Hero: हर हफ्ते एनिमेशन आएगा और स्क्रिप्ट जितनी लंबी होगी उतना बड़ा धमाका होगा!\n"
+            "Narrator: हर लाइन और हर कैरेक्टर के हिसाब से सीन तैयार किया जा रहा है।"
+        )
+        self.status_lbl.text = "ANIMATION"
+        if self.engine:
+            plan = self.engine.parse_script_to_animation(script_text=script)
+            job = self.engine.start_background_job(
+                job_type="animation",
+                channel_or_email=self.channel_or_email,
+                payload=plan,
             )
-
-        self.status_lbl.text = "ANIMATING"
-        if self.engine is None:
-            lines = [ln.strip() for ln in script.splitlines() if ln.strip()]
-            self._append_message("REDX", f"Planned {len(lines)} animation beats.")
+            self._bot_say(
+                f"एनिमेशन काम शुरू ({job.job_id}): {plan['total_scenes']} सीन, ~{plan['estimated_minutes']} मिनट।",
+                speak=True,
+            )
+        else:
+            self._bot_say("एनिमेशन प्लान शुरू हो गया।", speak=True)
             self.status_lbl.text = "READY"
-            return
 
-        plan = self.engine.parse_script_to_animation(script_text=script)
-        job = self.engine.start_background_job(
-            job_type="animation",
-            channel_or_email=self.channel_or_email,
-            payload=plan,
-            simulated_steps=3,
-            step_delay_sec=0.3,
-        )
-        self._append_message(
-            "REDX",
-            f"Background animation job started ({job.job_id}): "
-            f"{plan['total_scenes']} scenes, ~{plan['estimated_minutes']} min."
-        )
-
-    def _run_video_edit_job(self, *_):
-        src = self.attached_media_path or "/sdcard/DCIM/stream_2hr.mp4"
-        self.status_lbl.text = "EDITING"
-        if self.engine is None:
-            self._append_message("REDX", f"Edit queued for {src}.")
+    def _run_dubbing(self, note: str = ""):
+        self.status_lbl.text = "VOICE DUBBING"
+        target = self.gallery_items[-1] if self.gallery_items else "script_voice_track"
+        if self.engine:
+            job = self.engine.start_background_job(
+                job_type="voice_dubbing",
+                channel_or_email=self.channel_or_email,
+                payload={"target": target, "note": note},
+            )
+            self._bot_say(f"वॉइस डबिंग काम शुरू ({job.job_id})।", speak=True)
+        else:
+            self._bot_say("वॉइस डबिंग शुरू हो गई।", speak=True)
             self.status_lbl.text = "READY"
-            return
 
-        blueprint = self.engine.build_video_edit_blueprint(
-            source_path=src,
-            source_duration_minutes=120.0,
-            target_mode="highlights_and_shorts",
-            include_memes_and_trollface=True,
-        )
-        job = self.engine.start_background_job(
-            job_type="long_video_edit",
-            channel_or_email=self.channel_or_email,
-            payload=blueprint,
-            simulated_steps=3,
-            step_delay_sec=0.3,
-        )
-        self._append_message(
-            "REDX",
-            f"Background video edit job started ({job.job_id}): "
-            f"{blueprint['total_blocks']} blocks for {src}."
-        )
-
-    def _run_thumbnail_job(self, *_):
-        self.status_lbl.text = "THUMBNAIL"
-        if self.engine is None:
-            self._append_message("REDX", "Thumbnail job started.")
+    def _run_pro_editing(self, note: str = ""):
+        self.status_lbl.text = "PRO EDITING"
+        src = self.gallery_items[-1] if self.gallery_items else "/sdcard/DCIM/stream_2hr.mp4"
+        if self.engine:
+            bp = self.engine.build_video_edit_blueprint(
+                source_path=src,
+                source_duration_minutes=120.0,
+                target_mode="full_edit_plus_shorts",
+                include_memes_and_trollface=True,
+            )
+            job = self.engine.start_background_job(
+                job_type="long_video_edit",
+                channel_or_email=self.channel_or_email,
+                payload=bp,
+            )
+            self._bot_say(
+                f"प्रो एडिटिंग काम शुरू ({job.job_id}): {bp['total_blocks']} ब्लॉक (कट्स, मीम्स और ट्रोल फेस सहित)।",
+                speak=True,
+            )
+        else:
+            self._bot_say("प्रो एडिटिंग शुरू हो गई।", speak=True)
             self.status_lbl.text = "READY"
-            return
 
-        job = self.engine.start_background_job(
-            job_type="thumbnail",
-            channel_or_email=self.channel_or_email,
-            payload={"title": "High-Contrast Thumbnail Pack"},
-            simulated_steps=2,
-            step_delay_sec=0.3,
-        )
-        self._append_message("REDX", f"Background thumbnail job started ({job.job_id}).")
+    def _on_notify(self, message: str, job):
+        Clock.schedule_once(lambda *_: self._finish_job_ui(job), 0)
 
-    def _on_engine_notify(self, message: str, job):
-        Clock.schedule_once(lambda *_: self._handle_ui_alert(message, job), 0)
-
-    def _handle_ui_alert(self, message: str, job):
+    def _finish_job_ui(self, job):
         self.status_lbl.text = "READY"
-        safe_msg = (
-            f"Job {job.job_id} ({job.job_type}) status: {job.status.upper()}\n"
-            f"{job.summary}"
-        )
-        self._append_message("REDX ALERT", safe_msg)
-        self._speak(f"{job.job_type} job completed.")
+        self._bot_say(f"पूरा हुआ [{job.job_id}]: {job.summary}", speak=True)
 
-    def _append_message(self, sender: str, body: str):
-        stamp = datetime.now().strftime("%H:%M")
-        card = BoxLayout(
-            orientation="vertical",
-            size_hint_y=None,
-            padding=dp(10),
-            spacing=dp(4),
-        )
-
-        header = Label(
-            text=f"{sender}  [{stamp}]",
-            bold=True,
-            font_size=dp(12),
-            color=(1, 0.32, 0.36, 1) if "REDX" in sender else (0.55, 0.80, 1, 1),
-            halign="left",
-            valign="top",
-            size_hint_y=None,
-            height=dp(18),
-        )
-        header.bind(size=self._sync_text_size)
-
-        content = Label(
-            text=body,
-            font_size=dp(13),
-            color=(0.93, 0.94, 0.97, 1),
-            halign="left",
-            valign="top",
-            size_hint_y=None,
-        )
-        content.bind(size=self._sync_text_size)
-        content.bind(texture_size=lambda inst, val: setattr(inst, "height", max(dp(24), val[1])))
-
-        card.add_widget(header)
-        card.add_widget(content)
-        card.bind(minimum_height=card.setter("height"))
-
-        self.chat_box.add_widget(card)
+    def _user_say(self, text: str):
+        self.feed_box.add_widget(MessageCard("YOU", text, is_user=True))
         Clock.schedule_once(lambda *_: setattr(self.scroll, "scroll_y", 0), 0.05)
+
+    def _bot_say(self, text: str, speak: bool = True):
+        self.feed_box.add_widget(MessageCard("REDX", text, is_user=False))
+        Clock.schedule_once(lambda *_: setattr(self.scroll, "scroll_y", 0), 0.05)
+        if speak:
+            self._speak(text)
 
 
 class REDXApp(App):
     def build(self):
         self.title = "REDX"
-        return REDXStudioUI()
+        return REDXStudio()
 
 
 if __name__ == "__main__":
     REDXApp().run()
+

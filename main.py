@@ -106,7 +106,72 @@ def format_size_label(path):
     return ""
 
 
+class ThreeDotsLoader(Widget):
+    """Gemini जैसा तीन डॉट (3 Dots) पल्सिंग एनीमेशन।"""
+
+    def __init__(self, **kwargs):
+        super().__init__(size_hint=(None, None), size=(dp(66), dp(30)), **kwargs)
+        self.phase = 0.0
+        self._ev = None
+        self.bind(pos=self._redraw, size=self._redraw)
+        self.start()
+
+    def start(self):
+        if self._ev is None:
+            self._ev = Clock.schedule_interval(self._tick, 1.0 / 30.0)
+
+    def stop(self):
+        if self._ev is not None:
+            self._ev.cancel()
+            self._ev = None
+
+    def _tick(self, dt):
+        self.phase += dt * 6.0
+        self._redraw()
+
+    def _redraw(self, *args):
+        self.canvas.clear()
+        cy = self.center_y
+        start_x = self.x + dp(12)
+        gap = dp(18)
+        with self.canvas:
+            for i in range(3):
+                wave = 0.5 + 0.5 * math.sin(self.phase - i * 0.9)
+                r = dp(3.5) + dp(2.2) * wave
+                alpha = 0.4 + 0.6 * wave
+                Color(0.35, 0.68, 1.0, alpha)
+                Ellipse(
+                    pos=(start_x + i * gap - r, cy - r),
+                    size=(r * 2, r * 2),
+                )
+
+
+class StopVoiceButton(ButtonBehavior, Widget):
+    """बोलती हुई आवाज़ को तुरंत रोकने का लाल बटन।"""
+
+    def __init__(self, **kwargs):
+        super().__init__(size_hint=(None, None), size=(dp(36), dp(36)), **kwargs)
+        self.bind(pos=self._redraw, size=self._redraw)
+        Clock.schedule_once(lambda dt: self._redraw(), 0)
+
+    def _redraw(self, *args):
+        self.canvas.clear()
+        cx, cy = self.center_x, self.center_y
+        sq = dp(11)
+        with self.canvas:
+            Color(0.88, 0.18, 0.18, 1)
+            Ellipse(pos=self.pos, size=self.size)
+            Color(1, 1, 1, 1)
+            RoundedRectangle(
+                pos=(cx - sq / 2.0, cy - sq / 2.0),
+                size=(sq, sq),
+                radius=[dp(2.5)],
+            )
+
+
 class PhotoLikeVideoFrame(BoxLayout):
+    """वीडियो को फ़ाइल कार्ड के बजाय फ़ोटो की तरह बड़े विज़ुअल फ़्रेम में दिखाता है।"""
+
     def __init__(self, video_path, height_dp=185, **kwargs):
         super().__init__(
             orientation="vertical",
@@ -150,7 +215,7 @@ class PhotoLikeVideoFrame(BoxLayout):
         meta_txt = f"{fname}  •  {sz}" if sz else fname
 
         lbl_title = HindiLabel(
-            text="VIDEO VISUAL",
+            text="VIDEO",
             size_hint_y=None,
             height=dp(20),
             font_size=dp(12),
@@ -300,50 +365,6 @@ class CloseCircleButton(ButtonBehavior, Widget):
             Line(points=[cx - d, cy + d, cx + d, cy - d], width=dp(1.8))
 
 
-class ThreeArrowsSpinner(Widget):
-    def __init__(self, **kwargs):
-        super().__init__(size_hint=(None, None), size=(dp(44), dp(44)), **kwargs)
-        self.angle = 0.0
-        self._ev = None
-        self.bind(pos=self._redraw, size=self._redraw)
-        self.start()
-
-    def start(self):
-        if self._ev is None:
-            self._ev = Clock.schedule_interval(self._tick, 1.0 / 30.0)
-
-    def stop(self):
-        if self._ev is not None:
-            self._ev.cancel()
-            self._ev = None
-
-    def _tick(self, dt):
-        self.angle = (self.angle - 240.0 * dt) % 360.0
-        self._redraw()
-
-    def _redraw(self, *args):
-        self.canvas.clear()
-        cx, cy = self.center_x, self.center_y
-        r = dp(13)
-        with self.canvas:
-            for i in range(3):
-                start_deg = self.angle + i * 120.0
-                end_deg = start_deg + 78.0
-                Color(0.28 + i * 0.15, 0.62, 1.0, 1)
-                Line(circle=(cx, cy, r, start_deg, end_deg), width=dp(2.2))
-
-                rad = math.radians(end_deg)
-                hx = cx + r * math.cos(rad)
-                hy = cy + r * math.sin(rad)
-                tang = rad - math.pi / 2.0
-                wing = dp(4.5)
-                p1x = hx + wing * math.cos(tang + 2.4)
-                p1y = hy + wing * math.sin(tang + 2.4)
-                p2x = hx + wing * math.cos(tang - 2.4)
-                p2y = hy + wing * math.sin(tang - 2.4)
-                Line(points=[p1x, p1y, hx, hy, p2x, p2y], width=dp(1.8), joint="round")
-
-
 class RoundedComposerBar(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -370,6 +391,8 @@ class RoundedComposerBar(BoxLayout):
 
 
 class MediaPreviewStrip(BoxLayout):
+    """एक साथ चुनी गई कई फ़ोटो/वीडियो का प्रीव्यू दिखाता है।"""
+
     def __init__(self, on_clear_cb, **kwargs):
         super().__init__(
             orientation="horizontal",
@@ -438,27 +461,38 @@ class MediaPreviewStrip(BoxLayout):
                 close=True,
             )
 
-    def show_path(self, path):
-        if not path:
+    def show_paths(self, paths):
+        if not paths:
             self.hide()
             return
-        name = os.path.basename(path)
-        sz = format_size_label(path)
-        sz_txt = f" ({sz})" if sz else ""
+        first = paths[0]
+        count = len(paths)
         self.circle_box.clear_widgets()
-        if is_image_file(path) and os.path.exists(path):
-            self.thumb.source = path
-            self.thumb.reload()
-            self.circle_box.add_widget(self.thumb)
-            self.info_lbl.text = f"Photo: {name}{sz_txt}"
-        else:
+        if count > 1:
+            self.info_lbl.text = f"{count} Media Selected ({os.path.basename(first)})"
             holder = BoxLayout(size_hint=(1, 1))
             holder.add_widget(Widget())
             holder.add_widget(self.play_icon)
             holder.add_widget(Widget())
             self.circle_box.add_widget(holder)
             self._draw_play()
-            self.info_lbl.text = f"Video: {name}{sz_txt}"
+        else:
+            name = os.path.basename(first)
+            sz = format_size_label(first)
+            sz_txt = f" ({sz})" if sz else ""
+            if is_image_file(first) and os.path.exists(first):
+                self.thumb.source = first
+                self.thumb.reload()
+                self.circle_box.add_widget(self.thumb)
+                self.info_lbl.text = f"Photo: {name}{sz_txt}"
+            else:
+                holder = BoxLayout(size_hint=(1, 1))
+                holder.add_widget(Widget())
+                holder.add_widget(self.play_icon)
+                holder.add_widget(Widget())
+                self.circle_box.add_widget(holder)
+                self._draw_play()
+                self.info_lbl.text = f"Video: {name}{sz_txt}"
 
         self.height = dp(80)
         self.opacity = 1
@@ -475,8 +509,8 @@ class ChatBubble(BoxLayout):
         self,
         text,
         is_user=False,
-        media_path=None,
-        show_spinner=False,
+        media_paths=None,
+        show_dots=False,
         **kwargs,
     ):
         super().__init__(
@@ -485,7 +519,8 @@ class ChatBubble(BoxLayout):
             padding=[dp(6), dp(5)],
             **kwargs,
         )
-        self.spinner = None
+        self.dots = None
+        paths = media_paths or []
 
         col = BoxLayout(
             orientation="vertical",
@@ -502,17 +537,18 @@ class ChatBubble(BoxLayout):
             size=lambda inst, s: setattr(self._rect, "size", s),
         )
 
-        if media_path and is_image_file(media_path) and os.path.exists(media_path):
-            img = Image(
-                source=media_path,
-                size_hint_y=None,
-                height=dp(185),
-                allow_stretch=True,
-                keep_ratio=True,
-            )
-            col.add_widget(img)
-        elif media_path and is_video_file(media_path):
-            col.add_widget(PhotoLikeVideoFrame(media_path, height_dp=185))
+        for p in paths:
+            if is_image_file(p) and os.path.exists(p):
+                img = Image(
+                    source=p,
+                    size_hint_y=None,
+                    height=dp(180),
+                    allow_stretch=True,
+                    keep_ratio=True,
+                )
+                col.add_widget(img)
+            elif is_video_file(p):
+                col.add_widget(PhotoLikeVideoFrame(p, height_dp=180))
 
         if text:
             bubble_lbl = HindiLabel(
@@ -530,31 +566,23 @@ class ChatBubble(BoxLayout):
             )
             col.add_widget(bubble_lbl)
 
-        if show_spinner:
-            spin_row = BoxLayout(
+        if show_dots:
+            dots_row = BoxLayout(
                 orientation="horizontal",
                 size_hint_y=None,
-                height=dp(48),
-                spacing=dp(10),
+                height=dp(36),
+                spacing=dp(6),
             )
-            self.spinner = ThreeArrowsSpinner()
-            spin_txt = HindiLabel(
-                text="REDX...",
-                font_size=dp(13),
-                color=(0.65, 0.82, 1, 1),
-                halign="left",
-                valign="middle",
-            )
-            spin_txt.bind(size=lambda inst, s: setattr(inst, "text_size", s))
-            spin_row.add_widget(self.spinner)
-            spin_row.add_widget(spin_txt)
-            col.add_widget(spin_row)
+            self.dots = ThreeDotsLoader()
+            dots_row.add_widget(self.dots)
+            dots_row.add_widget(Widget())
+            col.add_widget(dots_row)
 
         def _recalc(*a):
             h = dp(28)
             for c in col.children:
                 h += c.height + dp(8)
-            col.height = max(dp(48), h)
+            col.height = max(dp(44), h)
             self.height = col.height + dp(10)
 
         for c in col.children:
@@ -569,21 +597,22 @@ class ChatBubble(BoxLayout):
             self.add_widget(col)
             self.add_widget(BoxLayout(size_hint_x=0.14))
 
-    def stop_spinner(self):
-        if self.spinner:
-            self.spinner.stop()
+    def stop_dots(self):
+        if self.dots:
+            self.dots.stop()
 
 
 class RedxRoot(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(orientation="vertical", padding=dp(10), spacing=dp(8), **kwargs)
         self.bridge = None
-        self.selected_media_path = None
+        self.selected_media_paths = []
         self._build_ui()
         Clock.schedule_once(self._init_bridge_safe, 0.2)
 
     def _build_ui(self):
-        header = BoxLayout(size_hint_y=None, height=dp(42))
+        header = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(8))
+        header.add_widget(Widget(size_hint_x=0.15))
         title = HindiLabel(
             text="REDX",
             bold=True,
@@ -594,6 +623,11 @@ class RedxRoot(BoxLayout):
         )
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
         header.add_widget(title)
+
+        right_slot = BoxLayout(size_hint=(None, None), size=(dp(40), dp(40)))
+        self.stop_voice_btn = StopVoiceButton(on_release=self.on_stop_voice)
+        right_slot.add_widget(self.stop_voice_btn)
+        header.add_widget(right_slot)
         self.add_widget(header)
 
         self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
@@ -651,7 +685,7 @@ class RedxRoot(BoxLayout):
 
     def _update_action_btn(self):
         has_text = bool((self.input_box.text or "").strip())
-        has_media = bool(self.selected_media_path)
+        has_media = bool(self.selected_media_paths)
         self.action_btn.set_mode("send" if (has_text or has_media) else "mic")
 
     def _on_text_change(self, instance, value):
@@ -662,6 +696,13 @@ class RedxRoot(BoxLayout):
             self.on_send(instance)
         else:
             self.on_mic_click(instance)
+
+    def on_stop_voice(self, instance=None):
+        if self.bridge and hasattr(self.bridge, "stop_speaking"):
+            try:
+                self.bridge.stop_speaking()
+            except Exception:
+                pass
 
     def _init_bridge_safe(self, dt):
         for mod_name in ("redx_bridge", "redux_bridge"):
@@ -687,14 +728,23 @@ class RedxRoot(BoxLayout):
             except Exception:
                 pass
 
-    def add_message(self, text, is_user=False, media_path=None, show_spinner=False, speak=False):
+    def add_message(
+        self,
+        text,
+        is_user=False,
+        media_path=None,
+        media_paths=None,
+        show_dots=False,
+        speak=False,
+    ):
+        paths = list(media_paths) if media_paths else ([media_path] if media_path else [])
         bubble = None
         try:
             bubble = ChatBubble(
                 text=text,
                 is_user=is_user,
-                media_path=media_path,
-                show_spinner=show_spinner,
+                media_paths=paths,
+                show_dots=show_dots,
             )
             self.chat_list.add_widget(bubble)
             Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0.05)
@@ -706,18 +756,25 @@ class RedxRoot(BoxLayout):
         return bubble
 
     def set_preview(self, file_path):
-        self.selected_media_path = file_path
-        if file_path:
-            self.preview_strip.show_path(file_path)
+        if not file_path:
+            self.clear_media()
+            return
+        if file_path not in self.selected_media_paths:
+            self.selected_media_paths.append(file_path)
+        self.preview_strip.show_paths(self.selected_media_paths)
+        self._update_action_btn()
+
+    def set_multi_preview(self, file_paths):
+        valid = [p for p in (file_paths or []) if p]
+        self.selected_media_paths = valid
+        if valid:
+            self.preview_strip.show_paths(valid)
         else:
             self.preview_strip.hide()
         self._update_action_btn()
 
-    def on_media_picked(self, file_path):
-        self.set_preview(file_path)
-
     def clear_media(self):
-        self.selected_media_path = None
+        self.selected_media_paths = []
         self.preview_strip.hide()
         self._update_action_btn()
 
@@ -737,10 +794,10 @@ class RedxRoot(BoxLayout):
             except Exception:
                 pass
 
-    def _run_background_task(self, text, media, status_bubble):
+    def _run_background_task(self, text, media_list, status_bubble):
         try:
             if self.bridge and hasattr(self.bridge, "handle_command"):
-                self.bridge.handle_command(text, media)
+                self.bridge.handle_command(text, media_list)
             else:
                 time.sleep(0.25)
                 reply = f"बात समझी ओम: {text or 'मीडिया'}"
@@ -756,7 +813,7 @@ class RedxRoot(BoxLayout):
 
     def _remove_bubble(self, bubble):
         try:
-            bubble.stop_spinner()
+            bubble.stop_dots()
             if bubble.parent:
                 bubble.parent.remove_widget(bubble)
         except Exception:
@@ -764,26 +821,25 @@ class RedxRoot(BoxLayout):
 
     def on_send(self, instance):
         text = (self.input_box.text or "").strip()
-        media = self.selected_media_path
-        if not text and not media:
+        media_list = list(self.selected_media_paths)
+        if not text and not media_list:
             return
 
         self.input_box.text = ""
         self.clear_media()
 
-        user_label = text if text else ""
-        self.add_message(user_label, is_user=True, media_path=media)
+        self.add_message(text if text else "", is_user=True, media_paths=media_list)
 
         status_bubble = self.add_message(
             "",
             is_user=False,
-            show_spinner=True,
+            show_dots=True,
             speak=False,
         )
 
         threading.Thread(
             target=self._run_background_task,
-            args=(text, media, status_bubble),
+            args=(text, media_list, status_bubble),
             daemon=True,
         ).start()
 

@@ -1,5 +1,4 @@
 import os
-import threading
 import time
 import traceback
 from kivy.clock import Clock
@@ -79,7 +78,6 @@ class RedxAndroidBridge:
             self._tts_ready = False
 
     def speak(self, text):
-        """REDX के जवाब को बोलकर सुनाता है"""
         if not text:
             return
         clean = str(text).strip()
@@ -90,15 +88,19 @@ class RedxAndroidBridge:
             try:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
                 self._tts.speak(clean, TextToSpeech.QUEUE_FLUSH, None, "redx_utt")
-            except Exception:
-                pass
+            except Exception as e:
+                Clock.schedule_once(
+                    lambda dt, err=str(e): self.root.add_message(
+                        f"TTS बोलने में दिक्कत: {err}", is_user=False, speak=False
+                    ),
+                    0,
+                )
 
     def start_voice_input(self):
-        """माइक बटन दबाने पर Android वॉइस रिकग्निशन खोलता है"""
         if not HAS_ANDROID:
             Clock.schedule_once(
                 lambda dt: self.root.add_message(
-                    "माइक सिर्फ Android डिवाइस पर काम करेगा।", is_user=False
+                    "माइक सिर्फ Android पर काम करेगा।", is_user=False, speak=False
                 ),
                 0,
             )
@@ -115,24 +117,22 @@ class RedxAndroidBridge:
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
             )
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            intent.putExtra(
-                RecognizerIntent.EXTRA_PROMPT, "REDX से बोलिए..."
-            )
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX से बोलिए...")
 
             current_activity = PythonActivity.mActivity
             current_activity.startActivityForResult(intent, self._req_voice)
         except Exception:
             err = f"माइक खोलने में त्रुटि:\n{traceback.format_exc()}"
             Clock.schedule_once(
-                lambda dt: self.root.add_message(err, is_user=False), 0
+                lambda dt: self.root.add_message(err, is_user=False, speak=False), 0
             )
 
     def pick_media(self):
-        """+ बटन दबाने पर गैलरी से फोटो या वीडियो खोलता है"""
+        """सीधा गैलरी / फोटो पिकर खोलता है"""
         if not HAS_ANDROID:
             Clock.schedule_once(
                 lambda dt: self.root.add_message(
-                    "गैलरी पिकर सिर्फ Android डिवाइस पर काम करेगा।", is_user=False
+                    "गैलरी सिर्फ Android पर काम करेगी।", is_user=False, speak=False
                 ),
                 0,
             )
@@ -142,18 +142,17 @@ class RedxAndroidBridge:
             Intent = autoclass("android.content.Intent")
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
 
-            intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            intent = Intent(Intent.ACTION_GET_CONTENT)
             intent.addCategory(Intent.CATEGORY_OPENABLE)
-            intent.setType("*/*")
-            mime_types = autoclass("java.lang.String")(["image/*", "video/*"])
-            intent.putExtra(Intent.EXTRA_MIME_TYPES, mime_types)
+            intent.setType("image/*")
 
             current_activity = PythonActivity.mActivity
-            current_activity.startActivityForResult(intent, self._req_media)
+            chooser = Intent.createChooser(intent, "फोटो चुनें")
+            current_activity.startActivityForResult(chooser, self._req_media)
         except Exception:
             err = f"गैलरी खोलने में त्रुटि:\n{traceback.format_exc()}"
             Clock.schedule_once(
-                lambda dt: self.root.add_message(err, is_user=False), 0
+                lambda dt: self.root.add_message(err, is_user=False, speak=False), 0
             )
 
     def _uri_to_local_copy(self, uri):
@@ -172,8 +171,6 @@ class RedxAndroidBridge:
                 ext = ".webp"
             elif "mp4" in mime:
                 ext = ".mp4"
-            elif "mkv" in mime:
-                ext = ".mkv"
             elif "video" in mime:
                 ext = ".mp4"
 
@@ -208,7 +205,6 @@ class RedxAndroidBridge:
         if data is None:
             return
 
-        # 1) माइक से बोला गया टेक्स्ट
         if request_code == self._req_voice:
             try:
                 RecognizerIntent = autoclass("android.speech.RecognizerIntent")
@@ -226,11 +222,10 @@ class RedxAndroidBridge:
             except Exception:
                 err = f"आवाज़ समझने में त्रुटि:\n{traceback.format_exc()}"
                 Clock.schedule_once(
-                    lambda dt: self.root.add_message(err, is_user=False), 0
+                    lambda dt: self.root.add_message(err, is_user=False, speak=False), 0
                 )
             return
 
-        # 2) गैलरी से फोटो/वीडियो
         if request_code == self._req_media:
             try:
                 uri = data.getData()
@@ -244,24 +239,42 @@ class RedxAndroidBridge:
                 else:
                     Clock.schedule_once(
                         lambda dt: self.root.add_message(
-                            "फ़ाइल का पाथ नहीं मिल सका। दूसरी फोटो/वीडियो चुनें।",
+                            "फ़ाइल कॉपी नहीं हो सकी। दूसरी फोटो चुनें।",
                             is_user=False,
+                            speak=True,
                         ),
                         0,
                     )
             except Exception:
                 err = f"मीडिया लाने में त्रुटि:\n{traceback.format_exc()}"
                 Clock.schedule_once(
-                    lambda dt: self.root.add_message(err, is_user=False), 0
+                    lambda dt: self.root.add_message(err, is_user=False, speak=False), 0
                 )
 
-    def handle_command(self, text, media_path):
-        time.sleep(0.8)
-        if media_path:
-            reply = f"फोटो/मीडिया मिल गया ({os.path.basename(media_path)})। आपकी बात: {text or 'मीडिया भेजा गया'}।"
-        else:
-            reply = f"मैंने सुन लिया: {text}। एनीमेशन और एडिटिंग के लिए तैयार हूँ।"
+    def _build_answer(self, text, media_path):
+        q = (text or "").strip().lower()
 
+        if media_path:
+            fname = os.path.basename(media_path)
+            if q:
+                return f"फोटो {fname} मिल गई है। आपके सवाल '{text}' पर नोट कर लिया गया है।"
+            return f"फोटो {fname} मिल गई है और प्रीव्यू में सेट हो गई है।"
+
+        if not q:
+            return "बताइए ओम, मैं आपकी क्या मदद करूँ?"
+
+        if any(k in q for k in ("कौन हो", "क्या हो", "redx क्या", "नाम क्या")):
+            return "मैं REDX हूँ, आपका असिस्टेंट। अभी आवाज़, फोटो और सवालों के जवाब के लिए तैयार हूँ।"
+        if any(k in q for k in ("क्या कर सकते", "फीचर", "काम")):
+            return "अभी मैं आपकी बात सुन सकता हूँ, सवालों का जवाब बोलकर दे सकता हूँ और गैलरी से फोटो ला सकता हूँ। आगे एनीमेशन और एडिटिंग जोड़ेंगे।"
+        if any(k in q for k in ("नमस्ते", "हेलो", "hi", "hello")):
+            return "नमस्ते ओम! बताइए, आज क्या सवाल है या क्या काम करना है?"
+
+        return f"आपके सवाल '{text}' का जवाब है: मैंने आपकी बात समझ ली है। कोई और सवाल पूछना हो तो बताइए।"
+
+    def handle_command(self, text, media_path):
+        time.sleep(0.5)
+        reply = self._build_answer(text, media_path)
         Clock.schedule_once(
             lambda dt, r=reply: self.root.add_message(r, is_user=False, speak=True),
             0,

@@ -20,30 +20,28 @@ Window.clearcolor = (0.04, 0.04, 0.05, 1)
 Window.softinput_mode = "pan"
 
 
-def _font_supports_hindi(font_path):
-    try:
-        lbl = Label(text="किल्लू एनीमेशन हिंदी", font_name=font_path, font_size=dp(16))
-        lbl.texture_update()
-        ts = lbl.texture_size
-        return bool(ts and ts[0] > dp(24) and ts[1] > dp(14))
-    except Exception:
-        return False
-
-
 def find_hindi_font():
+    """पहले प्रोजेक्ट में बंडल किया गया देवनागरी फ़ॉन्ट ढूँढता है, फिर सुरक्षित सिस्टम फ़ॉन्ट।"""
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    candidates = [
+    bundled_candidates = [
         os.path.join(base_dir, "hindi.ttf"),
         os.path.join(base_dir, "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(base_dir, "NotoSansDevanagari-Bold.ttf"),
         os.path.join(base_dir, "assets", "hindi.ttf"),
+        os.path.join(base_dir, "assets", "NotoSansDevanagari-Regular.ttf"),
+    ]
+    for path in bundled_candidates:
+        if path and os.path.exists(path) and os.path.getsize(path) > 10000:
+            return path
+
+    system_candidates = [
         "/system/fonts/NotoSansDevanagari-Regular.ttf",
         "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
-        "/system/fonts/DroidSansDevanagari-Regular.ttf",
         "/system/fonts/NotoSerifDevanagari-Regular.ttf",
-        "/system/fonts/NotoSansDevanagari-Bold.ttf",
+        "/system/fonts/DroidSansDevanagari-Regular.ttf",
     ]
-    for path in candidates:
-        if path and os.path.exists(path) and _font_supports_hindi(path):
+    for path in system_candidates:
+        if path and os.path.exists(path) and os.path.getsize(path) > 10000:
             return path
 
     fonts_dir = "/system/fonts"
@@ -53,12 +51,7 @@ def find_hindi_font():
                 low = fname.lower()
                 if low.endswith(".ttf") and ("devanagari" in low or "hindi" in low):
                     fpath = os.path.join(fonts_dir, fname)
-                    if _font_supports_hindi(fpath):
-                        return fpath
-            for fname in sorted(os.listdir(fonts_dir)):
-                if fname.lower().endswith(".ttf"):
-                    fpath = os.path.join(fonts_dir, fname)
-                    if _font_supports_hindi(fpath):
+                    if os.path.getsize(fpath) > 10000:
                         return fpath
         except Exception:
             pass
@@ -118,6 +111,111 @@ def format_size_label(path):
     except Exception:
         pass
     return ""
+
+
+class PhotoLikeVideoFrame(BoxLayout):
+    """वीडियो को फ़ाइल की तरह नहीं, बल्कि फ़ोटो की तरह बड़े विज़ुअल फ्रेम में दिखाता है।"""
+
+    def __init__(self, video_path, height_dp=180, **kwargs):
+        super().__init__(
+            orientation="vertical",
+            size_hint_y=None,
+            height=dp(height_dp),
+            padding=[dp(12), dp(10)],
+            spacing=dp(6),
+            **kwargs,
+        )
+        self.video_path = video_path
+        with self.canvas.before:
+            Color(0.08, 0.12, 0.20, 1)
+            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
+            Color(0.28, 0.58, 0.98, 0.45)
+            self._border = Line(
+                rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)),
+                width=dp(1.2),
+            )
+        self.bind(pos=self._sync, size=self._sync)
+
+        top_row = BoxLayout(size_hint_y=1)
+        play_badge = BoxLayout(size_hint=(None, None), size=(dp(56), dp(56)))
+        with play_badge.canvas.before:
+            Color(0.18, 0.48, 0.95, 0.92)
+            self._p_bg = Ellipse(pos=play_badge.pos, size=play_badge.size)
+        play_badge.bind(
+            pos=lambda inst, p: setattr(self._p_bg, "pos", p),
+            size=lambda inst, s: setattr(self._p_bg, "size", s),
+        )
+
+        tri = Widget(size_hint=(1, 1))
+        tri.bind(pos=self._draw_tri, size=self._draw_tri)
+        play_badge.add_widget(tri)
+
+        top_row.add_widget(Widget())
+        top_row.add_widget(play_badge)
+        top_row.add_widget(Widget())
+
+        fname = os.path.basename(video_path) if video_path else "Video"
+        sz = format_size_label(video_path)
+        meta_txt = f"{fname}  •  {sz}" if sz else fname
+
+        lbl_title = HindiLabel(
+            text="VIDEO VISUAL",
+            size_hint_y=None,
+            height=dp(20),
+            font_size=dp(12),
+            bold=True,
+            color=(0.55, 0.82, 1, 1),
+            halign="center",
+            valign="middle",
+        )
+        lbl_title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
+
+        lbl_meta = HindiLabel(
+            text=meta_txt,
+            size_hint_y=None,
+            height=dp(22),
+            font_size=dp(12),
+            color=(0.88, 0.90, 0.96, 1),
+            halign="center",
+            valign="middle",
+        )
+        lbl_meta.bind(size=lambda inst, s: setattr(inst, "text_size", s))
+
+        self.add_widget(top_row)
+        self.add_widget(lbl_title)
+        self.add_widget(lbl_meta)
+
+    def _draw_tri(self, inst, *args):
+        inst.canvas.clear()
+        cx, cy = inst.center_x, inst.center_y
+        with inst.canvas:
+            Color(1, 1, 1, 1)
+            Line(
+                points=[
+                    cx - dp(6),
+                    cy - dp(9),
+                    cx + dp(10),
+                    cy,
+                    cx - dp(6),
+                    cy + dp(9),
+                    cx - dp(6),
+                    cy - dp(9),
+                ],
+                width=dp(2.2),
+                joint="round",
+                close=True,
+            )
+
+    def _sync(self, *args):
+        self._bg.pos = self.pos
+        self._bg.size = self.size
+        self._border.rounded_rectangle = (
+            self.x,
+            self.y,
+            self.width,
+            self.height,
+            dp(14),
+        )
 
 
 class PremiumPlusButton(ButtonBehavior, Widget):
@@ -369,7 +467,7 @@ class MediaPreviewStrip(BoxLayout):
             holder.add_widget(Widget())
             self.circle_box.add_widget(holder)
             self._draw_play()
-            self.info_lbl.text = f"Video Stream: {name}{sz_txt}"
+            self.info_lbl.text = f"Video: {name}{sz_txt}"
 
         self.height = dp(80)
         self.opacity = 1
@@ -417,43 +515,13 @@ class ChatBubble(BoxLayout):
             img = Image(
                 source=media_path,
                 size_hint_y=None,
-                height=dp(175),
+                height=dp(180),
                 allow_stretch=True,
                 keep_ratio=True,
             )
             col.add_widget(img)
         elif media_path and is_video_file(media_path):
-            sz = format_size_label(media_path)
-            v_card = BoxLayout(
-                orientation="vertical",
-                size_hint_y=None,
-                height=dp(74),
-                padding=[dp(12), dp(8)],
-                spacing=dp(4),
-            )
-            with v_card.canvas.before:
-                Color(0.14, 0.17, 0.25, 1)
-                RoundedRectangle(pos=v_card.pos, size=v_card.size, radius=[dp(12)])
-            v_title = HindiLabel(
-                text=f"VIDEO  |  {os.path.basename(media_path)}",
-                font_size=dp(13),
-                bold=True,
-                color=(0.55, 0.82, 1, 1),
-                halign="left",
-                valign="middle",
-            )
-            v_title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
-            v_sub = HindiLabel(
-                text=f"Media Ready{f' • {sz}' if sz else ''} • Timeline Open",
-                font_size=dp(12),
-                color=(0.82, 0.86, 0.95, 1),
-                halign="left",
-                valign="middle",
-            )
-            v_sub.bind(size=lambda inst, s: setattr(inst, "text_size", s))
-            v_card.add_widget(v_title)
-            v_card.add_widget(v_sub)
-            col.add_widget(v_card)
+            col.add_widget(PhotoLikeVideoFrame(media_path, height_dp=180))
 
         if text:
             bubble_lbl = HindiLabel(
@@ -480,7 +548,7 @@ class ChatBubble(BoxLayout):
             )
             self.spinner = ThreeArrowsSpinner()
             spin_txt = HindiLabel(
-                text="REDX सोच रहा है...",
+                text="REDX...",
                 font_size=dp(13),
                 color=(0.65, 0.82, 1, 1),
                 halign="left",
@@ -557,7 +625,7 @@ class RedxRoot(BoxLayout):
 
         self.composer = RoundedComposerBar(padding=[dp(14), dp(2)])
         self.input_box = HindiTextInput(
-            hint_text="REDX से बात करें या स्क्रिप्ट दें...",
+            hint_text="REDX...",
             multiline=False,
             background_color=(0, 0, 0, 0),
             foreground_color=(1, 1, 1, 1),

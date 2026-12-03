@@ -21,26 +21,19 @@ Window.softinput_mode = "pan"
 
 
 def find_hindi_font():
-    """पहले प्रोजेक्ट में बंडल किया गया देवनागरी फ़ॉन्ट ढूँढता है, फिर सुरक्षित सिस्टम फ़ॉन्ट।"""
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    bundled_candidates = [
+    candidates = [
         os.path.join(base_dir, "hindi.ttf"),
         os.path.join(base_dir, "NotoSansDevanagari-Regular.ttf"),
         os.path.join(base_dir, "NotoSansDevanagari-Bold.ttf"),
         os.path.join(base_dir, "assets", "hindi.ttf"),
         os.path.join(base_dir, "assets", "NotoSansDevanagari-Regular.ttf"),
-    ]
-    for path in bundled_candidates:
-        if path and os.path.exists(path) and os.path.getsize(path) > 10000:
-            return path
-
-    system_candidates = [
         "/system/fonts/NotoSansDevanagari-Regular.ttf",
         "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
         "/system/fonts/NotoSerifDevanagari-Regular.ttf",
         "/system/fonts/DroidSansDevanagari-Regular.ttf",
     ]
-    for path in system_candidates:
+    for path in candidates:
         if path and os.path.exists(path) and os.path.getsize(path) > 10000:
             return path
 
@@ -114,9 +107,7 @@ def format_size_label(path):
 
 
 class PhotoLikeVideoFrame(BoxLayout):
-    """वीडियो को फ़ाइल की तरह नहीं, बल्कि फ़ोटो की तरह बड़े विज़ुअल फ्रेम में दिखाता है।"""
-
-    def __init__(self, video_path, height_dp=180, **kwargs):
+    def __init__(self, video_path, height_dp=185, **kwargs):
         super().__init__(
             orientation="vertical",
             size_hint_y=None,
@@ -515,13 +506,13 @@ class ChatBubble(BoxLayout):
             img = Image(
                 source=media_path,
                 size_hint_y=None,
-                height=dp(180),
+                height=dp(185),
                 allow_stretch=True,
                 keep_ratio=True,
             )
             col.add_widget(img)
         elif media_path and is_video_file(media_path):
-            col.add_widget(PhotoLikeVideoFrame(media_path, height_dp=180))
+            col.add_widget(PhotoLikeVideoFrame(media_path, height_dp=185))
 
         if text:
             bubble_lbl = HindiLabel(
@@ -751,7 +742,7 @@ class RedxRoot(BoxLayout):
             if self.bridge and hasattr(self.bridge, "handle_command"):
                 self.bridge.handle_command(text, media)
             else:
-                time.sleep(0.35)
+                time.sleep(0.25)
                 reply = f"बात समझी ओम: {text or 'मीडिया'}"
                 Clock.schedule_once(
                     lambda dt, r=reply: self.add_message(r, is_user=False, speak=True),

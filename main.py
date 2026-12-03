@@ -33,6 +33,16 @@ def find_hindi_font():
     for path in candidates:
         if path and os.path.exists(path):
             return path
+
+    fonts_dir = "/system/fonts"
+    if os.path.isdir(fonts_dir):
+        try:
+            for fname in sorted(os.listdir(fonts_dir)):
+                low = fname.lower()
+                if low.endswith(".ttf") and ("devanagari" in low or "hindi" in low):
+                    return os.path.join(fonts_dir, fname)
+        except Exception:
+            pass
     return None
 
 
@@ -620,7 +630,7 @@ class RedxRoot(BoxLayout):
             if self.bridge and hasattr(self.bridge, "handle_command"):
                 self.bridge.handle_command(text, media)
             else:
-                time.sleep(0.8)
+                time.sleep(0.5)
                 Clock.schedule_once(
                     lambda dt: self.add_message(
                         f"आपने पूछा: {text or 'मीडिया'}। REDX तैयार है।",

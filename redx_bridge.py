@@ -1,5 +1,4 @@
 import os
-import shutil
 import time
 from kivy.clock import Clock
 
@@ -11,14 +10,6 @@ try:
     HAS_ANDROID = True
 except Exception:
     HAS_ANDROID = False
-
-
-VIDEO_EXTS = (".mp4", ".mkv", ".mov", ".avi", ".webm", ".3gp", ".m4v")
-
-
-def _is_video(path_or_mime):
-    s = (path_or_mime or "").lower()
-    return s.startswith("video/") or s.endswith(VIDEO_EXTS)
 
 
 if HAS_ANDROID:
@@ -45,10 +36,8 @@ class RedxAndroidBridge:
         self._tts_listener = None
         self._req_media = 7788
         self._req_voice = 7789
-
-        self.received_photos = []
-        self.received_videos = []
-        self.script_lines = []
+        self.scripts = []
+        self.animation_ready = False
 
         if HAS_ANDROID:
             try:
@@ -127,7 +116,6 @@ class RedxAndroidBridge:
             pass
 
     def pick_media(self):
-        """फोटो और वीडियो (छोटे या 1-2 घंटे के बड़े वीडियो) दोनों चुनने के लिए गैलरी/फ़ाइल पिकर खोलता है"""
         if not HAS_ANDROID:
             return
         try:
@@ -148,13 +136,12 @@ class RedxAndroidBridge:
                 Intent = autoclass("android.content.Intent")
                 PythonActivity = autoclass("org.kivy.android.PythonActivity")
                 fallback = Intent(Intent.ACTION_GET_CONTENT)
-                fallback.setType("video/*")
+                fallback.setType("*/*")
                 PythonActivity.mActivity.startActivityForResult(fallback, self._req_media)
             except Exception:
                 pass
 
     def _uri_to_local_copy(self, uri):
-        """बड़े वीडियो (1-2 घंटे) या फ़ोटो को स्ट्रीमिंग से कैश में कॉपी करता है"""
         try:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             File = autoclass("java.io.File")
@@ -203,7 +190,6 @@ class RedxAndroidBridge:
             out = FileOutputStream(File(out_path))
             reader = _JavaStreamReader(inp)
 
-            # बफ़र के ज़रिए बिना ज़्यादा RAM लिए कॉपी करें
             while True:
                 chunk = reader.read()
                 if not chunk:
@@ -255,86 +241,39 @@ class RedxAndroidBridge:
             except Exception:
                 pass
 
-    def _build_truthful_reply(self, text, media_path):
+    def _reply(self, text, media_path):
         q = (text or "").strip()
         ql = q.lower()
 
         if media_path:
-            is_vid = _is_video(media_path)
-            size_mb = 0.0
-            try:
-                size_mb = os.path.getsize(media_path) / (1024.0 * 1024.0)
-            except Exception:
-                pass
-            size_str = f" ({size_mb:.1f} MB)" if size_mb > 0 else ""
-
-            if is_vid:
-                self.received_videos.append(media_path)
-                if q:
-                    return (
-                        f"वीडियो मिल गया{size_str} और तुम्हारी बात '{q}' भी दर्ज है। "
-                        "सच यह है कि अभी इसमें असली वीडियो कट, डबिंग या BGM जोड़ने का इंजन नहीं डला है—"
-                        "अभी सिर्फ़ फ़ाइल सुरक्षित रखी गई है।"
-                    )
-                return (
-                    f"वीडियो मिल गया{size_str}। सच बताऊँ तो अभी इसमें वीडियो एडिट करने या "
-                    "आवाज़/BGM डालने वाला फ़ीचर नहीं जुड़ा है, बस वीडियो फ़ाइल यहाँ आ गई है।"
-                )
-            else:
-                self.received_photos.append(media_path)
-                if q:
-                    return (
-                        f"अभी तक सिर्फ़ फोटो मिली है और तुम्हारी बात '{q}' दर्ज हुई है। "
-                        "वीडियो या एनीमेशन का काम अभी मेरे अंदर नहीं डला है।"
-                    )
-                return (
-                    "अरे, अभी तक तुमने फोटो ही भेजी है। मेरे अंदर वीडियो या एनीमेशन बनाने के "
-                    "असली फ़ीचर अभी डाले ही नहीं गए हैं, सिर्फ़ फोटो यहाँ आई है।"
-                )
+            fname = os.path.basename(media_path)
+            ext = os.path.splitext(fname)[1].lower()
+            if ext in (".mp4", ".mkv", ".mov", ".avi", ".webm", ".3gp", ".m4v"):
+                return f"वीडियो '{fname}' आ गया है ओम। वीडियो एडिटिंग/वॉइस की फ़ाइल जुड़ने पर इस पर काम होगा।"
+            return f"फोटो '{fname}' आ गई है ओम। अभी तक सिर्फ़ फोटो मिली है, वीडियो या एनीमेशन इंजन जुड़ना बाकी है।"
 
         if not q:
-            return "कुछ बोला या लिखा नहीं गया। एनीमेशन के लिए अपनी कहानी या सीन बताओ।"
+            return "बोलो ओम, मैं सुन रहा हूँ।"
 
-        # झूठ/अधूरे दावे पर सच्चाई
-        if any(w in ql for w in ("झूठ", "नहीं डाले", "नहीं डाला", "फोटो ही", "क्या क्या है")):
-            p_count = len(self.received_photos)
-            v_count = len(self.received_videos)
-            s_count = len(self.script_lines)
-            return (
-                f"सीधी और सच्ची बात: अभी मेरे पास {p_count} फोटो, {v_count} वीडियो और "
-                f"{s_count} स्क्रिप्ट लाइनें आई हैं। असली वीडियो एडिटिंग, वॉयस डबिंग और "
-                "एनीमेशन जनरेशन के मॉड्यूल अभी डाले ही नहीं गए हैं।"
-            )
+        if any(w in ql for w in ("एनीमेशन बनाना", "एनीमेशन बनाओ", "इसका एनीमेशन", "animation")):
+            self.animation_ready = True
+            if self.scripts:
+                return f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है: '{self.scripts[-1]}'।"
+            return "हाँ ओम, एनीमेशन बनाना है। अब स्क्रिप्ट दो।"
 
-        # एनीमेशन पर फोकस
-        if any(w in ql for w in ("एनीमेशन", "animation", "किल्लू", "कहानी", "सीन", "स्क्रिप्ट")):
-            self.script_lines.append(q)
-            return (
-                f"एनीमेशन के लिए यह लाइन नोट कर ली है: '{q}'। "
-                "साफ़ बात यह है कि अभी एनीमेशन वीडियो अपने आप बनाने का इंजन नहीं जुड़ा है—"
-                "अभी हम कहानी/सीन की सामग्री तैयार कर रहे हैं। अगली लाइन या सीन बताओ।"
-            )
+        if any(w in ql for w in ("किल्लू", "कहानी", "स्टोरी", "सीन", "स्क्रिप्ट")) or ":" in q or len(q.split()) >= 6:
+            self.scripts.append(q)
+            if self.animation_ready:
+                self.animation_ready = False
+                return f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है। स्क्रिप्ट सेव कर ली है: '{q}'।"
+            return f"स्क्रिप्ट नोट कर ली ओम: '{q}'। इसका एनीमेशन बनाना है—यह भी तैयार रखा है।"
 
-        if any(w in ql for w in ("वीडियो", "video", "घंटे", "डबिंग", "bgm", "एडिट")):
-            v_count = len(self.received_videos)
-            return (
-                f"अभी तक {v_count} वीडियो मिला है। सच्ची बात यह है कि 1–2 घंटे या किसी भी वीडियो को "
-                "काटने, डब करने या BGM मिक्स करने का कोड अभी इसमें नहीं डला है।"
-            )
-
-        if any(w in ql for w in ("कैसे हो", "क्या हाल", "ठीक हो")):
-            return "ठीक हूँ ओम। बिना किसी दिखावे के—अभी फ़ोटो/वीडियो लेना और बात करना चल रहा है, एनीमेशन इंजन जुड़ना बाकी है।"
-
-        return (
-            f"तुम्हारी बात '{q}' सुन ली ओम। अभी जो चीज़ मेरे अंदर है वही करूँगा—झूठा वादा नहीं। "
-            "एनीमेशन या सीन के बारे में आगे क्या जोड़ना है?"
-        )
+        return f"बात समझ ली ओम: '{q}'।"
 
     def handle_command(self, text, media_path):
-        time.sleep(0.25)
-        reply = self._build_truthful_reply(text, media_path)
+        time.sleep(0.2)
+        reply = self._reply(text, media_path)
         Clock.schedule_once(
             lambda dt, r=reply: self.root.add_message(r, is_user=False, speak=True),
             0,
         )
-

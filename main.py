@@ -21,19 +21,36 @@ Window.softinput_mode = "pan"
 
 
 def find_hindi_font():
+    base_dir = os.path.dirname(os.path.abspath(__file__))
     candidates = [
+        os.path.join(base_dir, "hindi.ttf"),
+        os.path.join(base_dir, "NotoSansDevanagari-Regular.ttf"),
         "/system/fonts/NotoSansDevanagari-Regular.ttf",
         "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
         "/system/fonts/DroidSansDevanagari-Regular.ttf",
         "/system/fonts/NotoSerifDevanagari-Regular.ttf",
     ]
     for path in candidates:
-        if os.path.exists(path):
+        if path and os.path.exists(path):
             return path
-    return "Roboto"
+    return None
 
 
-APP_FONT = find_hindi_font()
+HINDI_FONT = find_hindi_font()
+
+
+class HindiLabel(Label):
+    def __init__(self, **kwargs):
+        if HINDI_FONT and "font_name" not in kwargs:
+            kwargs["font_name"] = HINDI_FONT
+        super().__init__(**kwargs)
+
+
+class HindiTextInput(TextInput):
+    def __init__(self, **kwargs):
+        if HINDI_FONT and "font_name" not in kwargs:
+            kwargs["font_name"] = HINDI_FONT
+        super().__init__(**kwargs)
 
 
 def is_image_file(path):
@@ -62,8 +79,6 @@ def is_video_file(path):
 
 
 class PremiumPlusButton(ButtonBehavior, Widget):
-    """प्रीमियम गोल + बटन"""
-
     def __init__(self, **kwargs):
         super().__init__(size_hint=(None, None), size=(dp(46), dp(46)), **kwargs)
         self.bind(pos=self._redraw, size=self._redraw)
@@ -85,8 +100,6 @@ class PremiumPlusButton(ButtonBehavior, Widget):
 
 
 class ActionCircleButton(ButtonBehavior, Widget):
-    """खाली होने पर लाल MIC और टाइप करते ही नीला गोल सेंड एरो"""
-
     def __init__(self, mode="mic", **kwargs):
         super().__init__(size_hint=(None, None), size=(dp(46), dp(46)), **kwargs)
         self.mode = mode
@@ -116,7 +129,6 @@ class ActionCircleButton(ButtonBehavior, Widget):
                 Line(points=[cx, cy - dp(6), cx, cy - dp(10)], width=dp(1.6))
                 Line(points=[cx - dp(4), cy - dp(10), cx + dp(4), cy - dp(10)], width=dp(1.6))
             else:
-                # नीला गोल सेंड एरो
                 Color(0.16, 0.48, 0.96, 1)
                 Ellipse(pos=self.pos, size=self.size)
                 Color(1, 1, 1, 1)
@@ -158,8 +170,6 @@ class CloseCircleButton(ButtonBehavior, Widget):
 
 
 class ThreeArrowsSpinner(Widget):
-    """स्क्रिप्ट/वीडियो प्रोसेसिंग के नीचे घूमते हुए 3 एरो"""
-
     def __init__(self, **kwargs):
         super().__init__(size_hint=(None, None), size=(dp(44), dp(44)), **kwargs)
         self.angle = 0.0
@@ -184,16 +194,13 @@ class ThreeArrowsSpinner(Widget):
         self.canvas.clear()
         cx, cy = self.center_x, self.center_y
         r = dp(13)
-
         with self.canvas:
-            # 3 घूमते हुए आर्क + एरो हेड
             for i in range(3):
                 start_deg = self.angle + i * 120.0
                 end_deg = start_deg + 78.0
                 Color(0.28 + i * 0.15, 0.62, 1.0, 1)
                 Line(circle=(cx, cy, r, start_deg, end_deg), width=dp(2.2))
 
-                # एरो हेड
                 rad = math.radians(end_deg)
                 hx = cx + r * math.cos(rad)
                 hy = cy + r * math.sin(rad)
@@ -207,8 +214,6 @@ class ThreeArrowsSpinner(Widget):
 
 
 class RoundedComposerBar(BoxLayout):
-    """बिना पुराने डब्बे के, स्मूद राउंडेड इनपुट बार"""
-
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         with self.canvas.before:
@@ -234,8 +239,6 @@ class RoundedComposerBar(BoxLayout):
 
 
 class MediaPreviewStrip(BoxLayout):
-    """इनपुट के ऊपर गोल/राउंडेड फोटो और वीडियो प्रीव्यू"""
-
     def __init__(self, on_clear_cb, **kwargs):
         super().__init__(
             orientation="horizontal",
@@ -255,7 +258,6 @@ class MediaPreviewStrip(BoxLayout):
             size=lambda inst, s: setattr(self._bg, "size", s),
         )
 
-        # गोल थंबनेल कंटेनर
         self.circle_box = BoxLayout(size_hint=(None, None), size=(dp(64), dp(64)))
         with self.circle_box.canvas.before:
             Color(0.18, 0.19, 0.24, 1)
@@ -265,11 +267,8 @@ class MediaPreviewStrip(BoxLayout):
             size=lambda inst, s: setattr(self._c_bg, "size", s),
         )
 
-        self.thumb = Image(
-            allow_stretch=True,
-            keep_ratio=True,
-        )
-        self.video_badge = Label(
+        self.thumb = Image(allow_stretch=True, keep_ratio=True)
+        self.video_badge = HindiLabel(
             text="VIDEO",
             bold=True,
             font_size=dp(11),
@@ -277,9 +276,8 @@ class MediaPreviewStrip(BoxLayout):
         )
         self.circle_box.add_widget(self.thumb)
 
-        self.info_lbl = Label(
+        self.info_lbl = HindiLabel(
             text="",
-            font_name=APP_FONT,
             font_size=dp(13),
             color=(0.92, 0.93, 0.97, 1),
             halign="left",
@@ -353,12 +351,11 @@ class ChatBubble(BoxLayout):
             size=lambda inst, s: setattr(self._rect, "size", s),
         )
 
-        # फोटो या वीडियो प्रीव्यू बबल के अंदर भी दिखेगा
         if media_path and is_image_file(media_path) and os.path.exists(media_path):
             img = Image(
                 source=media_path,
                 size_hint_y=None,
-                height=dp(160),
+                height=dp(165),
                 allow_stretch=True,
                 keep_ratio=True,
             )
@@ -374,9 +371,8 @@ class ChatBubble(BoxLayout):
             with v_card.canvas.before:
                 Color(0.16, 0.18, 0.24, 1)
                 RoundedRectangle(pos=v_card.pos, size=v_card.size, radius=[dp(12)])
-            v_lbl = Label(
+            v_lbl = HindiLabel(
                 text=f"वीडियो: {os.path.basename(media_path)}",
-                font_name=APP_FONT,
                 font_size=dp(13),
                 color=(0.75, 0.88, 1, 1),
                 halign="left",
@@ -386,9 +382,8 @@ class ChatBubble(BoxLayout):
             v_card.add_widget(v_lbl)
             col.add_widget(v_card)
 
-        bubble_lbl = Label(
+        bubble_lbl = HindiLabel(
             text=str(text),
-            font_name=APP_FONT,
             color=(1, 1, 1, 1),
             font_size=dp(15),
             size_hint_y=None,
@@ -401,7 +396,6 @@ class ChatBubble(BoxLayout):
         )
         col.add_widget(bubble_lbl)
 
-        # स्क्रिप्ट/वीडियो के नीचे घूमते हुए 3 एरो
         if show_spinner:
             spin_row = BoxLayout(
                 orientation="horizontal",
@@ -410,9 +404,8 @@ class ChatBubble(BoxLayout):
                 spacing=dp(10),
             )
             self.spinner = ThreeArrowsSpinner()
-            spin_txt = Label(
-                text="बैकग्राउंड में काम चल रहा है...",
-                font_name=APP_FONT,
+            spin_txt = HindiLabel(
+                text="जवाब और काम तैयार हो रहा है...",
                 font_size=dp(13),
                 color=(0.65, 0.82, 1, 1),
                 halign="left",
@@ -456,9 +449,8 @@ class RedxRoot(BoxLayout):
         Clock.schedule_once(self._init_bridge_safe, 0.2)
 
     def _build_ui(self):
-        # ऊपर सिर्फ REDX
         header = BoxLayout(size_hint_y=None, height=dp(42))
-        title = Label(
+        title = HindiLabel(
             text="REDX",
             bold=True,
             font_size=dp(22),
@@ -470,7 +462,6 @@ class RedxRoot(BoxLayout):
         header.add_widget(title)
         self.add_widget(header)
 
-        # चैट एरिया
         self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
         self.chat_list = BoxLayout(
             orientation="vertical",
@@ -482,19 +473,16 @@ class RedxRoot(BoxLayout):
         self.scroll.add_widget(self.chat_list)
         self.add_widget(self.scroll)
 
-        # इनपुट के ऊपर फोटो/वीडियो प्रीव्यू
         self.preview_strip = MediaPreviewStrip(on_clear_cb=self.clear_media)
         self.add_widget(self.preview_strip)
 
-        # बॉटम बार: गोल + | राउंडेड इनपुट (टाइप करते ही कीबोर्ड के साथ ऊपर उठता है) | माइक या नीला सेंड एरो
         bottom = BoxLayout(size_hint_y=None, height=dp(50), spacing=dp(8))
 
         self.plus_btn = PremiumPlusButton(on_release=self.on_pick_media)
 
         self.composer = RoundedComposerBar(padding=[dp(14), dp(2)])
-        self.input_box = TextInput(
-            hint_text="REDX को स्क्रिप्ट या कमांड दें...",
-            font_name=APP_FONT,
+        self.input_box = HindiTextInput(
+            hint_text="सवाल पूछें, स्क्रिप्ट दें या बोलें...",
             multiline=False,
             background_color=(0, 0, 0, 0),
             foreground_color=(1, 1, 1, 1),
@@ -517,7 +505,12 @@ class RedxRoot(BoxLayout):
         bottom.add_widget(self.action_btn)
         self.add_widget(bottom)
 
-        self.add_message("REDX तैयार है। फोटो/वीडियो चुनें, लिखें या बोलें।", is_user=False, speak=True)
+        font_msg = "हिंदी फॉन्ट लोड है।" if HINDI_FONT else "डिफ़ॉल्ट फॉन्ट चल रहा है।"
+        self.add_message(
+            f"REDX तैयार है। {font_msg} सवाल पूछें, बोलें या + से फोटो चुनें।",
+            is_user=False,
+            speak=True,
+        )
 
     def _on_input_focus(self, instance, focused):
         if focused:
@@ -538,49 +531,29 @@ class RedxRoot(BoxLayout):
             self.on_mic_click(instance)
 
     def _init_bridge_safe(self, dt):
-        try:
-            from redux_bridge import RedxAndroidBridge
-
-            self.bridge = RedxAndroidBridge(self)
-        except Exception:
+        for mod_name in ("redx_bridge", "redux_bridge"):
             try:
-                from redx_bridge import RedxAndroidBridge
-
-                self.bridge = RedxAndroidBridge(self)
+                mod = __import__(mod_name)
+                for cls_name in ("RedxAndroidBridge", "ReduxAndroidBridge", "AndroidBridge", "Bridge"):
+                    if hasattr(mod, cls_name):
+                        cls = getattr(mod, cls_name)
+                        try:
+                            self.bridge = cls(self)
+                        except TypeError:
+                            self.bridge = cls()
+                        return
             except Exception as e:
-                self.add_message(f"Bridge नोट: {e}", is_user=False)
+                self.add_message(f"Bridge एरर ({mod_name}): {e}", is_user=False)
 
     def speak_text(self, text):
-        """जवाब को बोलकर सुनाने के लिए"""
         if not text:
             return
         if self.bridge and hasattr(self.bridge, "speak"):
             try:
                 self.bridge.speak(str(text))
                 return
-            except Exception:
-                pass
-        # Android TTS फॉलबैक (यदि pyjnius उपलब्ध हो)
-        try:
-            from jnius import autoclass
-
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-            Locale = autoclass("java.util.Locale")
-
-            def _run_tts():
-                try:
-                    activity = PythonActivity.mActivity
-                    tts = TextToSpeech(activity, None)
-                    time.sleep(0.35)
-                    tts.setLanguage(Locale("hi", "IN"))
-                    tts.speak(str(text), TextToSpeech.QUEUE_FLUSH, None, "redx_utt")
-                except Exception:
-                    pass
-
-            threading.Thread(target=_run_tts, daemon=True).start()
-        except Exception:
-            pass
+            except Exception as e:
+                self.add_message(f"बोलने में त्रुटि: {e}", is_user=False)
 
     def add_message(self, text, is_user=False, media_path=None, show_spinner=False, speak=False):
         bubble = None
@@ -594,9 +567,8 @@ class RedxRoot(BoxLayout):
             self.chat_list.add_widget(bubble)
             Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0.05)
         except Exception as e:
-            err = Label(
+            err = HindiLabel(
                 text=str(e),
-                font_name=APP_FONT,
                 size_hint_y=None,
                 height=dp(40),
                 color=(1, 0.4, 0.4, 1),
@@ -607,7 +579,6 @@ class RedxRoot(BoxLayout):
             self.speak_text(text)
         return bubble
 
-    # गैलरी से मीडिया आने पर दोनों नामों से सपोर्ट
     def set_preview(self, file_path):
         self.selected_media_path = file_path
         if file_path:
@@ -632,7 +603,7 @@ class RedxRoot(BoxLayout):
             except Exception as e:
                 self.add_message(f"गैलरी त्रुटि: {e}", is_user=False)
                 return
-        self.add_message("गैलरी पिकर ब्रिज से जुड़ेगा।", is_user=False)
+        self.add_message("गैलरी ब्रिज उपलब्ध नहीं है।", is_user=False)
 
     def on_mic_click(self, instance):
         if self.bridge and hasattr(self.bridge, "start_voice_input"):
@@ -642,17 +613,17 @@ class RedxRoot(BoxLayout):
             except Exception as e:
                 self.add_message(f"माइक त्रुटि: {e}", is_user=False)
                 return
-        self.add_message("माइक ब्रिज से जुड़ेगा।", is_user=False)
+        self.add_message("माइक ब्रिज उपलब्ध नहीं है।", is_user=False)
 
     def _run_background_task(self, text, media, status_bubble):
         try:
             if self.bridge and hasattr(self.bridge, "handle_command"):
                 self.bridge.handle_command(text, media)
             else:
-                time.sleep(1.2)
+                time.sleep(0.8)
                 Clock.schedule_once(
                     lambda dt: self.add_message(
-                        "स्क्रिप्ट/कमांड बैकग्राउंड में प्रोसेस हो रही है।",
+                        f"आपने पूछा: {text or 'मीडिया'}। REDX तैयार है।",
                         is_user=False,
                         speak=True,
                     ),
@@ -674,15 +645,14 @@ class RedxRoot(BoxLayout):
         self.input_box.text = ""
         self.clear_media()
 
-        user_label = text if text else "मीडिया भेजा गया"
+        user_label = text if text else "फोटो/मीडिया भेजा गया"
         self.add_message(user_label, is_user=True, media_path=media)
 
-        # स्क्रिप्ट/कमांड के नीचे 3 घूमते हुए एरो के साथ बैकग्राउंड प्रोसेस
         status_bubble = self.add_message(
-            f"स्क्रिप्ट/वीडियो तैयार हो रहा है: {user_label}",
+            user_label,
             is_user=False,
             show_spinner=True,
-            speak=True,
+            speak=False,
         )
 
         threading.Thread(
@@ -699,7 +669,7 @@ class RedxApp(App):
         except Exception:
             err_box = BoxLayout(padding=dp(16))
             err_box.add_widget(
-                Label(
+                HindiLabel(
                     text=traceback.format_exc(),
                     color=(1, 0.3, 0.3, 1),
                     font_size=dp(12),

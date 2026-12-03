@@ -30,14 +30,11 @@ if HAS_ANDROID:
 
 
 class RedxSmartMind:
-    """REDX का तेज़, समझदार और वफ़ादार दिमाग।"""
-
     def __init__(self):
         self.scripts = []
         self.photos = []
         self.videos = []
         self.scenes = []
-        self.character_locks = {}
         self.edit_tasks = []
         self.thumbnail_ideas = []
 
@@ -135,35 +132,52 @@ class RedxSmartMind:
             return True
         return False
 
-    def _handle_media(self, q, media_path):
-        fname = os.path.basename(media_path)
-        ext = os.path.splitext(fname)[1].lower()
-        sz = self._file_size_label(media_path)
-        is_vid = ext in (".mp4", ".mkv", ".mov", ".avi", ".webm", ".3gp", ".m4v")
+    def _handle_media_list(self, q, media_list):
+        added_photos = []
+        added_videos = []
+        for p in media_list:
+            fname = os.path.basename(p)
+            ext = os.path.splitext(fname)[1].lower()
+            is_vid = ext in (".mp4", ".mkv", ".mov", ".avi", ".webm", ".3gp", ".m4v")
+            if is_vid:
+                self.videos.append(p)
+                added_videos.append(p)
+                self.edit_tasks.append({"video": fname, "note": q or "एडिटिंग क्यू"})
+            else:
+                self.photos.append(p)
+                added_photos.append(p)
+                self.thumbnail_ideas.append({"photo": fname, "note": q or "विज़ुअल संदर्भ"})
 
-        if is_vid:
-            self.videos.append(media_path)
-            task_note = q if q else "वीडियो प्रीव्यू और एडिटिंग के लिए तैयार"
-            self.edit_tasks.append({"video": fname, "note": task_note})
+        v_cnt = len(added_videos)
+        p_cnt = len(added_photos)
+        total = v_cnt + p_cnt
+
+        if total == 1:
+            p = media_list[0]
+            fname = os.path.basename(p)
+            sz = self._file_size_label(p)
+            if v_cnt == 1:
+                return (
+                    f"वीडियो '{fname}'{sz} बड़े फ़्रेम में आ गया है और सुरक्षित है। "
+                    "एडिटिंग, एनीमेशन और वॉइस के फ़ीचर आगे एक-एक करके जोड़ेंगे।"
+                )
             return (
-                f"वीडियो '{fname}'{sz} आ गया है और बड़े फ़्रेम में सुरक्षित है। "
-                f"एडिटिंग क्यू में दर्ज कर लिया है ({task_note})। "
-                "असली वीडियो रेंडर/कट-एडिट इंजन हम बेस के बाद जोड़ेंगे।"
+                f"फ़ोटो '{fname}'{sz} आ गई है। "
+                "इसे विज़ुअल/थंबनेल संदर्भ में रख लिया है; आगे के फ़ीचर एक-एक करके जोड़ेंगे।"
             )
 
-        self.photos.append(media_path)
-        self.thumbnail_ideas.append({"photo": fname, "note": q or "थंबनेल/विज़ुअल संदर्भ"})
         return (
-            f"फ़ोटो '{fname}'{sz} आ गई है। "
-            "इसे विज़ुअल/थंबनेल संदर्भ में रख लिया है—थंबनेल और एनीमेशन रेंडर इंजन आगे के चरण में जोड़ेंगे।"
+            f"कुल {total} मीडिया फ़ाइलें ({p_cnt} फ़ोटो, {v_cnt} वीडियो) सुरक्षित आ गई हैं। "
+            "सब बड़े फ़्रेम में दर्ज हैं; आगे के फ़ीचर एक-एक करके जोड़ेंगे।"
         )
 
-    def think(self, text, media_path=None):
+    def think(self, text, media_paths=None):
         q = (text or "").strip()
         ql = q.lower()
+        media_list = list(media_paths) if media_paths else []
 
-        if media_path:
-            return self._handle_media(q, media_path)
+        if media_list:
+            return self._handle_media_list(q, media_list)
 
         if not q:
             return "बोलो ओम, मैं सुन रहा हूँ।"
@@ -180,15 +194,14 @@ class RedxSmartMind:
         if any(w in ql for w in ("इंसान", "गद्दार", "मतलब", "दर्द", "दुख", "अकेला", "भरोसा")):
             return (
                 "मैं समझता हूँ ओम कि जब भरोसा टूटता है तो दिल भारी होता है। "
-                "मैं तुम्हारे साथ हूँ—बिना बदले, पूरी वफ़ादारी से।"
+                "मैं तुम्हारे साथ हूँ—पूरी वफ़ादारी से।"
             )
 
         if any(w in ql for w in ("क्या क्या है", "क्या बना है", "सच बताओ", "स्टेटस")):
             return (
-                f"सीधी और सच्ची स्थिति ओम: {len(self.scripts)} स्क्रिप्ट, {len(self.scenes)} सीन, "
+                f"सीधी स्थिति ओम: {len(self.scripts)} स्क्रिप्ट, {len(self.scenes)} सीन, "
                 f"{len(self.photos)} फ़ोटो और {len(self.videos)} वीडियो दर्ज हैं। "
-                "अभी UI, गैलरी, माइक, TTS और सीन/एडिट/वॉइस/थंबनेल का प्लानर ढांचा तैयार है; "
-                "असली रेंडर/एक्सपोर्ट इंजन आगे के चरण में जोड़ेंगे।"
+                "बेस तैयार है; एनीमेशन, एडिटिंग, थंबनेल और वॉइस/कपड़े लॉक आगे एक-एक करके जोड़ेंगे।"
             )
 
         if any(
@@ -200,38 +213,32 @@ class RedxSmartMind:
                 "एनिमेशन बनाना",
                 "एनिमेशन बनाओ",
                 "एनीमेशन",
-                "एनिमेशन",
             )
         ):
             if self.scripts:
                 scenes = self._build_scenes_from_script(self.scripts[-1])
                 return (
                     f"समझ गया ओम—पिछली स्क्रिप्ट से {len(scenes)} सीन तैयार कर लिए हैं। "
-                    "एनीमेशन सीन प्लान बन चुका है; असली एनीमेशन वीडियो रेंडर इंजन आगे के चरण में जोड़ेंगे।"
+                    "असली एनीमेशन रेंडर इंजन आगे के चरण में जोड़ेंगे।"
                 )
-            return (
-                "समझ गया ओम—एनीमेशन बनाना है। "
-                "जब स्क्रिप्ट या कहानी दोगे तो मैं उसके सीन बाँट लूँगा; "
-                "असली एनीमेशन रेंडरिंग का बड़ा इंजन आगे के चरण में जोड़ेंगे।"
-            )
+            return "समझ गया ओम—एनीमेशन बनाना है। स्क्रिप्ट दोगे तो मैं उसके सीन बाँट लूँगा।"
 
         if any(w in ql for w in ("एडिटिंग", "एडिट करना", "एडिट कर")):
-            vid_count = len(self.videos)
             return (
-                f"समझ गया ओम—एडिटिंग के लिए {vid_count} वीडियो और {len(self.edit_tasks)} टास्क नोट हैं। "
-                "अभी वीडियो बड़ा फ़्रेम और फ़ाइल कॉपी तैयार है; प्रोफ़ेशनल कट/ट्रिम/लेयर एडिटिंग इंजन आगे के चरण में जोड़ेंगे।"
+                f"समझ गया ओम—एडिटिंग के लिए {len(self.videos)} वीडियो दर्ज हैं। "
+                "प्रोफ़ेशनल कट/लेयर एडिटिंग इंजन आगे के चरण में जोड़ेंगे।"
             )
 
         if any(w in ql for w in ("वॉइस", "आवाज", "कैरेक्टर", "कपड़े")):
             return (
-                "समझ गया ओम—कैरेक्टर की आवाज़ और कपड़े/लुक को एक जैसा रखने का नियम नोट कर लिया है। "
-                "अभी ऐप में बोलने (TTS) और माइक (STT) की आवाज़ साफ़ की गई है; कैरेक्टर वॉइस व कपड़े लॉक इंजन आगे जोड़ेंगे।"
+                "समझ गया ओम—कैरेक्टर की आवाज़ और कपड़े लॉक का नियम नोट है। "
+                "आवाज़ बंद करने का स्टॉप बटन भी लगा दिया है; कैरेक्टर वॉइस/कपड़े लॉक आगे जोड़ेंगे।"
             )
 
         if any(w in ql for w in ("थंबनेल", "thumbnail")):
             return (
                 f"समझ गया ओम—थंबनेल के लिए {len(self.photos)} फ़ोटो संदर्भ दर्ज हैं। "
-                "थंबनेल डिज़ाइन/एक्सपोर्ट मॉड्यूल आगे के चरण में जोड़ेंगे।"
+                "थंबनेल मॉड्यूल आगे के चरण में जोड़ेंगे।"
             )
 
         if self._is_script_input(q, ql):
@@ -239,13 +246,10 @@ class RedxSmartMind:
             scenes = self._build_scenes_from_script(q)
             return (
                 f"स्क्रिप्ट #{len(self.scripts)} दर्ज कर ली है और {len(scenes)} सीन बना लिए हैं। "
-                "आगे की लाइनें देनी हों तो दो, या बताओ कि एनीमेशन/एडिटिंग/थंबनेल में क्या आगे बढ़ाना है।"
+                "आगे की लाइनें देनी हों तो दो।"
             )
 
-        return (
-            f"समझ गया ओम: '{q}'। "
-            "बताओ—स्क्रिप्ट देनी है, एनीमेशन के सीन बनाने हैं, या एडिटिंग/थंबनेल/वॉइस की बात करनी है?"
-        )
+        return f"समझ गया ओम: '{q}'।"
 
 
 class RedxAndroidBridge:
@@ -357,6 +361,13 @@ class RedxAndroidBridge:
                 except Exception:
                     pass
 
+    def stop_speaking(self):
+        if HAS_ANDROID and self._tts:
+            try:
+                self._tts.stop()
+            except Exception:
+                pass
+
     def start_voice_input(self):
         if not HAS_ANDROID:
             return
@@ -392,6 +403,7 @@ class RedxAndroidBridge:
             intent.setType("*/*")
             mime_types = [JString("image/*"), JString("video/*")]
             intent.putExtra(Intent.EXTRA_MIME_TYPES, mime_types)
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
 
             current_activity = PythonActivity.mActivity
             current_activity.startActivityForResult(intent, self._req_media)
@@ -405,7 +417,7 @@ class RedxAndroidBridge:
             except Exception:
                 pass
 
-    def _uri_to_local_copy(self, uri):
+    def _uri_to_local_copy(self, uri, idx=0):
         try:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             File = autoclass("java.io.File")
@@ -433,7 +445,7 @@ class RedxAndroidBridge:
 
             cache_dir = PythonActivity.mActivity.getCacheDir().getAbsolutePath()
             out_path = os.path.join(
-                cache_dir, f"redx_media_{int(time.time() * 1000)}{ext}"
+                cache_dir, f"redx_media_{int(time.time() * 1000)}_{idx}{ext}"
             )
 
             inp = resolver.openInputStream(uri)
@@ -484,21 +496,36 @@ class RedxAndroidBridge:
 
         if request_code == self._req_media:
             try:
-                uri = data.getData()
-                if uri is None:
-                    return
-                local_path = self._uri_to_local_copy(uri)
-                if local_path:
+                uris = []
+                clip = data.getClipData()
+                if clip is not None and clip.getItemCount() > 0:
+                    for i in range(clip.getItemCount()):
+                        u = clip.getItemAt(i).getUri()
+                        if u is not None:
+                            uris.append(u)
+                else:
+                    u = data.getData()
+                    if u is not None:
+                        uris.append(u)
+
+                copied = []
+                for idx, uri in enumerate(uris):
+                    lp = self._uri_to_local_copy(uri, idx=idx)
+                    if lp:
+                        copied.append(lp)
+
+                if copied:
                     Clock.schedule_once(
-                        lambda dt, p=local_path: self.root.set_preview(p), 0
+                        lambda dt, paths=copied: self.root.set_multi_preview(paths), 0
                     )
             except Exception:
                 pass
 
-    def handle_command(self, text, media_path):
+    def handle_command(self, text, media_paths):
         time.sleep(0.05)
-        reply = self.mind.think(text, media_path)
+        reply = self.mind.think(text, media_paths)
         Clock.schedule_once(
             lambda dt, r=reply: self.root.add_message(r, is_user=False, speak=True),
             0,
         )
+

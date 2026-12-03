@@ -28,7 +28,8 @@ def find_hindi_font():
         "/system/fonts/NotoSansDevanagari-Regular.ttf",
         "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
         "/system/fonts/DroidSansDevanagari-Regular.ttf",
-        "/system/fonts/NotoSerifDevanagari-Regular.ttf",
+        "/system/fonts/Roboto-Regular.ttf",
+        "/system/fonts/NotoSans-Regular.ttf",
     ]
     for path in candidates:
         if path and os.path.exists(path):
@@ -85,7 +86,20 @@ def is_video_file(path):
         ".avi",
         ".webm",
         ".3gp",
+        ".m4v",
     )
+
+
+def format_size_mb(path):
+    try:
+        if path and os.path.exists(path):
+            mb = os.path.getsize(path) / (1024.0 * 1024.0)
+            if mb >= 1024:
+                return f"{mb / 1024.0:.2f} GB"
+            return f"{mb:.1f} MB"
+    except Exception:
+        pass
+    return ""
 
 
 class PremiumPlusButton(ButtonBehavior, Widget):
@@ -306,20 +320,22 @@ class MediaPreviewStrip(BoxLayout):
             self.hide()
             return
         name = os.path.basename(path)
+        sz = format_size_mb(path)
+        size_part = f" ({sz})" if sz else ""
         self.circle_box.clear_widgets()
         if is_image_file(path) and os.path.exists(path):
             self.thumb.source = path
             self.thumb.reload()
             self.circle_box.add_widget(self.thumb)
-            self.info_lbl.text = f"Photo: {name}"
+            self.info_lbl.text = f"Photo: {name}{size_part}"
         elif is_video_file(path):
             self.circle_box.add_widget(self.video_badge)
-            self.info_lbl.text = f"Video: {name}"
+            self.info_lbl.text = f"Video: {name}{size_part}"
         else:
             self.circle_box.add_widget(self.video_badge)
-            self.info_lbl.text = name
+            self.info_lbl.text = f"{name}{size_part}"
 
-        self.height = dp(78)
+        self.height = dp(80)
         self.opacity = 1
 
     def hide(self):
@@ -341,16 +357,16 @@ class ChatBubble(BoxLayout):
         super().__init__(
             orientation="horizontal",
             size_hint_y=None,
-            padding=[dp(6), dp(4)],
+            padding=[dp(6), dp(5)],
             **kwargs,
         )
         self.spinner = None
 
         col = BoxLayout(
             orientation="vertical",
-            size_hint=(0.84, None),
-            padding=[dp(12), dp(10)],
-            spacing=dp(6),
+            size_hint=(0.86, None),
+            padding=[dp(14), dp(12)],
+            spacing=dp(8),
         )
         with col.canvas.before:
             bg_color = (0.15, 0.23, 0.36, 1) if is_user else (0.10, 0.11, 0.14, 1)
@@ -371,10 +387,11 @@ class ChatBubble(BoxLayout):
             )
             col.add_widget(img)
         elif media_path and is_video_file(media_path):
+            sz = format_size_mb(media_path)
             v_card = BoxLayout(
                 orientation="horizontal",
                 size_hint_y=None,
-                height=dp(54),
+                height=dp(58),
                 padding=[dp(10), dp(6)],
                 spacing=dp(8),
             )
@@ -382,7 +399,7 @@ class ChatBubble(BoxLayout):
                 Color(0.16, 0.18, 0.24, 1)
                 RoundedRectangle(pos=v_card.pos, size=v_card.size, radius=[dp(12)])
             v_lbl = HindiLabel(
-                text=f"Video: {os.path.basename(media_path)}",
+                text=f"Video: {os.path.basename(media_path)}" + (f" [{sz}]" if sz else ""),
                 font_size=dp(13),
                 color=(0.75, 0.88, 1, 1),
                 halign="left",
@@ -397,13 +414,14 @@ class ChatBubble(BoxLayout):
                 text=str(text),
                 color=(1, 1, 1, 1),
                 font_size=dp(15),
+                line_height=1.25,
                 size_hint_y=None,
                 halign="right" if is_user else "left",
-                valign="middle",
+                valign="top",
             )
             bubble_lbl.bind(
                 width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)),
-                texture_size=lambda inst, ts: setattr(inst, "height", max(dp(26), ts[1] + dp(4))),
+                texture_size=lambda inst, ts: setattr(inst, "height", max(dp(30), ts[1] + dp(10))),
             )
             col.add_widget(bubble_lbl)
 
@@ -411,7 +429,7 @@ class ChatBubble(BoxLayout):
             spin_row = BoxLayout(
                 orientation="horizontal",
                 size_hint_y=None,
-                height=dp(46),
+                height=dp(48),
                 spacing=dp(10),
             )
             self.spinner = ThreeArrowsSpinner()
@@ -428,11 +446,11 @@ class ChatBubble(BoxLayout):
             col.add_widget(spin_row)
 
         def _recalc(*a):
-            h = dp(20)
+            h = dp(28)
             for c in col.children:
-                h += c.height + dp(6)
-            col.height = max(dp(44), h)
-            self.height = col.height + dp(8)
+                h += c.height + dp(8)
+            col.height = max(dp(48), h)
+            self.height = col.height + dp(10)
 
         for c in col.children:
             c.bind(height=_recalc)
@@ -440,11 +458,11 @@ class ChatBubble(BoxLayout):
         Clock.schedule_once(_recalc, 0)
 
         if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.16))
+            self.add_widget(BoxLayout(size_hint_x=0.14))
             self.add_widget(col)
         else:
             self.add_widget(col)
-            self.add_widget(BoxLayout(size_hint_x=0.16))
+            self.add_widget(BoxLayout(size_hint_x=0.14))
 
     def stop_spinner(self):
         if self.spinner:
@@ -477,7 +495,7 @@ class RedxRoot(BoxLayout):
         self.chat_list = BoxLayout(
             orientation="vertical",
             size_hint_y=None,
-            spacing=dp(6),
+            spacing=dp(8),
             padding=[0, dp(4)],
         )
         self.chat_list.bind(minimum_height=self.chat_list.setter("height"))
@@ -619,7 +637,7 @@ class RedxRoot(BoxLayout):
             if self.bridge and hasattr(self.bridge, "handle_command"):
                 self.bridge.handle_command(text, media)
             else:
-                time.sleep(0.5)
+                time.sleep(0.4)
                 reply = self._default_reply(text, media)
                 Clock.schedule_once(
                     lambda dt, r=reply: self.add_message(r, is_user=False, speak=True),
@@ -640,11 +658,11 @@ class RedxRoot(BoxLayout):
             pass
 
     def _default_reply(self, text, media):
-        if media and text:
-            return f"फोटो मिल गई ओम। तुम्हारी बात '{text}' पर मैं साथ हूँ।"
+        if media and is_video_file(media):
+            return "वीडियो मिल गया ओम, लेकिन अभी असली वीडियो एडिटिंग मॉड्यूल इसमें नहीं डला है।"
         if media:
-            return "फोटो मिल गई ओम। इसे यहाँ रख लिया है, आगे क्या करना है?"
-        return f"मैं सुन रहा हूँ ओम: {text}। बोलो आगे क्या बात है?"
+            return "अभी तक सिर्फ़ फोटो मिली है ओम, वीडियो या एनीमेशन का काम अभी इसमें नहीं डला है।"
+        return f"बात मिल गई ओम: {text}"
 
     def on_send(self, instance):
         text = (self.input_box.text or "").strip()
@@ -655,7 +673,14 @@ class RedxRoot(BoxLayout):
         self.input_box.text = ""
         self.clear_media()
 
-        user_label = text if text else "फोटो भेजी"
+        if media and is_video_file(media):
+            default_user_lbl = "वीडियो भेजा"
+        elif media:
+            default_user_lbl = "फोटो भेजी"
+        else:
+            default_user_lbl = ""
+
+        user_label = text if text else default_user_lbl
         self.add_message(user_label, is_user=True, media_path=media)
 
         status_bubble = self.add_message(

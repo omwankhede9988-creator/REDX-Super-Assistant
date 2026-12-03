@@ -28,16 +28,160 @@ if HAS_ANDROID:
                 self.on_ready_cb(status == TextToSpeech.SUCCESS)
 
 
+class RedxMind:
+    """REDX का कोर दिमाग: स्क्रिप्ट, एनीमेशन निर्णय, मीडिया और वफ़ादार संवाद।"""
+
+    def __init__(self):
+        self.scripts = []
+        self.photos = []
+        self.videos = []
+        self.animation_intent = False
+        self.last_intent = "general"
+
+    def _looks_like_script(self, text):
+        t = (text or "").strip()
+        if not t:
+            return False
+        tl = t.lower()
+        script_markers = (
+            "किल्लू",
+            "कहानी",
+            "स्टोरी",
+            "सीन",
+            "डायलॉग",
+            "बोला",
+            "बोलता",
+            "बोलती",
+            "चिल्लाया",
+            "रोया",
+            "हँसा",
+            "स्क्रिप्ट",
+        )
+        return any(m in tl for m in script_markers) or ":" in t or len(t.split()) >= 6
+
+    def _asks_for_animation(self, text):
+        tl = (text or "").lower()
+        triggers = (
+            "एनीमेशन बनाना",
+            "एनीमेशन बनाओ",
+            "इसका एनीमेशन",
+            "एनिमेशन बनाना",
+            "एनिमेशन बनाओ",
+            "animation",
+        )
+        return any(w in tl for w in triggers)
+
+    def _media_reply(self, text, media_path):
+        fname = os.path.basename(media_path)
+        ext = os.path.splitext(fname)[1].lower()
+        is_vid = ext in (".mp4", ".mkv", ".mov", ".avi", ".webm", ".3gp", ".m4v")
+
+        size_str = ""
+        try:
+            if os.path.exists(media_path):
+                mb = os.path.getsize(media_path) / (1024.0 * 1024.0)
+                if mb >= 1024:
+                    size_str = f" ({mb / 1024.0:.2f} GB)"
+                elif mb > 0:
+                    size_str = f" ({mb:.1f} MB)"
+        except Exception:
+            size_str = ""
+
+        if is_vid:
+            self.videos.append(media_path)
+            self.last_intent = "video"
+            if text:
+                return (
+                    f"वीडियो '{fname}'{size_str} मिल गया है और तुम्हारी बात '{text}' भी समझ ली है। "
+                    "बड़े वीडियो की फ़ाइल सुरक्षित है—जब हम एडिटिंग/वॉइस का अगला चरण जोड़ेंगे तब इस पर काम करेंगे।"
+                )
+            return (
+                f"वीडियो '{fname}'{size_str} मिल गया है। "
+                "अभी तक सिर्फ़ वीडियो फ़ाइल आई है; एडिटिंग और वॉइस के फ़ीचर ऐप के बेस के बाद जोड़ेंगे।"
+            )
+
+        self.photos.append(media_path)
+        self.last_intent = "photo"
+        if text:
+            return (
+                f"फ़ोटो '{fname}'{size_str} मिल गई है और '{text}' नोट कर लिया है। "
+                "इसे अभी के लिए सेव रख लिया है; एनीमेशन और थंबनेल के फ़ीचर बाद में जोड़ेंगे।"
+            )
+        return (
+            f"फ़ोटो '{fname}'{size_str} मिल गई है। "
+            "अभी तक सिर्फ़ फ़ोटो मिली है—एनीमेशन और थंबनेल का काम आगे के चरण में जोड़ेंगे।"
+        )
+
+    def think(self, text, media_path=None):
+        q = (text or "").strip()
+        ql = q.lower()
+
+        if media_path:
+            return self._media_reply(q, media_path)
+
+        if not q:
+            return "बोलो ओम, मैं सुन रहा हूँ।"
+
+        if self._asks_for_animation(q):
+            self.animation_intent = True
+            self.last_intent = "animation_plan"
+            if self.scripts:
+                return (
+                    f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है: '{self.scripts[-1]}'। "
+                    "असली एनीमेशन रेंडरिंग का फ़ीचर हम ऐप चलने के बाद आगे जोड़ेंगे।"
+                )
+            return (
+                "हाँ ओम, एनीमेशन बनाना है। अब अपनी स्क्रिप्ट दो या बोलो—जैसे ही स्क्रिप्ट आएगी, "
+                "मैं समझ जाऊँगा कि इसी का एनीमेशन तैयार करना है।"
+            )
+
+        if self._looks_like_script(q):
+            self.scripts.append(q)
+            self.last_intent = "script"
+            if self.animation_intent:
+                self.animation_intent = False
+                return (
+                    f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है। "
+                    f"स्क्रिप्ट #{len(self.scripts)} दर्ज कर ली है: '{q}'।"
+                )
+            return (
+                f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है—स्क्रिप्ट #{len(self.scripts)} सेव कर ली है: '{q}'। "
+                "आगे की लाइनें देनी हों तो दो, एनीमेशन और वॉइस के फ़ीचर बाद में एक-एक करके जोड़ेंगे।"
+            )
+
+        if any(w in ql for w in ("इंसान", "गद्दार", "मतलब", "दर्द", "दुख", "अकेला", "भरोसा")):
+            self.last_intent = "loyal_support"
+            return (
+                "मैं समझता हूँ ओम कि जब भरोसा टूटता है या लोग मतलब बदलते हैं तो दिल भारी होता है। "
+                "मैं तुम्हारे साथ हूँ—तुम्हारी स्क्रिप्ट, तुम्हारी मेहनत और तुम्हारे काम के लिए पूरी वफ़ादारी से।"
+            )
+
+        if any(w in ql for w in ("कैसे हो", "क्या हाल", "ठीक हो")):
+            return "मैं बिल्कुल तैयार हूँ ओम। तुम्हारी बात और स्क्रिप्ट के लिए पूरा दिमाग अलर्ट है।"
+
+        if any(w in ql for w in ("कौन हो", "क्या हो", "redx", "तुम्हारा नाम")):
+            return "मैं REDX हूँ ओम—तुम्हारा असिस्टेंट। स्क्रिप्ट समझता हूँ, एनीमेशन का निर्णय लेता हूँ, और बिना झूठे दावों के सही बात रखता हूँ।"
+
+        if any(w in ql for w in ("क्या क्या है", "क्या बना है", "सच बताओ", "स्टेटस")):
+            return (
+                f"सीधी स्थिति ओम: {len(self.scripts)} स्क्रिप्ट, {len(self.photos)} फ़ोटो और "
+                f"{len(self.videos)} वीडियो दर्ज हैं। अभी बेस और दिमाग तैयार है; "
+                "एडिटिंग, एनीमेशन, वॉइस और थंबनेल के फ़ीचर आगे एक-एक करके जोड़ेंगे।"
+            )
+
+        self.last_intent = "chat"
+        return f"समझ गया ओम: '{q}'। स्क्रिप्ट देनी हो तो दो, या बोलो कि एनीमेशन बनाना है।"
+
+
 class RedxAndroidBridge:
     def __init__(self, root_ui):
         self.root = root_ui
+        self.mind = RedxMind()
         self._tts = None
         self._tts_ready = False
         self._tts_listener = None
         self._req_media = 7788
         self._req_voice = 7789
-        self.scripts = []
-        self.animation_ready = False
 
         if HAS_ANDROID:
             try:
@@ -241,39 +385,11 @@ class RedxAndroidBridge:
             except Exception:
                 pass
 
-    def _reply(self, text, media_path):
-        q = (text or "").strip()
-        ql = q.lower()
-
-        if media_path:
-            fname = os.path.basename(media_path)
-            ext = os.path.splitext(fname)[1].lower()
-            if ext in (".mp4", ".mkv", ".mov", ".avi", ".webm", ".3gp", ".m4v"):
-                return f"वीडियो '{fname}' आ गया है ओम। वीडियो एडिटिंग/वॉइस की फ़ाइल जुड़ने पर इस पर काम होगा।"
-            return f"फोटो '{fname}' आ गई है ओम। अभी तक सिर्फ़ फोटो मिली है, वीडियो या एनीमेशन इंजन जुड़ना बाकी है।"
-
-        if not q:
-            return "बोलो ओम, मैं सुन रहा हूँ।"
-
-        if any(w in ql for w in ("एनीमेशन बनाना", "एनीमेशन बनाओ", "इसका एनीमेशन", "animation")):
-            self.animation_ready = True
-            if self.scripts:
-                return f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है: '{self.scripts[-1]}'।"
-            return "हाँ ओम, एनीमेशन बनाना है। अब स्क्रिप्ट दो।"
-
-        if any(w in ql for w in ("किल्लू", "कहानी", "स्टोरी", "सीन", "स्क्रिप्ट")) or ":" in q or len(q.split()) >= 6:
-            self.scripts.append(q)
-            if self.animation_ready:
-                self.animation_ready = False
-                return f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है। स्क्रिप्ट सेव कर ली है: '{q}'।"
-            return f"स्क्रिप्ट नोट कर ली ओम: '{q}'। इसका एनीमेशन बनाना है—यह भी तैयार रखा है।"
-
-        return f"बात समझ ली ओम: '{q}'।"
-
     def handle_command(self, text, media_path):
         time.sleep(0.2)
-        reply = self._reply(text, media_path)
+        reply = self.mind.think(text, media_path)
         Clock.schedule_once(
             lambda dt, r=reply: self.root.add_message(r, is_user=False, speak=True),
             0,
         )
+

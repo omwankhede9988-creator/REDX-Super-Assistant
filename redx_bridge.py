@@ -30,14 +30,11 @@ if HAS_ANDROID:
 
 
 class RedxFastMind:
-    """REDX का तेज़, वफ़ादार और सटीक दिमाग (बिना झूठे दावों और बिना गलत स्क्रिप्ट डिटेक्शन के)।"""
-
     def __init__(self):
         self.scripts = []
         self.photos = []
         self.videos = []
         self.animation_intent = False
-        self.last_topic = None
 
     def _is_casual_or_question(self, text):
         t = (text or "").strip().lower()
@@ -69,7 +66,17 @@ class RedxFastMind:
             return True
         if t.endswith("?") or t.endswith("？"):
             return True
-        question_starters = ("क्या ", "क्यों ", "कब ", "कहाँ ", "कहां ", "कौन ", "कैसे ", "कितने ", "कितना ")
+        question_starters = (
+            "क्या ",
+            "क्यों ",
+            "कब ",
+            "कहाँ ",
+            "कहां ",
+            "कौन ",
+            "कैसे ",
+            "कितने ",
+            "कितना ",
+        )
         if t.startswith(question_starters) and len(t.split()) <= 7:
             return True
         return False
@@ -82,8 +89,6 @@ class RedxFastMind:
             "इसका एनीमेशन",
             "एनिमेशन बनाना",
             "एनिमेशन बनाओ",
-            "एनीमेशन डालना",
-            "एनिमेशन डालना",
             "animation",
         )
         return any(w in tl for w in triggers)
@@ -108,7 +113,6 @@ class RedxFastMind:
         if any(m in tl for m in strong_markers):
             return True
 
-        # संवाद/कथा शैली के स्पष्ट संकेत (बोलने/क्रिया/पात्र के साथ लंबी पंक्ति)
         narrative_verbs = (
             "बोला",
             "बोली",
@@ -134,7 +138,9 @@ class RedxFastMind:
             return True
         if any(v in tl for v in narrative_verbs) and len(words) >= 7:
             return True
-        if len(words) >= 12 and not re.search(r"\b(है|हैं|था|थे|करना|करो|दो|दें|बताओ)\s*$", tl):
+        if len(words) >= 12 and not re.search(
+            r"\b(है|हैं|था|थे|करना|करो|दो|दें|बताओ)\s*$", tl
+        ):
             return True
         return False
 
@@ -158,28 +164,17 @@ class RedxFastMind:
 
         if is_vid:
             self.videos.append(media_path)
-            self.last_topic = "video"
             if text:
                 return (
-                    f"वीडियो '{fname}'{sz} मिल गया है और तुम्हारी बात '{text}' भी समझ ली है। "
-                    "बड़े वीडियो की फ़ाइल सुरक्षित है—एडिटिंग, वॉइस और एनीमेशन के फ़ीचर हम आगे एक-एक करके जोड़ेंगे।"
+                    f"वीडियो '{fname}'{sz} आ गया है और तुम्हारी बात '{text}' भी समझ ली है। "
+                    "बड़े वीडियो की फ़ाइल सुरक्षित है।"
                 )
-            return (
-                f"वीडियो '{fname}'{sz} मिल गया है। "
-                "अभी तक सिर्फ़ वीडियो फ़ाइल आई है; एडिटिंग और वॉइस का काम ऐप के बेस के बाद जोड़ेंगे।"
-            )
+            return f"वीडियो '{fname}'{sz} आ गया है।"
 
         self.photos.append(media_path)
-        self.last_topic = "photo"
         if text:
-            return (
-                f"फ़ोटो '{fname}'{sz} मिल गई है और '{text}' नोट कर लिया है। "
-                "एनीमेशन और थंबनेल के फ़ीचर आगे एक-एक करके जोड़ेंगे।"
-            )
-        return (
-            f"फ़ोटो '{fname}'{sz} मिल गई है। "
-            "अभी तक सिर्फ़ फ़ोटो मिली है—एनीमेशन और थंबनेल का इंजन जुड़ना बाकी है।"
-        )
+            return f"फ़ोटो '{fname}'{sz} आ गई है और '{text}' नोट कर लिया है।"
+        return f"फ़ोटो '{fname}'{sz} आ गई है।"
 
     def think(self, text, media_path=None):
         q = (text or "").strip()
@@ -193,62 +188,40 @@ class RedxFastMind:
 
         if any(w in ql for w in ("अभी कितने बजे", "कितने बजे", "टाइम क्या", "समय क्या")):
             now_str = time.strftime("%I:%M %p")
-            return f"अभी का समय लगभग {now_str} है ओम।"
+            return f"अभी का समय {now_str} है ओम।"
 
         if any(w in ql for w in ("कैसे हो", "क्या हाल", "ठीक हो")):
-            return "मैं बिल्कुल तैयार हूँ ओम। तुम्हारी बात और स्क्रिप्ट के लिए पूरा दिमाग अलर्ट है।"
+            return "मैं बिल्कुल तैयार हूँ ओम। तुम्हारी बात और स्क्रिप्ट के लिए तैयार हूँ।"
 
         if any(w in ql for w in ("कौन हो", "क्या हो", "redx", "redux", "तुम्हारा नाम")):
-            return (
-                "मैं REDX हूँ ओम—तुम्हारा वफ़ादार असिस्टेंट। "
-                "मैं स्क्रिप्ट समझता हूँ, एनीमेशन का निर्णय लेता हूँ, और बिना झूठे दावों के सही बात रखता हूँ।"
-            )
+            return "मैं REDX हूँ ओम—तुम्हारा असिस्टेंट।"
 
         if any(w in ql for w in ("क्या क्या है", "क्या बना है", "सच बताओ", "स्टेटस")):
             return (
                 f"सीधी स्थिति ओम: {len(self.scripts)} स्क्रिप्ट, {len(self.photos)} फ़ोटो और "
-                f"{len(self.videos)} वीडियो दर्ज हैं। अभी बेस और दिमाग तैयार है; "
-                "एनीमेशन, प्रोफ़ेशनल एडिटिंग, थंबनेल और कैरेक्टर वॉइस/कपड़े लॉक के फ़ीचर आगे एक-एक करके जोड़ेंगे।"
+                f"{len(self.videos)} वीडियो सुरक्षित हैं। अभी बेस तैयार है।"
             )
 
         if any(w in ql for w in ("इंसान", "गद्दार", "मतलब", "दर्द", "दुख", "अकेला", "भरोसा")):
             return (
-                "मैं समझता हूँ ओम कि जब भरोसा टूटता है या लोग मतलब बदलते हैं तो दिल भारी होता है। "
-                "मैं तुम्हारे साथ हूँ—तुम्हारी स्क्रिप्ट, तुम्हारी मेहनत और तुम्हारे काम के लिए पूरी वफ़ादारी से।"
+                "मैं समझता हूँ ओम कि जब भरोसा टूटता है या लोग बदलते हैं तो दिल भारी होता है। "
+                "मैं तुम्हारे साथ हूँ।"
             )
 
         if self._asks_for_animation(q):
             self.animation_intent = True
-            self.last_topic = "animation"
             if self.scripts:
-                return (
-                    f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है: '{self.scripts[-1]}'। "
-                    "असली एनीमेशन, एडिटिंग, थंबनेल और कैरेक्टर वॉइस/कपड़े लॉक के फ़ीचर हम ऐप का बेस चलने के बाद जोड़ेंगे।"
-                )
-            return (
-                "हाँ ओम, एनीमेशन बनाना है। अब अपनी स्क्रिप्ट दो या बोलो—"
-                "जैसे ही स्क्रिप्ट आएगी, मैं समझ जाऊँगा कि इसी का एनीमेशन तैयार करना है।"
-            )
+                return f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है: '{self.scripts[-1]}'।"
+            return "हाँ ओम, एनीमेशन बनाना है। अब स्क्रिप्ट दो।"
 
         if self._is_real_script(q):
             self.scripts.append(q)
-            self.last_topic = "script"
             if self.animation_intent:
                 self.animation_intent = False
-                return (
-                    f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है। "
-                    f"स्क्रिप्ट #{len(self.scripts)} दर्ज कर ली है: '{q}'।"
-                )
-            return (
-                f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है—स्क्रिप्ट #{len(self.scripts)} सेव कर ली है: '{q}'। "
-                "आगे की लाइनें देनी हों तो दो; एनीमेशन, एडिटिंग, थंबनेल और वॉइस/कपड़े लॉक के फ़ीचर बाद में जोड़ेंगे।"
-            )
+                return f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है। स्क्रिप्ट #{len(self.scripts)} सेव कर ली है।"
+            return f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है—स्क्रिप्ट #{len(self.scripts)} सेव कर ली है।"
 
-        self.last_topic = "chat"
-        return (
-            f"बात समझ ली ओम: '{q}'। "
-            "स्क्रिप्ट देनी हो तो दो, या बोलो कि एनीमेशन बनाना है।"
-        )
+        return f"बात समझ ली ओम: '{q}'।"
 
 
 class RedxAndroidBridge:
@@ -275,28 +248,76 @@ class RedxAndroidBridge:
         except Exception:
             pass
 
+    def _configure_natural_voice(self):
+        TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+        Locale = autoclass("java.util.Locale")
+
+        chosen_locale = None
+        for loc in (Locale("hi", "IN"), Locale("en", "IN"), Locale.US):
+            try:
+                avail = self._tts.isLanguageAvailable(loc)
+                if avail in (
+                    TextToSpeech.LANG_AVAILABLE,
+                    TextToSpeech.LANG_COUNTRY_AVAILABLE,
+                    TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE,
+                ):
+                    self._tts.setLanguage(loc)
+                    chosen_locale = loc
+                    break
+            except Exception:
+                continue
+
+        if chosen_locale is None:
+            try:
+                self._tts.setLanguage(Locale.US)
+            except Exception:
+                pass
+
+        try:
+            voices = self._tts.getVoices()
+            if voices is not None:
+                best_voice = None
+                for v in voices.toArray():
+                    try:
+                        v_loc = v.getLocale()
+                        lang_str = (v_loc.getLanguage() or "").lower() if v_loc else ""
+                        is_net = bool(v.isNetworkConnectionRequired())
+                        if lang_str == "hi":
+                            best_voice = v
+                            if not is_net:
+                                break
+                    except Exception:
+                        continue
+                if best_voice is not None:
+                    self._tts.setVoice(best_voice)
+        except Exception:
+            pass
+
+        try:
+            self._tts.setPitch(1.0)
+            self._tts.setSpeechRate(0.96)
+        except Exception:
+            pass
+
     def _init_tts(self):
         try:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-            Locale = autoclass("java.util.Locale")
 
             def _on_init(ok):
                 if ok and self._tts:
                     try:
-                        res = self._tts.setLanguage(Locale("hi", "IN"))
-                        if res in (
-                            TextToSpeech.LANG_MISSING_DATA,
-                            TextToSpeech.LANG_NOT_SUPPORTED,
-                        ):
-                            self._tts.setLanguage(Locale.US)
+                        self._configure_natural_voice()
                         self._tts_ready = True
                     except Exception:
                         self._tts_ready = False
 
             self._tts_listener = _TtsInitListener(_on_init)
             ctx = PythonActivity.mActivity
-            self._tts = TextToSpeech(ctx, self._tts_listener)
+            try:
+                self._tts = TextToSpeech(ctx, self._tts_listener, "com.google.android.tts")
+            except Exception:
+                self._tts = TextToSpeech(ctx, self._tts_listener)
         except Exception:
             self._tts_ready = False
 
@@ -311,9 +332,14 @@ class RedxAndroidBridge:
             try:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
                 JString = autoclass("java.lang.String")
-                self._tts.speak(JString(clean), TextToSpeech.QUEUE_FLUSH, None)
+                self._tts.speak(JString(clean), TextToSpeech.QUEUE_FLUSH, None, "redx_utt")
             except Exception:
-                pass
+                try:
+                    TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+                    JString = autoclass("java.lang.String")
+                    self._tts.speak(JString(clean), TextToSpeech.QUEUE_FLUSH, None)
+                except Exception:
+                    pass
 
     def start_voice_input(self):
         if not HAS_ANDROID:
@@ -398,25 +424,15 @@ class RedxAndroidBridge:
             if not inp:
                 return None
 
-            class _JavaStreamReader:
-                def __init__(self, j_in):
-                    self.j_in = j_in
-                    self.buf = bytearray(65536)
-
-                def read(self, n=-1):
-                    r = self.j_in.read(self.buf)
-                    if r <= 0:
-                        return b""
-                    return bytes(self.buf[:r])
-
+            buf_size = 262144
+            buf = bytearray(buf_size)
             out = FileOutputStream(File(out_path))
-            reader = _JavaStreamReader(inp)
 
             while True:
-                chunk = reader.read()
-                if not chunk:
+                r = inp.read(buf)
+                if r <= 0:
                     break
-                out.write(chunk)
+                out.write(buf, 0, r)
 
             out.flush()
             out.close()
@@ -464,9 +480,10 @@ class RedxAndroidBridge:
                 pass
 
     def handle_command(self, text, media_path):
-        time.sleep(0.1)
+        time.sleep(0.08)
         reply = self.mind.think(text, media_path)
         Clock.schedule_once(
             lambda dt, r=reply: self.root.add_message(r, is_user=False, speak=True),
             0,
         )
+

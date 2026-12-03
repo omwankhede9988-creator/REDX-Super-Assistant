@@ -8,13 +8,14 @@ from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
-from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.utils import platform
 
-# Pure dark/black background like Gemini
 Window.clearcolor = (0.01, 0.01, 0.02, 1)
+
+REQ_VOICE = 9001
+REQ_GALLERY = 9002
 
 
 class CrashView(BoxLayout):
@@ -40,8 +41,6 @@ class CrashView(BoxLayout):
 
 
 class ChatRow(BoxLayout):
-    """Clean chat row on dark background without heavy boxes."""
-
     def __init__(self, sender, text, is_user=False, **kwargs):
         super().__init__(
             orientation="vertical",
@@ -95,8 +94,9 @@ class RedxBlackUI(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(orientation="vertical", padding=dp(10), spacing=dp(8), **kwargs)
         self.attached_media = None
+        self._tts = None
+        self._activity_bound = False
 
-        # Minimal top bar
         top = BoxLayout(size_hint_y=None, height=dp(42), padding=[dp(6), 0])
         brand = Label(
             text="REDX",
@@ -108,20 +108,19 @@ class RedxBlackUI(BoxLayout):
         )
         brand.bind(size=lambda inst, val: setattr(inst, "text_size", val))
 
-        self.mic_status = Label(
+        self.status_lbl = Label(
             text="Ready",
             halign="right",
             valign="middle",
             font_size="12sp",
             color=(0.55, 0.85, 0.65, 1),
         )
-        self.mic_status.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        self.status_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
 
         top.add_widget(brand)
-        top.add_widget(self.mic_status)
+        top.add_widget(self.status_lbl)
         self.add_widget(top)
 
-        # Scrollable conversation area
         self.scroll = ScrollView(do_scroll_x=False)
         self.messages = BoxLayout(
             orientation="vertical",
@@ -133,7 +132,6 @@ class RedxBlackUI(BoxLayout):
         self.scroll.add_widget(self.messages)
         self.add_widget(self.scroll)
 
-        # Bottom pill bar: [+] [Text/Script Input] [MIC] [Send]
         pill = BoxLayout(
             size_hint_y=None,
             height=dp(54),
@@ -204,9 +202,11 @@ class RedxBlackUI(BoxLayout):
         pill.add_widget(self.send_btn)
         self.add_widget(pill)
 
+        Clock.schedule_once(lambda dt: self._init_android_hooks(), 0.2)
         self.say(
             "REDX",
-            "Main taiyar hoon. Bolkar batayein, script likhein, ya + se video/photo bhejein.",
+            "Main taiyar hoon. Aap kisi bhi bhasha mein bolein ya likhein, main aapko hindi mein bolkar bataunga.",
+            speak_text="मैं तैयार हूँ। आप किसी भी भाषा में बोलें या लिखें, मैं आपको हिंदी में बोलकर बताऊँगा।",
             is_user=False,
         )
 
@@ -221,62 +221,105 @@ class RedxBlackUI(BoxLayout):
             dp(27),
         )
 
-    def say(self, sender, text, is_user=False):
+    def _init_android_hooks(self):
+        if platform != "android":
+            return
+        try:
+            from android import activity
+            from jnius import PythonJavaClass, autoclass, java_method
+
+            if not self._activity_bound:
+                activity.bind(on_activity_result=self._on_activity_result)
+                self._activity_bound = True
+
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+            Locale = autoclass("java.util.Locale")
+            ui = self
+
+            class TtsInitListener(PythonJavaClass):
+                __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
+                __javacontext__ = "app"
+
+                @java_method("(I)V")
+                def onInit(self, status):
+                    if status == TextToSpeech.SUCCESS and ui._tts is not None:
+                        hi_locale = Locale("hi", "IN")
+                        res = ui._tts.setLanguage(hi_locale)
+                        if res == TextToSpeech.LANG_MISSING_DATA or res == TextToSpeech.LANG_NOT_SUPPORTED:
+                            ui._tts.setLanguage(Locale.forLanguageTag("hi-IN"))
+
+            self._tts_listener = TtsInitListener()
+            self._tts = TextToSpeech(PythonActivity.mActivity, self._tts_listener)
+        except Exception:
+            pass
+
+    def speak_hindi(self, spoken_text):
+        if platform != "android" or not spoken_text or self._tts is None:
+            return
+        try:
+            from jnius import autoclass
+
+            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+            Bundle = autoclass("android.os.Bundle")
+            self._tts.speak(spoken_text, TextToSpeech.QUEUE_FLUSH, Bundle(), "redx_utt")
+        except Exception:
+            pass
+
+    def _build_hindi_reply(self, user_text):
+        clean = user_text.strip()
+        if self.attached_media:
+            media_name = os.path.basename(self.attached_media) or self.attached_media
+            return (
+                f"मैंने आपकी बात समझ ली है: \"{clean}\"। "
+                f"गैलरी से जुड़ी फ़ाइल {media_name} के साथ हम आगे का काम करेंगे।"
+            )
+        return (
+            f"मैंने आपकी बात समझ ली है: \"{clean}\"। "
+            f"हमारा एनीमेशन और जवाब हिंदी में ही चलेगा। आगे बताइए क्या करना है।"
+        )
+
+    def say(self, sender, text, is_user=False, speak_text=None):
         self.messages.add_widget(ChatRow(sender=sender, text=text, is_user=is_user))
         Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0.05)
+        if not is_user and speak_text:
+            Clock.schedule_once(lambda dt: self.speak_hindi(speak_text), 0.1)
 
     def on_plus_press(self, instance):
-        if platform == "android":
-            try:
-                from android.permissions import Permission, check_permission, request_permissions
+        if platform != "android":
+            self.say("REDX", "Gallery picker Android phone par khulega.", speak_text="गैलरी पिकर फ़ोन पर खुलेगा।")
+            return
+        try:
+            from android.permissions import Permission, check_permission, request_permissions
+            from jnius import autoclass
 
-                perms = [
-                    Permission.READ_EXTERNAL_STORAGE,
-                    Permission.READ_MEDIA_VIDEO,
-                    Permission.READ_MEDIA_IMAGES,
-                ]
-                missing = [p for p in perms if not check_permission(p)]
-                if missing:
-                    request_permissions(missing)
-            except Exception:
-                pass
+            perms = [
+                Permission.READ_EXTERNAL_STORAGE,
+                Permission.READ_MEDIA_IMAGES,
+                Permission.READ_MEDIA_VIDEO,
+            ]
+            missing = [p for p in perms if not check_permission(p)]
+            if missing:
+                request_permissions(missing)
 
-        box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(10))
-        path_input = TextInput(
-            text="/storage/emulated/0/DCIM/Camera/",
-            hint_text="Video ya photo ka path likhein...",
-            multiline=False,
-            size_hint_y=None,
-            height=dp(44),
-        )
-        actions = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
-        btn_cancel = Button(text="Cancel")
-        btn_ok = Button(text="Attach")
-        actions.add_widget(btn_cancel)
-        actions.add_widget(btn_ok)
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Intent = autoclass("android.content.Intent")
 
-        box.add_widget(Label(text="Media Path (+)", size_hint_y=None, height=dp(26)))
-        box.add_widget(path_input)
-        box.add_widget(actions)
+            pick_intent = Intent(Intent.ACTION_PICK)
+            pick_intent.setType("*/*")
+            mime_types = ["image/*", "video/*"]
+            pick_intent.putExtra(Intent.EXTRA_MIME_TYPES, mime_types)
 
-        pop = Popup(title="Add Video / Photo", content=box, size_hint=(0.9, 0.4))
-        btn_cancel.bind(on_press=pop.dismiss)
-
-        def confirm(btn):
-            p = path_input.text.strip()
-            pop.dismiss()
-            if p:
-                self.attached_media = p
-                self.mic_status.text = "Media Ready"
-                self.say("Aap", f"[Attached: {os.path.basename(p) or p}]", is_user=True)
-                self.say(
-                    "REDX",
-                    "Media mil gaya. Ab boliye ya likhiye iske saath kya karna hai.",
-                    is_user=False,
-                )
-
-        btn_ok.bind(on_press=confirm)
-        pop.open()
+            chooser = Intent.createChooser(pick_intent, "Photo ya Video chunein")
+            PythonActivity.mActivity.startActivityForResult(chooser, REQ_GALLERY)
+            self.status_lbl.text = "Gallery..."
+        except Exception:
+            self.status_lbl.text = "Gallery Err"
+            self.say(
+                "REDX",
+                "Gallery kholne mein dikkat aayi:\n" + traceback.format_exc(),
+                speak_text="गैलरी खोलने में दिक्कत आई है।",
+            )
 
     def on_send_press(self, instance):
         msg = self.input_box.text.strip()
@@ -287,110 +330,95 @@ class RedxBlackUI(BoxLayout):
 
     def process_input(self, text):
         self.say("Aap", text, is_user=True)
-        extra = f"\n[Media: {self.attached_media}]" if self.attached_media else ""
-        self.say(
-            "REDX",
-            f"Aapne kaha: \"{text}\"{extra}\nAb hum iske aage ka logic (character/voice lock, reaction/BGM, animation aur editing) jodne wale hain.",
-            is_user=False,
+        hindi_reply = self._build_hindi_reply(text)
+        self.say("REDX", hindi_reply, is_user=False, speak_text=hindi_reply)
+
+    def _launch_voice_intent(self):
+        from jnius import autoclass
+
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        Intent = autoclass("android.content.Intent")
+        RecognizerIntent = autoclass("android.speech.RecognizerIntent")
+
+        intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        intent.putExtra(
+            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
         )
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+        intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX: Boliye...")
+        PythonActivity.mActivity.startActivityForResult(intent, REQ_VOICE)
 
     def on_mic_press(self, instance):
         if platform != "android":
-            self.mic_status.text = "Android only"
-            self.say("REDX", "Mic speech recognition Android device par chalega.", is_user=False)
+            self.status_lbl.text = "Android only"
+            self.say("REDX", "Mic Android phone par chalega.", speak_text="माइक एंड्रॉइड फ़ोन पर चलेगा।")
             return
-
         try:
             from android.permissions import Permission, check_permission, request_permissions
-            from jnius import PythonJavaClass, autoclass, java_method
 
             if not check_permission(Permission.RECORD_AUDIO):
                 request_permissions([Permission.RECORD_AUDIO])
-                self.mic_status.text = "Allow Mic"
+                self.status_lbl.text = "Allow Mic"
+                self.say(
+                    "REDX",
+                    "Pehle mic permission allow karein, phir dobara MIC dabayein.",
+                    speak_text="पहले माइक की अनुमति दें, फिर दोबारा माइक दबाएँ।",
+                )
                 return
 
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            RecognizerIntent = autoclass("android.content.Intent")
-            Intent = autoclass("android.content.Intent")
-            SpeechRecognizer = autoclass("android.speech.SpeechRecognizer")
-
-            activity = PythonActivity.mActivity
-            ui = self
-
-            class Listener(PythonJavaClass):
-                __javainterfaces__ = ["android/speech/RecognitionListener"]
-                __javacontext__ = "app"
-
-                @java_method("(Landroid/os/Bundle;)V")
-                def onReadyForSpeech(self, params):
-                    Clock.schedule_once(lambda dt: setattr(ui.mic_status, "text", "Sun raha hoon..."), 0)
-
-                @java_method("()V")
-                def onBeginningOfSpeech(self):
-                    pass
-
-                @java_method("(F)V")
-                def onRmsChanged(self, rmsdB):
-                    pass
-
-                @java_method("([B)V")
-                def onBufferReceived(self, buffer):
-                    pass
-
-                @java_method("()V")
-                def onEndOfSpeech(self):
-                    Clock.schedule_once(lambda dt: setattr(ui.mic_status, "text", "Process..."), 0)
-
-                @java_method("(I)V")
-                def onError(self, error):
-                    Clock.schedule_once(
-                        lambda dt: (
-                            setattr(ui.mic_status, "text", f"Mic {error}"),
-                            ui.say("REDX", f"Voice error code: {error}", is_user=False),
-                        ),
-                        0,
-                    )
-
-                @java_method("(Landroid/os/Bundle;)V")
-                def onResults(self, results):
-                    matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    heard = matches.get(0) if matches and matches.size() > 0 else ""
-                    Clock.schedule_once(
-                        lambda dt: (
-                            setattr(ui.mic_status, "text", "Ready"),
-                            ui.process_input(heard) if heard else None,
-                        ),
-                        0,
-                    )
-
-                @java_method("(Landroid/os/Bundle;)V")
-                def onPartialResults(self, partialResults):
-                    pass
-
-                @java_method("(ILandroid/os/Bundle;)V")
-                def onEvent(self, eventType, params):
-                    pass
-
-            def start_listen(dt):
-                rec = SpeechRecognizer.createSpeechRecognizer(activity)
-                lis = Listener()
-                self._listener = lis
-                self._recognizer = rec
-                rec.setRecognitionListener(lis)
-
-                intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                intent.putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
-                )
-                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-                rec.startListening(intent)
-
-            Clock.schedule_once(start_listen, 0)
-
+            self.status_lbl.text = "Mic..."
+            self._launch_voice_intent()
         except Exception:
-            self.mic_status.text = "Mic Error"
-            self.say("REDX", "Mic open karne mein error:\n" + traceback.format_exc(), is_user=False)
+            self.status_lbl.text = "Mic Err"
+            self.say(
+                "REDX",
+                "Mic khulne mein error aaya:\n" + traceback.format_exc(),
+                speak_text="माइक खुलने में समस्या आई है।",
+            )
+
+    def _on_activity_result(self, request_code, result_code, intent):
+        if platform != "android":
+            return
+        try:
+            from jnius import autoclass
+
+            Activity = autoclass("android.app.Activity")
+            RecognizerIntent = autoclass("android.speech.RecognizerIntent")
+
+            if request_code == REQ_VOICE:
+                Clock.schedule_once(lambda dt: setattr(self.status_lbl, "text", "Ready"), 0)
+                if result_code == Activity.RESULT_OK and intent is not None:
+                    matches = intent.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    if matches and matches.size() > 0:
+                        spoken = matches.get(0)
+                        Clock.schedule_once(lambda dt, s=spoken: self.process_input(s), 0)
+            elif request_code == REQ_GALLERY:
+                Clock.schedule_once(lambda dt: setattr(self.status_lbl, "text", "Ready"), 0)
+                if result_code == Activity.RESULT_OK and intent is not None:
+                    uri = intent.getData()
+                    if uri is not None:
+                        uri_str = uri.toString()
+                        self.attached_media = uri_str
+                        Clock.schedule_once(
+                            lambda dt, u=uri_str: self.say(
+                                "REDX",
+                                f"Gallery se media aa gaya hai:\n{u}",
+                                is_user=False,
+                                speak_text="गैलरी से फ़ोटो या वीडियो आ गया है। बताइए इसके साथ क्या करना है।",
+                            ),
+                            0,
+                        )
+        except Exception:
+            Clock.schedule_once(
+                lambda dt: self.say(
+                    "REDX",
+                    "Result padhne mein error:\n" + traceback.format_exc(),
+                    is_user=False,
+                    speak_text="फ़ाइल या आवाज़ पढ़ने में दिक्कत आई है।",
+                ),
+                0,
+            )
 
 
 class REDXApp(App):
@@ -400,7 +428,15 @@ class REDXApp(App):
             if platform == "android":
                 from android.permissions import Permission, request_permissions
 
-                request_permissions([Permission.RECORD_AUDIO, Permission.INTERNET])
+                request_permissions(
+                    [
+                        Permission.RECORD_AUDIO,
+                        Permission.INTERNET,
+                        Permission.READ_EXTERNAL_STORAGE,
+                        Permission.READ_MEDIA_IMAGES,
+                        Permission.READ_MEDIA_VIDEO,
+                    ]
+                )
             return RedxBlackUI()
         except Exception:
             return CrashView(traceback.format_exc())
@@ -408,3 +444,4 @@ class REDXApp(App):
 
 if __name__ == "__main__":
     REDXApp().run()
+

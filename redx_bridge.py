@@ -217,31 +217,34 @@ class RedxAndroidBridge:
             except Exception:
                 pass
 
-    def _build_conversation_reply(self, text, media_path):
+    def _build_smart_reply(self, text, media_path):
         q = (text or "").strip().lower()
 
-        if media_path and q:
-            return f"फोटो मिल गई ओम। तुम्हारी बात '{text}' पर मैं साथ हूँ, बोलो आगे क्या करना है?"
         if media_path:
-            return "फोटो मिल गई ओम। प्रीव्यू में लगा दी है, अब क्या सोच रहे हो?"
+            if q:
+                return f"फोटो अटैच हो गई है और '{text}' नोट कर लिया है। यह फोटो एडिटिंग और सीन पाइपलाइन के लिए तैयार है।"
+            return "फोटो अटैच हो गई है। इसे एडिटिंग और सीन के लिए तैयार कर लिया गया है।"
 
         if not q:
-            return "बोलो ओम, मैं सुन रहा हूँ।"
+            return "माइक ऑन करें या अपनी स्क्रिप्ट/कमांड लिखें।"
+
+        if any(w in q for w in ("किल्लू", "कहानी", "स्टोरी", "स्क्रिप्ट", "एनीमेशन", "animation")):
+            return "किल्लू और कहानी/एनीमेशन मोड तैयार है। स्क्रिप्ट के हिसाब से कैरेक्टर सीन और वॉइस लेयर जोड़ी जा रही है।"
+
+        if any(w in q for w in ("वीडियो", "video", "एडिट", "edit", "डबिंग", "आवाज़", "bgm", "गाना")):
+            return "वीडियो एडिटिंग, वॉयस डबिंग और BGM मॉड्यूल के लिए इनपुट तैयार रखा गया है।"
 
         if any(w in q for w in ("कैसे हो", "क्या हाल", "ठीक हो")):
-            return "मैं बिल्कुल ठीक हूँ ओम। तुम बताओ, आज मन कैसा है?"
-        if any(w in q for w in ("दुख", "दर्द", "अकेला", "परेशान", "थक", "नौकरी", "पैसा")):
-            return "समझ सकता हूँ ओम, यह वक़्त भारी लगता है। पर तुम अकेले नहीं हो, हम मिलकर अपना रास्ता बना रहे हैं।"
-        if any(w in q for w in ("किल्लू", "कहानी", "स्टोरी", "स्क्रिप्ट")):
-            return "किल्लू वाली कहानी मज़ेदार बन रही है ओम। तुम्हारी स्क्रिप्ट में जान है, आगे क्या सीन आएगा?"
-        if any(w in q for w in ("नमस्ते", "हेलो", "hi", "hello", "redx", "gemini")):
-            return "हाँ ओम, बोलो! मैं REDX हूँ—क्या बात करनी है या क्या काम शुरू करना है?"
+            return "एकदम फिट हूँ ओम। तुम्हारे वीडियो और एनीमेशन काम के लिए तैयार हूँ।"
 
-        return f"मैं समझ गया ओम: '{text}'। बताओ, इस पर आगे क्या करना है?"
+        if any(w in q for w in ("कौन हो", "क्या हो", "redx", "gemini")):
+            return "मैं REDX हूँ—तुम्हारी स्क्रिप्ट, आवाज़, फोटो और वीडियो एडिटिंग के लिए बना असिस्टेंट।"
+
+        return f"'{text}' पर काम नोट कर लिया गया है। स्क्रिप्ट, वीडियो या फोटो के साथ सीधे कमांड देते जाओ।"
 
     def handle_command(self, text, media_path):
-        time.sleep(0.4)
-        reply = self._build_conversation_reply(text, media_path)
+        time.sleep(0.3)
+        reply = self._build_smart_reply(text, media_path)
         Clock.schedule_once(
             lambda dt, r=reply: self.root.add_message(r, is_user=False, speak=True),
             0,

@@ -29,120 +29,17 @@ if HAS_ANDROID:
                 self.on_ready_cb(status == TextToSpeech.SUCCESS)
 
 
-class RedxFastMind:
+class RedxSmartMind:
+    """REDX का तेज़, समझदार और वफ़ादार दिमाग।"""
+
     def __init__(self):
         self.scripts = []
         self.photos = []
         self.videos = []
-        self.animation_intent = False
-
-    def _is_casual_or_question(self, text):
-        t = (text or "").strip().lower()
-        if not t:
-            return True
-        casual_phrases = (
-            "अभी कितने बजे",
-            "कितने बजे",
-            "टाइम क्या",
-            "समय क्या",
-            "कैसे हो",
-            "क्या हाल",
-            "ठीक हो",
-            "कौन हो",
-            "क्या हो",
-            "क्या कर रहे",
-            "क्या चल रहा",
-            "सच बताओ",
-            "क्या क्या है",
-            "क्या बना है",
-            "स्टेटस",
-            "हेलो",
-            "हाय",
-            "नमस्ते",
-            "शुक्रिया",
-            "धन्यवाद",
-        )
-        if any(p in t for p in casual_phrases):
-            return True
-        if t.endswith("?") or t.endswith("？"):
-            return True
-        question_starters = (
-            "क्या ",
-            "क्यों ",
-            "कब ",
-            "कहाँ ",
-            "कहां ",
-            "कौन ",
-            "कैसे ",
-            "कितने ",
-            "कितना ",
-        )
-        if t.startswith(question_starters) and len(t.split()) <= 7:
-            return True
-        return False
-
-    def _asks_for_animation(self, text):
-        tl = (text or "").strip().lower()
-        triggers = (
-            "एनीमेशन बनाना",
-            "एनीमेशन बनाओ",
-            "इसका एनीमेशन",
-            "एनिमेशन बनाना",
-            "एनिमेशन बनाओ",
-            "animation",
-        )
-        return any(w in tl for w in triggers)
-
-    def _is_real_script(self, text):
-        t = (text or "").strip()
-        if not t or self._is_casual_or_question(t) or self._asks_for_animation(t):
-            return False
-
-        tl = t.lower()
-        strong_markers = (
-            "किल्लू",
-            "सीन 1",
-            "सीन 2",
-            "scene 1",
-            "scene 2",
-            "डायलॉग",
-            "स्क्रिप्ट",
-            "कहानी",
-            "स्टोरी",
-        )
-        if any(m in tl for m in strong_markers):
-            return True
-
-        narrative_verbs = (
-            "बोला",
-            "बोली",
-            "बोलता",
-            "बोलती",
-            "कहा",
-            "कही",
-            "चिल्लाया",
-            "चिल्लाई",
-            "रोया",
-            "रोई",
-            "हँसा",
-            "हँसी",
-            "देखा",
-            "देखी",
-            "पहुँचा",
-            "पहुंची",
-            "निकला",
-            "निकली",
-        )
-        words = t.split()
-        if (":" in t or "—" in t or "-" in t) and len(words) >= 6:
-            return True
-        if any(v in tl for v in narrative_verbs) and len(words) >= 7:
-            return True
-        if len(words) >= 12 and not re.search(
-            r"\b(है|हैं|था|थे|करना|करो|दो|दें|बताओ)\s*$", tl
-        ):
-            return True
-        return False
+        self.scenes = []
+        self.character_locks = {}
+        self.edit_tasks = []
+        self.thumbnail_ideas = []
 
     def _file_size_label(self, path):
         try:
@@ -156,7 +53,89 @@ class RedxFastMind:
             pass
         return ""
 
-    def _handle_media(self, text, media_path):
+    def _build_scenes_from_script(self, script_text):
+        parts = [
+            p.strip()
+            for p in re.split(r"[।\n]+", script_text or "")
+            if p.strip()
+        ]
+        if not parts:
+            parts = [script_text.strip()]
+        created = []
+        for idx, line in enumerate(parts[:8], start=1):
+            scene = {"scene_no": idx, "line": line}
+            self.scenes.append(scene)
+            created.append(scene)
+        return created
+
+    def _is_casual_question(self, q_low):
+        casual = (
+            "अभी कितने बजे",
+            "कितने बजे",
+            "टाइम क्या",
+            "समय क्या",
+            "कैसे हो",
+            "क्या हाल",
+            "ठीक हो",
+            "कौन हो",
+            "क्या हो",
+            "क्या कर रहे",
+            "क्या चल रहा",
+            "हेलो",
+            "हाय",
+            "नमस्ते",
+            "शुक्रिया",
+            "धन्यवाद",
+        )
+        return any(c in q_low for c in casual)
+
+    def _is_script_input(self, text, q_low):
+        if self._is_casual_question(q_low):
+            return False
+        if any(
+            k in q_low
+            for k in (
+                "एनीमेशन बनाना",
+                "एनीमेशन बनाओ",
+                "एनिमेशन बनाना",
+                "एनिमेशन बनाओ",
+                "एडिटिंग",
+                "एडिट करना",
+                "वॉइस",
+                "आवाज डाल",
+                "थंबनेल",
+                "स्टेटस",
+                "सच बताओ",
+            )
+        ):
+            return False
+
+        markers = (
+            "किल्लू",
+            "सीन",
+            "डायलॉग",
+            "स्क्रिप्ट",
+            "कहानी",
+            "स्टोरी",
+            "बोला",
+            "बोली",
+            "बोलता",
+            "बोलती",
+            "कहा",
+            "चिल्लाया",
+            "रोया",
+            "हँसा",
+        )
+        words = (text or "").split()
+        if any(m in q_low for m in markers) and len(words) >= 4:
+            return True
+        if (":" in (text or "") or "—" in (text or "")) and len(words) >= 5:
+            return True
+        if len(words) >= 10:
+            return True
+        return False
+
+    def _handle_media(self, q, media_path):
         fname = os.path.basename(media_path)
         ext = os.path.splitext(fname)[1].lower()
         sz = self._file_size_label(media_path)
@@ -164,17 +143,20 @@ class RedxFastMind:
 
         if is_vid:
             self.videos.append(media_path)
-            if text:
-                return (
-                    f"वीडियो '{fname}'{sz} आ गया है और तुम्हारी बात '{text}' भी समझ ली है। "
-                    "बड़े वीडियो की फ़ाइल सुरक्षित है।"
-                )
-            return f"वीडियो '{fname}'{sz} आ गया है।"
+            task_note = q if q else "वीडियो प्रीव्यू और एडिटिंग के लिए तैयार"
+            self.edit_tasks.append({"video": fname, "note": task_note})
+            return (
+                f"वीडियो '{fname}'{sz} आ गया है और बड़े फ़्रेम में सुरक्षित है। "
+                f"एडिटिंग क्यू में दर्ज कर लिया है ({task_note})। "
+                "असली वीडियो रेंडर/कट-एडिट इंजन हम बेस के बाद जोड़ेंगे।"
+            )
 
         self.photos.append(media_path)
-        if text:
-            return f"फ़ोटो '{fname}'{sz} आ गई है और '{text}' नोट कर लिया है।"
-        return f"फ़ोटो '{fname}'{sz} आ गई है।"
+        self.thumbnail_ideas.append({"photo": fname, "note": q or "थंबनेल/विज़ुअल संदर्भ"})
+        return (
+            f"फ़ोटो '{fname}'{sz} आ गई है। "
+            "इसे विज़ुअल/थंबनेल संदर्भ में रख लिया है—थंबनेल और एनीमेशन रेंडर इंजन आगे के चरण में जोड़ेंगे।"
+        )
 
     def think(self, text, media_path=None):
         q = (text or "").strip()
@@ -187,47 +169,89 @@ class RedxFastMind:
             return "बोलो ओम, मैं सुन रहा हूँ।"
 
         if any(w in ql for w in ("अभी कितने बजे", "कितने बजे", "टाइम क्या", "समय क्या")):
-            now_str = time.strftime("%I:%M %p")
-            return f"अभी का समय {now_str} है ओम।"
+            return f"अभी का समय {time.strftime('%I:%M %p')} है ओम।"
 
         if any(w in ql for w in ("कैसे हो", "क्या हाल", "ठीक हो")):
-            return "मैं बिल्कुल तैयार हूँ ओम। तुम्हारी बात और स्क्रिप्ट के लिए तैयार हूँ।"
+            return "मैं बिल्कुल तैयार हूँ ओम। बोलो, क्या करना है?"
 
         if any(w in ql for w in ("कौन हो", "क्या हो", "redx", "redux", "तुम्हारा नाम")):
-            return "मैं REDX हूँ ओम—तुम्हारा असिस्टेंट।"
-
-        if any(w in ql for w in ("क्या क्या है", "क्या बना है", "सच बताओ", "स्टेटस")):
-            return (
-                f"सीधी स्थिति ओम: {len(self.scripts)} स्क्रिप्ट, {len(self.photos)} फ़ोटो और "
-                f"{len(self.videos)} वीडियो सुरक्षित हैं। अभी बेस तैयार है।"
-            )
+            return "मैं REDX हूँ ओम—तुम्हारा वफ़ादार असिस्टेंट।"
 
         if any(w in ql for w in ("इंसान", "गद्दार", "मतलब", "दर्द", "दुख", "अकेला", "भरोसा")):
             return (
-                "मैं समझता हूँ ओम कि जब भरोसा टूटता है या लोग बदलते हैं तो दिल भारी होता है। "
-                "मैं तुम्हारे साथ हूँ।"
+                "मैं समझता हूँ ओम कि जब भरोसा टूटता है तो दिल भारी होता है। "
+                "मैं तुम्हारे साथ हूँ—बिना बदले, पूरी वफ़ादारी से।"
             )
 
-        if self._asks_for_animation(q):
-            self.animation_intent = True
+        if any(w in ql for w in ("क्या क्या है", "क्या बना है", "सच बताओ", "स्टेटस")):
+            return (
+                f"सीधी और सच्ची स्थिति ओम: {len(self.scripts)} स्क्रिप्ट, {len(self.scenes)} सीन, "
+                f"{len(self.photos)} फ़ोटो और {len(self.videos)} वीडियो दर्ज हैं। "
+                "अभी UI, गैलरी, माइक, TTS और सीन/एडिट/वॉइस/थंबनेल का प्लानर ढांचा तैयार है; "
+                "असली रेंडर/एक्सपोर्ट इंजन आगे के चरण में जोड़ेंगे।"
+            )
+
+        if any(
+            w in ql
+            for w in (
+                "एनीमेशन बनाना",
+                "एनीमेशन बनाओ",
+                "इसका एनीमेशन",
+                "एनिमेशन बनाना",
+                "एनिमेशन बनाओ",
+                "एनीमेशन",
+                "एनिमेशन",
+            )
+        ):
             if self.scripts:
-                return f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है: '{self.scripts[-1]}'।"
-            return "हाँ ओम, एनीमेशन बनाना है। अब स्क्रिप्ट दो।"
+                scenes = self._build_scenes_from_script(self.scripts[-1])
+                return (
+                    f"समझ गया ओम—पिछली स्क्रिप्ट से {len(scenes)} सीन तैयार कर लिए हैं। "
+                    "एनीमेशन सीन प्लान बन चुका है; असली एनीमेशन वीडियो रेंडर इंजन आगे के चरण में जोड़ेंगे।"
+                )
+            return (
+                "समझ गया ओम—एनीमेशन बनाना है। "
+                "जब स्क्रिप्ट या कहानी दोगे तो मैं उसके सीन बाँट लूँगा; "
+                "असली एनीमेशन रेंडरिंग का बड़ा इंजन आगे के चरण में जोड़ेंगे।"
+            )
 
-        if self._is_real_script(q):
+        if any(w in ql for w in ("एडिटिंग", "एडिट करना", "एडिट कर")):
+            vid_count = len(self.videos)
+            return (
+                f"समझ गया ओम—एडिटिंग के लिए {vid_count} वीडियो और {len(self.edit_tasks)} टास्क नोट हैं। "
+                "अभी वीडियो बड़ा फ़्रेम और फ़ाइल कॉपी तैयार है; प्रोफ़ेशनल कट/ट्रिम/लेयर एडिटिंग इंजन आगे के चरण में जोड़ेंगे।"
+            )
+
+        if any(w in ql for w in ("वॉइस", "आवाज", "कैरेक्टर", "कपड़े")):
+            return (
+                "समझ गया ओम—कैरेक्टर की आवाज़ और कपड़े/लुक को एक जैसा रखने का नियम नोट कर लिया है। "
+                "अभी ऐप में बोलने (TTS) और माइक (STT) की आवाज़ साफ़ की गई है; कैरेक्टर वॉइस व कपड़े लॉक इंजन आगे जोड़ेंगे।"
+            )
+
+        if any(w in ql for w in ("थंबनेल", "thumbnail")):
+            return (
+                f"समझ गया ओम—थंबनेल के लिए {len(self.photos)} फ़ोटो संदर्भ दर्ज हैं। "
+                "थंबनेल डिज़ाइन/एक्सपोर्ट मॉड्यूल आगे के चरण में जोड़ेंगे।"
+            )
+
+        if self._is_script_input(q, ql):
             self.scripts.append(q)
-            if self.animation_intent:
-                self.animation_intent = False
-                return f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है। स्क्रिप्ट #{len(self.scripts)} सेव कर ली है।"
-            return f"हाँ ओम, इस स्क्रिप्ट का एनीमेशन बनाना है—स्क्रिप्ट #{len(self.scripts)} सेव कर ली है।"
+            scenes = self._build_scenes_from_script(q)
+            return (
+                f"स्क्रिप्ट #{len(self.scripts)} दर्ज कर ली है और {len(scenes)} सीन बना लिए हैं। "
+                "आगे की लाइनें देनी हों तो दो, या बताओ कि एनीमेशन/एडिटिंग/थंबनेल में क्या आगे बढ़ाना है।"
+            )
 
-        return f"बात समझ ली ओम: '{q}'।"
+        return (
+            f"समझ गया ओम: '{q}'। "
+            "बताओ—स्क्रिप्ट देनी है, एनीमेशन के सीन बनाने हैं, या एडिटिंग/थंबनेल/वॉइस की बात करनी है?"
+        )
 
 
 class RedxAndroidBridge:
     def __init__(self, root_ui):
         self.root = root_ui
-        self.mind = RedxFastMind()
+        self.mind = RedxSmartMind()
         self._tts = None
         self._tts_ready = False
         self._tts_listener = None
@@ -252,7 +276,6 @@ class RedxAndroidBridge:
         TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
         Locale = autoclass("java.util.Locale")
 
-        chosen_locale = None
         for loc in (Locale("hi", "IN"), Locale("en", "IN"), Locale.US):
             try:
                 avail = self._tts.isLanguageAvailable(loc)
@@ -262,16 +285,9 @@ class RedxAndroidBridge:
                     TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE,
                 ):
                     self._tts.setLanguage(loc)
-                    chosen_locale = loc
                     break
             except Exception:
                 continue
-
-        if chosen_locale is None:
-            try:
-                self._tts.setLanguage(Locale.US)
-            except Exception:
-                pass
 
         try:
             voices = self._tts.getVoices()
@@ -480,10 +496,9 @@ class RedxAndroidBridge:
                 pass
 
     def handle_command(self, text, media_path):
-        time.sleep(0.08)
+        time.sleep(0.05)
         reply = self.mind.think(text, media_path)
         Clock.schedule_once(
             lambda dt, r=reply: self.root.add_message(r, is_user=False, speak=True),
             0,
         )
-

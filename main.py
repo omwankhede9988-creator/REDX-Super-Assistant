@@ -311,13 +311,13 @@ class MediaPreviewStrip(BoxLayout):
             self.thumb.source = path
             self.thumb.reload()
             self.circle_box.add_widget(self.thumb)
-            self.info_lbl.text = f"फोटो: {name}"
+            self.info_lbl.text = f"Photo: {name}"
         elif is_video_file(path):
             self.circle_box.add_widget(self.video_badge)
-            self.info_lbl.text = f"वीडियो: {name}"
+            self.info_lbl.text = f"Video: {name}"
         else:
             self.circle_box.add_widget(self.video_badge)
-            self.info_lbl.text = f"फ़ाइल: {name}"
+            self.info_lbl.text = name
 
         self.height = dp(78)
         self.opacity = 1
@@ -365,7 +365,7 @@ class ChatBubble(BoxLayout):
             img = Image(
                 source=media_path,
                 size_hint_y=None,
-                height=dp(165),
+                height=dp(170),
                 allow_stretch=True,
                 keep_ratio=True,
             )
@@ -382,7 +382,7 @@ class ChatBubble(BoxLayout):
                 Color(0.16, 0.18, 0.24, 1)
                 RoundedRectangle(pos=v_card.pos, size=v_card.size, radius=[dp(12)])
             v_lbl = HindiLabel(
-                text=f"वीडियो: {os.path.basename(media_path)}",
+                text=f"Video: {os.path.basename(media_path)}",
                 font_size=dp(13),
                 color=(0.75, 0.88, 1, 1),
                 halign="left",
@@ -392,30 +392,31 @@ class ChatBubble(BoxLayout):
             v_card.add_widget(v_lbl)
             col.add_widget(v_card)
 
-        bubble_lbl = HindiLabel(
-            text=str(text),
-            color=(1, 1, 1, 1),
-            font_size=dp(15),
-            size_hint_y=None,
-            halign="right" if is_user else "left",
-            valign="middle",
-        )
-        bubble_lbl.bind(
-            width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)),
-            texture_size=lambda inst, ts: setattr(inst, "height", max(dp(26), ts[1] + dp(4))),
-        )
-        col.add_widget(bubble_lbl)
+        if text:
+            bubble_lbl = HindiLabel(
+                text=str(text),
+                color=(1, 1, 1, 1),
+                font_size=dp(15),
+                size_hint_y=None,
+                halign="right" if is_user else "left",
+                valign="middle",
+            )
+            bubble_lbl.bind(
+                width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)),
+                texture_size=lambda inst, ts: setattr(inst, "height", max(dp(26), ts[1] + dp(4))),
+            )
+            col.add_widget(bubble_lbl)
 
         if show_spinner:
             spin_row = BoxLayout(
                 orientation="horizontal",
                 size_hint_y=None,
-                height=dp(48),
+                height=dp(46),
                 spacing=dp(10),
             )
             self.spinner = ThreeArrowsSpinner()
             spin_txt = HindiLabel(
-                text="जवाब और काम तैयार हो रहा है...",
+                text="REDX सोच रहा है...",
                 font_size=dp(13),
                 color=(0.65, 0.82, 1, 1),
                 halign="left",
@@ -492,7 +493,7 @@ class RedxRoot(BoxLayout):
 
         self.composer = RoundedComposerBar(padding=[dp(14), dp(2)])
         self.input_box = HindiTextInput(
-            hint_text="सवाल पूछें, स्क्रिप्ट दें या बोलें...",
+            hint_text="REDX से बात करें...",
             multiline=False,
             background_color=(0, 0, 0, 0),
             foreground_color=(1, 1, 1, 1),
@@ -515,9 +516,8 @@ class RedxRoot(BoxLayout):
         bottom.add_widget(self.action_btn)
         self.add_widget(bottom)
 
-        font_msg = "हिंदी फॉन्ट लोड है।" if HINDI_FONT else "डिफ़ॉल्ट फॉन्ट चल रहा है।"
         self.add_message(
-            f"REDX तैयार है। {font_msg} सवाल पूछें, बोलें या + से फोटो चुनें।",
+            "नमस्ते ओम! मैं REDX हूँ। बोलो या लिखो, मैं साथ हूँ।",
             is_user=False,
             speak=True,
         )
@@ -552,8 +552,8 @@ class RedxRoot(BoxLayout):
                         except TypeError:
                             self.bridge = cls()
                         return
-            except Exception as e:
-                self.add_message(f"Bridge एरर ({mod_name}): {e}", is_user=False)
+            except Exception:
+                pass
 
     def speak_text(self, text):
         if not text:
@@ -561,9 +561,8 @@ class RedxRoot(BoxLayout):
         if self.bridge and hasattr(self.bridge, "speak"):
             try:
                 self.bridge.speak(str(text))
-                return
-            except Exception as e:
-                self.add_message(f"बोलने में त्रुटि: {e}", is_user=False)
+            except Exception:
+                pass
 
     def add_message(self, text, is_user=False, media_path=None, show_spinner=False, speak=False):
         bubble = None
@@ -576,16 +575,10 @@ class RedxRoot(BoxLayout):
             )
             self.chat_list.add_widget(bubble)
             Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0.05)
-        except Exception as e:
-            err = HindiLabel(
-                text=str(e),
-                size_hint_y=None,
-                height=dp(40),
-                color=(1, 0.4, 0.4, 1),
-            )
-            self.chat_list.add_widget(err)
+        except Exception:
+            pass
 
-        if not is_user and speak:
+        if not is_user and speak and text:
             self.speak_text(text)
         return bubble
 
@@ -610,20 +603,16 @@ class RedxRoot(BoxLayout):
             try:
                 self.bridge.pick_media()
                 return
-            except Exception as e:
-                self.add_message(f"गैलरी त्रुटि: {e}", is_user=False)
-                return
-        self.add_message("गैलरी ब्रिज उपलब्ध नहीं है।", is_user=False)
+            except Exception:
+                pass
 
     def on_mic_click(self, instance):
         if self.bridge and hasattr(self.bridge, "start_voice_input"):
             try:
                 self.bridge.start_voice_input()
                 return
-            except Exception as e:
-                self.add_message(f"माइक त्रुटि: {e}", is_user=False)
-                return
-        self.add_message("माइक ब्रिज उपलब्ध नहीं है।", is_user=False)
+            except Exception:
+                pass
 
     def _run_background_task(self, text, media, status_bubble):
         try:
@@ -631,20 +620,31 @@ class RedxRoot(BoxLayout):
                 self.bridge.handle_command(text, media)
             else:
                 time.sleep(0.5)
+                reply = self._default_reply(text, media)
                 Clock.schedule_once(
-                    lambda dt: self.add_message(
-                        f"आपने पूछा: {text or 'मीडिया'}। REDX तैयार है।",
-                        is_user=False,
-                        speak=True,
-                    ),
+                    lambda dt, r=reply: self.add_message(r, is_user=False, speak=True),
                     0,
                 )
         except Exception:
-            err_txt = f"त्रुटि:\n{traceback.format_exc()}"
-            Clock.schedule_once(lambda dt: self.add_message(err_txt, is_user=False), 0)
+            pass
         finally:
             if status_bubble:
-                Clock.schedule_once(lambda dt: status_bubble.stop_spinner(), 0)
+                Clock.schedule_once(lambda dt: self._remove_bubble(status_bubble), 0)
+
+    def _remove_bubble(self, bubble):
+        try:
+            bubble.stop_spinner()
+            if bubble.parent:
+                bubble.parent.remove_widget(bubble)
+        except Exception:
+            pass
+
+    def _default_reply(self, text, media):
+        if media and text:
+            return f"फोटो मिल गई ओम। तुम्हारी बात '{text}' पर मैं साथ हूँ।"
+        if media:
+            return "फोटो मिल गई ओम। इसे यहाँ रख लिया है, आगे क्या करना है?"
+        return f"मैं सुन रहा हूँ ओम: {text}। बोलो आगे क्या बात है?"
 
     def on_send(self, instance):
         text = (self.input_box.text or "").strip()
@@ -655,11 +655,11 @@ class RedxRoot(BoxLayout):
         self.input_box.text = ""
         self.clear_media()
 
-        user_label = text if text else "फोटो/मीडिया भेजा गया"
+        user_label = text if text else "फोटो भेजी"
         self.add_message(user_label, is_user=True, media_path=media)
 
         status_bubble = self.add_message(
-            user_label,
+            "",
             is_user=False,
             show_spinner=True,
             speak=False,

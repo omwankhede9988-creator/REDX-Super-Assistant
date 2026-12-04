@@ -4,10 +4,11 @@ import os
 import shutil
 import threading
 import time
+import traceback
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
+from kivy.graphics import Color, Ellipse, Line, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
@@ -17,7 +18,7 @@ from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 
 Window.clearcolor = (0.04, 0.04, 0.05, 1)
-Window.softinput_mode = "pan"
+Window.softinput_mode = "resize"
 
 try:
     from jnius import autoclass
@@ -37,7 +38,10 @@ def _data_dir():
             return app.user_data_dir
     except Exception:
         pass
-    return os.path.dirname(os.path.abspath(__file__)) or "."
+    try:
+        return os.path.dirname(os.path.abspath(__file__)) or "."
+    except Exception:
+        return "."
 
 
 def _gallery_dir():
@@ -49,7 +53,10 @@ def _gallery_dir():
         except Exception:
             pass
     out = os.path.join(_data_dir(), "REDX_Gallery")
-    os.makedirs(out, exist_ok=True)
+    try:
+        os.makedirs(out, exist_ok=True)
+    except Exception:
+        pass
     return out
 
 
@@ -57,18 +64,18 @@ def _state_path():
     return os.path.join(_data_dir(), "redx_state.json")
 
 
-def find_devanagari_font():
+def _find_hindi_font():
     try:
-        base_dir = os.path.dirname(os.path.abspath(__file__))
+        base = os.path.dirname(os.path.abspath(__file__))
     except Exception:
-        base_dir = "."
+        base = "."
 
     candidates = [
-        os.path.join(base_dir, "hindi.ttf"),
-        os.path.join(base_dir, "NotoSansDevanagari-Regular.ttf"),
-        os.path.join(base_dir, "NotoSansDevanagari-Bold.ttf"),
-        os.path.join(base_dir, "assets", "hindi.ttf"),
-        os.path.join(base_dir, "assets", "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(base, "hindi.ttf"),
+        os.path.join(base, "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(base, "NotoSansDevanagari-Bold.ttf"),
+        os.path.join(base, "assets", "hindi.ttf"),
+        os.path.join(base, "assets", "NotoSansDevanagari-Regular.ttf"),
         "/system/fonts/NotoSansDevanagari-Regular.ttf",
         "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
         "/system/fonts/NotoSerifDevanagari-Regular.ttf",
@@ -94,11 +101,11 @@ def find_devanagari_font():
     return None
 
 
-DEV_FONT = find_devanagari_font()
+HINDI_FONT = _find_hindi_font()
 
 
-def _to_roman(s):
-    table = {
+def _devanagari_to_hinglish(s):
+    m = {
         "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
         "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
         "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
@@ -120,8 +127,8 @@ def _to_roman(s):
         code = ord(ch)
         if code < 128:
             out.append(ch)
-        elif ch in table:
-            out.append(table[ch])
+        elif ch in m:
+            out.append(m[ch])
         elif 0x0900 <= code <= 0x097F:
             out.append("")
         else:
@@ -131,19 +138,19 @@ def _to_roman(s):
 
 def _safe_text(val):
     s = "" if val is None else str(val)
-    if DEV_FONT:
+    if HINDI_FONT:
         return s
     try:
         s.encode("ascii")
         return s
     except Exception:
-        return _to_roman(s)
+        return _devanagari_to_hinglish(s)
 
 
-class CleanLabel(Label):
+class SafeLabel(Label):
     def __init__(self, **kwargs):
-        if DEV_FONT and "font_name" not in kwargs:
-            kwargs["font_name"] = DEV_FONT
+        if HINDI_FONT and "font_name" not in kwargs:
+            kwargs["font_name"] = HINDI_FONT
         if "text" in kwargs:
             kwargs["text"] = _safe_text(kwargs["text"])
         super().__init__(**kwargs)
@@ -154,13 +161,16 @@ class CleanLabel(Label):
 
     @text.setter
     def text(self, val):
-        Label.text.fset(self, _safe_text(val))
+        try:
+            Label.text.fset(self, _safe_text(val))
+        except Exception:
+            pass
 
 
-class CleanInput(TextInput):
+class SafeTextInput(TextInput):
     def __init__(self, **kwargs):
-        if DEV_FONT and "font_name" not in kwargs:
-            kwargs["font_name"] = DEV_FONT
+        if HINDI_FONT and "font_name" not in kwargs:
+            kwargs["font_name"] = HINDI_FONT
         if "text" in kwargs:
             kwargs["text"] = _safe_text(kwargs["text"])
         if "hint_text" in kwargs:
@@ -235,7 +245,7 @@ class CircleIconButton(ButtonBehavior, Widget):
             elif self.kind == "plus":
                 Color(0.15, 0.17, 0.22, 1)
                 Ellipse(pos=self.pos, size=self.size)
-                Color(0.35, 0.65, 1.0, 0.6)
+                Color(0.35, 0.65, 1.0, 0.65)
                 Line(circle=(cx, cy, r - dp(1)), width=dp(1.2))
                 Color(1, 1, 1, 1)
                 arm = dp(8.5)
@@ -288,8 +298,8 @@ class SaveGalleryBtn(ButtonBehavior, BoxLayout):
             pos=lambda inst, p: setattr(self._bg, "pos", p),
             size=lambda inst, s: setattr(self._bg, "size", s),
         )
-        self.lbl = CleanLabel(
-            text="Save to Gallery",
+        self.lbl = SafeLabel(
+            text="गैलरी में सेव करें",
             font_size=dp(13),
             bold=True,
             color=(1, 1, 1, 1),
@@ -303,7 +313,7 @@ class SaveGalleryBtn(ButtonBehavior, BoxLayout):
     def _pressed(self, *args):
         if callable(self._on_save):
             self._on_save()
-        self.lbl.text = "Saved to Gallery"
+        self.lbl.text = "गैलरी में सेव हो गया"
         with self.canvas.before:
             Color(0.12, 0.62, 0.36, 1)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
@@ -345,7 +355,7 @@ class ChatBubble(BoxLayout):
         )
 
         if text:
-            lbl = CleanLabel(
+            lbl = SafeLabel(
                 text=str(text),
                 color=(1, 1, 1, 1),
                 font_size=dp(15),
@@ -370,7 +380,7 @@ class ChatBubble(BoxLayout):
                 spacing=dp(8),
             )
             self.dots = ThreeDotsLoader()
-            self.pct_lbl = CleanLabel(
+            self.pct_lbl = SafeLabel(
                 text=str(progress_text or "0%"),
                 size_hint=(None, 1),
                 width=dp(62),
@@ -428,12 +438,12 @@ class RedxRoot(BoxLayout):
         self._busy = False
         self._history = []
         self._req_media = 7788
-        self._last_picked_path = ""
+        self._last_media_path = ""
         self._build_ui()
-        self._bind_android_gallery()
+        self._bind_gallery_result()
         Clock.schedule_once(self._load_state, 0.1)
 
-    def _bind_android_gallery(self):
+    def _bind_gallery_result(self):
         if HAS_ANDROID and android_activity:
             try:
                 android_activity.bind(on_activity_result=self._on_activity_result)
@@ -448,7 +458,7 @@ class RedxRoot(BoxLayout):
             inp = resolver.openInputStream(uri)
             if not inp:
                 return ""
-            out_path = os.path.join(_data_dir(), f"redx_pick_{int(time.time())}.mp4")
+            out_path = os.path.join(_data_dir(), f"redx_media_{int(time.time())}.mp4")
             with open(out_path, "wb") as out_f:
                 buf = bytearray(65536)
                 while True:
@@ -469,20 +479,36 @@ class RedxRoot(BoxLayout):
             if request_code != self._req_media or not intent:
                 return
             uri = intent.getData()
-            picked_path = ""
-            if uri:
-                picked_path = self._copy_uri_to_local(uri)
-            self._last_picked_path = picked_path
+            local_p = self._copy_uri_to_local(uri) if uri else ""
+            if local_p:
+                self._last_media_path = local_p
             Clock.schedule_once(
-                lambda dt, p=picked_path: self._start_task(
-                    "Gallery media selected",
-                    "100% done Om. Media ready hai, Save to Gallery daba sakte ho.",
+                lambda dt: self._start_task(
+                    "गैलरी से वीडियो / फ़ोटो चुना गया",
+                    "100% पूरा हुआ ओम। वीडियो/फ़ोटो तैयार है, गैलरी में सेव करें दबा सकते हो।",
                     with_save=True,
                 ),
                 0,
             )
         except Exception:
             pass
+
+    def _open_gallery_picker(self):
+        if not (HAS_ANDROID and autoclass):
+            return False
+        try:
+            Intent = autoclass("android.content.Intent")
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            act = getattr(PythonActivity, "mActivity", None)
+            if not act:
+                return False
+            intent = Intent(Intent.ACTION_GET_CONTENT)
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
+            intent.setType("*/*")
+            act.startActivityForResult(intent, self._req_media)
+            return True
+        except Exception:
+            return False
 
     def _save_state(self):
         try:
@@ -522,7 +548,7 @@ class RedxRoot(BoxLayout):
             pass
 
         self.add_message(
-            "REDX ready Om. Video, photo ya baat bhejo.",
+            "REDX तैयार है ओम। वीडियो, फ़ोटो या संदेश भेजो।",
             is_user=False,
             save=True,
         )
@@ -536,7 +562,7 @@ class RedxRoot(BoxLayout):
     def _build_ui(self):
         header = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
         header.add_widget(Widget(size_hint_x=0.15))
-        title = CleanLabel(
+        title = SafeLabel(
             text="REDX",
             bold=True,
             font_size=dp(22),
@@ -567,8 +593,8 @@ class RedxRoot(BoxLayout):
         bottom = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(8))
         self.plus_btn = CircleIconButton(kind="plus", on_release=self._on_plus)
 
-        self.input_box = CleanInput(
-            hint_text="Type here...",
+        self.input_box = SafeTextInput(
+            hint_text="यहाँ लिखो...",
             multiline=False,
             background_color=(0.12, 0.13, 0.17, 1),
             foreground_color=(1, 1, 1, 1),
@@ -605,11 +631,11 @@ class RedxRoot(BoxLayout):
     def _do_save_gallery(self):
         try:
             out_dir = _gallery_dir()
-            if self._last_picked_path and os.path.exists(self._last_picked_path):
-                base = os.path.basename(self._last_picked_path)
-                shutil.copy2(self._last_picked_path, os.path.join(out_dir, f"REDX_{base}"))
+            if self._last_media_path and os.path.exists(self._last_media_path):
+                base = os.path.basename(self._last_media_path)
+                shutil.copy2(self._last_media_path, os.path.join(out_dir, f"REDX_{base}"))
             else:
-                marker = os.path.join(out_dir, f"REDX_Export_{int(time.time())}.txt")
+                marker = os.path.join(out_dir, f"REDX_Output_{int(time.time())}.txt")
                 with open(marker, "w", encoding="utf-8") as f:
                     f.write("REDX Gallery Export Ready\n")
         except Exception:
@@ -647,7 +673,7 @@ class RedxRoot(BoxLayout):
 
         def _worker():
             try:
-                for p in (20, 45, 75, 100):
+                for p in (25, 55, 85, 100):
                     Clock.schedule_once(lambda dt, val=p, b=dots_b: b.set_progress(val), 0)
                     time.sleep(0.22)
                 Clock.schedule_once(
@@ -667,26 +693,12 @@ class RedxRoot(BoxLayout):
         if bubble.parent:
             bubble.parent.remove_widget(bubble)
 
-    def _open_android_gallery(self):
-        if HAS_ANDROID and autoclass:
-            try:
-                Intent = autoclass("android.content.Intent")
-                PythonActivity = autoclass("org.kivy.android.PythonActivity")
-                intent = Intent(Intent.ACTION_PICK)
-                intent.setType("*/*")
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
-                PythonActivity.mActivity.startActivityForResult(intent, self._req_media)
-                return True
-            except Exception:
-                pass
-        return False
-
     def _on_plus(self, instance):
-        if self._open_android_gallery():
+        if self._open_gallery_picker():
             return
         self._start_task(
-            "Video / Photo added",
-            "100% done Om. Media ready hai, Save to Gallery daba sakte ho.",
+            "वीडियो / फ़ोटो जोड़ा गया",
+            "100% पूरा हुआ ओम। वीडियो/फ़ोटो तैयार है, गैलरी में सेव करें दबा सकते हो।",
             with_save=True,
         )
 
@@ -694,7 +706,11 @@ class RedxRoot(BoxLayout):
         if self.action_btn.kind == "send":
             self._on_send(instance)
         else:
-            self._start_task("Voice / Mic", "100% done Om. Voice input ready hai.", with_save=False)
+            self._start_task(
+                "माइक / वॉइस इनपुट",
+                "100% पूरा हुआ ओम। वॉइस तैयार है।",
+                with_save=False,
+            )
 
     def _on_send(self, instance):
         txt = (self.input_box.text or "").strip()
@@ -702,7 +718,7 @@ class RedxRoot(BoxLayout):
             return
         self.input_box.text = ""
         self.action_btn.set_kind("mic")
-        self._start_task(txt, f"100% done Om: {txt}", with_save=True)
+        self._start_task(txt, f"100% पूरा हुआ ओम: {txt}", with_save=True)
 
 
 class RedxApp(App):
@@ -711,8 +727,15 @@ class RedxApp(App):
         self._root = None
 
     def build(self):
-        self._root = RedxRoot()
-        return self._root
+        try:
+            self._root = RedxRoot()
+            return self._root
+        except Exception:
+            box = BoxLayout(padding=dp(16))
+            box.add_widget(
+                SafeLabel(text=traceback.format_exc(), color=(1, 0.3, 0.3, 1), font_size=dp(12))
+            )
+            return box
 
     def on_pause(self):
         if self._root:

@@ -216,7 +216,7 @@ class HindiSpeaker:
         clean = " ".join(_safe_text(text).split())
         if not clean:
             return
-        spoken_txt = clean[:480]
+        spoken_txt = clean[:520]
         if self._ready and self._tts is not None:
             try:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
@@ -402,25 +402,25 @@ class PasteChipBtn(ButtonBehavior, BoxLayout):
         super().__init__(
             orientation="horizontal",
             size_hint=(None, None),
-            size=(dp(56), dp(32)),
-            padding=[dp(6), dp(4)],
+            size=(dp(60), dp(34)),
+            padding=[dp(4), dp(2)],
             always_release=True,
             **kwargs,
         )
         self._on_paste = on_paste
         try:
             with self.canvas.before:
-                Color(0.18, 0.22, 0.30, 1)
+                Color(0.18, 0.24, 0.36, 1)
                 self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
             self.bind(
                 pos=lambda inst, p: setattr(self._bg, "pos", p),
                 size=lambda inst, s: setattr(self._bg, "size", s),
             )
-            lbl = SafeLabel(
-                text="पेस्ट",
+            lbl = Label(
+                text="Paste",
                 font_size=dp(12),
                 bold=True,
-                color=(0.82, 0.92, 1, 1),
+                color=(0.88, 0.95, 1, 1),
                 halign="center",
                 valign="middle",
             )
@@ -507,6 +507,52 @@ class SaveGalleryBtn(ButtonBehavior, BoxLayout):
             pass
 
 
+class CopyReplyBtn(ButtonBehavior, BoxLayout):
+    def __init__(self, text_to_copy="", on_copied=None, **kwargs):
+        super().__init__(
+            orientation="horizontal",
+            size_hint_y=None,
+            height=dp(36),
+            padding=[dp(12), dp(6)],
+            always_release=True,
+            **kwargs,
+        )
+        self._text_to_copy = text_to_copy or ""
+        self._on_copied = on_copied
+        try:
+            with self.canvas.before:
+                Color(0.18, 0.24, 0.34, 1)
+                self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+            self.bind(
+                pos=lambda inst, p: setattr(self._bg, "pos", p),
+                size=lambda inst, s: setattr(self._bg, "size", s),
+            )
+            self.lbl = SafeLabel(
+                text="कॉपी करें",
+                font_size=dp(13),
+                bold=True,
+                color=(0.88, 0.95, 1, 1),
+                halign="center",
+                valign="middle",
+            )
+            self.lbl.bind(size=lambda inst, s: setattr(inst, "text_size", s))
+            self.add_widget(self.lbl)
+            self.bind(on_release=self._pressed)
+        except Exception:
+            pass
+
+    def _pressed(self, *args):
+        try:
+            if callable(self._on_copied):
+                self._on_copied(self._text_to_copy)
+            self.lbl.text = "कॉपी हो गया"
+            with self.canvas.before:
+                Color(0.16, 0.45, 0.32, 1)
+                self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+        except Exception:
+            pass
+
+
 class ChatBubble(BoxLayout):
     def __init__(
         self,
@@ -517,11 +563,13 @@ class ChatBubble(BoxLayout):
         progress_text="0%",
         show_save=False,
         on_save=None,
+        on_copy=None,
         **kwargs,
     ):
         super().__init__(
             orientation="horizontal",
             size_hint_y=None,
+            height=dp(70),
             padding=[dp(6), dp(5)],
             **kwargs,
         )
@@ -532,6 +580,7 @@ class ChatBubble(BoxLayout):
             col = BoxLayout(
                 orientation="vertical",
                 size_hint=(0.86, None),
+                height=dp(60),
                 padding=[dp(14), dp(12)],
                 spacing=dp(8),
             )
@@ -556,21 +605,30 @@ class ChatBubble(BoxLayout):
 
             clean_txt = _safe_text(text)
             if clean_txt:
+                est_lines = max(
+                    1,
+                    sum(max(1, math.ceil(len(line) / 28.0)) for line in clean_txt.split("\n")),
+                )
                 lbl = SafeLabel(
                     text=clean_txt,
                     color=(1, 1, 1, 1),
                     font_size=dp(15),
                     line_height=1.28,
                     size_hint_y=None,
+                    height=max(dp(36), dp(22) * est_lines + dp(12)),
                     halign="right" if is_user else "left",
                     valign="top",
                 )
-                lbl.bind(
-                    width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)),
-                    texture_size=lambda inst, ts: setattr(
-                        inst, "height", max(dp(34), ts[1] + dp(14))
-                    ),
-                )
+                lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(60), w), None)))
+
+                def _sync_lbl_h(inst, ts):
+                    try:
+                        if ts and ts[1] > dp(10):
+                            inst.height = max(inst.height, ts[1] + dp(12))
+                    except Exception:
+                        pass
+
+                lbl.bind(texture_size=_sync_lbl_h)
                 col.add_widget(lbl)
 
             if show_dots:
@@ -597,14 +655,15 @@ class ChatBubble(BoxLayout):
                 col.add_widget(row)
 
             if not is_user and show_save:
+                col.add_widget(CopyReplyBtn(text_to_copy=clean_txt, on_copied=on_copy))
                 col.add_widget(SaveGalleryBtn(on_save=on_save))
 
             def _recalc(*a):
                 try:
-                    h = dp(28)
+                    h = dp(24)
                     for c in col.children:
-                        h += c.height + dp(8)
-                    col.height = max(dp(46), h)
+                        h += max(dp(24), float(c.height or 0)) + dp(8)
+                    col.height = max(dp(52), h)
                     self.height = col.height + dp(10)
                 except Exception:
                     pass
@@ -612,7 +671,8 @@ class ChatBubble(BoxLayout):
             for c in col.children:
                 c.bind(height=_recalc)
             col.bind(children=_recalc)
-            Clock.schedule_once(_recalc, 0)
+            _recalc()
+            Clock.schedule_once(_recalc, 0.05)
 
             if is_user:
                 self.add_widget(BoxLayout(size_hint_x=0.14))
@@ -650,8 +710,8 @@ class RedxRoot(BoxLayout):
         self._busy = False
         self._history = []
         self._notes = []
-        self._req_media = 9901
-        self._req_speech = 9902
+        self._req_media = 10101
+        self._req_speech = 10102
         self._last_media_path = ""
         self._last_media_name = ""
         self._last_media_kind = ""
@@ -707,6 +767,33 @@ class RedxRoot(BoxLayout):
             except Exception:
                 pass
         return ""
+
+    def _copy_to_clipboard(self, txt):
+        clean = _safe_text(txt or "").strip()
+        if not clean:
+            return
+        try:
+            Clipboard.copy(clean)
+        except Exception:
+            pass
+        if HAS_ANDROID and autoclass:
+            try:
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                Context = autoclass("android.content.Context")
+                ClipData = autoclass("android.content.ClipData")
+                act = getattr(PythonActivity, "mActivity", None)
+                if act:
+                    def _do_copy():
+                        try:
+                            cm = act.getSystemService(Context.CLIPBOARD_SERVICE)
+                            if cm:
+                                clip = ClipData.newPlainText("REDX", clean)
+                                cm.setPrimaryClip(clip)
+                        except Exception:
+                            pass
+                    act.runOnUiThread(_do_copy)
+            except Exception:
+                pass
 
     def _on_paste_clicked(self):
         pasted = self._read_clipboard()
@@ -854,7 +941,7 @@ class RedxRoot(BoxLayout):
         if not clean_spoken:
             return
         self._notes.append(clean_spoken)
-        self._notes = self._notes[-100:]
+        self._notes = self._notes[-120:]
         p_path = self._pending_photo_path
         self._pending_photo_path = ""
         self._set_top_photo_bar("")
@@ -939,8 +1026,8 @@ class RedxRoot(BoxLayout):
                 json.dump(
                     {
                         "voice_active": bool(self.voice_active),
-                        "notes": self._notes[-100:],
-                        "history": self._history[-100:],
+                        "notes": self._notes[-120:],
+                        "history": self._history[-120:],
                     },
                     f,
                     ensure_ascii=False,
@@ -966,12 +1053,12 @@ class RedxRoot(BoxLayout):
                     data = json.load(f) or {}
                 self.voice_active = bool(data.get("voice_active", True))
                 self.voice_btn.set_active(self.voice_active)
-                self._notes = list(data.get("notes") or [])[-100:]
+                self._notes = list(data.get("notes") or [])[-120:]
         except Exception:
             pass
 
         self.add_message(
-            "REDX स्टूडियो तैयार है। '+' से फ़ोटो/वीडियो लाओ, 'पेस्ट' से स्क्रिप्ट डालो, या बोलकर/लिखकर अपनी कहानी बताओ।",
+            "REDX स्टूडियो तैयार है। '+' से फ़ोटो/वीडियो लाओ, 'Paste' से स्क्रिप्ट डालो, या बोलकर/लिखकर अपनी कहानी बताओ।",
             is_user=False,
             show_save=False,
             save=False,
@@ -1017,8 +1104,8 @@ class RedxRoot(BoxLayout):
         self.chat_list = BoxLayout(
             orientation="vertical",
             size_hint_y=None,
-            spacing=dp(8),
-            padding=[0, dp(4)],
+            spacing=dp(10),
+            padding=[0, dp(6)],
         )
         self.chat_list.bind(minimum_height=self.chat_list.setter("height"))
         self.scroll.add_widget(self.chat_list)
@@ -1100,6 +1187,7 @@ class RedxRoot(BoxLayout):
             progress_text=progress_text,
             show_save=show_save,
             on_save=self._save_all_data,
+            on_copy=self._copy_to_clipboard,
         )
         self.chat_list.add_widget(bubble)
         Clock.schedule_once(self._scroll_bottom, 0.05)
@@ -1187,7 +1275,7 @@ class RedxRoot(BoxLayout):
     def _submit_text_or_photo(self, txt):
         if txt:
             self._notes.append(txt)
-            self._notes = self._notes[-100:]
+            self._notes = self._notes[-120:]
 
         p_path = self._pending_photo_path
         self._pending_photo_path = ""

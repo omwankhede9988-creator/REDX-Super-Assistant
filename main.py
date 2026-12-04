@@ -16,12 +16,19 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 
-Window.clearcolor = (0.04, 0.04, 0.05, 1)
-Window.softinput_mode = "pan"
+try:
+    Window.clearcolor = (0.04, 0.04, 0.05, 1)
+    Window.softinput_mode = "pan"
+except Exception:
+    pass
 
 
 def find_hindi_font():
-    base_dir = os.path.dirname(os.path.abspath(__file__))
+    try:
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+    except Exception:
+        base_dir = "."
+
     candidates = [
         os.path.join(base_dir, "hindi.ttf"),
         os.path.join(base_dir, "NotoSansDevanagari-Regular.ttf"),
@@ -34,8 +41,11 @@ def find_hindi_font():
         "/system/fonts/DroidSansDevanagari-Regular.ttf",
     ]
     for path in candidates:
-        if path and os.path.exists(path) and os.path.getsize(path) > 10000:
-            return path
+        try:
+            if path and os.path.exists(path) and os.path.getsize(path) > 10000:
+                return path
+        except Exception:
+            pass
 
     fonts_dir = "/system/fonts"
     if os.path.isdir(fonts_dir):
@@ -61,7 +71,7 @@ def _safe_text(txt):
     try:
         s.encode("ascii")
         return s
-    except UnicodeEncodeError:
+    except Exception:
         pass
     trans = {
         "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
@@ -79,11 +89,14 @@ def _safe_text(txt):
     }
     out = []
     for ch in s:
-        if ord(ch) < 128:
-            out.append(ch)
-        elif ch in trans:
-            out.append(trans[ch])
-        else:
+        try:
+            if ord(ch) < 128:
+                out.append(ch)
+            elif ch in trans:
+                out.append(trans[ch])
+            else:
+                out.append("*")
+        except Exception:
             out.append("*")
     return "".join(out)
 
@@ -102,7 +115,10 @@ class HindiLabel(Label):
 
     @text.setter
     def text(self, val):
-        Label.text.fset(self, _safe_text(val))
+        try:
+            Label.text.fset(self, _safe_text(val))
+        except Exception:
+            pass
 
 
 class HindiTextInput(TextInput):
@@ -119,27 +135,33 @@ class HindiTextInput(TextInput):
 def is_image_file(path):
     if not path:
         return False
-    return os.path.splitext(path)[1].lower() in (
-        ".jpg",
-        ".jpeg",
-        ".png",
-        ".webp",
-        ".bmp",
-    )
+    try:
+        return os.path.splitext(str(path))[1].lower() in (
+            ".jpg",
+            ".jpeg",
+            ".png",
+            ".webp",
+            ".bmp",
+        )
+    except Exception:
+        return False
 
 
 def is_video_file(path):
     if not path:
         return False
-    return os.path.splitext(path)[1].lower() in (
-        ".mp4",
-        ".mkv",
-        ".mov",
-        ".avi",
-        ".webm",
-        ".3gp",
-        ".m4v",
-    )
+    try:
+        return os.path.splitext(str(path))[1].lower() in (
+            ".mp4",
+            ".mkv",
+            ".mov",
+            ".avi",
+            ".webm",
+            ".3gp",
+            ".m4v",
+        )
+    except Exception:
+        return False
 
 
 def format_size_label(path):
@@ -163,33 +185,45 @@ class ThreeDotsLoader(Widget):
         self.start()
 
     def start(self):
-        if self._ev is None:
-            self._ev = Clock.schedule_interval(self._tick, 1.0 / 30.0)
+        try:
+            if self._ev is None:
+                self._ev = Clock.schedule_interval(self._tick, 1.0 / 30.0)
+        except Exception:
+            pass
 
     def stop(self):
-        if self._ev is not None:
-            self._ev.cancel()
-            self._ev = None
+        try:
+            if self._ev is not None:
+                self._ev.cancel()
+                self._ev = None
+        except Exception:
+            pass
 
     def _tick(self, dt):
-        self.phase += dt * 7.0
-        self._redraw()
+        try:
+            self.phase += (dt or 0.03) * 7.0
+            self._redraw()
+        except Exception:
+            pass
 
     def _redraw(self, *args):
-        self.canvas.clear()
-        cy = self.center_y
-        start_x = self.x + dp(12)
-        gap = dp(19)
-        with self.canvas:
-            for i in range(3):
-                wave = 0.5 + 0.5 * math.sin(self.phase - i * 0.95)
-                r = dp(4.0) + dp(2.4) * wave
-                alpha = 0.35 + 0.65 * wave
-                Color(0.32, 0.68, 1.0, alpha)
-                Ellipse(
-                    pos=(start_x + i * gap - r, cy - r),
-                    size=(r * 2, r * 2),
-                )
+        try:
+            self.canvas.clear()
+            cy = self.center_y
+            start_x = self.x + dp(12)
+            gap = dp(19)
+            with self.canvas:
+                for i in range(3):
+                    wave = 0.5 + 0.5 * math.sin(self.phase - i * 0.95)
+                    r = dp(4.0) + dp(2.4) * wave
+                    alpha = 0.35 + 0.65 * wave
+                    Color(0.32, 0.68, 1.0, alpha)
+                    Ellipse(
+                        pos=(start_x + i * gap - r, cy - r),
+                        size=(r * 2, r * 2),
+                    )
+        except Exception:
+            pass
 
 
 class VoiceToggleButton(ButtonBehavior, Widget):
@@ -204,38 +238,41 @@ class VoiceToggleButton(ButtonBehavior, Widget):
         self._redraw()
 
     def _redraw(self, *args):
-        self.canvas.clear()
-        cx, cy = self.center_x, self.center_y
-        with self.canvas:
-            if self.active:
-                Color(0.88, 0.18, 0.18, 1)
-                Ellipse(pos=self.pos, size=self.size)
-                Color(1, 1, 1, 1)
-                sq = dp(11)
-                RoundedRectangle(
-                    pos=(cx - sq / 2.0, cy - sq / 2.0),
-                    size=(sq, sq),
-                    radius=[dp(2.5)],
-                )
-            else:
-                Color(0.16, 0.52, 0.96, 1)
-                Ellipse(pos=self.pos, size=self.size)
-                Color(1, 1, 1, 1)
-                Line(
-                    points=[
-                        cx - dp(5),
-                        cy - dp(7),
-                        cx + dp(7.5),
-                        cy,
-                        cx - dp(5),
-                        cy + dp(7),
-                        cx - dp(5),
-                        cy - dp(7),
-                    ],
-                    width=dp(2.0),
-                    joint="round",
-                    close=True,
-                )
+        try:
+            self.canvas.clear()
+            cx, cy = self.center_x, self.center_y
+            with self.canvas:
+                if self.active:
+                    Color(0.88, 0.18, 0.18, 1)
+                    Ellipse(pos=self.pos, size=self.size)
+                    Color(1, 1, 1, 1)
+                    sq = dp(11)
+                    RoundedRectangle(
+                        pos=(cx - sq / 2.0, cy - sq / 2.0),
+                        size=(sq, sq),
+                        radius=[dp(2.5)],
+                    )
+                else:
+                    Color(0.16, 0.52, 0.96, 1)
+                    Ellipse(pos=self.pos, size=self.size)
+                    Color(1, 1, 1, 1)
+                    Line(
+                        points=[
+                            cx - dp(5),
+                            cy - dp(7),
+                            cx + dp(7.5),
+                            cy,
+                            cx - dp(5),
+                            cy + dp(7),
+                            cx - dp(5),
+                            cy - dp(7),
+                        ],
+                        width=dp(2.0),
+                        joint="round",
+                        close=True,
+                    )
+        except Exception:
+            pass
 
 
 class CleanVisualFrame(BoxLayout):
@@ -247,74 +284,80 @@ class CleanVisualFrame(BoxLayout):
             padding=[dp(6), dp(6)],
             **kwargs,
         )
-        with self.canvas.before:
-            Color(0.09, 0.11, 0.16, 1)
-            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
-        self.bind(
-            pos=lambda inst, p: setattr(self._bg, "pos", p),
-            size=lambda inst, s: setattr(self._bg, "size", s),
-        )
-
-        if is_image_file(media_path) and os.path.exists(media_path):
-            img = Image(
-                source=media_path,
-                allow_stretch=True,
-                keep_ratio=True,
+        try:
+            with self.canvas.before:
+                Color(0.09, 0.11, 0.16, 1)
+                self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
+            self.bind(
+                pos=lambda inst, p: setattr(self._bg, "pos", p),
+                size=lambda inst, s: setattr(self._bg, "size", s),
             )
-            self.add_widget(img)
-        else:
-            sz = format_size_label(media_path)
-            badge_row = BoxLayout(size_hint_y=1)
-            circle = BoxLayout(size_hint=(None, None), size=(dp(58), dp(58)))
-            with circle.canvas.before:
-                Color(0.18, 0.48, 0.95, 0.95)
-                self._c = Ellipse(pos=circle.pos, size=circle.size)
-            circle.bind(
-                pos=lambda inst, p: setattr(self._c, "pos", p),
-                size=lambda inst, s: setattr(self._c, "size", s),
-            )
-            tri = Widget(size_hint=(1, 1))
-            tri.bind(pos=self._draw_tri, size=self._draw_tri)
-            circle.add_widget(tri)
 
-            badge_row.add_widget(Widget())
-            badge_row.add_widget(circle)
-            badge_row.add_widget(Widget())
+            if is_image_file(media_path) and os.path.exists(media_path):
+                img = Image(
+                    source=media_path,
+                    allow_stretch=True,
+                    keep_ratio=True,
+                )
+                self.add_widget(img)
+            else:
+                sz = format_size_label(media_path)
+                badge_row = BoxLayout(size_hint_y=1)
+                circle = BoxLayout(size_hint=(None, None), size=(dp(58), dp(58)))
+                with circle.canvas.before:
+                    Color(0.18, 0.48, 0.95, 0.95)
+                    self._c = Ellipse(pos=circle.pos, size=circle.size)
+                circle.bind(
+                    pos=lambda inst, p: setattr(self._c, "pos", p),
+                    size=lambda inst, s: setattr(self._c, "size", s),
+                )
+                tri = Widget(size_hint=(1, 1))
+                tri.bind(pos=self._draw_tri, size=self._draw_tri)
+                circle.add_widget(tri)
 
-            lbl = HindiLabel(
-                text=f"REDX  {sz}".strip(),
-                size_hint_y=None,
-                height=dp(22),
-                font_size=dp(12),
-                bold=True,
-                color=(0.75, 0.86, 1, 1),
-                halign="center",
-                valign="middle",
-            )
-            lbl.bind(size=lambda inst, s: setattr(inst, "text_size", s))
-            self.add_widget(badge_row)
-            self.add_widget(lbl)
+                badge_row.add_widget(Widget())
+                badge_row.add_widget(circle)
+                badge_row.add_widget(Widget())
+
+                lbl = HindiLabel(
+                    text=f"REDX  {sz}".strip(),
+                    size_hint_y=None,
+                    height=dp(22),
+                    font_size=dp(12),
+                    bold=True,
+                    color=(0.75, 0.86, 1, 1),
+                    halign="center",
+                    valign="middle",
+                )
+                lbl.bind(size=lambda inst, s: setattr(inst, "text_size", s))
+                self.add_widget(badge_row)
+                self.add_widget(lbl)
+        except Exception:
+            pass
 
     def _draw_tri(self, inst, *args):
-        inst.canvas.clear()
-        cx, cy = inst.center_x, inst.center_y
-        with inst.canvas:
-            Color(1, 1, 1, 1)
-            Line(
-                points=[
-                    cx - dp(6),
-                    cy - dp(9),
-                    cx + dp(10),
-                    cy,
-                    cx - dp(6),
-                    cy + dp(9),
-                    cx - dp(6),
-                    cy - dp(9),
-                ],
-                width=dp(2.2),
-                joint="round",
-                close=True,
-            )
+        try:
+            inst.canvas.clear()
+            cx, cy = inst.center_x, inst.center_y
+            with inst.canvas:
+                Color(1, 1, 1, 1)
+                Line(
+                    points=[
+                        cx - dp(6),
+                        cy - dp(9),
+                        cx + dp(10),
+                        cy,
+                        cx - dp(6),
+                        cy + dp(9),
+                        cx - dp(6),
+                        cy - dp(9),
+                    ],
+                    width=dp(2.2),
+                    joint="round",
+                    close=True,
+                )
+        except Exception:
+            pass
 
 
 class PremiumPlusButton(ButtonBehavior, Widget):
@@ -324,18 +367,21 @@ class PremiumPlusButton(ButtonBehavior, Widget):
         Clock.schedule_once(lambda dt: self._redraw(), 0)
 
     def _redraw(self, *args):
-        self.canvas.clear()
-        cx, cy = self.center_x, self.center_y
-        r = min(self.width, self.height) / 2.0
-        with self.canvas:
-            Color(0.14, 0.15, 0.19, 1)
-            Ellipse(pos=self.pos, size=self.size)
-            Color(0.32, 0.58, 0.98, 0.55)
-            Line(circle=(cx, cy, r - dp(1)), width=dp(1.2))
-            Color(1, 1, 1, 1)
-            arm = dp(8.5)
-            Line(points=[cx - arm, cy, cx + arm, cy], width=dp(2.2), cap="round")
-            Line(points=[cx, cy - arm, cx, cy + arm], width=dp(2.2), cap="round")
+        try:
+            self.canvas.clear()
+            cx, cy = self.center_x, self.center_y
+            r = min(self.width, self.height) / 2.0
+            with self.canvas:
+                Color(0.14, 0.15, 0.19, 1)
+                Ellipse(pos=self.pos, size=self.size)
+                Color(0.32, 0.58, 0.98, 0.55)
+                Line(circle=(cx, cy, r - dp(1)), width=dp(1.2))
+                Color(1, 1, 1, 1)
+                arm = dp(8.5)
+                Line(points=[cx - arm, cy, cx + arm, cy], width=dp(2.2), cap="round")
+                Line(points=[cx, cy - arm, cx, cy + arm], width=dp(2.2), cap="round")
+        except Exception:
+            pass
 
 
 class ActionCircleButton(ButtonBehavior, Widget):
@@ -351,43 +397,46 @@ class ActionCircleButton(ButtonBehavior, Widget):
             self._redraw()
 
     def _redraw(self, *args):
-        self.canvas.clear()
-        cx, cy = self.center_x, self.center_y
-        with self.canvas:
-            if self.mode == "mic":
-                Color(0.88, 0.17, 0.17, 1)
-                Ellipse(pos=self.pos, size=self.size)
-                Color(1, 1, 1, 1)
-                mw, mh = dp(8), dp(13)
-                RoundedRectangle(
-                    pos=(cx - mw / 2.0, cy - dp(1.5)),
-                    size=(mw, mh),
-                    radius=[dp(4)],
-                )
-                Line(circle=(cx, cy + dp(2), dp(8), 180, 360), width=dp(1.6))
-                Line(points=[cx, cy - dp(6), cx, cy - dp(10)], width=dp(1.6))
-                Line(points=[cx - dp(4), cy - dp(10), cx + dp(4), cy - dp(10)], width=dp(1.6))
-            else:
-                Color(0.16, 0.48, 0.96, 1)
-                Ellipse(pos=self.pos, size=self.size)
-                Color(1, 1, 1, 1)
-                Line(
-                    points=[
-                        cx - dp(6),
-                        cy - dp(5.5),
-                        cx + dp(7.5),
-                        cy,
-                        cx - dp(6),
-                        cy + dp(5.5),
-                        cx - dp(3),
-                        cy,
-                        cx - dp(6),
-                        cy - dp(5.5),
-                    ],
-                    width=dp(2.0),
-                    joint="round",
-                    close=True,
-                )
+        try:
+            self.canvas.clear()
+            cx, cy = self.center_x, self.center_y
+            with self.canvas:
+                if self.mode == "mic":
+                    Color(0.88, 0.17, 0.17, 1)
+                    Ellipse(pos=self.pos, size=self.size)
+                    Color(1, 1, 1, 1)
+                    mw, mh = dp(8), dp(13)
+                    RoundedRectangle(
+                        pos=(cx - mw / 2.0, cy - dp(1.5)),
+                        size=(mw, mh),
+                        radius=[dp(4)],
+                    )
+                    Line(circle=(cx, cy + dp(2), dp(8), 180, 360), width=dp(1.6))
+                    Line(points=[cx, cy - dp(6), cx, cy - dp(10)], width=dp(1.6))
+                    Line(points=[cx - dp(4), cy - dp(10), cx + dp(4), cy - dp(10)], width=dp(1.6))
+                else:
+                    Color(0.16, 0.48, 0.96, 1)
+                    Ellipse(pos=self.pos, size=self.size)
+                    Color(1, 1, 1, 1)
+                    Line(
+                        points=[
+                            cx - dp(6),
+                            cy - dp(5.5),
+                            cx + dp(7.5),
+                            cy,
+                            cx - dp(6),
+                            cy + dp(5.5),
+                            cx - dp(3),
+                            cy,
+                            cx - dp(6),
+                            cy - dp(5.5),
+                        ],
+                        width=dp(2.0),
+                        joint="round",
+                        close=True,
+                    )
+        except Exception:
+            pass
 
 
 class CloseCircleButton(ButtonBehavior, Widget):
@@ -397,40 +446,49 @@ class CloseCircleButton(ButtonBehavior, Widget):
         Clock.schedule_once(lambda dt: self._redraw(), 0)
 
     def _redraw(self, *args):
-        self.canvas.clear()
-        cx, cy = self.center_x, self.center_y
-        d = dp(5)
-        with self.canvas:
-            Color(0.22, 0.22, 0.27, 1)
-            Ellipse(pos=self.pos, size=self.size)
-            Color(1, 0.55, 0.55, 1)
-            Line(points=[cx - d, cy - d, cx + d, cy + d], width=dp(1.8))
-            Line(points=[cx - d, cy + d, cx + d, cy - d], width=dp(1.8))
+        try:
+            self.canvas.clear()
+            cx, cy = self.center_x, self.center_y
+            d = dp(5)
+            with self.canvas:
+                Color(0.22, 0.22, 0.27, 1)
+                Ellipse(pos=self.pos, size=self.size)
+                Color(1, 0.55, 0.55, 1)
+                Line(points=[cx - d, cy - d, cx + d, cy + d], width=dp(1.8))
+                Line(points=[cx - d, cy + d, cx + d, cy - d], width=dp(1.8))
+        except Exception:
+            pass
 
 
 class RoundedComposerBar(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        with self.canvas.before:
-            Color(0.11, 0.12, 0.15, 1)
-            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(23)])
-            Color(0.25, 0.27, 0.34, 0.7)
-            self._border = Line(
-                rounded_rectangle=(self.x, self.y, self.width, self.height, dp(23)),
-                width=dp(1.0),
-            )
-        self.bind(pos=self._sync, size=self._sync)
+        try:
+            with self.canvas.before:
+                Color(0.11, 0.12, 0.15, 1)
+                self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(23)])
+                Color(0.25, 0.27, 0.34, 0.7)
+                self._border = Line(
+                    rounded_rectangle=(self.x, self.y, self.width, self.height, dp(23)),
+                    width=dp(1.0),
+                )
+            self.bind(pos=self._sync, size=self._sync)
+        except Exception:
+            pass
 
     def _sync(self, *args):
-        self._bg.pos = self.pos
-        self._bg.size = self.size
-        self._border.rounded_rectangle = (
-            self.x,
-            self.y,
-            self.width,
-            self.height,
-            dp(23),
-        )
+        try:
+            self._bg.pos = self.pos
+            self._bg.size = self.size
+            self._border.rounded_rectangle = (
+                self.x,
+                self.y,
+                self.width,
+                self.height,
+                dp(23),
+            )
+        except Exception:
+            pass
 
 
 class MediaPreviewStrip(BoxLayout):
@@ -445,498 +503,27 @@ class MediaPreviewStrip(BoxLayout):
             **kwargs,
         )
         self.on_clear_cb = on_clear_cb
-        with self.canvas.before:
-            Color(0.10, 0.11, 0.14, 1)
-            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(16)])
-        self.bind(
-            pos=lambda inst, p: setattr(self._bg, "pos", p),
-            size=lambda inst, s: setattr(self._bg, "size", s),
-        )
-
-        self.circle_box = BoxLayout(size_hint=(None, None), size=(dp(64), dp(64)))
-        with self.circle_box.canvas.before:
-            Color(0.18, 0.19, 0.24, 1)
-            self._c_bg = Ellipse(pos=self.circle_box.pos, size=self.circle_box.size)
-        self.circle_box.bind(
-            pos=lambda inst, p: setattr(self._c_bg, "pos", p),
-            size=lambda inst, s: setattr(self._c_bg, "size", s),
-        )
-
-        self.thumb = Image(allow_stretch=True, keep_ratio=True)
-        self.play_icon = Widget(size_hint=(None, None), size=(dp(28), dp(28)))
-        self.play_icon.bind(pos=self._draw_play, size=self._draw_play)
-
-        self.info_lbl = HindiLabel(
-            text="",
-            font_size=dp(13),
-            color=(0.92, 0.93, 0.97, 1),
-            halign="left",
-            valign="middle",
-        )
-        self.info_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", s))
-
-        self.close_btn = CloseCircleButton(on_release=lambda *a: self.on_clear_cb())
-
-        self.add_widget(self.circle_box)
-        self.add_widget(self.info_lbl)
-        self.add_widget(self.close_btn)
-
-    def _draw_play(self, *args):
-        self.play_icon.canvas.clear()
-        cx, cy = self.play_icon.center_x, self.play_icon.center_y
-        with self.play_icon.canvas:
-            Color(0.35, 0.72, 1.0, 1)
-            Line(
-                points=[
-                    cx - dp(6),
-                    cy - dp(8),
-                    cx + dp(9),
-                    cy,
-                    cx - dp(6),
-                    cy + dp(8),
-                    cx - dp(6),
-                    cy - dp(8),
-                ],
-                width=dp(2.0),
-                joint="round",
-                close=True,
-            )
-
-    def show_paths(self, paths):
-        if not paths:
-            self.hide()
-            return
-        first = paths[0]
-        count = len(paths)
-        self.circle_box.clear_widgets()
-        if count > 1:
-            self.info_lbl.text = f"{count} Media"
-            holder = BoxLayout(size_hint=(1, 1))
-            holder.add_widget(Widget())
-            holder.add_widget(self.play_icon)
-            holder.add_widget(Widget())
-            self.circle_box.add_widget(holder)
-            self._draw_play()
-        elif is_image_file(first) and os.path.exists(first):
-            self.thumb.source = first
-            self.thumb.reload()
-            self.circle_box.add_widget(self.thumb)
-            self.info_lbl.text = "Photo"
-        else:
-            holder = BoxLayout(size_hint=(1, 1))
-            holder.add_widget(Widget())
-            holder.add_widget(self.play_icon)
-            holder.add_widget(Widget())
-            self.circle_box.add_widget(holder)
-            self._draw_play()
-            sz = format_size_label(first)
-            self.info_lbl.text = f"Video {sz}".strip()
-
-        self.height = dp(80)
-        self.opacity = 1
-
-    def hide(self):
-        self.thumb.source = ""
-        self.info_lbl.text = ""
-        self.height = 0
-        self.opacity = 0
-
-
-class ChatBubble(BoxLayout):
-    def __init__(
-        self,
-        text,
-        is_user=False,
-        media_paths=None,
-        show_dots=False,
-        progress_text="",
-        **kwargs,
-    ):
-        super().__init__(
-            orientation="horizontal",
-            size_hint_y=None,
-            padding=[dp(6), dp(5)],
-            **kwargs,
-        )
-        self.dots = None
-        self.pct_lbl = None
-        paths = media_paths or []
-
-        col = BoxLayout(
-            orientation="vertical",
-            size_hint=(0.86, None),
-            padding=[dp(14), dp(12)],
-            spacing=dp(8),
-        )
-        with col.canvas.before:
-            bg_color = (0.15, 0.23, 0.36, 1) if is_user else (0.10, 0.11, 0.14, 1)
-            Color(*bg_color)
-            self._rect = RoundedRectangle(pos=col.pos, size=col.size, radius=[dp(16)])
-        col.bind(
-            pos=lambda inst, p: setattr(self._rect, "pos", p),
-            size=lambda inst, s: setattr(self._rect, "size", s),
-        )
-
-        for p in paths:
-            col.add_widget(CleanVisualFrame(p, height_dp=195))
-
-        if text:
-            bubble_lbl = HindiLabel(
-                text=str(text),
-                color=(1, 1, 1, 1),
-                font_size=dp(15),
-                line_height=1.28,
-                size_hint_y=None,
-                halign="right" if is_user else "left",
-                valign="top",
-            )
-            bubble_lbl.bind(
-                width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)),
-                texture_size=lambda inst, ts: setattr(inst, "height", max(dp(32), ts[1] + dp(12))),
-            )
-            col.add_widget(bubble_lbl)
-
-        if show_dots:
-            dots_row = BoxLayout(
-                orientation="horizontal",
-                size_hint_y=None,
-                height=dp(36),
-                spacing=dp(8),
-            )
-            self.dots = ThreeDotsLoader()
-            self.pct_lbl = HindiLabel(
-                text=progress_text or "0%",
-                size_hint=(None, 1),
-                width=dp(58),
-                font_size=dp(13),
-                bold=True,
-                color=(0.65, 0.85, 1, 1),
-                halign="left",
-                valign="middle",
-            )
-            dots_row.add_widget(self.dots)
-            dots_row.add_widget(self.pct_lbl)
-            dots_row.add_widget(Widget())
-            col.add_widget(dots_row)
-
-        def _recalc(*a):
-            h = dp(28)
-            for c in col.children:
-                h += c.height + dp(8)
-            col.height = max(dp(44), h)
-            self.height = col.height + dp(10)
-
-        for c in col.children:
-            c.bind(height=_recalc)
-        col.bind(children=_recalc)
-        Clock.schedule_once(_recalc, 0)
-
-        if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.14))
-            self.add_widget(col)
-        else:
-            self.add_widget(col)
-            self.add_widget(BoxLayout(size_hint_x=0.14))
-
-    def set_progress(self, pct):
-        if self.pct_lbl:
-            self.pct_lbl.text = f"{int(pct)}%"
-
-    def stop_dots(self):
-        if self.dots:
-            self.dots.stop()
-
-
-class RedxRoot(BoxLayout):
-    def __init__(self, **kwargs):
-        super().__init__(orientation="vertical", padding=dp(10), spacing=dp(8), **kwargs)
-        self.bridge = None
-        self.selected_media_paths = []
-        self.is_voice_stopped = False
-        self.last_spoken_reply = ""
-        self._build_ui()
-        Clock.schedule_once(self._init_bridge_safe, 0.2)
-
-    def _build_ui(self):
-        header = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(8))
-        header.add_widget(Widget(size_hint_x=0.15))
-        title = HindiLabel(
-            text="REDX",
-            bold=True,
-            font_size=dp(22),
-            color=(1, 1, 1, 1),
-            halign="center",
-            valign="middle",
-        )
-        title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
-        header.add_widget(title)
-
-        right_slot = BoxLayout(size_hint=(None, None), size=(dp(40), dp(40)))
-        self.voice_toggle_btn = VoiceToggleButton(
-            active=True, on_release=self.on_toggle_voice
-        )
-        right_slot.add_widget(self.voice_toggle_btn)
-        header.add_widget(right_slot)
-        self.add_widget(header)
-
-        self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
-        self.chat_list = BoxLayout(
-            orientation="vertical",
-            size_hint_y=None,
-            spacing=dp(8),
-            padding=[0, dp(4)],
-        )
-        self.chat_list.bind(minimum_height=self.chat_list.setter("height"))
-        self.scroll.add_widget(self.chat_list)
-        self.add_widget(self.scroll)
-
-        self.preview_strip = MediaPreviewStrip(on_clear_cb=self.clear_media)
-        self.add_widget(self.preview_strip)
-
-        bottom = BoxLayout(size_hint_y=None, height=dp(50), spacing=dp(8))
-
-        self.plus_btn = PremiumPlusButton(on_release=self.on_pick_media)
-
-        self.composer = RoundedComposerBar(padding=[dp(14), dp(2)])
-        self.input_box = HindiTextInput(
-            hint_text="REDX...",
-            multiline=False,
-            background_color=(0, 0, 0, 0),
-            foreground_color=(1, 1, 1, 1),
-            cursor_color=(0.3, 0.65, 1, 1),
-            hint_text_color=(0.55, 0.56, 0.63, 1),
-            font_size=dp(15),
-            padding=[0, dp(12)],
-        )
-        self.input_box.bind(
-            text=self._on_text_change,
-            focus=self._on_input_focus,
-            on_text_validate=self.on_send,
-        )
-        self.composer.add_widget(self.input_box)
-
-        self.action_btn = ActionCircleButton(mode="mic", on_release=self._on_action_btn)
-
-        bottom.add_widget(self.plus_btn)
-        bottom.add_widget(self.composer)
-        bottom.add_widget(self.action_btn)
-        self.add_widget(bottom)
-
-        self.add_message(
-            "मैं REDX हूँ ओम। तुम्हारे साथ हूँ—स्क्रिप्ट, वीडियो या बात, जो देना है दो।",
-            is_user=False,
-            speak=True,
-        )
-
-    def _on_input_focus(self, instance, focused):
-        if focused:
-            Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0.15)
-
-    def _update_action_btn(self):
-        has_text = bool((self.input_box.text or "").strip())
-        has_media = bool(self.selected_media_paths)
-        self.action_btn.set_mode("send" if (has_text or has_media) else "mic")
-
-    def _on_text_change(self, instance, value):
-        self._update_action_btn()
-
-    def _on_action_btn(self, instance):
-        if self.action_btn.mode == "send":
-            self.on_send(instance)
-        else:
-            self.on_mic_click(instance)
-
-    def on_toggle_voice(self, instance=None):
-        if not self.is_voice_stopped:
-            self.is_voice_stopped = True
-            self.voice_toggle_btn.set_active(False)
-            if self.bridge and hasattr(self.bridge, "stop_speaking"):
-                try:
-                    self.bridge.stop_speaking()
-                except Exception:
-                    pass
-        else:
-            self.is_voice_stopped = False
-            self.voice_toggle_btn.set_active(True)
-            txt = self.last_spoken_reply
-            if txt:
-                self.speak_text(txt)
-
-    def _init_bridge_safe(self, dt):
-        for mod_name in ("redx_bridge", "redux_bridge"):
-            try:
-                mod = __import__(mod_name)
-                for cls_name in ("RedxAndroidBridge", "ReduxAndroidBridge", "AndroidBridge", "Bridge"):
-                    if hasattr(mod, cls_name):
-                        cls = getattr(mod, cls_name)
-                        try:
-                            self.bridge = cls(self)
-                        except TypeError:
-                            self.bridge = cls()
-                        return
-            except Exception:
-                pass
-
-    def speak_text(self, text, force_unmute=False):
-        if not text:
-            return
-        if force_unmute:
-            self.is_voice_stopped = False
-            self.voice_toggle_btn.set_active(True)
-        if self.is_voice_stopped:
-            return
-        self.last_spoken_reply = str(text)
-        if self.bridge and hasattr(self.bridge, "speak"):
-            try:
-                self.bridge.speak(str(text))
-            except Exception:
-                pass
-
-    def add_message(
-        self,
-        text,
-        is_user=False,
-        media_path=None,
-        media_paths=None,
-        show_dots=False,
-        progress_text="",
-        speak=False,
-    ):
-        paths = list(media_paths) if media_paths else ([media_path] if media_path else [])
-        bubble = None
         try:
-            bubble = ChatBubble(
-                text=text,
-                is_user=is_user,
-                media_paths=paths,
-                show_dots=show_dots,
-                progress_text=progress_text,
+            with self.canvas.before:
+                Color(0.10, 0.11, 0.14, 1)
+                self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(16)])
+            self.bind(
+                pos=lambda inst, p: setattr(self._bg, "pos", p),
+                size=lambda inst, s: setattr(self._bg, "size", s),
             )
-            self.chat_list.add_widget(bubble)
-            Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0.05)
-        except Exception:
-            pass
 
-        if not is_user and speak and text:
-            self.is_voice_stopped = False
-            self.voice_toggle_btn.set_active(True)
-            self.speak_text(text)
-        return bubble
-
-    def set_preview(self, file_path):
-        if not file_path:
-            self.clear_media()
-            return
-        if file_path not in self.selected_media_paths:
-            self.selected_media_paths.append(file_path)
-        self.preview_strip.show_paths(self.selected_media_paths)
-        self._update_action_btn()
-
-    def set_multi_preview(self, file_paths):
-        valid = [p for p in (file_paths or []) if p]
-        self.selected_media_paths = valid
-        if valid:
-            self.preview_strip.show_paths(valid)
-        else:
-            self.preview_strip.hide()
-        self._update_action_btn()
-
-    def clear_media(self):
-        self.selected_media_paths = []
-        self.preview_strip.hide()
-        self._update_action_btn()
-
-    def on_pick_media(self, instance):
-        if self.bridge and hasattr(self.bridge, "pick_media"):
-            try:
-                self.bridge.pick_media()
-                return
-            except Exception:
-                pass
-
-    def on_mic_click(self, instance):
-        if self.bridge and hasattr(self.bridge, "start_voice_input"):
-            try:
-                self.bridge.start_voice_input()
-                return
-            except Exception:
-                pass
-
-    def _run_background_task(self, text, media_list, status_bubble):
-        try:
-            for pct in (25, 60, 90):
-                if status_bubble:
-                    Clock.schedule_once(
-                        lambda dt, p=pct: status_bubble.set_progress(p), 0
-                    )
-                time.sleep(0.18)
-
-            if self.bridge and hasattr(self.bridge, "handle_command"):
-                self.bridge.handle_command(text, media_list)
-            else:
-                reply = f"बात समझी ओम: {text or 'मीडिया'}"
-                Clock.schedule_once(
-                    lambda dt, r=reply: self.add_message(r, is_user=False, speak=True),
-                    0,
-                )
-        except Exception:
-            pass
-        finally:
-            if status_bubble:
-                Clock.schedule_once(lambda dt: self._remove_bubble(status_bubble), 0.12)
-
-    def _remove_bubble(self, bubble):
-        try:
-            bubble.stop_dots()
-            if bubble.parent:
-                bubble.parent.remove_widget(bubble)
-        except Exception:
-            pass
-
-    def on_send(self, instance):
-        text = (self.input_box.text or "").strip()
-        media_list = list(self.selected_media_paths)
-        if not text and not media_list:
-            return
-
-        self.input_box.text = ""
-        self.clear_media()
-
-        self.add_message(text if text else "", is_user=True, media_paths=media_list)
-
-        status_bubble = self.add_message(
-            "",
-            is_user=False,
-            show_dots=True,
-            progress_text="0%",
-            speak=False,
-        )
-
-        threading.Thread(
-            target=self._run_background_task,
-            args=(text, media_list, status_bubble),
-            daemon=True,
-        ).start()
-
-
-class RedxApp(App):
-    def build(self):
-        try:
-            return RedxRoot()
-        except Exception:
-            err_box = BoxLayout(padding=dp(16))
-            err_box.add_widget(
-                HindiLabel(
-                    text=traceback.format_exc(),
-                    color=(1, 0.3, 0.3, 1),
-                    font_size=dp(12),
-                )
+            self.circle_box = BoxLayout(size_hint=(None, None), size=(dp(64), dp(64)))
+            with self.circle_box.canvas.before:
+                Color(0.18, 0.19, 0.24, 1)
+                self._c_bg = Ellipse(pos=self.circle_box.pos, size=self.circle_box.size)
+            self.circle_box.bind(
+                pos=lambda inst, p: setattr(self._c_bg, "pos", p),
+                size=lambda inst, s: setattr(self._c_bg, "size", s),
             )
-            return err_box
 
+            self.thumb = Image(allow_stretch=True, keep_ratio=True)
+            self.play_icon = Widget(size_hint=(None, None), size=(dp(28), dp(28)))
+            self.play_icon.bind(pos=self._draw_play, size=self._draw_play)
 
-if __name__ == "__main__":
-    try:
-        RedxApp().run()
-    except Exception:
-        pass
+            self.info_lbl = HindiLabel(
+                text

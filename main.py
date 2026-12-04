@@ -7,6 +7,7 @@ import time
 import traceback
 from kivy.app import App
 from kivy.clock import Clock
+from kivy.core.clipboard import Clipboard
 from kivy.core.window import Window
 from kivy.graphics import Color, Ellipse, Line, RoundedRectangle
 from kivy.metrics import dp
@@ -74,10 +75,114 @@ def _state_path():
     return os.path.join(_data_dir(), "redx_state.json")
 
 
-def _clean_display_text(val):
+def _find_hindi_font():
+    base = _base_dir()
+    candidates = [
+        os.path.join(base, "hindi.ttf"),
+        os.path.join(base, "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(base, "NotoSansDevanagari-Bold.ttf"),
+        os.path.join(base, "assets", "hindi.ttf"),
+        os.path.join(base, "assets", "NotoSansDevanagari-Regular.ttf"),
+        "/system/fonts/NotoSansDevanagari-Regular.ttf",
+        "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
+        "/system/fonts/NotoSerifDevanagari-Regular.ttf",
+        "/system/fonts/DroidSansDevanagari-Regular.ttf",
+    ]
+    for p in candidates:
+        try:
+            if p and os.path.exists(p) and os.path.getsize(p) > 40000:
+                return p
+        except Exception:
+            pass
+    if os.path.isdir("/system/fonts"):
+        try:
+            for fn in sorted(os.listdir("/system/fonts")):
+                low = fn.lower()
+                if low.endswith(".ttf") and ("devanagari" in low or "hindi" in low):
+                    fp = os.path.join("/system/fonts", fn)
+                    if os.path.getsize(fp) > 40000:
+                        return fp
+        except Exception:
+            pass
+    return None
+
+
+HINDI_FONT = _find_hindi_font()
+
+
+def _dev_to_hinglish(s):
+    table = {
+        "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+        "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
+        "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
+        "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
+        "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+        "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+        "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+        "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
+        "ष": "sh", "स": "s", "ह": "h",
+        "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+        "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
+        "ं": "n", "ँ": "n", "ः": "h", "्": "", "़": "",
+        "०": "0", "१": "1", "२": "2", "३": "3", "४": "4",
+        "५": "5", "६": "6", "७": "7", "८": "8", "९": "9",
+        "।": ".", "॥": ".", "•": "-", "—": "-", "–": "-",
+    }
+    out = []
+    for ch in s:
+        code = ord(ch)
+        if code < 128:
+            out.append(ch)
+        elif ch in table:
+            out.append(table[ch])
+        elif 0x0900 <= code <= 0x097F:
+            out.append("")
+        else:
+            out.append(" ")
+    return " ".join("".join(out).split())
+
+
+def _safe_text(val):
     s = "" if val is None else str(val)
     s = s.replace("\ufffd", "").replace("□", "").replace("▯", "")
-    return s
+    if HINDI_FONT:
+        return s
+    try:
+        s.encode("ascii")
+        return s
+    except Exception:
+        return _dev_to_hinglish(s)
+
+
+class SafeLabel(Label):
+    def __init__(self, **kwargs):
+        if HINDI_FONT and "font_name" not in kwargs:
+            kwargs["font_name"] = HINDI_FONT
+        if "text" in kwargs:
+            kwargs["text"] = _safe_text(kwargs["text"])
+        super().__init__(**kwargs)
+
+    @property
+    def text(self):
+        return super().text
+
+    @text.setter
+    def text(self, val):
+        try:
+            Label.text.fset(self, _safe_text(val))
+        except Exception:
+            pass
+
+
+class SafeTextInput(TextInput):
+    def __init__(self, **kwargs):
+        if HINDI_FONT and "font_name" not in kwargs:
+            kwargs["font_name"] = HINDI_FONT
+        if "text" in kwargs:
+            kwargs["text"] = _safe_text(kwargs["text"])
+        if "hint_text" in kwargs:
+            kwargs["hint_text"] = _safe_text(kwargs["hint_text"])
+        super().__init__(**kwargs)
 
 
 class HindiSpeaker:
@@ -108,10 +213,10 @@ class HindiSpeaker:
             self._ready = False
 
     def speak(self, text):
-        clean = " ".join(_clean_display_text(text).split())
+        clean = " ".join(_safe_text(text).split())
         if not clean:
             return
-        spoken_txt = clean[:450]
+        spoken_txt = clean[:480]
         if self._ready and self._tts is not None:
             try:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
@@ -201,7 +306,7 @@ class ThreeDotsLoader(Widget):
 class VoiceHeaderBtn(ButtonBehavior, Widget):
     def __init__(self, active=True, **kwargs):
         super().__init__(
-            size_hint=(None, None), size=(dp(42), dp(42)), always_release=True, **kwargs
+            size_hint=(None, None), size=(dp(44), dp(44)), always_release=True, **kwargs
         )
         self.active = active
         try:
@@ -292,6 +397,44 @@ class ComposerIconBtn(ButtonBehavior, Widget):
             pass
 
 
+class PasteChipBtn(ButtonBehavior, BoxLayout):
+    def __init__(self, on_paste=None, **kwargs):
+        super().__init__(
+            orientation="horizontal",
+            size_hint=(None, None),
+            size=(dp(56), dp(32)),
+            padding=[dp(6), dp(4)],
+            always_release=True,
+            **kwargs,
+        )
+        self._on_paste = on_paste
+        try:
+            with self.canvas.before:
+                Color(0.18, 0.22, 0.30, 1)
+                self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+            self.bind(
+                pos=lambda inst, p: setattr(self._bg, "pos", p),
+                size=lambda inst, s: setattr(self._bg, "size", s),
+            )
+            lbl = SafeLabel(
+                text="पेस्ट",
+                font_size=dp(12),
+                bold=True,
+                color=(0.82, 0.92, 1, 1),
+                halign="center",
+                valign="middle",
+            )
+            lbl.bind(size=lambda inst, s: setattr(inst, "text_size", s))
+            self.add_widget(lbl)
+            self.bind(on_release=self._fire)
+        except Exception:
+            pass
+
+    def _fire(self, *args):
+        if callable(self._on_paste):
+            self._on_paste()
+
+
 class UnifiedComposerCard(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -338,8 +481,8 @@ class SaveGalleryBtn(ButtonBehavior, BoxLayout):
                 pos=lambda inst, p: setattr(self._bg, "pos", p),
                 size=lambda inst, s: setattr(self._bg, "size", s),
             )
-            self.lbl = Label(
-                text="Save to Gallery",
+            self.lbl = SafeLabel(
+                text="गैलरी में सेव करें",
                 font_size=dp(13),
                 bold=True,
                 color=(1, 1, 1, 1),
@@ -356,7 +499,7 @@ class SaveGalleryBtn(ButtonBehavior, BoxLayout):
         try:
             if callable(self._on_save):
                 self._on_save()
-            self.lbl.text = "Saved to Gallery"
+            self.lbl.text = "गैलरी में सेव हो गया"
             with self.canvas.before:
                 Color(0.12, 0.62, 0.36, 1)
                 self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
@@ -411,9 +554,9 @@ class ChatBubble(BoxLayout):
                 )
                 col.add_widget(img)
 
-            clean_txt = _clean_display_text(text)
+            clean_txt = _safe_text(text)
             if clean_txt:
-                lbl = Label(
+                lbl = SafeLabel(
                     text=clean_txt,
                     color=(1, 1, 1, 1),
                     font_size=dp(15),
@@ -438,7 +581,7 @@ class ChatBubble(BoxLayout):
                     spacing=dp(8),
                 )
                 self.dots = ThreeDotsLoader()
-                self.pct_lbl = Label(
+                self.pct_lbl = SafeLabel(
                     text=str(progress_text or "0%"),
                     size_hint=(None, 1),
                     width=dp(60),
@@ -507,8 +650,8 @@ class RedxRoot(BoxLayout):
         self._busy = False
         self._history = []
         self._notes = []
-        self._req_media = 9801
-        self._req_speech = 9802
+        self._req_media = 9901
+        self._req_speech = 9902
         self._last_media_path = ""
         self._last_media_name = ""
         self._last_media_kind = ""
@@ -540,6 +683,42 @@ class RedxRoot(BoxLayout):
             Clock.schedule_once(self._scroll_bottom, 0.05)
         except Exception:
             pass
+
+    def _read_clipboard(self):
+        try:
+            clip = Clipboard.paste()
+            if clip and str(clip).strip():
+                return str(clip).strip()
+        except Exception:
+            pass
+        if HAS_ANDROID and autoclass:
+            try:
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                Context = autoclass("android.content.Context")
+                act = getattr(PythonActivity, "mActivity", None)
+                if act:
+                    cm = act.getSystemService(Context.CLIPBOARD_SERVICE)
+                    if cm and cm.hasPrimaryClip():
+                        item = cm.getPrimaryClip().getItemAt(0)
+                        if item:
+                            cs = item.coerceToText(act)
+                            if cs and str(cs).strip():
+                                return str(cs).strip()
+            except Exception:
+                pass
+        return ""
+
+    def _on_paste_clicked(self):
+        pasted = self._read_clipboard()
+        if not pasted:
+            if self.speaker and self.voice_active:
+                self.speaker.speak("क्लिपबोर्ड खाली है, पहले टेक्स्ट कॉपी करें")
+            return
+        current = (self.input_box.text or "").strip()
+        combined = f"{current} {pasted}".strip() if current else pasted
+        self.input_box.text = combined
+        self.input_box.focus = True
+        self.action_btn.set_kind("send")
 
     def _cache_uri_to_file(self, uri, ext=".jpg"):
         try:
@@ -616,8 +795,8 @@ class RedxRoot(BoxLayout):
                 allow_stretch=True,
                 keep_ratio=True,
             )
-            lbl = Label(
-                text=_clean_display_text(caption or "Photo attached."),
+            lbl = SafeLabel(
+                text=caption or "फ़ोटो जुड़ गई है। लिखें या बोलें।",
                 font_size=dp(12),
                 color=(0.82, 0.90, 1, 1),
                 halign="left",
@@ -645,13 +824,13 @@ class RedxRoot(BoxLayout):
                 if mk == "Photo" and mp and os.path.exists(mp):
                     self._pending_photo_path = mp
                     Clock.schedule_once(
-                        lambda dt, p=mp, n=mn: self._set_top_photo_bar(p, f"Photo: {n}"),
+                        lambda dt, p=mp, n=mn: self._set_top_photo_bar(p, f"फ़ोटो: {n}"),
                         0,
                     )
                 Clock.schedule_once(
                     lambda dt, p=mp, n=mn, k=mk: self._run_video_process(
                         f"{k}: {n}",
-                        self._build_reply("Media ready", p, n, k),
+                        self._build_reply("मीडिया तैयार करें", p, n, k),
                         photo_path=(p if k == "Photo" else ""),
                     ),
                     0,
@@ -675,7 +854,7 @@ class RedxRoot(BoxLayout):
         if not clean_spoken:
             return
         self._notes.append(clean_spoken)
-        self._notes = self._notes[-80:]
+        self._notes = self._notes[-100:]
         p_path = self._pending_photo_path
         self._pending_photo_path = ""
         self._set_top_photo_bar("")
@@ -733,7 +912,7 @@ class RedxRoot(BoxLayout):
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
             )
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak now...")
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX में बोलो...")
             act.startActivityForResult(intent, self._req_speech)
             return True
         except Exception:
@@ -749,10 +928,10 @@ class RedxRoot(BoxLayout):
                     media_kind=mkind or self._last_media_kind,
                 )
                 if out and str(out).strip():
-                    return _clean_display_text(out).strip()
+                    return _safe_text(out).strip()
             except Exception:
                 pass
-        return _clean_display_text(f"Ready: {user_text or 'Media plan'}")
+        return _safe_text(f"REDX तैयार है: {user_text or 'कहानी व मीडिया प्लान'}")
 
     def _save_all_data(self):
         try:
@@ -760,22 +939,22 @@ class RedxRoot(BoxLayout):
                 json.dump(
                     {
                         "voice_active": bool(self.voice_active),
-                        "notes": self._notes[-80:],
-                        "history": self._history[-80:],
+                        "notes": self._notes[-100:],
+                        "history": self._history[-100:],
                     },
                     f,
                     ensure_ascii=False,
                 )
             out_dir = _gallery_dir()
             if self._last_media_path and os.path.exists(self._last_media_path):
-                ext = ".mp4" if self._last_media_kind == "Video" else ".jpg"
+                ext = ".mp4" if "video" in (self._last_media_kind or "").lower() else ".jpg"
                 base = self._last_media_name or f"REDX_{int(time.time())}{ext}"
                 dst = os.path.join(out_dir, f"REDX_{base}")
                 shutil.copy2(self._last_media_path, dst)
             else:
                 marker = os.path.join(out_dir, f"REDX_Save_{int(time.time())}.txt")
                 with open(marker, "w", encoding="utf-8") as mf:
-                    mf.write("REDX Studio Saved\n")
+                    mf.write("REDX स्टूडियो सेव तैयार\n")
         except Exception:
             pass
 
@@ -787,12 +966,12 @@ class RedxRoot(BoxLayout):
                     data = json.load(f) or {}
                 self.voice_active = bool(data.get("voice_active", True))
                 self.voice_btn.set_active(self.voice_active)
-                self._notes = list(data.get("notes") or [])[-80:]
+                self._notes = list(data.get("notes") or [])[-100:]
         except Exception:
             pass
 
         self.add_message(
-            "REDX VIP Studio\nTap + for photo or video, or type/speak your script and edit command.",
+            "REDX स्टूडियो तैयार है। '+' से फ़ोटो/वीडियो लाओ, 'पेस्ट' से स्क्रिप्ट डालो, या बोलकर/लिखकर अपनी कहानी बताओ।",
             is_user=False,
             show_save=False,
             save=False,
@@ -806,9 +985,9 @@ class RedxRoot(BoxLayout):
             pass
 
     def _build_ui(self):
-        header = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
+        header = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
         header.add_widget(Widget(size_hint_x=0.15))
-        title = Label(
+        title = SafeLabel(
             text="REDX",
             bold=True,
             font_size=dp(22),
@@ -819,7 +998,7 @@ class RedxRoot(BoxLayout):
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
         header.add_widget(title)
 
-        slot = BoxLayout(size_hint=(None, None), size=(dp(44), dp(44)))
+        slot = BoxLayout(size_hint=(None, None), size=(dp(46), dp(46)))
         self.voice_btn = VoiceHeaderBtn(active=True, on_release=self._on_voice_header)
         slot.add_widget(self.voice_btn)
         header.add_widget(slot)
@@ -848,35 +1027,45 @@ class RedxRoot(BoxLayout):
         self.composer = UnifiedComposerCard(
             orientation="horizontal",
             size_hint_y=None,
-            height=dp(52),
+            height=dp(54),
             padding=[dp(8), dp(6)],
             spacing=dp(6),
         )
         self.plus_btn = ComposerIconBtn(kind="plus", on_release=self._on_plus)
-        self.input_box = TextInput(
-            hint_text="Ask REDX or paste script...",
-            multiline=False,
+        self.input_box = SafeTextInput(
+            hint_text="स्क्रिप्ट लिखें या बोलें...",
+            multiline=True,
             allow_copy=True,
             background_color=(0, 0, 0, 0),
             foreground_color=(1, 1, 1, 1),
             cursor_color=(0.24, 0.68, 1.0, 1),
             hint_text_color=(0.56, 0.59, 0.67, 1),
             font_size=dp(15),
-            padding=[dp(8), dp(10)],
+            padding=[dp(6), dp(10)],
         )
         self.input_box.bind(
-            text=lambda inst, val: self.action_btn.set_kind(
-                "send" if (val or "").strip() else "mic"
-            ),
+            text=self._on_input_text,
             focus=self._on_focus,
-            on_text_validate=self._on_send,
         )
+        self.paste_btn = PasteChipBtn(on_paste=self._on_paste_clicked)
         self.action_btn = ComposerIconBtn(kind="mic", on_release=self._on_action)
 
         self.composer.add_widget(self.plus_btn)
         self.composer.add_widget(self.input_box)
+        self.composer.add_widget(self.paste_btn)
         self.composer.add_widget(self.action_btn)
         self.add_widget(self.composer)
+
+    def _on_input_text(self, instance, val):
+        s = val or ""
+        if "\n" in s:
+            cleaned = " ".join(s.split()).strip()
+            self.input_box.text = ""
+            self.action_btn.set_kind("mic")
+            if cleaned or self._pending_photo_path:
+                self._submit_text_or_photo(cleaned)
+            return
+        self.action_btn.set_kind("send" if s.strip() else "mic")
 
     def _on_focus(self, instance, focused):
         if focused:
@@ -889,7 +1078,7 @@ class RedxRoot(BoxLayout):
         self.voice_active = not self.voice_active
         self.voice_btn.set_active(self.voice_active)
         if self.voice_active and self.speaker:
-            self.speaker.speak("REDX voice active")
+            self.speaker.speak("REDX आवाज़ चालू है")
         self._save_all_data()
 
     def add_message(
@@ -915,7 +1104,7 @@ class RedxRoot(BoxLayout):
         self.chat_list.add_widget(bubble)
         Clock.schedule_once(self._scroll_bottom, 0.05)
 
-        clean_t = _clean_display_text(text)
+        clean_t = _safe_text(text)
         if not is_user and speak and clean_t.strip() and self.voice_active and self.speaker:
             self.speaker.speak(clean_t)
 
@@ -972,7 +1161,7 @@ class RedxRoot(BoxLayout):
             for k in (
                 "video", "वीडियो", "photo", "फ़ोटो", "फोटो", "edit", "एडिट",
                 "cut", "काट", "trim", "anim", "एनीमेशन", "reel", "short",
-                "dub", "voice", "bgm", "script", "स्क्रिप्ट", "बनाओ",
+                "dub", "voice", "bgm", "script", "स्क्रिप्ट", "बनाओ", "कहानी",
             )
         )
 
@@ -980,8 +1169,8 @@ class RedxRoot(BoxLayout):
         if self._open_media_picker():
             return
         self._run_video_process(
-            "Media added",
-            self._build_reply("Create / Edit media", "", "REDX_Media.mp4", "Video"),
+            "मीडिया जोड़ा गया",
+            self._build_reply("वीडियो / फ़ोटो तैयार करें", "", "REDX_मीडिया.mp4", "Video"),
         )
 
     def _on_action(self, instance):
@@ -991,20 +1180,14 @@ class RedxRoot(BoxLayout):
             if self._open_hindi_mic():
                 return
             self._run_video_process(
-                "Voice command",
-                self._build_reply("Voice edit / animation command"),
+                "आवाज़ से निर्देश",
+                self._build_reply("आवाज़ से एडिट / एनीमेशन निर्देश"),
             )
 
-    def _on_send(self, instance):
-        raw = self.input_box.text or ""
-        txt = " ".join(raw.split())
-        if not txt and not self._pending_photo_path:
-            return
-        self.input_box.text = ""
-        self.action_btn.set_kind("mic")
+    def _submit_text_or_photo(self, txt):
         if txt:
             self._notes.append(txt)
-            self._notes = self._notes[-80:]
+            self._notes = self._notes[-100:]
 
         p_path = self._pending_photo_path
         self._pending_photo_path = ""
@@ -1012,9 +1195,9 @@ class RedxRoot(BoxLayout):
 
         if self._is_video_request(txt) or p_path:
             self._run_video_process(
-                txt or "Photo command",
+                txt or "फ़ोटो निर्देश",
                 self._build_reply(
-                    txt or "Photo edit / animation",
+                    txt or "फ़ोटो एडिट / एनीमेशन",
                     p_path,
                     self._last_media_name,
                     "Photo" if p_path else self._last_media_kind,
@@ -1031,6 +1214,15 @@ class RedxRoot(BoxLayout):
                 speak=True,
             )
 
+    def _on_send(self, instance):
+        raw = self.input_box.text or ""
+        txt = " ".join(raw.split())
+        if not txt and not self._pending_photo_path:
+            return
+        self.input_box.text = ""
+        self.action_btn.set_kind("mic")
+        self._submit_text_or_photo(txt)
+
 
 class RedxApp(App):
     def __init__(self, **kwargs):
@@ -1044,7 +1236,7 @@ class RedxApp(App):
         except Exception:
             box = BoxLayout(padding=dp(16))
             box.add_widget(
-                Label(text=traceback.format_exc(), color=(1, 0.3, 0.3, 1), font_size=dp(12))
+                SafeLabel(text=traceback.format_exc(), color=(1, 0.3, 0.3, 1), font_size=dp(12))
             )
             return box
 

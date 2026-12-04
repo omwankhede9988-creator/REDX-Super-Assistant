@@ -1,3 +1,4 @@
+import json
 import math
 import os
 import threading
@@ -21,6 +22,25 @@ try:
     Window.softinput_mode = "pan"
 except Exception:
     pass
+
+
+def _get_data_dir():
+    try:
+        app = App.get_running_app()
+        if app and getattr(app, "user_data_dir", None):
+            os.makedirs(app.user_data_dir, exist_ok=True)
+            return app.user_data_dir
+    except Exception:
+        pass
+    try:
+        d = os.path.dirname(os.path.abspath(__file__))
+        return d or "."
+    except Exception:
+        return "."
+
+
+def _state_file_path():
+    return os.path.join(_get_data_dir(), "redx_state.json")
 
 
 def find_hindi_font():
@@ -141,11 +161,7 @@ def is_image_file(path):
         return False
     try:
         return os.path.splitext(str(path))[1].lower() in (
-            ".jpg",
-            ".jpeg",
-            ".png",
-            ".webp",
-            ".bmp",
+            ".jpg", ".jpeg", ".png", ".webp", ".bmp",
         )
     except Exception:
         return False
@@ -205,10 +221,7 @@ class ThreeDotsLoader(Widget):
                     r = dp(4.0) + dp(2.4) * wave
                     alpha = 0.35 + 0.65 * wave
                     Color(0.32, 0.68, 1.0, alpha)
-                    Ellipse(
-                        pos=(start_x + i * gap - r, cy - r),
-                        size=(r * 2, r * 2),
-                    )
+                    Ellipse(pos=(start_x + i * gap - r, cy - r), size=(r * 2, r * 2))
         except Exception:
             pass
 
@@ -216,10 +229,7 @@ class ThreeDotsLoader(Widget):
 class VoiceToggleButton(ButtonBehavior, Widget):
     def __init__(self, active=True, **kwargs):
         super().__init__(
-            size_hint=(None, None),
-            size=(dp(40), dp(40)),
-            always_release=True,
-            **kwargs,
+            size_hint=(None, None), size=(dp(40), dp(40)), always_release=True, **kwargs
         )
         self.active = active
         self.bind(pos=self._redraw, size=self._redraw)
@@ -240,9 +250,7 @@ class VoiceToggleButton(ButtonBehavior, Widget):
                     Color(1, 1, 1, 1)
                     sq = dp(11)
                     RoundedRectangle(
-                        pos=(cx - sq / 2.0, cy - sq / 2.0),
-                        size=(sq, sq),
-                        radius=[dp(2.5)],
+                        pos=(cx - sq / 2.0, cy - sq / 2.0), size=(sq, sq), radius=[dp(2.5)]
                     )
                 else:
                     Color(0.16, 0.52, 0.96, 1)
@@ -250,14 +258,10 @@ class VoiceToggleButton(ButtonBehavior, Widget):
                     Color(1, 1, 1, 1)
                     Line(
                         points=[
-                            cx - dp(5),
-                            cy - dp(7),
-                            cx + dp(7.5),
-                            cy,
-                            cx - dp(5),
-                            cy + dp(7),
-                            cx - dp(5),
-                            cy - dp(7),
+                            cx - dp(5), cy - dp(7),
+                            cx + dp(7.5), cy,
+                            cx - dp(5), cy + dp(7),
+                            cx - dp(5), cy - dp(7),
                         ],
                         width=dp(2.0),
                         joint="round",
@@ -328,14 +332,10 @@ class CleanVisualFrame(BoxLayout):
                 Color(1, 1, 1, 1)
                 Line(
                     points=[
-                        cx - dp(6),
-                        cy - dp(9),
-                        cx + dp(10),
-                        cy,
-                        cx - dp(6),
-                        cy + dp(9),
-                        cx - dp(6),
-                        cy - dp(9),
+                        cx - dp(6), cy - dp(9),
+                        cx + dp(10), cy,
+                        cx - dp(6), cy + dp(9),
+                        cx - dp(6), cy - dp(9),
                     ],
                     width=dp(2.2),
                     joint="round",
@@ -348,10 +348,7 @@ class CleanVisualFrame(BoxLayout):
 class PremiumPlusButton(ButtonBehavior, Widget):
     def __init__(self, **kwargs):
         super().__init__(
-            size_hint=(None, None),
-            size=(dp(48), dp(48)),
-            always_release=True,
-            **kwargs,
+            size_hint=(None, None), size=(dp(48), dp(48)), always_release=True, **kwargs
         )
         self.bind(pos=self._redraw, size=self._redraw)
         Clock.schedule_once(lambda dt: self._redraw(), 0)
@@ -377,10 +374,7 @@ class PremiumPlusButton(ButtonBehavior, Widget):
 class ActionCircleButton(ButtonBehavior, Widget):
     def __init__(self, mode="mic", **kwargs):
         super().__init__(
-            size_hint=(None, None),
-            size=(dp(48), dp(48)),
-            always_release=True,
-            **kwargs,
+            size_hint=(None, None), size=(dp(48), dp(48)), always_release=True, **kwargs
         )
         self.mode = mode
         self.bind(pos=self._redraw, size=self._redraw)
@@ -402,9 +396,7 @@ class ActionCircleButton(ButtonBehavior, Widget):
                     Color(1, 1, 1, 1)
                     mw, mh = dp(8), dp(13)
                     RoundedRectangle(
-                        pos=(cx - mw / 2.0, cy - dp(1.5)),
-                        size=(mw, mh),
-                        radius=[dp(4)],
+                        pos=(cx - mw / 2.0, cy - dp(1.5)), size=(mw, mh), radius=[dp(4)]
                     )
                     Line(circle=(cx, cy + dp(2), dp(8), 180, 360), width=dp(1.6))
                     Line(points=[cx, cy - dp(6), cx, cy - dp(10)], width=dp(1.6))
@@ -415,16 +407,11 @@ class ActionCircleButton(ButtonBehavior, Widget):
                     Color(1, 1, 1, 1)
                     Line(
                         points=[
-                            cx - dp(6),
-                            cy - dp(5.5),
-                            cx + dp(7.5),
-                            cy,
-                            cx - dp(6),
-                            cy + dp(5.5),
-                            cx - dp(3),
-                            cy,
-                            cx - dp(6),
-                            cy - dp(5.5),
+                            cx - dp(6), cy - dp(5.5),
+                            cx + dp(7.5), cy,
+                            cx - dp(6), cy + dp(5.5),
+                            cx - dp(3), cy,
+                            cx - dp(6), cy - dp(5.5),
                         ],
                         width=dp(2.0),
                         joint="round",
@@ -437,10 +424,7 @@ class ActionCircleButton(ButtonBehavior, Widget):
 class CloseCircleButton(ButtonBehavior, Widget):
     def __init__(self, **kwargs):
         super().__init__(
-            size_hint=(None, None),
-            size=(dp(32), dp(32)),
-            always_release=True,
-            **kwargs,
+            size_hint=(None, None), size=(dp(32), dp(32)), always_release=True, **kwargs
         )
         self.bind(pos=self._redraw, size=self._redraw)
         Clock.schedule_once(lambda dt: self._redraw(), 0)
@@ -481,11 +465,7 @@ class RoundedComposerBar(BoxLayout):
             self._bg.pos = self.pos
             self._bg.size = self.size
             self._border.rounded_rectangle = (
-                self.x,
-                self.y,
-                self.width,
-                self.height,
-                dp(24),
+                self.x, self.y, self.width, self.height, dp(24)
             )
         except Exception:
             pass
@@ -617,7 +597,9 @@ class ChatBubble(BoxLayout):
                 )
                 bubble_lbl.bind(
                     width=lambda inst, w: setattr(inst, "text_size", (max(dp(40), w), None)),
-                    texture_size=lambda inst, ts: setattr(inst, "height", max(dp(32), ts[1] + dp(12))),
+                    texture_size=lambda inst, ts: setattr(
+                        inst, "height", max(dp(32), ts[1] + dp(12))
+                    ),
                 )
                 col.add_widget(bubble_lbl)
 
@@ -691,8 +673,62 @@ class RedxRoot(BoxLayout):
         self.is_voice_stopped = False
         self.last_spoken_reply = ""
         self._busy = False
+        self._history = []
         self._build_ui()
+        Clock.schedule_once(self._restore_state_safe, 0.15)
         Clock.schedule_once(self._init_bridge_safe, 0.3)
+
+    def _save_state(self):
+        try:
+            payload = {
+                "is_voice_stopped": bool(self.is_voice_stopped),
+                "last_spoken_reply": str(self.last_spoken_reply or ""),
+                "history": self._history[-40:],
+            }
+            path = _state_file_path()
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False)
+        except Exception:
+            pass
+
+    def _restore_state_safe(self, dt):
+        try:
+            path = _state_file_path()
+            if not path or not os.path.exists(path):
+                self.add_message(
+                    "मैं REDX हूँ ओम। तुम्हारे साथ हूँ—स्क्रिप्ट, वीडियो या बात, जो देना है दो।",
+                    is_user=False,
+                    speak=True,
+                    save=True,
+                )
+                return
+
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f) or {}
+
+            self.is_voice_stopped = bool(data.get("is_voice_stopped", False))
+            self.last_spoken_reply = str(data.get("last_spoken_reply", "") or "")
+            self.voice_toggle_btn.set_active(not self.is_voice_stopped)
+
+            hist = data.get("history") or []
+            if hist:
+                for item in hist[-40:]:
+                    self.add_message(
+                        item.get("text", ""),
+                        is_user=bool(item.get("is_user", False)),
+                        media_paths=item.get("media_paths") or [],
+                        speak=False,
+                        save=False,
+                    )
+            else:
+                self.add_message(
+                    "मैं REDX हूँ ओम। तुम्हारे साथ हूँ—स्क्रिप्ट, वीडियो या बात, जो देना है दो।",
+                    is_user=False,
+                    speak=False,
+                    save=True,
+                )
+        except Exception:
+            pass
 
     def _build_ui(self):
         try:
@@ -759,12 +795,6 @@ class RedxRoot(BoxLayout):
             bottom.add_widget(self.composer)
             bottom.add_widget(self.action_btn)
             self.add_widget(bottom)
-
-            self.add_message(
-                "मैं REDX हूँ ओम। तुम्हारे साथ हूँ—स्क्रिप्ट, वीडियो या बात, जो देना है दो।",
-                is_user=False,
-                speak=True,
-            )
         except Exception:
             pass
 
@@ -805,9 +835,11 @@ class RedxRoot(BoxLayout):
                         self.bridge.stop_speaking()
                     except Exception:
                         pass
+                self._save_state()
             else:
                 self.is_voice_stopped = False
                 self.voice_toggle_btn.set_active(True)
+                self._save_state()
                 txt = self.last_spoken_reply
                 if txt:
                     self.speak_text(txt, force_unmute=True)
@@ -818,7 +850,9 @@ class RedxRoot(BoxLayout):
         for mod_name in ("redx_bridge", "redux_bridge"):
             try:
                 mod = __import__(mod_name)
-                for cls_name in ("RedxAndroidBridge", "ReduxAndroidBridge", "AndroidBridge", "Bridge"):
+                for cls_name in (
+                    "RedxAndroidBridge", "ReduxAndroidBridge", "AndroidBridge", "Bridge"
+                ):
                     if hasattr(mod, cls_name):
                         cls = getattr(mod, cls_name)
                         try:
@@ -839,6 +873,7 @@ class RedxRoot(BoxLayout):
             if self.is_voice_stopped:
                 return
             self.last_spoken_reply = str(text)
+            self._save_state()
             if self.bridge and hasattr(self.bridge, "speak"):
                 try:
                     self.bridge.speak(str(text))
@@ -856,6 +891,7 @@ class RedxRoot(BoxLayout):
         show_dots=False,
         progress_text="",
         speak=False,
+        save=True,
     ):
         paths = list(media_paths) if media_paths else ([media_path] if media_path else [])
         bubble = None
@@ -871,6 +907,19 @@ class RedxRoot(BoxLayout):
             Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0.05)
         except Exception:
             pass
+
+        if save and not show_dots:
+            try:
+                self._history.append(
+                    {
+                        "text": str(text or ""),
+                        "is_user": bool(is_user),
+                        "media_paths": [str(p) for p in paths if p],
+                    }
+                )
+                self._save_state()
+            except Exception:
+                pass
 
         if not is_user and speak and text:
             self.is_voice_stopped = False
@@ -949,8 +998,7 @@ class RedxRoot(BoxLayout):
             else:
                 reply = f"बात समझी ओम: {text or 'मीडिया'}"
                 Clock.schedule_once(
-                    lambda dt, r=reply: self.add_message(r, is_user=False, speak=True),
-                    0,
+                    lambda dt, r=reply: self.add_message(r, is_user=False, speak=True), 0
                 )
         except Exception:
             pass
@@ -993,6 +1041,7 @@ class RedxRoot(BoxLayout):
                 show_dots=True,
                 progress_text="0%",
                 speak=False,
+                save=False,
             )
 
             threading.Thread(
@@ -1005,9 +1054,14 @@ class RedxRoot(BoxLayout):
 
 
 class RedxApp(App):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._root_widget = None
+
     def build(self):
         try:
-            return RedxRoot()
+            self._root_widget = RedxRoot()
+            return self._root_widget
         except Exception:
             err_box = BoxLayout(padding=dp(16))
             err_box.add_widget(
@@ -1018,6 +1072,21 @@ class RedxApp(App):
                 )
             )
             return err_box
+
+    def on_pause(self):
+        try:
+            if self._root_widget:
+                self._root_widget._save_state()
+        except Exception:
+            pass
+        return True
+
+    def on_stop(self):
+        try:
+            if self._root_widget:
+                self._root_widget._save_state()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

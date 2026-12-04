@@ -80,6 +80,82 @@ def _clean_display_text(val):
     return s
 
 
+class HindiSpeaker:
+    def __init__(self):
+        self._tts = None
+        self._ready = False
+        self._init_android_tts()
+
+    def _init_android_tts(self):
+        if not (HAS_ANDROID and autoclass):
+            return
+        try:
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Locale = autoclass("java.util.Locale")
+            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+            ctx = getattr(PythonActivity, "mActivity", None)
+            if not ctx:
+                return
+            engine = TextToSpeech(ctx, None)
+            try:
+                engine.setLanguage(Locale("hi", "IN"))
+            except Exception:
+                pass
+            self._tts = engine
+            self._ready = True
+        except Exception:
+            self._tts = None
+            self._ready = False
+
+    def speak(self, text):
+        clean = " ".join(_clean_display_text(text).split())
+        if not clean:
+            return
+        spoken_txt = clean[:450]
+        if self._ready and self._tts is not None:
+            try:
+                TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+                self._tts.speak(spoken_txt, TextToSpeech.QUEUE_FLUSH, None, "redx_utt")
+                return
+            except Exception:
+                try:
+                    self._tts.speak(spoken_txt, 0, None)
+                    return
+                except Exception:
+                    pass
+        if HAS_ANDROID and autoclass:
+            try:
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                act = getattr(PythonActivity, "mActivity", None)
+                if act:
+                    def _toast():
+                        try:
+                            Toast = autoclass("android.widget.Toast")
+                            Toast.makeText(act, spoken_txt[:140], Toast.LENGTH_SHORT).show()
+                        except Exception:
+                            pass
+                    act.runOnUiThread(_toast)
+            except Exception:
+                pass
+
+    def stop(self):
+        if self._tts is not None:
+            try:
+                self._tts.stop()
+            except Exception:
+                pass
+
+    def shutdown(self):
+        if self._tts is not None:
+            try:
+                self._tts.stop()
+                self._tts.shutdown()
+            except Exception:
+                pass
+            self._tts = None
+            self._ready = False
+
+
 class ThreeDotsLoader(Widget):
     def __init__(self, **kwargs):
         super().__init__(size_hint=(None, None), size=(dp(76), dp(28)), **kwargs)
@@ -431,13 +507,14 @@ class RedxRoot(BoxLayout):
         self._busy = False
         self._history = []
         self._notes = []
-        self._req_media = 9601
-        self._req_speech = 9602
+        self._req_media = 9801
+        self._req_speech = 9802
         self._last_media_path = ""
         self._last_media_name = ""
         self._last_media_kind = ""
         self._pending_photo_path = ""
         self.brain = RedxBrain() if RedxBrain else None
+        self.speaker = HindiSpeaker()
         self._build_ui()
         self._bind_events()
         self._show_vip_home()
@@ -540,7 +617,7 @@ class RedxRoot(BoxLayout):
                 keep_ratio=True,
             )
             lbl = Label(
-                text=_clean_display_text(caption or "Photo attached. Type or speak command."),
+                text=_clean_display_text(caption or "Photo attached."),
                 font_size=dp(12),
                 color=(0.82, 0.90, 1, 1),
                 halign="left",
@@ -560,8 +637,11 @@ class RedxRoot(BoxLayout):
                 self._last_media_path = mp
                 self._last_media_name = mn
                 self._last_media_kind = mk
-                if self.brain:
-                    self.brain.set_media(path=mp, name=mn, kind=mk)
+                if self.brain and hasattr(self.brain, "set_media"):
+                    try:
+                        self.brain.set_media(path=mp, name=mn, kind=mk)
+                    except Exception:
+                        pass
                 if mk == "Photo" and mp and os.path.exists(mp):
                     self._pending_photo_path = mp
                     Clock.schedule_once(
@@ -602,7 +682,12 @@ class RedxRoot(BoxLayout):
         if self._is_video_request(clean_spoken) or p_path:
             self._run_video_process(
                 clean_spoken,
-                self._build_reply(clean_spoken, p_path, self._last_media_name, "Photo" if p_path else self._last_media_kind),
+                self._build_reply(
+                    clean_spoken,
+                    p_path,
+                    self._last_media_name,
+                    "Photo" if p_path else self._last_media_kind,
+                ),
                 photo_path=p_path,
             )
         else:
@@ -612,6 +697,7 @@ class RedxRoot(BoxLayout):
                 is_user=False,
                 show_save=True,
                 save=True,
+                speak=True,
             )
 
     def _open_media_picker(self):
@@ -710,6 +796,7 @@ class RedxRoot(BoxLayout):
             is_user=False,
             show_save=False,
             save=False,
+            speak=False,
         )
 
     def _scroll_bottom(self, dt=0):
@@ -733,7 +820,7 @@ class RedxRoot(BoxLayout):
         header.add_widget(title)
 
         slot = BoxLayout(size_hint=(None, None), size=(dp(44), dp(44)))
-        self.voice_btn = VoiceHeaderBtn(active=True, on_release=self._toggle_voice)
+        self.voice_btn = VoiceHeaderBtn(active=True, on_release=self._on_voice_header)
         slot.add_widget(self.voice_btn)
         header.add_widget(slot)
         self.add_widget(header)
@@ -796,9 +883,13 @@ class RedxRoot(BoxLayout):
             Clock.schedule_once(self._scroll_bottom, 0.06)
             Clock.schedule_once(self._scroll_bottom, 0.22)
 
-    def _toggle_voice(self, instance=None):
+    def _on_voice_header(self, instance=None):
+        if self.speaker:
+            self.speaker.stop()
         self.voice_active = not self.voice_active
         self.voice_btn.set_active(self.voice_active)
+        if self.voice_active and self.speaker:
+            self.speaker.speak("REDX voice active")
         self._save_all_data()
 
     def add_message(
@@ -810,6 +901,7 @@ class RedxRoot(BoxLayout):
         progress_text="0%",
         show_save=False,
         save=True,
+        speak=False,
     ):
         bubble = ChatBubble(
             text=text,
@@ -824,6 +916,9 @@ class RedxRoot(BoxLayout):
         Clock.schedule_once(self._scroll_bottom, 0.05)
 
         clean_t = _clean_display_text(text)
+        if not is_user and speak and clean_t.strip() and self.voice_active and self.speaker:
+            self.speaker.speak(clean_t)
+
         if save and not show_dots and (clean_t.strip() or (photo_path and os.path.exists(photo_path))):
             self._history.append(
                 {
@@ -850,7 +945,7 @@ class RedxRoot(BoxLayout):
                     time.sleep(0.22)
                 Clock.schedule_once(
                     lambda dt, r=reply_text: self.add_message(
-                        r, is_user=False, show_save=True, save=True
+                        r, is_user=False, show_save=True, save=True, speak=True
                     ),
                     0,
                 )
@@ -918,7 +1013,12 @@ class RedxRoot(BoxLayout):
         if self._is_video_request(txt) or p_path:
             self._run_video_process(
                 txt or "Photo command",
-                self._build_reply(txt or "Photo edit / animation", p_path, self._last_media_name, "Photo" if p_path else self._last_media_kind),
+                self._build_reply(
+                    txt or "Photo edit / animation",
+                    p_path,
+                    self._last_media_name,
+                    "Photo" if p_path else self._last_media_kind,
+                ),
                 photo_path=p_path,
             )
         else:
@@ -928,6 +1028,7 @@ class RedxRoot(BoxLayout):
                 is_user=False,
                 show_save=True,
                 save=True,
+                speak=True,
             )
 
 
@@ -951,6 +1052,8 @@ class RedxApp(App):
         try:
             if self._root:
                 self._root._save_all_data()
+                if self._root.speaker:
+                    self._root.speaker.stop()
         except Exception:
             pass
         return True
@@ -959,6 +1062,8 @@ class RedxApp(App):
         try:
             if self._root:
                 self._root._save_all_data()
+                if self._root.speaker:
+                    self._root.speaker.shutdown()
         except Exception:
             pass
 

@@ -25,7 +25,7 @@ class RedxBrain:
         clean = " ".join((note or "").split()).strip()
         if clean and len(clean) > 1 and clean not in self.memory_notes:
             self.memory_notes.append(clean)
-            self.memory_notes = self.memory_notes[-100:]
+            self.memory_notes = self.memory_notes[-120:]
 
     def _fix_typos(self, raw_text):
         txt = (raw_text or "").strip()
@@ -63,6 +63,8 @@ class RedxBrain:
             "photo": "फ़ोटो",
             "gallery": "गैलरी",
             "save": "सेव",
+            "copy": "कॉपी",
+            "share": "शेयर",
             "dard": "दर्द",
             "dukhi": "दुखी",
             "emotional": "इमोशनल",
@@ -186,5 +188,5 @@ class RedxBrain:
         lines.append(f"एनीमेशन व चाल: {style['animation']} ({style['pacing']})")
         lines.append(f"लाइटिंग व बैकग्राउंड: {style['lighting']}")
         lines.append(f"बीजीएम व आवाज़: {style['bgm']}")
-        lines.append("तैयार होने पर नीचे 'गैलरी में सेव करें' दबाएँ।")
+        lines.append("नीचे 'कॉपी करें' या 'गैलरी में सेव करें' दबाएँ।")
         return "\n".join(lines)

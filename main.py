@@ -9,7 +9,7 @@ from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
 from kivy.core.window import Window
-from kivy.graphics import Color, Rectangle
+from kivy.graphics import Color, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -80,23 +80,12 @@ def _find_hindi_font():
         os.path.join(base, "assets", "NotoSansDevanagari-Regular.ttf"),
         "/system/fonts/NotoSansDevanagari-Regular.ttf",
         "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
-        "/system/fonts/NotoSerifDevanagari-Regular.ttf",
         "/system/fonts/DroidSansDevanagari-Regular.ttf",
     ]
     for p in candidates:
         try:
             if p and os.path.exists(p) and os.path.getsize(p) > 40000:
                 return p
-        except Exception:
-            pass
-    if os.path.isdir("/system/fonts"):
-        try:
-            for fn in sorted(os.listdir("/system/fonts")):
-                low = fn.lower()
-                if low.endswith(".ttf") and ("devanagari" in low or "hindi" in low):
-                    fp = os.path.join("/system/fonts", fn)
-                    if os.path.getsize(fp) > 40000:
-                        return fp
         except Exception:
             pass
     return None
@@ -149,9 +138,11 @@ def _safe_text(val):
         return _dev_to_hinglish(s)
 
 
-def make_label(text="", font_size=15, bold=False, color=(1, 1, 1, 1), halign="left", size_hint_y=None, height=None):
+def make_label(text="", font_size=15, bold=False, color=(1, 1, 1, 1), halign="left", size_hint_y=None, height=None, force_ascii=False):
+    raw = str(text or "")
+    shown = _dev_to_hinglish(raw) if force_ascii else _safe_text(raw)
     kw = {
-        "text": _safe_text(text),
+        "text": shown,
         "font_size": dp(font_size),
         "bold": bold,
         "color": color,
@@ -161,16 +152,18 @@ def make_label(text="", font_size=15, bold=False, color=(1, 1, 1, 1), halign="le
     }
     if height is not None:
         kw["height"] = height
-    if HINDI_FONT:
+    if HINDI_FONT and not force_ascii:
         kw["font_name"] = HINDI_FONT
     lbl = Label(**kw)
     lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), s[1] if size_hint_y is not None else None)))
     return lbl
 
 
-def make_button(text="", width=None, height=42, bg=(0.16, 0.20, 0.28, 1), fg=(1, 1, 1, 1), font_size=13):
+def make_button(text="", width=None, height=40, bg=(0.16, 0.22, 0.32, 1), fg=(1, 1, 1, 1), font_size=13, force_ascii=False):
+    raw = str(text or "")
+    shown = _dev_to_hinglish(raw) if force_ascii else _safe_text(raw)
     kw = {
-        "text": _safe_text(text),
+        "text": shown,
         "size_hint": (None, None) if width is not None else (1, None),
         "height": dp(height),
         "background_normal": "",
@@ -181,7 +174,7 @@ def make_button(text="", width=None, height=42, bg=(0.16, 0.20, 0.28, 1), fg=(1,
     }
     if width is not None:
         kw["width"] = dp(width)
-    if HINDI_FONT:
+    if HINDI_FONT and not force_ascii:
         kw["font_name"] = HINDI_FONT
     return Button(**kw)
 
@@ -248,23 +241,37 @@ class HindiSpeaker:
             self._ready = False
 
 
-class MessageCard(BoxLayout):
+class RoundedCard(BoxLayout):
+    def __init__(self, bg_color=(0.11, 0.12, 0.16, 1), border_color=(0.24, 0.30, 0.42, 0.55), radius=16, **kwargs):
+        super().__init__(**kwargs)
+        self._radius = dp(radius)
+        with self.canvas.before:
+            Color(*bg_color)
+            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[self._radius])
+            Color(*border_color)
+            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, self._radius), width=dp(1))
+        self.bind(pos=self._sync, size=self._sync)
+
+    def _sync(self, *args):
+        self._bg.pos = self.pos
+        self._bg.size = self.size
+        self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, self._radius)
+
+
+class MessageCard(RoundedCard):
     def __init__(self, text="", is_user=False, image_path="", on_save=None, show_save=False, **kwargs):
+        bg = (0.16, 0.27, 0.47, 1) if is_user else (0.10, 0.11, 0.15, 1)
+        bd = (0.30, 0.48, 0.78, 0.65) if is_user else (0.22, 0.26, 0.35, 0.55)
         super().__init__(
+            bg_color=bg,
+            border_color=bd,
+            radius=16,
             orientation="vertical",
             size_hint_y=None,
             height=dp(64),
             padding=[dp(12), dp(10)],
             spacing=dp(8),
             **kwargs,
-        )
-        bg = (0.15, 0.26, 0.45, 1) if is_user else (0.10, 0.11, 0.16, 1)
-        with self.canvas.before:
-            Color(*bg)
-            self._rect = Rectangle(pos=self.pos, size=self.size)
-        self.bind(
-            pos=lambda inst, p: setattr(self._rect, "pos", p),
-            size=lambda inst, s: setattr(self._rect, "size", s),
         )
 
         if image_path and os.path.exists(image_path):
@@ -305,12 +312,12 @@ class MessageCard(BoxLayout):
             self.add_widget(lbl)
 
         if not is_user and show_save:
-            save_btn = make_button(text="गैलरी में सेव करें", height=38, bg=(0.14, 0.48, 0.92, 1), font_size=13)
+            save_btn = make_button(text="Save to Gallery", height=36, bg=(0.15, 0.52, 0.96, 1), font_size=13, force_ascii=True)
 
             def _do_save(btn):
                 if callable(on_save):
                     on_save()
-                btn.text = _safe_text("गैलरी में सेव हो गया")
+                btn.text = "Saved"
                 btn.background_color = (0.12, 0.62, 0.36, 1)
 
             save_btn.bind(on_release=_do_save)
@@ -343,17 +350,14 @@ class SideChatRow(BoxLayout):
             self.add_widget(card)
             self.add_widget(BoxLayout(size_hint_x=0.16))
 
-        def _sync_h(inst, val):
-            self.height = val
-
-        card.bind(height=_sync_h)
+        card.bind(height=lambda inst, val: setattr(self, "height", val))
 
 
 class RedxScreen(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(
             orientation="vertical",
-            padding=[dp(8), dp(8), dp(8), dp(14)],
+            padding=[dp(10), dp(10), dp(10), dp(14)],
             spacing=dp(8),
             **kwargs,
         )
@@ -364,15 +368,15 @@ class RedxScreen(BoxLayout):
         self._last_name = ""
         self._last_kind = ""
         self._pending_photo = ""
-        self._req_media = 8501
-        self._req_mic = 8502
+        self._req_media = 8601
+        self._req_mic = 8602
         self.brain = RedxBrain() if RedxBrain else None
         self.speaker = HindiSpeaker()
         self._build()
         self._bind_system()
         self._load_state()
         self._push_message(
-            "REDX स्टूडियो तैयार है। एक साइड आपकी चैट और एक साइड REDX का जवाब। '+' से फ़ोटो/वीडियो चुनें, 'पेस्ट' दबाएँ, या लिख/बोल कर निर्देश दें।",
+            "REDX तैयार है। एक तरफ़ आपकी चैट और दूसरी तरफ़ REDX का जवाब। '+' से फ़ोटो/वीडियो चुनें, 'Paste' दबाएँ, या लिख/बोल कर स्क्रिप्ट दें।",
             is_user=False,
             speak=False,
         )
@@ -392,9 +396,9 @@ class RedxScreen(BoxLayout):
         try:
             k = float(kh or 0)
             if k > dp(40):
-                self.padding = [dp(8), dp(8), dp(8), max(dp(14), k + dp(12))]
+                self.padding = [dp(10), dp(10), dp(10), max(dp(14), k + dp(12))]
             else:
-                self.padding = [dp(8), dp(8), dp(8), dp(14)]
+                self.padding = [dp(10), dp(10), dp(10), dp(14)]
             Clock.schedule_once(self._scroll_end, 0.05)
         except Exception:
             pass
@@ -433,17 +437,17 @@ class RedxScreen(BoxLayout):
             else:
                 out_txt = os.path.join(gdir, f"REDX_Script_{int(time.time())}.txt")
                 with open(out_txt, "w", encoding="utf-8") as tf:
-                    tf.write("\n".join(self._notes[-40:]) or "REDX सेव तैयार")
+                    tf.write("\n".join(self._notes[-40:]) or "REDX Saved")
         except Exception:
             pass
 
     def _sync_voice_btn(self):
         if self.voice_enabled:
-            self.voice_btn.text = _safe_text("बोलना: चालू")
-            self.voice_btn.background_color = (0.78, 0.20, 0.20, 1)
+            self.voice_btn.text = "Voice: ON"
+            self.voice_btn.background_color = (0.82, 0.20, 0.22, 1)
         else:
-            self.voice_btn.text = _safe_text("बोलना: बंद")
-            self.voice_btn.background_color = (0.18, 0.44, 0.82, 1)
+            self.voice_btn.text = "Voice: OFF"
+            self.voice_btn.background_color = (0.18, 0.46, 0.88, 1)
 
     def _toggle_voice(self, btn):
         self.speaker.stop()
@@ -454,10 +458,10 @@ class RedxScreen(BoxLayout):
         self._save_state()
 
     def _build(self):
-        top = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
-        title = make_label(text="REDX", font_size=21, bold=True, color=(1, 1, 1, 1), halign="left", size_hint_y=1)
+        top = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        title = make_label(text="REDX", font_size=22, bold=True, color=(1, 1, 1, 1), halign="left", size_hint_y=1, force_ascii=True)
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
-        self.voice_btn = make_button(text="बोलना: चालू", width=116, height=42, bg=(0.78, 0.20, 0.20, 1))
+        self.voice_btn = make_button(text="Voice: ON", width=106, height=40, bg=(0.82, 0.20, 0.22, 1), force_ascii=True)
         self.voice_btn.bind(on_release=self._toggle_voice)
         top.add_widget(title)
         top.add_widget(self.voice_btn)
@@ -467,52 +471,62 @@ class RedxScreen(BoxLayout):
         self.preview_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", s))
         self.add_widget(self.preview_lbl)
 
-        self.scroll = ScrollView(do_scroll_x=False)
+        self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
         self.feed = BoxLayout(
             orientation="vertical",
             size_hint_y=None,
-            spacing=dp(8),
+            spacing=dp(10),
             padding=[0, dp(4)],
         )
         self.feed.bind(minimum_height=self.feed.setter("height"))
         self.scroll.add_widget(self.feed)
         self.add_widget(self.scroll)
 
-        bar = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(6))
-        plus_btn = make_button(text="+", width=42, height=46, bg=(0.18, 0.20, 0.26, 1), font_size=20)
+        composer = RoundedCard(
+            bg_color=(0.10, 0.11, 0.15, 1),
+            border_color=(0.28, 0.38, 0.56, 0.7),
+            radius=22,
+            orientation="horizontal",
+            size_hint_y=None,
+            height=dp(52),
+            padding=[dp(8), dp(6)],
+            spacing=dp(6),
+        )
+
+        plus_btn = make_button(text="+", width=38, height=38, bg=(0.18, 0.21, 0.29, 1), font_size=19, force_ascii=True)
         plus_btn.bind(on_release=self._pick_media)
 
         inp_kw = {
-            "hint_text": _safe_text("स्क्रिप्ट पेस्ट करें, लिखें या बोलें..."),
+            "hint_text": _safe_text("स्क्रिप्ट लिखें या बोलें..."),
             "multiline": True,
             "allow_copy": True,
-            "background_color": (0.11, 0.12, 0.16, 1),
+            "background_color": (0, 0, 0, 0),
             "foreground_color": (1, 1, 1, 1),
-            "hint_text_color": (0.60, 0.63, 0.70, 1),
+            "hint_text_color": (0.60, 0.63, 0.72, 1),
             "cursor_color": (0.25, 0.70, 1, 1),
             "font_size": dp(15),
-            "padding": [dp(10), dp(12)],
+            "padding": [dp(6), dp(9)],
         }
         if HINDI_FONT:
             inp_kw["font_name"] = HINDI_FONT
         self.txt_input = TextInput(**inp_kw)
         self.txt_input.bind(text=self._on_text_change)
 
-        paste_btn = make_button(text="पेस्ट", width=58, height=46, bg=(0.18, 0.24, 0.36, 1))
+        paste_btn = make_button(text="Paste", width=56, height=38, bg=(0.18, 0.24, 0.36, 1), font_size=12, force_ascii=True)
         paste_btn.bind(on_release=self._paste_text)
 
-        mic_btn = make_button(text="माइक", width=56, height=46, bg=(0.20, 0.22, 0.28, 1))
+        mic_btn = make_button(text="Mic", width=48, height=38, bg=(0.20, 0.23, 0.31, 1), font_size=12, force_ascii=True)
         mic_btn.bind(on_release=self._start_mic)
 
-        send_btn = make_button(text="भेजें", width=62, height=46, bg=(0.15, 0.54, 0.98, 1))
+        send_btn = make_button(text="Send", width=56, height=38, bg=(0.15, 0.54, 0.98, 1), font_size=12, force_ascii=True)
         send_btn.bind(on_release=self._send_text)
 
-        bar.add_widget(plus_btn)
-        bar.add_widget(self.txt_input)
-        bar.add_widget(paste_btn)
-        bar.add_widget(mic_btn)
-        bar.add_widget(send_btn)
-        self.add_widget(bar)
+        composer.add_widget(plus_btn)
+        composer.add_widget(self.txt_input)
+        composer.add_widget(paste_btn)
+        composer.add_widget(mic_btn)
+        composer.add_widget(send_btn)
+        self.add_widget(composer)
 
     def _on_text_change(self, instance, val):
         s = val or ""

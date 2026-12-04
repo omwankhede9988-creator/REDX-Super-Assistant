@@ -25,7 +25,7 @@ class RedxBrain:
         clean = " ".join((note or "").split()).strip()
         if clean and len(clean) > 1 and clean not in self.memory_notes:
             self.memory_notes.append(clean)
-            self.memory_notes = self.memory_notes[-120:]
+            self.memory_notes = self.memory_notes[-150:]
 
     def _fix_typos(self, raw_text):
         txt = (raw_text or "").strip()
@@ -64,6 +64,7 @@ class RedxBrain:
             "gallery": "गैलरी",
             "save": "सेव",
             "copy": "कॉपी",
+            "paste": "पेस्ट",
             "share": "शेयर",
             "dard": "दर्द",
             "dukhi": "दुखी",
@@ -173,8 +174,14 @@ class RedxBrain:
 
         media_info = ""
         if self.last_media_name or self.last_media_path:
-            k_hin = "वीडियो" if "video" in (self.last_media_kind or "").lower() else (
-                "फ़ोटो" if "photo" in (self.last_media_kind or "").lower() else (self.last_media_kind or "मीडिया")
+            k_hin = (
+                "वीडियो"
+                if "video" in (self.last_media_kind or "").lower()
+                else (
+                    "फ़ोटो"
+                    if "photo" in (self.last_media_kind or "").lower()
+                    else (self.last_media_kind or "मीडिया")
+                )
             )
             media_info = f"\nमीडिया: {self.last_media_name or 'REDX_मीडिया'} ({k_hin})"
 

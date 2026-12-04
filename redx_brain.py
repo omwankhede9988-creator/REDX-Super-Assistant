@@ -25,95 +25,166 @@ class RedxBrain:
         clean = " ".join((note or "").split()).strip()
         if clean and len(clean) > 1 and clean not in self.memory_notes:
             self.memory_notes.append(clean)
-            self.memory_notes = self.memory_notes[-80:]
+            self.memory_notes = self.memory_notes[-100:]
 
-    def _clean_typo_noise(self, raw_text):
+    def _fix_typos(self, raw_text):
         txt = (raw_text or "").strip()
         if not txt:
             return ""
-        tokens = re.findall(r"[A-Za-z0-9\u0900-\u097F]+", txt)
-        vocab = [
-            "animation", "script", "story", "scene", "character", "voice",
-            "dubbing", "audio", "light", "lighting", "background", "bgm",
-            "music", "edit", "cut", "trim", "shorts", "reel", "video",
-            "photo", "gallery", "save",
-        ]
-        fixed = []
+        hinglish_map = {
+            "hamen": "हमें",
+            "hame": "हमें",
+            "kya": "क्या",
+            "karna": "करना",
+            "hai": "है",
+            "hain": "हैं",
+            "jara": "ज़रा",
+            "zara": "ज़रा",
+            "batao": "बताओ",
+            "mujhe": "मुझे",
+            "meri": "मेरी",
+            "mera": "मेरा",
+            "kahani": "कहानी",
+            "story": "कहानी",
+            "animation": "एनीमेशन",
+            "anim": "एनीमेशन",
+            "script": "स्क्रिप्ट",
+            "voice": "आवाज़",
+            "aawaz": "आवाज़",
+            "awaz": "आवाज़",
+            "light": "लाइटिंग",
+            "lighting": "लाइटिंग",
+            "background": "बैकग्राउंड",
+            "bgm": "बीजीएम",
+            "music": "संगीत",
+            "edit": "एडिट",
+            "cut": "कट",
+            "video": "वीडियो",
+            "photo": "फ़ोटो",
+            "gallery": "गैलरी",
+            "save": "सेव",
+            "dard": "दर्द",
+            "dukhi": "दुखी",
+            "emotional": "इमोशनल",
+            "comedy": "कॉमेडी",
+            "funny": "मज़ेदार",
+        }
+        tokens = re.findall(r"[A-Za-z0-9\u0900-\u097F]+|[^\w\s]", txt)
+        out = []
+        keys = list(hinglish_map.keys())
         for tok in tokens:
             low = tok.lower()
-            if len(low) >= 4 and low.isascii():
-                m = difflib.get_close_matches(low, vocab, n=1, cutoff=0.72)
+            if low in hinglish_map:
+                out.append(hinglish_map[low])
+            elif low.isascii() and len(low) >= 4 and low.isalpha():
+                m = difflib.get_close_matches(low, keys, n=1, cutoff=0.76)
                 if m:
-                    fixed.append(m[0])
-                    continue
-            fixed.append(tok)
-        return " ".join(fixed)
+                    out.append(hinglish_map[m[0]])
+                else:
+                    out.append(tok)
+            else:
+                out.append(tok)
+        return " ".join(out).replace(" ,", ",").replace(" .", ".").replace(" ?", "?")
 
-    def _detect_mood(self, low):
-        if any(k in low for k in ("sad", "emotional", "dukhi", "dard", "इमोशनल", "दुख", "भावना")):
-            return (
-                "Emotional & Deep Story",
-                "Soft moody light with gentle depth and slow camera motion",
-                "Soft piano / ambient BGM (-17 dB) with smooth emotional swell",
-            )
-        if any(k in low for k in ("funny", "comedy", "roast", "masti", "कॉमेडी", "रोस्ट", "मस्ती")):
-            return (
-                "Punchy Comedy & Roast",
-                "Bright clear key light with crisp zoom cuts and reactions",
-                "Upbeat playful groove & clean sound hits timed to punchlines",
-            )
-        if any(k in low for k in ("action", "fight", "war", "thriller", "suspense", "एक्शन", "सस्पेंस", "खतरनाक")):
-            return (
-                "High-Energy Action & Suspense",
-                "Dramatic contrast lighting with dynamic motion and depth",
-                "Driving beat & suspense BGM kept clean under voice",
-            )
-        return (
-            "Creator Studio Pro",
-            "Clean studio lighting, clear subject focus & smooth motion",
-            "Balanced BGM (-16 dB) keeping voice sharp and natural",
+    def _analyze_mood_and_style(self, text):
+        low = (text or "").lower()
+        sad_words = (
+            "दर्द", "दुख", "दुखी", "आंसू", "रोना", "रोया", "इमोशनल", "भावना",
+            "अकेला", "टेंशन", "संघर्ष", "सपना", "कहानी", "dard", "dukhi", "sad",
+        )
+        funny_words = (
+            "कॉमेडी", "मस्ती", "मज़ेदार", "हंसी", "रोस्ट", "funny", "comedy", "roast",
+        )
+        thrill_words = (
+            "एक्शन", "सस्पेंस", "खतरनाक", "थ्रिलर", "लड़ाई", "action", "suspense",
         )
 
-    def _scenes_from_text(self, text):
+        if any(w in low for w in sad_words):
+            return {
+                "mode": "गहरी भावनात्मक कहानी (इमोशनल स्टूडियो)",
+                "pacing": "धीमी और संवेदनशील टाइमिंग, पॉज़ के साथ असली इमोशन",
+                "animation": "भावपूर्ण चेहरे के एक्सप्रेशन, धीमा कैमरा ज़ूम और स्वाभाविक चाल",
+                "lighting": "कम और गहरी लाइटिंग, हल्की छाया और शांत बैकग्राउंड",
+                "bgm": "धीमा और भावुक बीजीएम (-18 dB), आवाज़ साफ़ और दिल से जुड़ी हुई",
+            }
+        if any(w in low for w in funny_words):
+            return {
+                "mode": "तेज़ और मज़ेदार अंदाज़ (कॉमेडी व स्टोरी)",
+                "pacing": "चुस्त कट्स और पंचलाइन पर सही टाइमिंग",
+                "animation": "एक्सप्रेसिव रिएक्शन, हल्का ज़ूम-पैन और जीवंत मोशन",
+                "lighting": "साफ़ और उजली लाइटिंग, स्पष्ट फोकस और रंगीन बैकग्राउंड",
+                "bgm": "हल्का-फुल्का ताल वाला बीजीएम (-16 dB), डायलॉग सबसे ऊपर",
+            }
+        if any(w in low for w in thrill_words):
+            return {
+                "mode": "रोमांचक और दमदार सीन (हाई-इम्पैक्ट)",
+                "pacing": "तनावपूर्ण बिल्ड-अप और तेज़ ट्रांज़िशन",
+                "animation": "डायनामिक कैमरा एंगल, तेज़ मोशन और गहरे सीन बदलाव",
+                "lighting": "कंट्रास्ट लाइटिंग, गहरा बैकग्राउंड और नाटकीय फोकस",
+                "bgm": "सस्पेंस/ड्राइविंग बीजीएम (-16 dB), आवाज़ पूरी तरह स्पष्ट",
+            }
+        return {
+            "mode": "REDX क्रिएटर स्टूडियो (कहानी व एडिट)",
+            "pacing": "स्पष्ट शुरुआत, मुख्य कहानी और दमदार अंत",
+            "animation": "साफ़ कैरेक्टर मोशन, सहज कैमरा मूवमेंट और सुसंगत सीन",
+            "lighting": "संतुलित स्टूडियो लाइटिंग और साफ़ बैकग्राउंड",
+            "bgm": "संतुलित बीजीएम (-16 dB), आवाज़ एकदम साफ़ और प्राकृतिक",
+        }
+
+    def _extract_characters(self, text):
+        found = []
+        for m in re.finditer(r"(?:^|\n)\s*([A-Za-z\u0900-\u097F]{2,20})\s*[:\-]", text or ""):
+            name = m.group(1).strip()
+            if name and name not in found:
+                found.append(name)
+        if not found:
+            found = ["मुख्य पात्र / कहानीकार", "सह-पात्र"]
+        return ", ".join(found[:4])
+
+    def _build_scenes(self, text):
         parts = [p.strip() for p in re.split(r"[.!?\n।]+", text or "") if p.strip()]
         if not parts:
             return [
-                "Scene 1: Strong opening hook",
-                "Scene 2: Main story & character action",
-                "Scene 3: Clean climax & ending",
+                "सीन 1: कहानी की दमदार शुरुआत और माहौल",
+                "सीन 2: मुख्य घटना और पात्रों की बातचीत",
+                "सीन 3: भावनात्मक मोड़ और यादगार समापन",
             ]
-        out = []
-        for i, p in enumerate(parts[:4], start=1):
-            short = p if len(p) <= 48 else p[:45] + "..."
-            out.append(f"Scene {i}: {short}")
-        return out
+        scenes = []
+        for idx, part in enumerate(parts[:4], start=1):
+            short = part if len(part) <= 52 else part[:49] + "..."
+            scenes.append(f"सीन {idx}: {short}")
+        return scenes
 
     def process_request(self, user_text="", media_path="", media_name="", media_kind=""):
         if media_path or media_name or media_kind:
             self.set_media(path=media_path, name=media_name, kind=media_kind)
 
         raw = (user_text or "").strip()
-        cleaned = self._clean_typo_noise(raw)
-        low = cleaned.lower()
-        if cleaned:
-            self.remember(cleaned)
-            self.last_script = cleaned
+        fixed = self._fix_typos(raw)
+        if fixed:
+            self.remember(fixed)
+            self.last_script = fixed
 
-        mood, light_tip, bgm_tip = self._detect_mood(low)
-        scenes = self._scenes_from_text(cleaned or raw)
+        style = self._analyze_mood_and_style(fixed or raw)
+        chars = self._extract_characters(fixed or raw)
+        scenes = self._build_scenes(fixed or raw)
 
-        media_line = ""
+        media_info = ""
         if self.last_media_name or self.last_media_path:
-            media_line = f"\nMedia: {self.last_media_name or 'Project_Media'} ({self.last_media_kind or 'Media'})"
+            k_hin = "वीडियो" if "video" in (self.last_media_kind or "").lower() else (
+                "फ़ोटो" if "photo" in (self.last_media_kind or "").lower() else (self.last_media_kind or "मीडिया")
+            )
+            media_info = f"\nमीडिया: {self.last_media_name or 'REDX_मीडिया'} ({k_hin})"
 
         lines = [
-            f"Studio Mode: {mood}{media_line}",
-            "Script & Scene Plan:",
+            f"{style['mode']}{media_info}",
+            f"पात्र व आवाज़: {chars} — हर पात्र की एक ही पक्की आवाज़",
+            "सीन व एनीमेशन प्लान:",
         ]
         for sc in scenes:
-            lines.append(f"- {sc}")
-        lines.append(f"Lighting: {light_tip}")
-        lines.append(f"BGM: {bgm_tip}")
-        lines.append("Tap Save to Gallery below when ready.")
+            lines.append(f"• {sc}")
+        lines.append(f"एनीमेशन व चाल: {style['animation']} ({style['pacing']})")
+        lines.append(f"लाइटिंग व बैकग्राउंड: {style['lighting']}")
+        lines.append(f"बीजीएम व आवाज़: {style['bgm']}")
+        lines.append("तैयार होने पर नीचे 'गैलरी में सेव करें' दबाएँ।")
         return "\n".join(lines)
-

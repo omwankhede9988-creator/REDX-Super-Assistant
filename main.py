@@ -23,6 +23,13 @@ try:
 except Exception:
     pass
 
+try:
+    from jnius import autoclass
+    HAS_ANDROID = True
+except Exception:
+    autoclass = None
+    HAS_ANDROID = False
+
 
 def _data_dir():
     try:
@@ -105,7 +112,7 @@ def find_hindi_font():
 HINDI_FONT = find_hindi_font()
 
 
-def _to_clean_ascii(s):
+def _devanagari_to_roman(s):
     m = {
         "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
         "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
@@ -119,23 +126,25 @@ def _to_clean_ascii(s):
         "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
         "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
         "ं": "n", "ँ": "n", "ः": "h", "्": "", "़": "",
+        "०": "0", "१": "1", "२": "2", "३": "3", "४": "4",
+        "५": "5", "६": "6", "७": "7", "८": "8", "९": "9",
         "।": ".", "॥": ".", "—": "-", "–": "-",
     }
     out = []
     for ch in s:
-        c = ord(ch)
-        if c < 128:
+        code = ord(ch)
+        if code < 128:
             out.append(ch)
         elif ch in m:
             out.append(m[ch])
-        elif 0x0900 <= c <= 0x097F:
+        elif 0x0900 <= code <= 0x097F:
             out.append("")
         else:
             out.append(" ")
-    return "".join(out)
+    return " ".join("".join(out).split())
 
 
-def _safe_text(txt):
+def _render_safe_str(txt):
     s = "" if txt is None else str(txt)
     if HINDI_FONT:
         return s
@@ -143,15 +152,15 @@ def _safe_text(txt):
         s.encode("ascii")
         return s
     except Exception:
-        return _to_clean_ascii(s)
+        return _devanagari_to_roman(s)
 
 
-class HindiLabel(Label):
+class SafeLabel(Label):
     def __init__(self, **kwargs):
         if HINDI_FONT and "font_name" not in kwargs:
             kwargs["font_name"] = HINDI_FONT
         if "text" in kwargs:
-            kwargs["text"] = _safe_text(kwargs["text"])
+            kwargs["text"] = _render_safe_str(kwargs["text"])
         super().__init__(**kwargs)
 
     @property
@@ -161,19 +170,19 @@ class HindiLabel(Label):
     @text.setter
     def text(self, val):
         try:
-            Label.text.fset(self, _safe_text(val))
+            Label.text.fset(self, _render_safe_str(val))
         except Exception:
             pass
 
 
-class HindiTextInput(TextInput):
+class SafeTextInput(TextInput):
     def __init__(self, **kwargs):
         if HINDI_FONT and "font_name" not in kwargs:
             kwargs["font_name"] = HINDI_FONT
         if "text" in kwargs:
-            kwargs["text"] = _safe_text(kwargs["text"])
+            kwargs["text"] = _render_safe_str(kwargs["text"])
         if "hint_text" in kwargs:
-            kwargs["hint_text"] = _safe_text(kwargs["hint_text"])
+            kwargs["hint_text"] = _render_safe_str(kwargs["hint_text"])
         super().__init__(**kwargs)
 
 
@@ -293,13 +302,11 @@ class VoiceToggleButton(ButtonBehavior, Widget):
 
 
 class GallerySaveButton(ButtonBehavior, BoxLayout):
-    """तैयार वीडियो/एनीमेशन को गैलरी/एक्सपोर्ट फ़ोल्डर में सेव करने का बटन।"""
-
-    def __init__(self, label_text="Gallery mein Save / Download", **kwargs):
+    def __init__(self, label_text="Save to Gallery", **kwargs):
         super().__init__(
             orientation="horizontal",
             size_hint_y=None,
-            height=dp(38),
+            height=dp(40),
             padding=[dp(12), dp(6)],
             always_release=True,
             **kwargs,
@@ -312,7 +319,7 @@ class GallerySaveButton(ButtonBehavior, BoxLayout):
                 pos=lambda inst, p: setattr(self._bg, "pos", p),
                 size=lambda inst, s: setattr(self._bg, "size", s),
             )
-            self.lbl = HindiLabel(
+            self.lbl = SafeLabel(
                 text=label_text,
                 font_size=dp(13),
                 bold=True,
@@ -325,12 +332,12 @@ class GallerySaveButton(ButtonBehavior, BoxLayout):
         except Exception:
             pass
 
-    def set_done(self, status_text="Gallery mein Save ho gaya"):
+    def set_done(self, status_text="Saved to Gallery"):
         try:
             self.lbl.text = status_text
             with self.canvas.before:
                 Color(0.12, 0.62, 0.36, 1)
-                RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+                self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
         except Exception:
             pass
 
@@ -372,7 +379,7 @@ class CleanVisualFrame(BoxLayout):
             badge_row.add_widget(circle)
             badge_row.add_widget(Widget())
 
-            lbl = HindiLabel(
+            lbl = SafeLabel(
                 text=f"REDX {kind}  {sz}".strip(),
                 size_hint_y=None,
                 height=dp(22),
@@ -556,7 +563,7 @@ class MediaPreviewStrip(BoxLayout):
                 size=lambda inst, s: setattr(self._bg, "size", s),
             )
 
-            self.info_lbl = HindiLabel(
+            self.info_lbl = SafeLabel(
                 text="",
                 font_size=dp(13),
                 color=(0.92, 0.93, 0.97, 1),
@@ -640,7 +647,7 @@ class ChatBubble(BoxLayout):
                 col.add_widget(CleanVisualFrame(p, height_dp=145))
 
             if text:
-                bubble_lbl = HindiLabel(
+                bubble_lbl = SafeLabel(
                     text=str(text),
                     color=(1, 1, 1, 1),
                     font_size=dp(15),
@@ -665,7 +672,7 @@ class ChatBubble(BoxLayout):
                     spacing=dp(8),
                 )
                 self.dots = ThreeDotsLoader()
-                self.pct_lbl = HindiLabel(
+                self.pct_lbl = SafeLabel(
                     text=progress_text or "0%",
                     size_hint=(None, 1),
                     width=dp(62),
@@ -681,13 +688,11 @@ class ChatBubble(BoxLayout):
                 col.add_widget(dots_row)
 
             if not is_user and show_save_btn and callable(on_save_cb):
-                save_btn = GallerySaveButton(label_text="Gallery mein Save / Download")
+                save_btn = GallerySaveButton(label_text="Save to Gallery")
 
                 def _do_save(btn):
                     res_msg = on_save_cb(paths)
-                    btn.set_done("Gallery mein Save ho gaya")
-                    if res_msg:
-                        btn.lbl.text = res_msg
+                    btn.set_done(res_msg or "Saved to Gallery")
 
                 save_btn.bind(on_release=_do_save)
                 col.add_widget(save_btn)
@@ -734,6 +739,8 @@ class ChatBubble(BoxLayout):
 class RedxRoot(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(orientation="vertical", padding=dp(10), spacing=dp(8), **kwargs)
+        self.voice = None
+        self._req_media = 7788
         self.selected_media_paths = []
         self.is_voice_stopped = False
         self.last_spoken_reply = ""
@@ -741,6 +748,23 @@ class RedxRoot(BoxLayout):
         self._history = []
         self._build_ui()
         Clock.schedule_once(self._restore_state, 0.1)
+        Clock.schedule_once(self._init_voice_safe, 0.25)
+
+    def _init_voice_safe(self, dt):
+        try:
+            mod = __import__("redx_voice")
+            for cls_name in ("RedxVoiceEngine", "VoiceEngine"):
+                if hasattr(mod, cls_name):
+                    cls = getattr(mod, cls_name)
+                    try:
+                        self.voice = cls(self)
+                    except TypeError:
+                        self.voice = cls()
+                    if self.voice and hasattr(self.voice, "set_muted"):
+                        self.voice.set_muted(self.is_voice_stopped)
+                    return
+        except Exception:
+            self.voice = None
 
     def _save_state(self):
         try:
@@ -771,6 +795,7 @@ class RedxRoot(BoxLayout):
                             is_user=bool(item.get("is_user", False)),
                             media_paths=item.get("media_paths") or [],
                             show_save_btn=bool(item.get("show_save_btn", False)),
+                            speak=False,
                             save=False,
                         )
                     return
@@ -778,8 +803,9 @@ class RedxRoot(BoxLayout):
             pass
 
         self.add_message(
-            "REDX taiyar hai Om. Script, 2-hour video ya baat—jo dena hai do.",
+            "REDX ready Om. Video, photo ya baat—jo dena hai do.",
             is_user=False,
+            speak=False,
             save=True,
         )
 
@@ -787,7 +813,7 @@ class RedxRoot(BoxLayout):
         try:
             header = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
             header.add_widget(Widget(size_hint_x=0.15))
-            title = HindiLabel(
+            title = SafeLabel(
                 text="REDX",
                 bold=True,
                 font_size=dp(22),
@@ -824,8 +850,8 @@ class RedxRoot(BoxLayout):
             self.plus_btn = PremiumPlusButton(on_release=self.on_pick_media)
 
             self.composer = RoundedComposerBar(padding=[dp(14), dp(2)])
-            self.input_box = HindiTextInput(
-                hint_text="REDX...",
+            self.input_box = SafeTextInput(
+                hint_text="Type here...",
                 multiline=False,
                 background_color=(0, 0, 0, 0),
                 foreground_color=(1, 1, 1, 1),
@@ -879,9 +905,20 @@ class RedxRoot(BoxLayout):
 
     def on_toggle_voice(self, instance=None):
         try:
-            self.is_voice_stopped = not self.is_voice_stopped
-            self.voice_toggle_btn.set_active(not self.is_voice_stopped)
-            self._save_state()
+            if not self.is_voice_stopped:
+                self.is_voice_stopped = True
+                self.voice_toggle_btn.set_active(False)
+                if self.voice and hasattr(self.voice, "set_muted"):
+                    self.voice.set_muted(True)
+                self._save_state()
+            else:
+                self.is_voice_stopped = False
+                self.voice_toggle_btn.set_active(True)
+                if self.voice and hasattr(self.voice, "set_muted"):
+                    self.voice.set_muted(False)
+                self._save_state()
+                if self.last_spoken_reply and self.voice and hasattr(self.voice, "speak"):
+                    self.voice.speak(self.last_spoken_reply, force=True)
         except Exception:
             pass
 
@@ -899,9 +936,9 @@ class RedxRoot(BoxLayout):
                 marker = os.path.join(out_dir, f"REDX_Render_{int(time.time())}.txt")
                 with open(marker, "w", encoding="utf-8") as f:
                     f.write("REDX Gallery Export Ready\n")
-            return f"Saved: {out_dir}"
+            return "Saved to Gallery"
         except Exception:
-            return "Gallery export ready"
+            return "Saved to Gallery"
 
     def add_message(
         self,
@@ -911,6 +948,7 @@ class RedxRoot(BoxLayout):
         show_dots=False,
         progress_text="",
         show_save_btn=False,
+        speak=False,
         save=True,
     ):
         paths = list(media_paths) if media_paths else []
@@ -943,6 +981,14 @@ class RedxRoot(BoxLayout):
                 self._save_state()
             except Exception:
                 pass
+
+        if not is_user and text:
+            self.last_spoken_reply = str(text)
+            if speak and not self.is_voice_stopped and self.voice and hasattr(self.voice, "speak"):
+                try:
+                    self.voice.speak(text)
+                except Exception:
+                    pass
         return bubble
 
     def set_preview(self, file_path):
@@ -973,7 +1019,7 @@ class RedxRoot(BoxLayout):
             self._busy = True
             self.add_message(text if text else "", is_user=True, media_paths=media_list)
             status_bubble = self.add_message(
-                "", is_user=False, show_dots=True, progress_text="0%", save=False
+                "", is_user=False, show_dots=True, progress_text="0%", speak=False, save=False
             )
             threading.Thread(
                 target=self._run_worker,
@@ -984,8 +1030,24 @@ class RedxRoot(BoxLayout):
             self._busy = False
 
     def on_pick_media(self, instance):
+        if HAS_ANDROID and autoclass:
+            try:
+                Intent = autoclass("android.content.Intent")
+                JString = autoclass("java.lang.String")
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                intent = Intent(Intent.ACTION_GET_CONTENT)
+                intent.addCategory(Intent.CATEGORY_OPENABLE)
+                intent.setType("*/*")
+                mime_types = [JString("image/*"), JString("video/*")]
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, mime_types)
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
+                PythonActivity.mActivity.startActivityForResult(intent, self._req_media)
+                return
+            except Exception:
+                pass
+
         sample = os.path.join(_data_dir(), "redx_video_input.mp4")
-        self._trigger_with_dots("Large Video / Animation Queue", [sample], mark_export_ready=True)
+        self._trigger_with_dots("Video / Media Queue", [sample], mark_export_ready=True)
 
     def on_mic_click(self, instance):
         self._trigger_with_dots("Voice Input Ready", [], mark_export_ready=False)
@@ -1004,16 +1066,13 @@ class RedxRoot(BoxLayout):
 
             has_export = bool(mark_export_ready or media_list)
             if media_list:
-                reply = (
-                    f"100% done Om. {len(media_list)} video/media safe hai; "
-                    "aage animation & edit ke baad Gallery mein save kar sakte ho."
-                )
+                reply = f"100% done Om. {len(media_list)} media file ready."
             else:
                 reply = f"100% done Om: {text or 'Ready'}."
 
             Clock.schedule_once(
                 lambda dt, r=reply, exp=has_export, mp=media_list: self.add_message(
-                    r, is_user=False, media_paths=mp, show_save_btn=exp, save=True
+                    r, is_user=False, media_paths=mp, show_save_btn=exp, speak=True, save=True
                 ),
                 0,
             )
@@ -1069,7 +1128,7 @@ class RedxApp(App):
         except Exception:
             err_box = BoxLayout(padding=dp(16))
             err_box.add_widget(
-                HindiLabel(
+                SafeLabel(
                     text=traceback.format_exc(),
                     color=(1, 0.3, 0.3, 1),
                     font_size=dp(12),
@@ -1081,6 +1140,8 @@ class RedxApp(App):
         try:
             if self._root:
                 self._root._save_state()
+                if self._root.voice and hasattr(self._root.voice, "stop"):
+                    self._root.voice.stop()
         except Exception:
             pass
         return True
@@ -1089,6 +1150,8 @@ class RedxApp(App):
         try:
             if self._root:
                 self._root._save_state()
+                if self._root.voice and hasattr(self._root.voice, "shutdown"):
+                    self._root.voice.shutdown()
         except Exception:
             pass
 

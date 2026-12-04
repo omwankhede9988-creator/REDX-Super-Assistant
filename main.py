@@ -3,11 +3,10 @@ import math
 import os
 import threading
 import time
-import traceback
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, Line, RoundedRectangle
+from kivy.graphics import Color, Ellipse, Rectangle
 from kivy.metrics import dp
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
@@ -50,7 +49,7 @@ def _state_path():
 
 class ThreeDotsLoader(Widget):
     def __init__(self, **kwargs):
-        super().__init__(size_hint=(None, None), size=(dp(78), dp(30)), **kwargs)
+        super().__init__(size_hint=(None, None), size=(dp(76), dp(30)), **kwargs)
         self.phase = 0.0
         self._ev = Clock.schedule_interval(self._tick, 1.0 / 30.0)
         self.bind(pos=self._redraw, size=self._redraw)
@@ -72,19 +71,25 @@ class ThreeDotsLoader(Widget):
         with self.canvas:
             for i in range(3):
                 w = 0.5 + 0.5 * math.sin(self.phase - i * 1.0)
-                r = dp(4.3) + dp(2.6) * w
+                r = dp(4.2) + dp(2.5) * w
                 Color(0.32, 0.68, 1.0, 0.35 + 0.65 * w)
                 Ellipse(pos=(sx + i * gap - r, cy - r), size=(r * 2, r * 2))
 
 
-class VoiceToggleButton(ButtonBehavior, Widget):
-    def __init__(self, active=True, **kwargs):
+class CircleIconButton(ButtonBehavior, Widget):
+    def __init__(self, kind="plus", active=True, **kwargs):
         super().__init__(
-            size_hint=(None, None), size=(dp(42), dp(42)), always_release=True, **kwargs
+            size_hint=(None, None), size=(dp(48), dp(48)), always_release=True, **kwargs
         )
+        self.kind = kind
         self.active = active
         self.bind(pos=self._redraw, size=self._redraw)
         Clock.schedule_once(lambda dt: self._redraw(), 0)
+
+    def set_kind(self, kind):
+        if self.kind != kind:
+            self.kind = kind
+            self._redraw()
 
     def set_active(self, active):
         self.active = bool(active)
@@ -94,120 +99,34 @@ class VoiceToggleButton(ButtonBehavior, Widget):
         self.canvas.clear()
         cx, cy = self.center_x, self.center_y
         with self.canvas:
-            if self.active:
-                Color(0.90, 0.19, 0.19, 1)
+            if self.kind == "voice":
+                if self.active:
+                    Color(0.90, 0.19, 0.19, 1)
+                else:
+                    Color(0.16, 0.54, 0.98, 1)
                 Ellipse(pos=self.pos, size=self.size)
                 Color(1, 1, 1, 1)
-                sq = dp(11)
-                RoundedRectangle(
-                    pos=(cx - sq / 2.0, cy - sq / 2.0), size=(sq, sq), radius=[dp(2.5)]
-                )
-            else:
-                Color(0.16, 0.54, 0.98, 1)
+                sq = dp(12)
+                Rectangle(pos=(cx - sq / 2.0, cy - sq / 2.0), size=(sq, sq))
+            elif self.kind == "plus":
+                Color(0.16, 0.18, 0.24, 1)
                 Ellipse(pos=self.pos, size=self.size)
                 Color(1, 1, 1, 1)
-                Line(
-                    points=[
-                        cx - dp(5), cy - dp(7),
-                        cx + dp(7.5), cy,
-                        cx - dp(5), cy + dp(7),
-                        cx - dp(5), cy - dp(7),
-                    ],
-                    width=dp(2.0),
-                    joint="round",
-                    close=True,
-                )
-
-
-class PlusButton(ButtonBehavior, Widget):
-    def __init__(self, **kwargs):
-        super().__init__(
-            size_hint=(None, None), size=(dp(48), dp(48)), always_release=True, **kwargs
-        )
-        self.bind(pos=self._redraw, size=self._redraw)
-        Clock.schedule_once(lambda dt: self._redraw(), 0)
-
-    def _redraw(self, *args):
-        self.canvas.clear()
-        cx, cy = self.center_x, self.center_y
-        r = min(self.width, self.height) / 2.0
-        with self.canvas:
-            Color(0.14, 0.16, 0.21, 1)
-            Ellipse(pos=self.pos, size=self.size)
-            Color(0.35, 0.64, 1.0, 0.65)
-            Line(circle=(cx, cy, r - dp(1)), width=dp(1.2))
-            Color(1, 1, 1, 1)
-            arm = dp(8.5)
-            Line(points=[cx - arm, cy, cx + arm, cy], width=dp(2.2), cap="round")
-            Line(points=[cx, cy - arm, cx, cy + arm], width=dp(2.2), cap="round")
-
-
-class ActionButton(ButtonBehavior, Widget):
-    def __init__(self, mode="mic", **kwargs):
-        super().__init__(
-            size_hint=(None, None), size=(dp(48), dp(48)), always_release=True, **kwargs
-        )
-        self.mode = mode
-        self.bind(pos=self._redraw, size=self._redraw)
-        Clock.schedule_once(lambda dt: self._redraw(), 0)
-
-    def set_mode(self, mode):
-        if self.mode != mode:
-            self.mode = mode
-            self._redraw()
-
-    def _redraw(self, *args):
-        self.canvas.clear()
-        cx, cy = self.center_x, self.center_y
-        with self.canvas:
-            if self.mode == "mic":
+                w, h = dp(16), dp(3)
+                Rectangle(pos=(cx - w / 2.0, cy - h / 2.0), size=(w, h))
+                Rectangle(pos=(cx - h / 2.0, cy - w / 2.0), size=(h, w))
+            elif self.kind == "mic":
                 Color(0.90, 0.18, 0.18, 1)
                 Ellipse(pos=self.pos, size=self.size)
                 Color(1, 1, 1, 1)
-                mw, mh = dp(8), dp(13)
-                RoundedRectangle(
-                    pos=(cx - mw / 2.0, cy - dp(1.5)), size=(mw, mh), radius=[dp(4)]
-                )
-                Line(circle=(cx, cy + dp(2), dp(8), 180, 360), width=dp(1.6))
-                Line(points=[cx, cy - dp(6), cx, cy - dp(10)], width=dp(1.6))
-                Line(points=[cx - dp(4), cy - dp(10), cx + dp(4), cy - dp(10)], width=dp(1.6))
+                mw, mh = dp(10), dp(14)
+                Rectangle(pos=(cx - mw / 2.0, cy - mh / 2.0), size=(mw, mh))
             else:
                 Color(0.16, 0.52, 0.98, 1)
                 Ellipse(pos=self.pos, size=self.size)
                 Color(1, 1, 1, 1)
-                Line(
-                    points=[
-                        cx - dp(6), cy - dp(5.5),
-                        cx + dp(7.5), cy,
-                        cx - dp(6), cy + dp(5.5),
-                        cx - dp(3), cy,
-                        cx - dp(6), cy - dp(5.5),
-                    ],
-                    width=dp(2.0),
-                    joint="round",
-                    close=True,
-                )
-
-
-class ComposerBox(BoxLayout):
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        with self.canvas.before:
-            Color(0.11, 0.12, 0.16, 1)
-            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(24)])
-            Color(0.28, 0.31, 0.40, 0.75)
-            self._border = Line(
-                rounded_rectangle=(self.x, self.y, self.width, self.height, dp(24)),
-                width=dp(1.0),
-            )
-        self.bind(pos=self._sync, size=self._sync)
-
-    def _sync(self, *args):
-        self._bg.pos = self.pos
-        self._bg.size = self.size
-        self._border.rounded_rectangle = (
-            self.x, self.y, self.width, self.height, dp(24)
-        )
+                s = dp(12)
+                Rectangle(pos=(cx - s / 2.0, cy - s / 2.0), size=(s, s))
 
 
 class SaveGalleryBtn(ButtonBehavior, BoxLayout):
@@ -223,13 +142,13 @@ class SaveGalleryBtn(ButtonBehavior, BoxLayout):
         self._on_save = on_save
         with self.canvas.before:
             Color(0.14, 0.48, 0.92, 1)
-            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+            self._bg = Rectangle(pos=self.pos, size=self.size)
         self.bind(
             pos=lambda inst, p: setattr(self._bg, "pos", p),
             size=lambda inst, s: setattr(self._bg, "size", s),
         )
         self.lbl = Label(
-            text="Save to Gallery",
+            text="गैलरी में सेव करें",
             font_size=dp(13),
             bold=True,
             color=(1, 1, 1, 1),
@@ -243,10 +162,10 @@ class SaveGalleryBtn(ButtonBehavior, BoxLayout):
     def _pressed(self, *args):
         if callable(self._on_save):
             self._on_save()
-        self.lbl.text = "Saved to Gallery"
+        self.lbl.text = "गैलरी में सेव हो गया"
         with self.canvas.before:
             Color(0.12, 0.62, 0.36, 1)
-            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+            self._bg = Rectangle(pos=self.pos, size=self.size)
 
 
 class ChatBubble(BoxLayout):
@@ -278,7 +197,7 @@ class ChatBubble(BoxLayout):
         with col.canvas.before:
             bg = (0.15, 0.23, 0.36, 1) if is_user else (0.10, 0.11, 0.15, 1)
             Color(*bg)
-            self._rect = RoundedRectangle(pos=col.pos, size=col.size, radius=[dp(16)])
+            self._rect = Rectangle(pos=col.pos, size=col.size)
         col.bind(
             pos=lambda inst, p: setattr(self._rect, "pos", p),
             size=lambda inst, s: setattr(self._rect, "size", s),
@@ -408,7 +327,7 @@ class RedxRoot(BoxLayout):
             pass
 
         self.add_message(
-            "REDX ready Om. Video, photo ya baat bhejo.",
+            "REDX तैयार है ओम। वीडियो, फ़ोटो या संदेश भेजो।",
             is_user=False,
             save=True,
         )
@@ -420,7 +339,7 @@ class RedxRoot(BoxLayout):
             pass
 
     def _build_ui(self):
-        header = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
+        header = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
         header.add_widget(Widget(size_hint_x=0.15))
         title = Label(
             text="REDX",
@@ -433,8 +352,8 @@ class RedxRoot(BoxLayout):
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
         header.add_widget(title)
 
-        slot = BoxLayout(size_hint=(None, None), size=(dp(44), dp(44)))
-        self.voice_btn = VoiceToggleButton(active=True, on_release=self._toggle_voice)
+        slot = BoxLayout(size_hint=(None, None), size=(dp(48), dp(48)))
+        self.voice_btn = CircleIconButton(kind="voice", active=True, on_release=self._toggle_voice)
         slot.add_widget(self.voice_btn)
         header.add_widget(slot)
         self.add_widget(header)
@@ -451,32 +370,30 @@ class RedxRoot(BoxLayout):
         self.add_widget(self.scroll)
 
         bottom = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(8))
-        self.plus_btn = PlusButton(on_release=self._on_plus)
+        self.plus_btn = CircleIconButton(kind="plus", on_release=self._on_plus)
 
-        self.composer = ComposerBox(padding=[dp(14), dp(2)])
         self.input_box = TextInput(
             hint_text="Type here...",
             multiline=False,
-            background_color=(0, 0, 0, 0),
+            background_color=(0.12, 0.13, 0.17, 1),
             foreground_color=(1, 1, 1, 1),
             cursor_color=(0.32, 0.68, 1, 1),
             hint_text_color=(0.58, 0.60, 0.68, 1),
             font_size=dp(15),
-            padding=[0, dp(13)],
+            padding=[dp(14), dp(13)],
         )
         self.input_box.bind(
-            text=lambda inst, val: self.action_btn.set_mode(
+            text=lambda inst, val: self.action_btn.set_kind(
                 "send" if (val or "").strip() else "mic"
             ),
             focus=self._on_focus,
             on_text_validate=self._on_send,
         )
-        self.composer.add_widget(self.input_box)
 
-        self.action_btn = ActionButton(mode="mic", on_release=self._on_action)
+        self.action_btn = CircleIconButton(kind="mic", on_release=self._on_action)
 
         bottom.add_widget(self.plus_btn)
-        bottom.add_widget(self.composer)
+        bottom.add_widget(self.input_box)
         bottom.add_widget(self.action_btn)
         self.add_widget(bottom)
 
@@ -552,24 +469,28 @@ class RedxRoot(BoxLayout):
 
     def _on_plus(self, instance):
         self._start_task(
-            "Video / Photo added",
-            "100% done Om. Media ready hai, Save to Gallery daba sakte ho.",
+            "वीडियो / फ़ोटो जोड़ा गया",
+            "100% पूरा हुआ ओम। गैलरी में सेव करें बटन से सेव कर सकते हो।",
             with_save=True,
         )
 
     def _on_action(self, instance):
-        if self.action_btn.mode == "send":
+        if self.action_btn.kind == "send":
             self._on_send(instance)
         else:
-            self._start_task("Voice / Mic", "100% done Om. Voice input ready hai.", with_save=False)
+            self._start_task(
+                "माइक / वॉइस इनपुट",
+                "100% पूरा हुआ ओम। वॉइस तैयार है।",
+                with_save=False,
+            )
 
     def _on_send(self, instance):
         txt = (self.input_box.text or "").strip()
         if not txt:
             return
         self.input_box.text = ""
-        self.action_btn.set_mode("mic")
-        self._start_task(txt, f"100% done Om: {txt}", with_save=True)
+        self.action_btn.set_kind("mic")
+        self._start_task(txt, f"100% पूरा हुआ ओम: {txt}", with_save=True)
 
 
 class RedxApp(App):
@@ -578,13 +499,8 @@ class RedxApp(App):
         self._root = None
 
     def build(self):
-        try:
-            self._root = RedxRoot()
-            return self._root
-        except Exception:
-            box = BoxLayout(padding=dp(16))
-            box.add_widget(Label(text=traceback.format_exc(), color=(1, 0.3, 0.3, 1), font_size=dp(12)))
-            return box
+        self._root = RedxRoot()
+        return self._root
 
     def on_pause(self):
         if self._root:
@@ -605,4 +521,3 @@ if __name__ == "__main__":
             break
         except Exception:
             time.sleep(0.2)
-

@@ -25,7 +25,7 @@ class RedxBrain:
         clean = " ".join((note or "").split()).strip()
         if clean and len(clean) > 1 and clean not in self.memory_notes:
             self.memory_notes.append(clean)
-            self.memory_notes = self.memory_notes[-150:]
+            self.memory_notes = self.memory_notes[-300:]
 
     def _fix_typos(self, raw_text):
         txt = (raw_text or "").strip()
@@ -60,12 +60,12 @@ class RedxBrain:
             "edit": "एडिट",
             "cut": "कट",
             "video": "वीडियो",
+            "ghanta": "घंटा",
+            "hour": "घंटा",
             "photo": "फ़ोटो",
             "gallery": "गैलरी",
             "save": "सेव",
-            "copy": "कॉपी",
             "paste": "पेस्ट",
-            "share": "शेयर",
             "dard": "दर्द",
             "dukhi": "दुखी",
             "emotional": "इमोशनल",
@@ -89,6 +89,14 @@ class RedxBrain:
                 out.append(tok)
         return " ".join(out).replace(" ,", ",").replace(" .", ".").replace(" ?", "?")
 
+    def _detect_duration(self, text):
+        low = (text or "").lower()
+        m = re.search(r"(\d+)\s*(?:घंटे|घंटा|hr|hrs|hour|hours|ghante|ghanta)", low)
+        if m:
+            hrs = int(m.group(1))
+            return f"{hrs} घंटे का लंबा स्टूडियो फ्लो (चैप्टर व सीन ब्लॉक के साथ)"
+        return "स्टूडियो सीन व एनीमेशन फ्लो"
+
     def _analyze_mood_and_style(self, text):
         low = (text or "").lower()
         sad_words = (
@@ -104,7 +112,7 @@ class RedxBrain:
 
         if any(w in low for w in sad_words):
             return {
-                "mode": "गहरी भावनात्मक कहानी (इमोशनल स्टूडियो)",
+                "mode": "REDX स्टोरी स्टूडियो (गहरी भावनात्मक कहानी)",
                 "pacing": "धीमी और संवेदनशील टाइमिंग, पॉज़ के साथ असली इमोशन",
                 "animation": "भावपूर्ण चेहरे के एक्सप्रेशन, धीमा कैमरा ज़ूम और स्वाभाविक चाल",
                 "lighting": "कम और गहरी लाइटिंग, हल्की छाया और शांत बैकग्राउंड",
@@ -112,7 +120,7 @@ class RedxBrain:
             }
         if any(w in low for w in funny_words):
             return {
-                "mode": "तेज़ और मज़ेदार अंदाज़ (कॉमेडी व स्टोरी)",
+                "mode": "REDX क्रिएटर स्टूडियो (मज़ेदार व दमदार अंदाज़)",
                 "pacing": "चुस्त कट्स और पंचलाइन पर सही टाइमिंग",
                 "animation": "एक्सप्रेसिव रिएक्शन, हल्का ज़ूम-पैन और जीवंत मोशन",
                 "lighting": "साफ़ और उजली लाइटिंग, स्पष्ट फोकस और रंगीन बैकग्राउंड",
@@ -120,14 +128,14 @@ class RedxBrain:
             }
         if any(w in low for w in thrill_words):
             return {
-                "mode": "रोमांचक और दमदार सीन (हाई-इम्पैक्ट)",
+                "mode": "REDX हाई-इम्पैक्ट स्टूडियो",
                 "pacing": "तनावपूर्ण बिल्ड-अप और तेज़ ट्रांज़िशन",
                 "animation": "डायनामिक कैमरा एंगल, तेज़ मोशन और गहरे सीन बदलाव",
                 "lighting": "कंट्रास्ट लाइटिंग, गहरा बैकग्राउंड और नाटकीय फोकस",
                 "bgm": "सस्पेंस/ड्राइविंग बीजीएम (-16 dB), आवाज़ पूरी तरह स्पष्ट",
             }
         return {
-            "mode": "REDX क्रिएटर स्टूडियो (कहानी व एडिट)",
+            "mode": "REDX क्रिएटर स्टूडियो",
             "pacing": "स्पष्ट शुरुआत, मुख्य कहानी और दमदार अंत",
             "animation": "साफ़ कैरेक्टर मोशन, सहज कैमरा मूवमेंट और सुसंगत सीन",
             "lighting": "संतुलित स्टूडियो लाइटिंग और साफ़ बैकग्राउंड",
@@ -169,6 +177,7 @@ class RedxBrain:
             self.last_script = fixed
 
         style = self._analyze_mood_and_style(fixed or raw)
+        duration_tag = self._detect_duration(fixed or raw)
         chars = self._extract_characters(fixed or raw)
         scenes = self._build_scenes(fixed or raw)
 
@@ -187,6 +196,7 @@ class RedxBrain:
 
         lines = [
             f"{style['mode']}{media_info}",
+            f"अवधि व ढाँचा: {duration_tag}",
             f"पात्र व आवाज़: {chars} — हर पात्र की एक ही पक्की आवाज़",
             "सीन व एनीमेशन प्लान:",
         ]
@@ -195,5 +205,5 @@ class RedxBrain:
         lines.append(f"एनीमेशन व चाल: {style['animation']} ({style['pacing']})")
         lines.append(f"लाइटिंग व बैकग्राउंड: {style['lighting']}")
         lines.append(f"बीजीएम व आवाज़: {style['bgm']}")
-        lines.append("नीचे 'कॉपी करें' या 'गैलरी में सेव करें' दबाएँ।")
+        lines.append("तैयार होने पर नीचे 'गैलरी में सेव करें' दबाएँ।")
         return "\n".join(lines)

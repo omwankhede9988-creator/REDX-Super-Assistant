@@ -19,7 +19,7 @@ from kivy.uix.widget import Widget
 
 try:
     Window.clearcolor = (0.04, 0.04, 0.05, 1)
-    Window.softinput_mode = "pan"
+    Window.softinput_mode = "resize"
 except Exception:
     pass
 
@@ -39,7 +39,7 @@ def _data_dir():
 
 
 def _gallery_dir():
-    for d in ("/sdcard/DCIM/REDX", "/sdcard/Download/REDX"):
+    for d in ("/sdcard/DCIM/REDX", "/sdcard/Movies/REDX", "/sdcard/Download/REDX"):
         try:
             if os.path.isdir(os.path.dirname(d)):
                 os.makedirs(d, exist_ok=True)
@@ -58,9 +58,136 @@ def _state_path():
     return os.path.join(_data_dir(), "redx_state.json")
 
 
+def find_hindi_font():
+    try:
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+    except Exception:
+        base_dir = "."
+
+    paths = [
+        os.path.join(base_dir, "hindi.ttf"),
+        os.path.join(base_dir, "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(base_dir, "NotoSansDevanagari-Bold.ttf"),
+        os.path.join(base_dir, "assets", "hindi.ttf"),
+        os.path.join(base_dir, "assets", "NotoSansDevanagari-Regular.ttf"),
+        "/system/fonts/NotoSansDevanagari-Regular.ttf",
+        "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
+        "/system/fonts/NotoSerifDevanagari-Regular.ttf",
+        "/system/fonts/DroidSansDevanagari-Regular.ttf",
+    ]
+    for p in paths:
+        try:
+            if p and os.path.exists(p) and os.path.getsize(p) > 40000:
+                return p
+        except Exception:
+            pass
+
+    fonts_dir = "/system/fonts"
+    if os.path.isdir(fonts_dir):
+        try:
+            for fname in sorted(os.listdir(fonts_dir)):
+                low = fname.lower()
+                if low.endswith(".ttf") and ("devanagari" in low or "hindi" in low):
+                    fp = os.path.join(fonts_dir, fname)
+                    if os.path.getsize(fp) > 40000:
+                        return fp
+        except Exception:
+            pass
+    return None
+
+
+HINDI_FONT = find_hindi_font()
+
+
+def _devanagari_to_roman(s):
+    m = {
+        "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+        "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
+        "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
+        "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
+        "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+        "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+        "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+        "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
+        "ष": "sh", "स": "s", "ह": "h",
+        "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+        "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
+        "ं": "n", "ँ": "n", "ः": "h", "्": "", "़": "",
+        "०": "0", "१": "1", "२": "2", "३": "3", "४": "4",
+        "५": "5", "६": "6", "७": "7", "८": "8", "९": "9",
+        "।": ".", "॥": ".", "—": "-", "–": "-",
+    }
+    out = []
+    for ch in s:
+        code = ord(ch)
+        if code < 128:
+            out.append(ch)
+        elif ch in m:
+            out.append(m[ch])
+        elif 0x0900 <= code <= 0x097F:
+            out.append("")
+        else:
+            out.append(" ")
+    return " ".join("".join(out).split())
+
+
+def _safe_str(txt):
+    s = "" if txt is None else str(txt)
+    if HINDI_FONT:
+        return s
+    try:
+        s.encode("ascii")
+        return s
+    except Exception:
+        return _devanagari_to_roman(s)
+
+
+class HindiLabel(Label):
+    def __init__(self, **kwargs):
+        if HINDI_FONT and "font_name" not in kwargs:
+            kwargs["font_name"] = HINDI_FONT
+        if "text" in kwargs:
+            kwargs["text"] = _safe_str(kwargs["text"])
+        super().__init__(**kwargs)
+
+    @property
+    def text(self):
+        return super().text
+
+    @text.setter
+    def text(self, val):
+        try:
+            Label.text.fset(self, _safe_str(val))
+        except Exception:
+            pass
+
+
+class HindiTextInput(TextInput):
+    def __init__(self, **kwargs):
+        if HINDI_FONT and "font_name" not in kwargs:
+            kwargs["font_name"] = HINDI_FONT
+        if "text" in kwargs:
+            kwargs["text"] = _safe_str(kwargs["text"])
+        if "hint_text" in kwargs:
+            kwargs["hint_text"] = _safe_str(kwargs["hint_text"])
+        super().__init__(**kwargs)
+
+
+def format_size_label(path):
+    try:
+        if path and os.path.exists(path):
+            mb = os.path.getsize(path) / (1024.0 * 1024.0)
+            if mb >= 1024:
+                return f"{mb / 1024.0:.2f} GB"
+            return f"{mb:.1f} MB"
+    except Exception:
+        pass
+    return ""
+
+
 class ThreeDotsLoader(Widget):
     def __init__(self, **kwargs):
-        super().__init__(size_hint=(None, None), size=(dp(76), dp(30)), **kwargs)
+        super().__init__(size_hint=(None, None), size=(dp(78), dp(30)), **kwargs)
         self.phase = 0.0
         self._ev = None
         self.bind(pos=self._redraw, size=self._redraw)
@@ -97,7 +224,7 @@ class ThreeDotsLoader(Widget):
             with self.canvas:
                 for i in range(3):
                     w = 0.5 + 0.5 * math.sin(self.phase - i * 1.0)
-                    r = dp(4.2) + dp(2.5) * w
+                    r = dp(4.3) + dp(2.6) * w
                     Color(0.32, 0.68, 1.0, 0.35 + 0.65 * w)
                     Ellipse(pos=(sx + i * gap - r, cy - r), size=(r * 2, r * 2))
         except Exception:
@@ -107,7 +234,7 @@ class ThreeDotsLoader(Widget):
 class VoiceToggleButton(ButtonBehavior, Widget):
     def __init__(self, active=True, **kwargs):
         super().__init__(
-            size_hint=(None, None), size=(dp(40), dp(40)), always_release=True, **kwargs
+            size_hint=(None, None), size=(dp(42), dp(42)), always_release=True, **kwargs
         )
         self.active = active
         self.bind(pos=self._redraw, size=self._redraw)
@@ -123,7 +250,7 @@ class VoiceToggleButton(ButtonBehavior, Widget):
             cx, cy = self.center_x, self.center_y
             with self.canvas:
                 if self.active:
-                    Color(0.88, 0.18, 0.18, 1)
+                    Color(0.90, 0.19, 0.19, 1)
                     Ellipse(pos=self.pos, size=self.size)
                     Color(1, 1, 1, 1)
                     sq = dp(11)
@@ -131,7 +258,7 @@ class VoiceToggleButton(ButtonBehavior, Widget):
                         pos=(cx - sq / 2.0, cy - sq / 2.0), size=(sq, sq), radius=[dp(2.5)]
                     )
                 else:
-                    Color(0.16, 0.52, 0.96, 1)
+                    Color(0.16, 0.54, 0.98, 1)
                     Ellipse(pos=self.pos, size=self.size)
                     Color(1, 1, 1, 1)
                     Line(
@@ -163,9 +290,9 @@ class PlusButton(ButtonBehavior, Widget):
             cx, cy = self.center_x, self.center_y
             r = min(self.width, self.height) / 2.0
             with self.canvas:
-                Color(0.14, 0.15, 0.19, 1)
+                Color(0.14, 0.16, 0.21, 1)
                 Ellipse(pos=self.pos, size=self.size)
-                Color(0.32, 0.58, 0.98, 0.55)
+                Color(0.35, 0.64, 1.0, 0.65)
                 Line(circle=(cx, cy, r - dp(1)), width=dp(1.2))
                 Color(1, 1, 1, 1)
                 arm = dp(8.5)
@@ -195,7 +322,7 @@ class ActionButton(ButtonBehavior, Widget):
             cx, cy = self.center_x, self.center_y
             with self.canvas:
                 if self.mode == "mic":
-                    Color(0.88, 0.17, 0.17, 1)
+                    Color(0.90, 0.18, 0.18, 1)
                     Ellipse(pos=self.pos, size=self.size)
                     Color(1, 1, 1, 1)
                     mw, mh = dp(8), dp(13)
@@ -206,7 +333,7 @@ class ActionButton(ButtonBehavior, Widget):
                     Line(points=[cx, cy - dp(6), cx, cy - dp(10)], width=dp(1.6))
                     Line(points=[cx - dp(4), cy - dp(10), cx + dp(4), cy - dp(10)], width=dp(1.6))
                 else:
-                    Color(0.16, 0.48, 0.96, 1)
+                    Color(0.16, 0.52, 0.98, 1)
                     Ellipse(pos=self.pos, size=self.size)
                     Color(1, 1, 1, 1)
                     Line(
@@ -230,9 +357,9 @@ class ComposerBox(BoxLayout):
         super().__init__(**kwargs)
         try:
             with self.canvas.before:
-                Color(0.11, 0.12, 0.15, 1)
+                Color(0.11, 0.12, 0.16, 1)
                 self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(24)])
-                Color(0.25, 0.27, 0.34, 0.7)
+                Color(0.28, 0.31, 0.40, 0.75)
                 self._border = Line(
                     rounded_rectangle=(self.x, self.y, self.width, self.height, dp(24)),
                     width=dp(1.0),
@@ -252,27 +379,99 @@ class ComposerBox(BoxLayout):
             pass
 
 
+class VideoCardFrame(BoxLayout):
+    def __init__(self, label_text="REDX VIDEO", height_dp=145, **kwargs):
+        super().__init__(
+            orientation="vertical",
+            size_hint_y=None,
+            height=dp(height_dp),
+            padding=[dp(8), dp(8)],
+            **kwargs,
+        )
+        try:
+            with self.canvas.before:
+                Color(0.09, 0.11, 0.16, 1)
+                self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
+            self.bind(
+                pos=lambda inst, p: setattr(self._bg, "pos", p),
+                size=lambda inst, s: setattr(self._bg, "size", s),
+            )
+
+            row = BoxLayout(size_hint_y=1)
+            circle = BoxLayout(size_hint=(None, None), size=(dp(52), dp(52)))
+            with circle.canvas.before:
+                Color(0.18, 0.50, 0.98, 1)
+                self._c = Ellipse(pos=circle.pos, size=circle.size)
+            circle.bind(
+                pos=lambda inst, p: setattr(self._c, "pos", p),
+                size=lambda inst, s: setattr(self._c, "size", s),
+            )
+            tri = Widget(size_hint=(1, 1))
+            tri.bind(pos=self._draw_tri, size=self._draw_tri)
+            circle.add_widget(tri)
+
+            row.add_widget(Widget())
+            row.add_widget(circle)
+            row.add_widget(Widget())
+
+            lbl = HindiLabel(
+                text=label_text,
+                size_hint_y=None,
+                height=dp(22),
+                font_size=dp(12),
+                bold=True,
+                color=(0.78, 0.88, 1, 1),
+                halign="center",
+                valign="middle",
+            )
+            lbl.bind(size=lambda inst, s: setattr(inst, "text_size", s))
+            self.add_widget(row)
+            self.add_widget(lbl)
+        except Exception:
+            pass
+
+    def _draw_tri(self, inst, *args):
+        try:
+            inst.canvas.clear()
+            cx, cy = inst.center_x, inst.center_y
+            with inst.canvas:
+                Color(1, 1, 1, 1)
+                Line(
+                    points=[
+                        cx - dp(5.5), cy - dp(8),
+                        cx + dp(9), cy,
+                        cx - dp(5.5), cy + dp(8),
+                        cx - dp(5.5), cy - dp(8),
+                    ],
+                    width=dp(2.0),
+                    joint="round",
+                    close=True,
+                )
+        except Exception:
+            pass
+
+
 class SaveGalleryBtn(ButtonBehavior, BoxLayout):
     def __init__(self, on_save=None, **kwargs):
         super().__init__(
             orientation="horizontal",
             size_hint_y=None,
-            height=dp(38),
-            padding=[dp(10), dp(4)],
+            height=dp(40),
+            padding=[dp(12), dp(6)],
             always_release=True,
             **kwargs,
         )
         self._on_save = on_save
         try:
             with self.canvas.before:
-                Color(0.14, 0.46, 0.88, 1)
+                Color(0.14, 0.48, 0.92, 1)
                 self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
             self.bind(
                 pos=lambda inst, p: setattr(self._bg, "pos", p),
                 size=lambda inst, s: setattr(self._bg, "size", s),
             )
-            self.lbl = Label(
-                text="Save to Gallery",
+            self.lbl = HindiLabel(
+                text="गैलरी में सेव करें",
                 font_size=dp(13),
                 bold=True,
                 color=(1, 1, 1, 1),
@@ -289,7 +488,7 @@ class SaveGalleryBtn(ButtonBehavior, BoxLayout):
         try:
             if callable(self._on_save):
                 self._on_save()
-            self.lbl.text = "Saved to Gallery"
+            self.lbl.text = "गैलरी में सेव हो गया"
             with self.canvas.before:
                 Color(0.12, 0.62, 0.36, 1)
                 self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
@@ -302,6 +501,8 @@ class ChatBubble(BoxLayout):
         self,
         text="",
         is_user=False,
+        show_video=False,
+        video_label="REDX VIDEO",
         show_dots=False,
         progress_text="0%",
         show_save=False,
@@ -324,7 +525,7 @@ class ChatBubble(BoxLayout):
                 spacing=dp(8),
             )
             with col.canvas.before:
-                bg = (0.15, 0.23, 0.36, 1) if is_user else (0.10, 0.11, 0.14, 1)
+                bg = (0.15, 0.23, 0.36, 1) if is_user else (0.10, 0.11, 0.15, 1)
                 Color(*bg)
                 self._rect = RoundedRectangle(pos=col.pos, size=col.size, radius=[dp(16)])
             col.bind(
@@ -332,8 +533,11 @@ class ChatBubble(BoxLayout):
                 size=lambda inst, s: setattr(self._rect, "size", s),
             )
 
+            if show_video:
+                col.add_widget(VideoCardFrame(label_text=video_label, height_dp=145))
+
             if text:
-                lbl = Label(
+                lbl = HindiLabel(
                     text=str(text),
                     color=(1, 1, 1, 1),
                     font_size=dp(15),
@@ -358,10 +562,10 @@ class ChatBubble(BoxLayout):
                     spacing=dp(8),
                 )
                 self.dots = ThreeDotsLoader()
-                self.pct_lbl = Label(
+                self.pct_lbl = HindiLabel(
                     text=str(progress_text or "0%"),
                     size_hint=(None, 1),
-                    width=dp(60),
+                    width=dp(62),
                     font_size=dp(13),
                     bold=True,
                     color=(0.65, 0.85, 1, 1),
@@ -417,7 +621,12 @@ class ChatBubble(BoxLayout):
 
 class RedxRoot(BoxLayout):
     def __init__(self, **kwargs):
-        super().__init__(orientation="vertical", padding=dp(10), spacing=dp(8), **kwargs)
+        super().__init__(
+            orientation="vertical",
+            padding=[dp(10), dp(10), dp(10), dp(18)],
+            spacing=dp(8),
+            **kwargs,
+        )
         self.voice_active = True
         self._busy = False
         self._history = []
@@ -452,6 +661,8 @@ class RedxRoot(BoxLayout):
                         self.add_message(
                             item.get("text", ""),
                             is_user=bool(item.get("is_user", False)),
+                            show_video=bool(item.get("show_video", False)),
+                            video_label=item.get("video_label", "REDX VIDEO"),
                             show_save=bool(item.get("show_save", False)),
                             save=False,
                         )
@@ -460,16 +671,22 @@ class RedxRoot(BoxLayout):
             pass
 
         self.add_message(
-            "REDX ready Om. Video, photo ya message bhejo.",
+            "REDX तैयार है ओम। वीडियो, फ़ोटो या संदेश भेजो।",
             is_user=False,
             save=True,
         )
 
+    def _scroll_bottom(self, dt=0):
+        try:
+            self.scroll.scroll_y = 0
+        except Exception:
+            pass
+
     def _build_ui(self):
         try:
-            header = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+            header = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
             header.add_widget(Widget(size_hint_x=0.15))
-            title = Label(
+            title = HindiLabel(
                 text="REDX",
                 bold=True,
                 font_size=dp(22),
@@ -480,7 +697,7 @@ class RedxRoot(BoxLayout):
             title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
             header.add_widget(title)
 
-            slot = BoxLayout(size_hint=(None, None), size=(dp(42), dp(42)))
+            slot = BoxLayout(size_hint=(None, None), size=(dp(44), dp(44)))
             self.voice_btn = VoiceToggleButton(active=True, on_release=self._toggle_voice)
             slot.add_widget(self.voice_btn)
             header.add_widget(slot)
@@ -497,17 +714,17 @@ class RedxRoot(BoxLayout):
             self.scroll.add_widget(self.chat_list)
             self.add_widget(self.scroll)
 
-            bottom = BoxLayout(size_hint_y=None, height=dp(52), spacing=dp(8))
+            bottom = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(8))
             self.plus_btn = PlusButton(on_release=self._on_plus)
 
             self.composer = ComposerBox(padding=[dp(14), dp(2)])
-            self.input_box = TextInput(
-                hint_text="Type here...",
+            self.input_box = HindiTextInput(
+                hint_text="यहाँ लिखो...",
                 multiline=False,
                 background_color=(0, 0, 0, 0),
                 foreground_color=(1, 1, 1, 1),
-                cursor_color=(0.3, 0.65, 1, 1),
-                hint_text_color=(0.55, 0.56, 0.63, 1),
+                cursor_color=(0.32, 0.68, 1, 1),
+                hint_text_color=(0.58, 0.60, 0.68, 1),
                 font_size=dp(15),
                 padding=[0, dp(13)],
             )
@@ -515,6 +732,7 @@ class RedxRoot(BoxLayout):
                 text=lambda inst, val: self.action_btn.set_mode(
                     "send" if (val or "").strip() else "mic"
                 ),
+                focus=self._on_focus,
                 on_text_validate=self._on_send,
             )
             self.composer.add_widget(self.input_box)
@@ -527,6 +745,11 @@ class RedxRoot(BoxLayout):
             self.add_widget(bottom)
         except Exception:
             pass
+
+    def _on_focus(self, instance, focused):
+        if focused:
+            Clock.schedule_once(self._scroll_bottom, 0.08)
+            Clock.schedule_once(self._scroll_bottom, 0.25)
 
     def _toggle_voice(self, instance=None):
         try:
@@ -545,19 +768,31 @@ class RedxRoot(BoxLayout):
         except Exception:
             pass
 
-    def add_message(self, text="", is_user=False, show_dots=False, progress_text="0%", show_save=False, save=True):
+    def add_message(
+        self,
+        text="",
+        is_user=False,
+        show_video=False,
+        video_label="REDX VIDEO",
+        show_dots=False,
+        progress_text="0%",
+        show_save=False,
+        save=True,
+    ):
         bubble = None
         try:
             bubble = ChatBubble(
                 text=text,
                 is_user=is_user,
+                show_video=show_video,
+                video_label=video_label,
                 show_dots=show_dots,
                 progress_text=progress_text,
                 show_save=show_save,
                 on_save=self._do_save_gallery,
             )
             self.chat_list.add_widget(bubble)
-            Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 0), 0.05)
+            Clock.schedule_once(self._scroll_bottom, 0.05)
         except Exception:
             pass
 
@@ -567,6 +802,8 @@ class RedxRoot(BoxLayout):
                     {
                         "text": str(text or ""),
                         "is_user": bool(is_user),
+                        "show_video": bool(show_video),
+                        "video_label": str(video_label or "REDX VIDEO"),
                         "show_save": bool(show_save),
                     }
                 )
@@ -575,12 +812,18 @@ class RedxRoot(BoxLayout):
                 pass
         return bubble
 
-    def _start_task(self, user_label, reply_text, with_save=False):
+    def _start_task(self, user_label, reply_text, show_video=False, video_label="REDX VIDEO", with_save=False):
         try:
             if self._busy:
                 return
             self._busy = True
-            self.add_message(user_label, is_user=True, save=True)
+            self.add_message(
+                user_label,
+                is_user=True,
+                show_video=show_video,
+                video_label=video_label,
+                save=True,
+            )
             dots_b = self.add_message("", is_user=False, show_dots=True, progress_text="0%", save=False)
 
             def _worker():
@@ -590,7 +833,7 @@ class RedxRoot(BoxLayout):
                             Clock.schedule_once(
                                 lambda dt, val=p, b=dots_b: b.set_progress(val), 0
                             )
-                        time.sleep(0.2)
+                        time.sleep(0.22)
                     Clock.schedule_once(
                         lambda dt, r=reply_text, s=with_save: self.add_message(
                             r, is_user=False, show_save=s, save=True
@@ -620,8 +863,10 @@ class RedxRoot(BoxLayout):
 
     def _on_plus(self, instance):
         self._start_task(
-            "Video / Photo added",
-            "100% done Om. Media ready hai, Save to Gallery daba sakte ho.",
+            "वीडियो / फ़ोटो जोड़ा गया",
+            "100% पूरा हुआ ओम। वीडियो तैयार है, नीचे से गैलरी में सेव कर सकते हो।",
+            show_video=True,
+            video_label="REDX VIDEO",
             with_save=True,
         )
 
@@ -629,7 +874,11 @@ class RedxRoot(BoxLayout):
         if self.action_btn.mode == "send":
             self._on_send(instance)
         else:
-            self._start_task("Voice / Mic", "100% done Om. Voice input ready hai.", with_save=False)
+            self._start_task(
+                "माइक / वॉइस इनपुट",
+                "100% पूरा हुआ ओम। वॉइस तैयार है।",
+                with_save=False,
+            )
 
     def _on_send(self, instance):
         txt = (self.input_box.text or "").strip()
@@ -637,7 +886,7 @@ class RedxRoot(BoxLayout):
             return
         self.input_box.text = ""
         self.action_btn.set_mode("mic")
-        self._start_task(txt, f"100% done Om: {txt}", with_save=True)
+        self._start_task(txt, f"100% पूरा हुआ ओम: {txt}", with_save=True)
 
 
 class RedxApp(App):
@@ -651,7 +900,9 @@ class RedxApp(App):
             return self._root
         except Exception:
             box = BoxLayout(padding=dp(16))
-            box.add_widget(Label(text=traceback.format_exc(), color=(1, 0.3, 0.3, 1), font_size=dp(12)))
+            box.add_widget(
+                HindiLabel(text=traceback.format_exc(), color=(1, 0.3, 0.3, 1), font_size=dp(12))
+            )
             return box
 
     def on_pause(self):

@@ -58,7 +58,6 @@ def _safe_text(txt):
     s = "" if txt is None else str(txt)
     if HINDI_FONT:
         return s
-    # यदि देवनागरी .ttf फ़ाइल मौजूद नहीं है, तो डब्बे (□□□□) से बचाने के लिए साफ़ ASCII fallback
     try:
         s.encode("ascii")
         return s
@@ -156,8 +155,6 @@ def format_size_label(path):
 
 
 class ThreeDotsLoader(Widget):
-    """Gemini जैसा तीन डॉट (3 Dots) पल्सिंग एनीमेशन।"""
-
     def __init__(self, **kwargs):
         super().__init__(size_hint=(None, None), size=(dp(72), dp(28)), **kwargs)
         self.phase = 0.0
@@ -196,8 +193,6 @@ class ThreeDotsLoader(Widget):
 
 
 class VoiceToggleButton(ButtonBehavior, Widget):
-    """स्टॉप और तुरंत दोबारा चालू (Resume) करने का बटन।"""
-
     def __init__(self, active=True, **kwargs):
         super().__init__(size_hint=(None, None), size=(dp(36), dp(36)), **kwargs)
         self.active = active
@@ -244,8 +239,6 @@ class VoiceToggleButton(ButtonBehavior, Widget):
 
 
 class CleanVisualFrame(BoxLayout):
-    """फ़ोटो और वीडियो को साफ़ बड़े विज़ुअल फ़्रेम में दिखाता है।"""
-
     def __init__(self, media_path, height_dp=200, **kwargs):
         super().__init__(
             orientation="vertical",
@@ -754,7 +747,6 @@ class RedxRoot(BoxLayout):
             self.on_mic_click(instance)
 
     def on_toggle_voice(self, instance=None):
-        """स्टॉप करने पर चुप करेगा और दोबारा दबाते ही फिर से बोलना शुरू कर देगा।"""
         if not self.is_voice_stopped:
             self.is_voice_stopped = True
             self.voice_toggle_btn.set_active(False)
@@ -826,7 +818,6 @@ class RedxRoot(BoxLayout):
             pass
 
         if not is_user and speak and text:
-            # नए जवाब पर आवाज़ अपने आप एक्टिव रहे
             self.is_voice_stopped = False
             self.voice_toggle_btn.set_active(True)
             self.speak_text(text)
@@ -945,4 +936,7 @@ class RedxApp(App):
 
 
 if __name__ == "__main__":
-    RedxApp().run()
+    try:
+        RedxApp().run()
+    except Exception:
+        pass

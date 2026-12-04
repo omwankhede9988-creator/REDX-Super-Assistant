@@ -1,7 +1,6 @@
 import json
 import math
 import os
-import shutil
 import threading
 import time
 import traceback
@@ -171,18 +170,6 @@ class HindiTextInput(TextInput):
         if "hint_text" in kwargs:
             kwargs["hint_text"] = _safe_str(kwargs["hint_text"])
         super().__init__(**kwargs)
-
-
-def format_size_label(path):
-    try:
-        if path and os.path.exists(path):
-            mb = os.path.getsize(path) / (1024.0 * 1024.0)
-            if mb >= 1024:
-                return f"{mb / 1024.0:.2f} GB"
-            return f"{mb:.1f} MB"
-    except Exception:
-        pass
-    return ""
 
 
 class ThreeDotsLoader(Widget):
@@ -623,7 +610,7 @@ class RedxRoot(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(
             orientation="vertical",
-            padding=[dp(10), dp(10), dp(10), dp(18)],
+            padding=[dp(10), dp(10), dp(10), dp(20)],
             spacing=dp(8),
             **kwargs,
         )
@@ -702,7 +689,10 @@ class RedxRoot(BoxLayout):
             slot.add_widget(self.voice_btn)
             header.add_widget(slot)
             self.add_widget(header)
+        except Exception:
+            pass
 
+        try:
             self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
             self.chat_list = BoxLayout(
                 orientation="vertical",
@@ -713,7 +703,10 @@ class RedxRoot(BoxLayout):
             self.chat_list.bind(minimum_height=self.chat_list.setter("height"))
             self.scroll.add_widget(self.chat_list)
             self.add_widget(self.scroll)
+        except Exception:
+            pass
 
+        try:
             bottom = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(8))
             self.plus_btn = PlusButton(on_release=self._on_plus)
 

@@ -54,17 +54,66 @@ def find_hindi_font():
 HINDI_FONT = find_hindi_font()
 
 
+def _safe_text(txt):
+    s = "" if txt is None else str(txt)
+    if HINDI_FONT:
+        return s
+    # यदि देवनागरी .ttf फ़ाइल मौजूद नहीं है, तो डब्बे (□□□□) से बचाने के लिए साफ़ ASCII fallback
+    try:
+        s.encode("ascii")
+        return s
+    except UnicodeEncodeError:
+        pass
+    trans = {
+        "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+        "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
+        "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n",
+        "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
+        "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+        "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+        "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+        "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
+        "ष": "sh", "स": "s", "ह": "h",
+        "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+        "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
+        "ं": "n", "ँ": "n", "ः": "h", "्": "", "़": "", "।": ".",
+    }
+    out = []
+    for ch in s:
+        if ord(ch) < 128:
+            out.append(ch)
+        elif ch in trans:
+            out.append(trans[ch])
+        else:
+            out.append("*")
+    return "".join(out)
+
+
 class HindiLabel(Label):
     def __init__(self, **kwargs):
         if HINDI_FONT and "font_name" not in kwargs:
             kwargs["font_name"] = HINDI_FONT
+        if "text" in kwargs:
+            kwargs["text"] = _safe_text(kwargs["text"])
         super().__init__(**kwargs)
+
+    @property
+    def text(self):
+        return super().text
+
+    @text.setter
+    def text(self, val):
+        Label.text.fset(self, _safe_text(val))
 
 
 class HindiTextInput(TextInput):
     def __init__(self, **kwargs):
         if HINDI_FONT and "font_name" not in kwargs:
             kwargs["font_name"] = HINDI_FONT
+        if "text" in kwargs:
+            kwargs["text"] = _safe_text(kwargs["text"])
+        if "hint_text" in kwargs:
+            kwargs["hint_text"] = _safe_text(kwargs["hint_text"])
         super().__init__(**kwargs)
 
 
@@ -107,10 +156,10 @@ def format_size_label(path):
 
 
 class ThreeDotsLoader(Widget):
-    """Gemini जैसा तीन डॉट (3 Dots) एनीमेशन।"""
+    """Gemini जैसा तीन डॉट (3 Dots) पल्सिंग एनीमेशन।"""
 
     def __init__(self, **kwargs):
-        super().__init__(size_hint=(None, None), size=(dp(68), dp(28)), **kwargs)
+        super().__init__(size_hint=(None, None), size=(dp(72), dp(28)), **kwargs)
         self.phase = 0.0
         self._ev = None
         self.bind(pos=self._redraw, size=self._redraw)
@@ -126,18 +175,18 @@ class ThreeDotsLoader(Widget):
             self._ev = None
 
     def _tick(self, dt):
-        self.phase += dt * 6.5
+        self.phase += dt * 7.0
         self._redraw()
 
     def _redraw(self, *args):
         self.canvas.clear()
         cy = self.center_y
         start_x = self.x + dp(12)
-        gap = dp(18)
+        gap = dp(19)
         with self.canvas:
             for i in range(3):
-                wave = 0.5 + 0.5 * math.sin(self.phase - i * 0.9)
-                r = dp(3.8) + dp(2.4) * wave
+                wave = 0.5 + 0.5 * math.sin(self.phase - i * 0.95)
+                r = dp(4.0) + dp(2.4) * wave
                 alpha = 0.35 + 0.65 * wave
                 Color(0.32, 0.68, 1.0, alpha)
                 Ellipse(
@@ -147,23 +196,23 @@ class ThreeDotsLoader(Widget):
 
 
 class VoiceToggleButton(ButtonBehavior, Widget):
-    """आवाज़ रोकने (Stop) और वहीं से/दोबारा सुनने (Resume) का बटन।"""
+    """स्टॉप और तुरंत दोबारा चालू (Resume) करने का बटन।"""
 
-    def __init__(self, speaking=True, **kwargs):
+    def __init__(self, active=True, **kwargs):
         super().__init__(size_hint=(None, None), size=(dp(36), dp(36)), **kwargs)
-        self.speaking = speaking
+        self.active = active
         self.bind(pos=self._redraw, size=self._redraw)
         Clock.schedule_once(lambda dt: self._redraw(), 0)
 
-    def set_speaking(self, speaking):
-        self.speaking = bool(speaking)
+    def set_active(self, active):
+        self.active = bool(active)
         self._redraw()
 
     def _redraw(self, *args):
         self.canvas.clear()
         cx, cy = self.center_x, self.center_y
         with self.canvas:
-            if self.speaking:
+            if self.active:
                 Color(0.88, 0.18, 0.18, 1)
                 Ellipse(pos=self.pos, size=self.size)
                 Color(1, 1, 1, 1)
@@ -195,7 +244,7 @@ class VoiceToggleButton(ButtonBehavior, Widget):
 
 
 class CleanVisualFrame(BoxLayout):
-    """फ़ोटो और वीडियो को बिना फ़ाइल-कार्ड के साफ़ बड़े विज़ुअल फ़्रेम में दिखाता है।"""
+    """फ़ोटो और वीडियो को साफ़ बड़े विज़ुअल फ़्रेम में दिखाता है।"""
 
     def __init__(self, media_path, height_dp=200, **kwargs):
         super().__init__(
@@ -565,7 +614,7 @@ class ChatBubble(BoxLayout):
             self.pct_lbl = HindiLabel(
                 text=progress_text or "0%",
                 size_hint=(None, 1),
-                width=dp(54),
+                width=dp(58),
                 font_size=dp(13),
                 bold=True,
                 color=(0.65, 0.85, 1, 1),
@@ -611,6 +660,7 @@ class RedxRoot(BoxLayout):
         self.bridge = None
         self.selected_media_paths = []
         self.is_voice_stopped = False
+        self.last_spoken_reply = ""
         self._build_ui()
         Clock.schedule_once(self._init_bridge_safe, 0.2)
 
@@ -630,7 +680,7 @@ class RedxRoot(BoxLayout):
 
         right_slot = BoxLayout(size_hint=(None, None), size=(dp(40), dp(40)))
         self.voice_toggle_btn = VoiceToggleButton(
-            speaking=True, on_release=self.on_toggle_voice
+            active=True, on_release=self.on_toggle_voice
         )
         right_slot.add_widget(self.voice_toggle_btn)
         header.add_widget(right_slot)
@@ -704,9 +754,10 @@ class RedxRoot(BoxLayout):
             self.on_mic_click(instance)
 
     def on_toggle_voice(self, instance=None):
+        """स्टॉप करने पर चुप करेगा और दोबारा दबाते ही फिर से बोलना शुरू कर देगा।"""
         if not self.is_voice_stopped:
             self.is_voice_stopped = True
-            self.voice_toggle_btn.set_speaking(False)
+            self.voice_toggle_btn.set_active(False)
             if self.bridge and hasattr(self.bridge, "stop_speaking"):
                 try:
                     self.bridge.stop_speaking()
@@ -714,12 +765,10 @@ class RedxRoot(BoxLayout):
                     pass
         else:
             self.is_voice_stopped = False
-            self.voice_toggle_btn.set_speaking(True)
-            if self.bridge and hasattr(self.bridge, "resume_speaking"):
-                try:
-                    self.bridge.resume_speaking()
-                except Exception:
-                    pass
+            self.voice_toggle_btn.set_active(True)
+            txt = self.last_spoken_reply
+            if txt:
+                self.speak_text(txt)
 
     def _init_bridge_safe(self, dt):
         for mod_name in ("redx_bridge", "redux_bridge"):
@@ -736,9 +785,15 @@ class RedxRoot(BoxLayout):
             except Exception:
                 pass
 
-    def speak_text(self, text):
-        if not text or self.is_voice_stopped:
+    def speak_text(self, text, force_unmute=False):
+        if not text:
             return
+        if force_unmute:
+            self.is_voice_stopped = False
+            self.voice_toggle_btn.set_active(True)
+        if self.is_voice_stopped:
+            return
+        self.last_spoken_reply = str(text)
         if self.bridge and hasattr(self.bridge, "speak"):
             try:
                 self.bridge.speak(str(text))
@@ -770,7 +825,10 @@ class RedxRoot(BoxLayout):
         except Exception:
             pass
 
-        if not is_user and speak and text and not self.is_voice_stopped:
+        if not is_user and speak and text:
+            # नए जवाब पर आवाज़ अपने आप एक्टिव रहे
+            self.is_voice_stopped = False
+            self.voice_toggle_btn.set_active(True)
             self.speak_text(text)
         return bubble
 
@@ -815,12 +873,12 @@ class RedxRoot(BoxLayout):
 
     def _run_background_task(self, text, media_list, status_bubble):
         try:
-            for pct in (25, 55, 85):
+            for pct in (25, 60, 90):
                 if status_bubble:
                     Clock.schedule_once(
                         lambda dt, p=pct: status_bubble.set_progress(p), 0
                     )
-                time.sleep(0.14)
+                time.sleep(0.18)
 
             if self.bridge and hasattr(self.bridge, "handle_command"):
                 self.bridge.handle_command(text, media_list)
@@ -834,7 +892,7 @@ class RedxRoot(BoxLayout):
             pass
         finally:
             if status_bubble:
-                Clock.schedule_once(lambda dt: self._remove_bubble(status_bubble), 0.1)
+                Clock.schedule_once(lambda dt: self._remove_bubble(status_bubble), 0.12)
 
     def _remove_bubble(self, bubble):
         try:

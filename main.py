@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import re
 import shutil
 import threading
 import time
@@ -8,8 +9,9 @@ import traceback
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
+from kivy.core.text import LabelBase
 from kivy.core.window import Window
-from kivy.graphics import Color, Line, Rectangle, RoundedRectangle
+from kivy.graphics import Color, Line, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -80,6 +82,7 @@ def _find_hindi_font():
         os.path.join(base, "assets", "NotoSansDevanagari-Regular.ttf"),
         "/system/fonts/NotoSansDevanagari-Regular.ttf",
         "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
+        "/system/fonts/NotoSerifDevanagari-Regular.ttf",
         "/system/fonts/DroidSansDevanagari-Regular.ttf",
     ]
     for p in candidates:
@@ -88,10 +91,25 @@ def _find_hindi_font():
                 return p
         except Exception:
             pass
+    if os.path.isdir("/system/fonts"):
+        try:
+            for fn in sorted(os.listdir("/system/fonts")):
+                low = fn.lower()
+                if low.endswith(".ttf") and ("devanagari" in low or "hindi" in low):
+                    fp = os.path.join("/system/fonts", fn)
+                    if os.path.getsize(fp) > 40000:
+                        return fp
+        except Exception:
+            pass
     return None
 
 
 HINDI_FONT = _find_hindi_font()
+if HINDI_FONT:
+    try:
+        LabelBase.register(name="RedxHindi", fn_regular=HINDI_FONT)
+    except Exception:
+        pass
 
 
 def _dev_to_hinglish(s):
@@ -128,7 +146,15 @@ def _dev_to_hinglish(s):
 
 def _safe_text(val):
     s = "" if val is None else str(val)
+    s = re.sub(r"\]*\]", "", s)
     s = s.replace("\ufffd", "").replace("□", "").replace("▯", "")
+    # अनजान सिंबल / इमोजी बॉक्स हटाएँ ताकि डब्बे न दिखें
+    cleaned_chars = []
+    for ch in s:
+        code = ord(ch)
+        if code < 128 or (0x0900 <= code <= 0x097F) or ch in "•—–…“”‘’":
+            cleaned_chars.append(ch)
+    s = "".join(cleaned_chars)
     if HINDI_FONT:
         return s
     try:
@@ -153,7 +179,7 @@ def make_label(text="", font_size=15, bold=False, color=(1, 1, 1, 1), halign="le
     if height is not None:
         kw["height"] = height
     if HINDI_FONT and not force_ascii:
-        kw["font_name"] = HINDI_FONT
+        kw["font_name"] = "RedxHindi"
     lbl = Label(**kw)
     lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), s[1] if size_hint_y is not None else None)))
     return lbl
@@ -175,7 +201,7 @@ def make_button(text="", width=None, height=40, bg=(0.16, 0.22, 0.32, 1), fg=(1,
     if width is not None:
         kw["width"] = dp(width)
     if HINDI_FONT and not force_ascii:
-        kw["font_name"] = HINDI_FONT
+        kw["font_name"] = "RedxHindi"
     return Button(**kw)
 
 
@@ -253,9 +279,12 @@ class RoundedCard(BoxLayout):
         self.bind(pos=self._sync, size=self._sync)
 
     def _sync(self, *args):
-        self._bg.pos = self.pos
-        self._bg.size = self.size
-        self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, self._radius)
+        try:
+            self._bg.pos = self.pos
+            self._bg.size = self.size
+            self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, self._radius)
+        except Exception:
+            pass
 
 
 class MessageCard(RoundedCard):
@@ -315,10 +344,13 @@ class MessageCard(RoundedCard):
             save_btn = make_button(text="Save to Gallery", height=36, bg=(0.15, 0.52, 0.96, 1), font_size=13, force_ascii=True)
 
             def _do_save(btn):
-                if callable(on_save):
-                    on_save()
-                btn.text = "Saved"
-                btn.background_color = (0.12, 0.62, 0.36, 1)
+                try:
+                    if callable(on_save):
+                        on_save()
+                    btn.text = "Saved"
+                    btn.background_color = (0.12, 0.62, 0.36, 1)
+                except Exception:
+                    pass
 
             save_btn.bind(on_release=_do_save)
             self.add_widget(save_btn)
@@ -363,13 +395,14 @@ class RedxScreen(BoxLayout):
         )
         self.voice_enabled = True
         self._busy = False
+        self._pasting = False
         self._notes = []
         self._last_media = ""
         self._last_name = ""
         self._last_kind = ""
         self._pending_photo = ""
-        self._req_media = 8601
-        self._req_mic = 8602
+        self._req_media = 8901
+        self._req_mic = 8902
         self.brain = RedxBrain() if RedxBrain else None
         self.speaker = HindiSpeaker()
         self._build()
@@ -417,7 +450,7 @@ class RedxScreen(BoxLayout):
             with open(p, "r", encoding="utf-8") as f:
                 data = json.load(f) or {}
             self.voice_enabled = bool(data.get("voice_enabled", True))
-            self._notes = list(data.get("notes") or [])[-300:]
+            self._notes = list(data.get("notes") or [])[-400:]
             self._sync_voice_btn()
         except Exception:
             pass
@@ -426,7 +459,7 @@ class RedxScreen(BoxLayout):
         try:
             with open(_state_file(), "w", encoding="utf-8") as f:
                 json.dump(
-                    {"voice_enabled": self.voice_enabled, "notes": self._notes[-300:]},
+                    {"voice_enabled": self.voice_enabled, "notes": self._notes[-400:]},
                     f,
                     ensure_ascii=False,
                 )
@@ -508,7 +541,7 @@ class RedxScreen(BoxLayout):
             "padding": [dp(6), dp(9)],
         }
         if HINDI_FONT:
-            inp_kw["font_name"] = HINDI_FONT
+            inp_kw["font_name"] = "RedxHindi"
         self.txt_input = TextInput(**inp_kw)
         self.txt_input.bind(text=self._on_text_change)
 
@@ -529,17 +562,24 @@ class RedxScreen(BoxLayout):
         self.add_widget(composer)
 
     def _on_text_change(self, instance, val):
-        s = val or ""
-        if "\n" in s:
-            cleaned = " ".join(s.split()).strip()
-            self.txt_input.text = ""
-            if cleaned or self._pending_photo:
-                self._handle_prompt(cleaned)
+        if self._pasting:
+            return
+        try:
+            s = val or ""
+            if "\n" in s:
+                cleaned = " ".join(s.split()).strip()
+                self.txt_input.text = ""
+                if cleaned or self._pending_photo:
+                    self._handle_prompt(cleaned)
+        except Exception:
+            pass
 
-    def _paste_text(self, btn=None):
+    def _read_clipboard_safe(self):
         pasted = ""
         try:
-            pasted = str(Clipboard.paste() or "").strip()
+            clip_val = Clipboard.paste()
+            if clip_val is not None:
+                pasted = str(clip_val).strip()
         except Exception:
             pasted = ""
         if not pasted and HAS_ANDROID and autoclass:
@@ -552,15 +592,31 @@ class RedxScreen(BoxLayout):
                     if cm and cm.hasPrimaryClip():
                         item = cm.getPrimaryClip().getItemAt(0)
                         if item:
-                            pasted = str(item.coerceToText(act) or "").strip()
+                            txt = item.coerceToText(act)
+                            if txt is not None:
+                                pasted = str(txt).strip()
             except Exception:
                 pass
-        if pasted:
-            safe_p = _safe_text(pasted)
-            existing = (self.txt_input.text or "").strip()
-            merged = f"{existing} {safe_p}".strip() if existing else safe_p
-            self.txt_input.text = _safe_text(merged)
-            self.txt_input.focus = True
+        return pasted
+
+    def _paste_text(self, btn=None):
+        if self._pasting:
+            return
+        self._pasting = True
+        try:
+            pasted = self._read_clipboard_safe()
+            if pasted:
+                # एक साथ बहुत बड़ा टेक्स्ट आने पर सुरक्षित सीमा में रखें ताकि UI न अटके
+                safe_p = _safe_text(pasted.replace("\r\n", " ").replace("\n", " "))[:6000].strip()
+                if safe_p:
+                    existing = (self.txt_input.text or "").strip()
+                    merged = f"{existing} {safe_p}".strip() if existing else safe_p
+                    self.txt_input.text = merged[:6000]
+                    Clock.schedule_once(lambda dt: setattr(self.txt_input, "focus", True), 0.05)
+        except Exception:
+            pass
+        finally:
+            Clock.schedule_once(lambda dt: setattr(self, "_pasting", False), 0.1)
 
     def _pick_media(self, btn=None):
         if not (HAS_ANDROID and autoclass):
@@ -709,7 +765,7 @@ class RedxScreen(BoxLayout):
         clean = " ".join(str(prompt or "").split()).strip()
         if clean:
             self._notes.append(clean)
-            self._notes = self._notes[-300:]
+            self._notes = self._notes[-400:]
 
         img = image_path or self._pending_photo
         self._pending_photo = ""

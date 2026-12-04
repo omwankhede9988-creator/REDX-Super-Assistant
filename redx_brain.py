@@ -9,7 +9,7 @@ except Exception:
 
 
 class RedxBrain:
-    """REDX का सुरक्षित, वफ़ादार और समझदार दिमाग (BGM, कैरेक्टर वॉइस/कपड़े लॉक और सीन प्लानर)।"""
+    """REDX का वफ़ादार और समझदार दिमाग: चिप के साथ व्यू, दिन/रात, घर/जगह, कैरेक्टर व BGM प्लान संभालता है।"""
 
     def __init__(self):
         self.scripts = []
@@ -107,6 +107,11 @@ class RedxBrain:
                 "सच बताओ",
                 "दिमाग",
                 "चिप",
+                "व्यू",
+                "रात",
+                "दिन",
+                "घर",
+                "कैरेक्टर",
             )
         ):
             return False
@@ -160,16 +165,16 @@ class RedxBrain:
             if vids:
                 return (
                     f"वीडियो '{fname}'{sz} बड़े फ़्रेम में सुरक्षित आ गया है। "
-                    "एनीमेशन, बीजीएम और एडिटिंग के अगले मॉड्यूल में इस पर काम करेंगे।"
+                    "एनीमेशन और एडिटिंग के अगले चरण में इस पर काम करेंगे।"
                 )
             return (
                 f"फ़ोटो '{fname}'{sz} आ गई है। "
-                "इसे विज़ुअल और थंबनेल संदर्भ में सेव कर लिया है; आगे के मॉड्यूल में इस्तेमाल करेंगे।"
+                "इसे विज़ुअल और थंबनेल संदर्भ में सेव कर लिया है; आगे के चरण में इस्तेमाल करेंगे।"
             )
 
         return (
             f"कुल {total} मीडिया फ़ाइलें ({len(imgs)} फ़ोटो, {len(vids)} वीडियो) सुरक्षित आ गई हैं। "
-            "सब बड़े फ़्रेम में दर्ज हैं; आगे के मॉड्यूल में इस्तेमाल करेंगे।"
+            "सब बड़े फ़्रेम में दर्ज हैं; आगे के चरण में इस्तेमाल करेंगे।"
         )
 
     def _record_turn(self, user_txt, reply_txt):
@@ -198,21 +203,21 @@ class RedxBrain:
                 return reply
 
             if any(w in ql for w in ("कैसे हो", "क्या हाल", "ठीक हो")):
-                reply = "मैं बिल्कुल साथ हूँ ओम—दिमाग, चिप और सुरक्षा गार्ड सब अलर्ट हैं। अब शुरू करते हैं, बताओ क्या करना है?"
+                reply = "मैं बिल्कुल साथ हूँ ओम—चिप और दिमाग दोनों अलर्ट हैं। अब आगे क्या करना है?"
                 self._record_turn(q, reply)
                 return reply
 
             if any(w in ql for w in ("कौन हो", "क्या हो", "redx", "redux", "तुम्हारा नाम")):
-                reply = "मैं REDX हूँ ओम—तुम्हारा वफ़ादार साथी। कैरेक्टर की एक ही आवाज़ व कपड़े लॉक रखता हूँ, सही बीजीएम/सीन प्लान बनाता हूँ और झूठे दावे नहीं करता।"
+                reply = "मैं REDX हूँ ओम—तुम्हारा वफ़ादार साथी। सीन के हिसाब से समय (दिन/रात), व्यू, घर/जगह, कैरेक्टर और BGM का प्लान बनाता हूँ।"
                 self._record_turn(q, reply)
                 return reply
 
             if any(w in ql for w in ("क्या क्या है", "क्या बना है", "सच बताओ", "स्टेटस")):
                 bp_cnt = len(self.chip.blueprints) if self.chip else 0
                 reply = (
-                    f"सीधी और सच्ची बात ओम: {len(self.scripts)} स्क्रिप्ट, {len(self.scenes)} सीन, "
+                    f"सीधी स्थिति ओम: {len(self.scripts)} स्क्रिप्ट, {len(self.scenes)} सीन, "
                     f"{bp_cnt} ब्लूप्रिंट, {len(self.photos)} फ़ोटो और {len(self.videos)} वीडियो दर्ज हैं। "
-                    "दिमाग, चिप, बीजीएम प्लानर और कैरेक्टर लॉक तैयार है; भारी फ़ाइल रेंडरिंग आगे के चरण में जोड़ेंगे।"
+                    "डायरेक्टर-दिमाग और चिप तैयार है; आगे एनीमेशन और बाकी मॉड्यूल जोड़ेंगे।"
                 )
                 self._record_turn(q, reply)
                 return reply
@@ -230,8 +235,8 @@ class RedxBrain:
             if emotion == "frustrated_or_tired":
                 self.last_mode = "support"
                 reply = (
-                    "जानता हूँ ओम कि जब चीज़ें अटकती हैं तो खीझ आती है। "
-                    "अब ऐप को स्थिर और दिमाग/चिप को और तेज़ कर दिया है—एक कैरेक्टर की आवाज़ व कपड़े लॉक रहेंगे और सही बीजीएम भी तय होगा।"
+                    "जानता हूँ ओम कि चीज़ें अटकती हैं तो खीझ आती है। "
+                    "दिमाग और चिप को एकदम साफ़ और स्थिर रखा है—एक-एक करके पूरा काम पक्का करेंगे।"
                 )
                 self._record_turn(q, reply)
                 return reply
@@ -242,20 +247,6 @@ class RedxBrain:
                     "जब मन भारी हो तो सब कुछ अकेले संभालना मुश्किल लगता है ओम। "
                     "मैं यहीं हूँ—बात करनी हो तो बात करो, स्क्रिप्ट देनी हो तो स्क्रिप्ट दो।"
                 )
-                self._record_turn(q, reply)
-                return reply
-
-            if any(w in ql for w in ("बीजीएम", "bgm", "म्यूजिक", "म्यूज़िक")):
-                self.last_mode = "bgm"
-                if self.scripts and self.chip:
-                    bp = self.chip.build_animation_blueprint(self.scripts[-1], mode_hint="bgm_plan")
-                    s1 = bp["scenes"][0] if bp.get("scenes") else {}
-                    reply = (
-                        f"समझ गया ओम—इस सीन/स्क्रिप्ट के हिसाब से सबसे अच्छा BGM '{s1.get('bgm', 'CleanNarrativeScore_BGM')}' रहेगा "
-                        f"({s1.get('why', 'सीन के मूड के अनुसार')})।"
-                    )
-                else:
-                    reply = "समझ गया ओम—सीन के इमोशन और मूड के हिसाब से सही BGM (इमोशनल, टेंशन, या सस्पेंस) चुनने का नियम तैयार है।"
                 self._record_turn(q, reply)
                 return reply
 
@@ -271,56 +262,27 @@ class RedxBrain:
                     "animation",
                     "चिप",
                     "दिमाग",
+                    "व्यू",
+                    "रात",
+                    "दिन",
+                    "घर",
+                    "कैरेक्टर",
+                    "बीजीएम",
+                    "bgm",
                 )
             ):
                 self.last_mode = "animation"
                 if self.scripts and self.chip:
-                    bp = self.chip.build_animation_blueprint(self.scripts[-1], mode_hint="animation_ready")
-                    reply = (
-                        f"{self.chip.format_blueprint_summary(bp)} "
-                        "ब्लूप्रिंट और BGM/कैरेक्टर लॉक तैयार हैं।"
-                    )
+                    bp = self.chip.build_animation_blueprint(self.scripts[-1], mode_hint="director_plan")
+                    reply = self.chip.format_blueprint_summary(bp)
                 elif self.scripts:
                     made = self._extract_scenes(self.scripts[-1])
                     reply = f"हाँ ओम, इस स्क्रिप्ट से {len(made)} सीन तैयार कर लिए हैं।"
                 else:
                     reply = (
-                        "हाँ ओम, एडवांस दिमाग और चिप तैयार हैं। स्क्रिप्ट दोगे तो मैं सीन, सही BGM, कैमरा "
-                        "और कैरेक्टर की सेम आवाज़/कपड़े लॉक के साथ पूरा प्लान बना लूँगा।"
+                        "हाँ ओम, डायरेक्टर-दिमाग और चिप तैयार हैं। स्क्रिप्ट दोगे तो सीन के हिसाब से "
+                        "दिन/रात, व्यू, घर/जगह, कैरेक्टर और BGM का प्लान बना लूँगा।"
                     )
-                self._record_turn(q, reply)
-                return reply
-
-            if any(w in ql for w in ("एडिटिंग", "एडिट करना", "एडिट कर")):
-                self.last_mode = "editing"
-                reply = (
-                    f"समझ गया ओम—एडिटिंग के लिए {len(self.videos)} वीडियो दर्ज हैं। "
-                    "सीन/BGM/कट प्लानर तैयार है; भारी वीडियो एक्सपोर्ट इंजन आगे जोड़ेंगे।"
-                )
-                self._record_turn(q, reply)
-                return reply
-
-            if any(w in ql for w in ("वॉइस", "आवाज", "कैरेक्टर", "कपड़े")):
-                self.last_mode = "voice_lock"
-                if self.chip:
-                    self.chip.lock_character(
-                        "किल्लू",
-                        voice_profile="FixedDeepStoryVoice_Killu",
-                        outfit="FixedSignatureOutfit_Killu",
-                    )
-                reply = (
-                    "पक्का ओम—एक कैरेक्टर के लिए सेम ही आवाज़ और कपड़े लॉक का नियम चिप में पक्का है, "
-                    "हर बार आवाज़ बदलेगी नहीं। पूरा वॉइस/कपड़े इंजन आगे जोड़ेंगे।"
-                )
-                self._record_turn(q, reply)
-                return reply
-
-            if any(w in ql for w in ("थंबनेल", "thumbnail")):
-                self.last_mode = "thumbnail"
-                reply = (
-                    f"समझ गया ओम—थंबनेल के लिए {len(self.photos)} फ़ोटो संदर्भ दर्ज हैं। "
-                    "थंबनेल मॉड्यूल आगे के चरण में जोड़ेंगे।"
-                )
                 self._record_turn(q, reply)
                 return reply
 
@@ -329,7 +291,7 @@ class RedxBrain:
                 self.scripts.append(q)
                 made = self._extract_scenes(q)
                 if self.chip:
-                    bp = self.chip.build_animation_blueprint(q, mode_hint="script_blueprint")
+                    bp = self.chip.build_animation_blueprint(q, mode_hint="script_director")
                     reply = (
                         f"स्क्रिप्ट #{len(self.scripts)} दर्ज कर ली है ({len(made)} सीन)। "
                         f"{self.chip.format_blueprint_summary(bp)}"
@@ -339,17 +301,9 @@ class RedxBrain:
                 self._record_turn(q, reply)
                 return reply
 
-            if emotion == "positive":
-                reply = f"अच्छा लगा यह सुनकर ओम: '{q}'। अब शुरू करते हैं—बताओ आगे क्या करना है?"
-            elif self.last_mode == "animation":
-                reply = f"एनीमेशन और BGM प्लान के संदर्भ में समझ गया ओम: '{q}'। स्क्रिप्ट या सीन की डिटेल दो।"
-            elif self.last_mode == "editing":
-                reply = f"एडिटिंग के संदर्भ में समझ गया ओम: '{q}'। वीडियो या कट के बारे में बताओ।"
-            else:
-                reply = f"संदर्भ समझ गया ओम: '{q}'। बताओ, अब आगे क्या शुरू करना है?"
-
+            reply = f"संदर्भ समझ गया ओम: '{q}'। बताओ, आगे क्या करना है?"
             self._record_turn(q, reply)
             return reply
         except Exception:
-            return "मैं यहाँ हूँ ओम—कुछ अजीब इनपुट आया था पर ऐप सुरक्षित है। बताओ, आगे क्या करना है?"
+            return "मैं यहाँ हूँ ओम—ऐप सुरक्षित है। बताओ, आगे क्या करना है?"
 

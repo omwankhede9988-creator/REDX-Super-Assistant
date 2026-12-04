@@ -1,12 +1,13 @@
 import json
 import math
 import os
+import shutil
 import threading
 import time
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, Rectangle
+from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
@@ -16,7 +17,16 @@ from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 
 Window.clearcolor = (0.04, 0.04, 0.05, 1)
-Window.softinput_mode = "resize"
+Window.softinput_mode = "pan"
+
+try:
+    from jnius import autoclass
+    from android import activity as android_activity
+    HAS_ANDROID = True
+except Exception:
+    autoclass = None
+    android_activity = None
+    HAS_ANDROID = False
 
 
 def _data_dir():
@@ -47,9 +57,120 @@ def _state_path():
     return os.path.join(_data_dir(), "redx_state.json")
 
 
+def find_devanagari_font():
+    try:
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+    except Exception:
+        base_dir = "."
+
+    candidates = [
+        os.path.join(base_dir, "hindi.ttf"),
+        os.path.join(base_dir, "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(base_dir, "NotoSansDevanagari-Bold.ttf"),
+        os.path.join(base_dir, "assets", "hindi.ttf"),
+        os.path.join(base_dir, "assets", "NotoSansDevanagari-Regular.ttf"),
+        "/system/fonts/NotoSansDevanagari-Regular.ttf",
+        "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
+        "/system/fonts/NotoSerifDevanagari-Regular.ttf",
+        "/system/fonts/DroidSansDevanagari-Regular.ttf",
+    ]
+    for p in candidates:
+        try:
+            if p and os.path.exists(p) and os.path.getsize(p) > 40000:
+                return p
+        except Exception:
+            pass
+
+    if os.path.isdir("/system/fonts"):
+        try:
+            for fn in sorted(os.listdir("/system/fonts")):
+                low = fn.lower()
+                if low.endswith(".ttf") and ("devanagari" in low or "hindi" in low):
+                    fp = os.path.join("/system/fonts", fn)
+                    if os.path.getsize(fp) > 40000:
+                        return fp
+        except Exception:
+            pass
+    return None
+
+
+DEV_FONT = find_devanagari_font()
+
+
+def _to_roman(s):
+    table = {
+        "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+        "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
+        "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
+        "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
+        "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+        "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+        "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+        "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
+        "ष": "sh", "स": "s", "ह": "h",
+        "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+        "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
+        "ं": "n", "ँ": "n", "ः": "h", "्": "", "़": "",
+        "०": "0", "१": "1", "२": "2", "३": "3", "४": "4",
+        "५": "5", "६": "6", "७": "7", "८": "8", "९": "9",
+        "।": ".", "॥": ".", "—": "-", "–": "-",
+    }
+    out = []
+    for ch in s:
+        code = ord(ch)
+        if code < 128:
+            out.append(ch)
+        elif ch in table:
+            out.append(table[ch])
+        elif 0x0900 <= code <= 0x097F:
+            out.append("")
+        else:
+            out.append(" ")
+    return " ".join("".join(out).split())
+
+
+def _safe_text(val):
+    s = "" if val is None else str(val)
+    if DEV_FONT:
+        return s
+    try:
+        s.encode("ascii")
+        return s
+    except Exception:
+        return _to_roman(s)
+
+
+class CleanLabel(Label):
+    def __init__(self, **kwargs):
+        if DEV_FONT and "font_name" not in kwargs:
+            kwargs["font_name"] = DEV_FONT
+        if "text" in kwargs:
+            kwargs["text"] = _safe_text(kwargs["text"])
+        super().__init__(**kwargs)
+
+    @property
+    def text(self):
+        return super().text
+
+    @text.setter
+    def text(self, val):
+        Label.text.fset(self, _safe_text(val))
+
+
+class CleanInput(TextInput):
+    def __init__(self, **kwargs):
+        if DEV_FONT and "font_name" not in kwargs:
+            kwargs["font_name"] = DEV_FONT
+        if "text" in kwargs:
+            kwargs["text"] = _safe_text(kwargs["text"])
+        if "hint_text" in kwargs:
+            kwargs["hint_text"] = _safe_text(kwargs["hint_text"])
+        super().__init__(**kwargs)
+
+
 class ThreeDotsLoader(Widget):
     def __init__(self, **kwargs):
-        super().__init__(size_hint=(None, None), size=(dp(76), dp(30)), **kwargs)
+        super().__init__(size_hint=(None, None), size=(dp(78), dp(30)), **kwargs)
         self.phase = 0.0
         self._ev = Clock.schedule_interval(self._tick, 1.0 / 30.0)
         self.bind(pos=self._redraw, size=self._redraw)
@@ -60,7 +181,7 @@ class ThreeDotsLoader(Widget):
             self._ev = None
 
     def _tick(self, dt):
-        self.phase += (dt or 0.033) * 8.0
+        self.phase += (dt or 0.033) * 8.5
         self._redraw()
 
     def _redraw(self, *args):
@@ -71,8 +192,8 @@ class ThreeDotsLoader(Widget):
         with self.canvas:
             for i in range(3):
                 w = 0.5 + 0.5 * math.sin(self.phase - i * 1.0)
-                r = dp(4.2) + dp(2.5) * w
-                Color(0.32, 0.68, 1.0, 0.35 + 0.65 * w)
+                r = dp(4.3) + dp(2.6) * w
+                Color(0.32, 0.70, 1.0, 0.35 + 0.65 * w)
                 Ellipse(pos=(sx + i * gap - r, cy - r), size=(r * 2, r * 2))
 
 
@@ -98,6 +219,7 @@ class CircleIconButton(ButtonBehavior, Widget):
     def _redraw(self, *args):
         self.canvas.clear()
         cx, cy = self.center_x, self.center_y
+        r = min(self.width, self.height) / 2.0
         with self.canvas:
             if self.kind == "voice":
                 if self.active:
@@ -107,26 +229,45 @@ class CircleIconButton(ButtonBehavior, Widget):
                 Ellipse(pos=self.pos, size=self.size)
                 Color(1, 1, 1, 1)
                 sq = dp(12)
-                Rectangle(pos=(cx - sq / 2.0, cy - sq / 2.0), size=(sq, sq))
+                RoundedRectangle(
+                    pos=(cx - sq / 2.0, cy - sq / 2.0), size=(sq, sq), radius=[dp(2.5)]
+                )
             elif self.kind == "plus":
-                Color(0.16, 0.18, 0.24, 1)
+                Color(0.15, 0.17, 0.22, 1)
                 Ellipse(pos=self.pos, size=self.size)
+                Color(0.35, 0.65, 1.0, 0.6)
+                Line(circle=(cx, cy, r - dp(1)), width=dp(1.2))
                 Color(1, 1, 1, 1)
-                w, h = dp(16), dp(3)
-                Rectangle(pos=(cx - w / 2.0, cy - h / 2.0), size=(w, h))
-                Rectangle(pos=(cx - h / 2.0, cy - w / 2.0), size=(h, w))
+                arm = dp(8.5)
+                Line(points=[cx - arm, cy, cx + arm, cy], width=dp(2.2), cap="round")
+                Line(points=[cx, cy - arm, cx, cy + arm], width=dp(2.2), cap="round")
             elif self.kind == "mic":
                 Color(0.90, 0.18, 0.18, 1)
                 Ellipse(pos=self.pos, size=self.size)
                 Color(1, 1, 1, 1)
-                mw, mh = dp(10), dp(14)
-                Rectangle(pos=(cx - mw / 2.0, cy - mh / 2.0), size=(mw, mh))
+                mw, mh = dp(8), dp(13)
+                RoundedRectangle(
+                    pos=(cx - mw / 2.0, cy - dp(1.5)), size=(mw, mh), radius=[dp(4)]
+                )
+                Line(circle=(cx, cy + dp(2), dp(8), 180, 360), width=dp(1.6))
+                Line(points=[cx, cy - dp(6), cx, cy - dp(10)], width=dp(1.6))
+                Line(points=[cx - dp(4), cy - dp(10), cx + dp(4), cy - dp(10)], width=dp(1.6))
             else:
                 Color(0.16, 0.52, 0.98, 1)
                 Ellipse(pos=self.pos, size=self.size)
                 Color(1, 1, 1, 1)
-                s = dp(12)
-                Rectangle(pos=(cx - s / 2.0, cy - s / 2.0), size=(s, s))
+                Line(
+                    points=[
+                        cx - dp(6), cy - dp(5.5),
+                        cx + dp(7.5), cy,
+                        cx - dp(6), cy + dp(5.5),
+                        cx - dp(3), cy,
+                        cx - dp(6), cy - dp(5.5),
+                    ],
+                    width=dp(2.0),
+                    joint="round",
+                    close=True,
+                )
 
 
 class SaveGalleryBtn(ButtonBehavior, BoxLayout):
@@ -142,13 +283,13 @@ class SaveGalleryBtn(ButtonBehavior, BoxLayout):
         self._on_save = on_save
         with self.canvas.before:
             Color(0.14, 0.48, 0.92, 1)
-            self._bg = Rectangle(pos=self.pos, size=self.size)
+            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
         self.bind(
             pos=lambda inst, p: setattr(self._bg, "pos", p),
             size=lambda inst, s: setattr(self._bg, "size", s),
         )
-        self.lbl = Label(
-            text="गैलरी में सेव करें",
+        self.lbl = CleanLabel(
+            text="Save to Gallery",
             font_size=dp(13),
             bold=True,
             color=(1, 1, 1, 1),
@@ -162,10 +303,10 @@ class SaveGalleryBtn(ButtonBehavior, BoxLayout):
     def _pressed(self, *args):
         if callable(self._on_save):
             self._on_save()
-        self.lbl.text = "गैलरी में सेव हो गया"
+        self.lbl.text = "Saved to Gallery"
         with self.canvas.before:
             Color(0.12, 0.62, 0.36, 1)
-            self._bg = Rectangle(pos=self.pos, size=self.size)
+            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
 
 
 class ChatBubble(BoxLayout):
@@ -197,14 +338,14 @@ class ChatBubble(BoxLayout):
         with col.canvas.before:
             bg = (0.15, 0.23, 0.36, 1) if is_user else (0.10, 0.11, 0.15, 1)
             Color(*bg)
-            self._rect = Rectangle(pos=col.pos, size=col.size)
+            self._rect = RoundedRectangle(pos=col.pos, size=col.size, radius=[dp(16)])
         col.bind(
             pos=lambda inst, p: setattr(self._rect, "pos", p),
             size=lambda inst, s: setattr(self._rect, "size", s),
         )
 
         if text:
-            lbl = Label(
+            lbl = CleanLabel(
                 text=str(text),
                 color=(1, 1, 1, 1),
                 font_size=dp(15),
@@ -229,7 +370,7 @@ class ChatBubble(BoxLayout):
                 spacing=dp(8),
             )
             self.dots = ThreeDotsLoader()
-            self.pct_lbl = Label(
+            self.pct_lbl = CleanLabel(
                 text=str(progress_text or "0%"),
                 size_hint=(None, 1),
                 width=dp(62),
@@ -286,8 +427,62 @@ class RedxRoot(BoxLayout):
         self.voice_active = True
         self._busy = False
         self._history = []
+        self._req_media = 7788
+        self._last_picked_path = ""
         self._build_ui()
+        self._bind_android_gallery()
         Clock.schedule_once(self._load_state, 0.1)
+
+    def _bind_android_gallery(self):
+        if HAS_ANDROID and android_activity:
+            try:
+                android_activity.bind(on_activity_result=self._on_activity_result)
+            except Exception:
+                pass
+
+    def _copy_uri_to_local(self, uri):
+        try:
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            ctx = PythonActivity.mActivity
+            resolver = ctx.getContentResolver()
+            inp = resolver.openInputStream(uri)
+            if not inp:
+                return ""
+            out_path = os.path.join(_data_dir(), f"redx_pick_{int(time.time())}.mp4")
+            with open(out_path, "wb") as out_f:
+                buf = bytearray(65536)
+                while True:
+                    n = inp.read(buf)
+                    if n <= 0:
+                        break
+                    out_f.write(bytes(buf[:n]))
+            try:
+                inp.close()
+            except Exception:
+                pass
+            return out_path
+        except Exception:
+            return ""
+
+    def _on_activity_result(self, request_code, result_code, intent):
+        try:
+            if request_code != self._req_media or not intent:
+                return
+            uri = intent.getData()
+            picked_path = ""
+            if uri:
+                picked_path = self._copy_uri_to_local(uri)
+            self._last_picked_path = picked_path
+            Clock.schedule_once(
+                lambda dt, p=picked_path: self._start_task(
+                    "Gallery media selected",
+                    "100% done Om. Media ready hai, Save to Gallery daba sakte ho.",
+                    with_save=True,
+                ),
+                0,
+            )
+        except Exception:
+            pass
 
     def _save_state(self):
         try:
@@ -327,7 +522,7 @@ class RedxRoot(BoxLayout):
             pass
 
         self.add_message(
-            "REDX तैयार है ओम। वीडियो, फ़ोटो या संदेश भेजो।",
+            "REDX ready Om. Video, photo ya baat bhejo.",
             is_user=False,
             save=True,
         )
@@ -341,7 +536,7 @@ class RedxRoot(BoxLayout):
     def _build_ui(self):
         header = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
         header.add_widget(Widget(size_hint_x=0.15))
-        title = Label(
+        title = CleanLabel(
             text="REDX",
             bold=True,
             font_size=dp(22),
@@ -372,7 +567,7 @@ class RedxRoot(BoxLayout):
         bottom = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(8))
         self.plus_btn = CircleIconButton(kind="plus", on_release=self._on_plus)
 
-        self.input_box = TextInput(
+        self.input_box = CleanInput(
             hint_text="Type here...",
             multiline=False,
             background_color=(0.12, 0.13, 0.17, 1),
@@ -399,7 +594,8 @@ class RedxRoot(BoxLayout):
 
     def _on_focus(self, instance, focused):
         if focused:
-            Clock.schedule_once(self._scroll_bottom, 0.1)
+            Clock.schedule_once(self._scroll_bottom, 0.08)
+            Clock.schedule_once(self._scroll_bottom, 0.25)
 
     def _toggle_voice(self, instance=None):
         self.voice_active = not self.voice_active
@@ -409,9 +605,13 @@ class RedxRoot(BoxLayout):
     def _do_save_gallery(self):
         try:
             out_dir = _gallery_dir()
-            marker = os.path.join(out_dir, f"REDX_Export_{int(time.time())}.txt")
-            with open(marker, "w", encoding="utf-8") as f:
-                f.write("REDX Gallery Export Ready\n")
+            if self._last_picked_path and os.path.exists(self._last_picked_path):
+                base = os.path.basename(self._last_picked_path)
+                shutil.copy2(self._last_picked_path, os.path.join(out_dir, f"REDX_{base}"))
+            else:
+                marker = os.path.join(out_dir, f"REDX_Export_{int(time.time())}.txt")
+                with open(marker, "w", encoding="utf-8") as f:
+                    f.write("REDX Gallery Export Ready\n")
         except Exception:
             pass
 
@@ -447,7 +647,7 @@ class RedxRoot(BoxLayout):
 
         def _worker():
             try:
-                for p in (25, 60, 100):
+                for p in (20, 45, 75, 100):
                     Clock.schedule_once(lambda dt, val=p, b=dots_b: b.set_progress(val), 0)
                     time.sleep(0.22)
                 Clock.schedule_once(
@@ -467,10 +667,26 @@ class RedxRoot(BoxLayout):
         if bubble.parent:
             bubble.parent.remove_widget(bubble)
 
+    def _open_android_gallery(self):
+        if HAS_ANDROID and autoclass:
+            try:
+                Intent = autoclass("android.content.Intent")
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                intent = Intent(Intent.ACTION_PICK)
+                intent.setType("*/*")
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
+                PythonActivity.mActivity.startActivityForResult(intent, self._req_media)
+                return True
+            except Exception:
+                pass
+        return False
+
     def _on_plus(self, instance):
+        if self._open_android_gallery():
+            return
         self._start_task(
-            "वीडियो / फ़ोटो जोड़ा गया",
-            "100% पूरा हुआ ओम। गैलरी में सेव करें बटन से सेव कर सकते हो।",
+            "Video / Photo added",
+            "100% done Om. Media ready hai, Save to Gallery daba sakte ho.",
             with_save=True,
         )
 
@@ -478,11 +694,7 @@ class RedxRoot(BoxLayout):
         if self.action_btn.kind == "send":
             self._on_send(instance)
         else:
-            self._start_task(
-                "माइक / वॉइस इनपुट",
-                "100% पूरा हुआ ओम। वॉइस तैयार है।",
-                with_save=False,
-            )
+            self._start_task("Voice / Mic", "100% done Om. Voice input ready hai.", with_save=False)
 
     def _on_send(self, instance):
         txt = (self.input_box.text or "").strip()
@@ -490,7 +702,7 @@ class RedxRoot(BoxLayout):
             return
         self.input_box.text = ""
         self.action_btn.set_kind("mic")
-        self._start_task(txt, f"100% पूरा हुआ ओम: {txt}", with_save=True)
+        self._start_task(txt, f"100% done Om: {txt}", with_save=True)
 
 
 class RedxApp(App):

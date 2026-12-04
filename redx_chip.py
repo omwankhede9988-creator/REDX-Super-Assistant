@@ -2,7 +2,7 @@ import re
 
 
 class RedxAdvanceChip:
-    """REDX की एडवांस चिप: बीजीएम, विज़ुअल फिट, सीन डायरेक्शन और कैरेक्टर की एक ही आवाज़/कपड़े लॉक।"""
+    """REDX की एडवांस डायरेक्टर चिप: व्यू, दिन/रात, घर/लोकेशन, कैरेक्टर और सीन-फिट तय करती है।"""
 
     def __init__(self):
         self.locked_characters = {}
@@ -21,18 +21,25 @@ class RedxAdvanceChip:
         if bgm and clean not in self.locked_bgm:
             self.locked_bgm[clean] = bgm
 
-    def _auto_detect_and_lock(self, text):
+    def _detect_characters(self, text):
         raw = text or ""
+        found = []
         if "किल्लू" in raw:
             self.lock_character(
                 "किल्लू",
-                voice_profile="FixedDeepStoryVoice_Killu",
+                voice_profile="FixedStoryVoice_Killu",
                 outfit="FixedSignatureOutfit_Killu",
                 bgm="EmotionalStoryPulse_BGM",
             )
+            found.append("किल्लू")
         for m in re.findall(r"\b([A-Z][a-z]{2,15})\b", raw):
-            if m.lower() not in ("scene", "video", "redx", "bgm", "the", "and", "with", "shot"):
+            if m.lower() not in ("scene", "video", "redx", "bgm", "the", "and", "with", "shot", "day", "night"):
                 self.lock_character(m)
+                if m not in found:
+                    found.append(m)
+        if not found:
+            found = list(self.locked_characters.keys()) if self.locked_characters else ["मुख्य पात्र (किल्लू)"]
+        return found
 
     def _split_lines(self, script_text):
         raw = (script_text or "").strip()
@@ -43,63 +50,72 @@ class RedxAdvanceChip:
             parts = [raw]
         return parts[:20]
 
-    def _pick_bgm_and_style(self, line):
+    def _direct_scene(self, idx, line, chars):
         low = (line or "").lower()
+        words = (line or "").split()
+        dur = max(4, min(15, len(words) + 4))
+
         if any(w in low for w in ("चिल्ला", "गुस्सा", "लड़ाई", "हमला", "धोखा", "गद्दार", "वार", "खतरा")):
             return {
+                "scene": idx,
+                "duration_sec": dur,
+                "time_of_day": "रात (Night — तीखी लाइटिंग और तनाव)",
+                "view": "क्लोज़-अप से वाइड एक्शन व्यू",
+                "place": "सुनसान सड़क या पुराने घर का आँगन",
+                "characters": chars,
                 "bgm": "HighTensionPercussion_BGM",
-                "what": "तीव्र टकराव या विश्वासघात का दृश्य",
-                "why": "कहानी के तनाव और असर को चरम पर दिखाने के लिए",
-                "how": "तेज़ कैमरा कट, ज़ूम-इन और तीखे बीजीएम बीट के साथ",
-                "camera": "Dynamic Push-In & Action Cut",
+                "what_fits": "तीव्र टकराव, तेज़ हाव-भाव और तीखी बीट सबसे अच्छी लगेगी",
+                "camera": "Dynamic Push-In & Sharp Cut",
+                "narration": line,
             }
-        if any(w in low for w in ("रो", "उदास", "दर्द", "खामोश", "अकेल", "भारी", "आँसू", "आंसू", "याद")):
+
+        if any(w in low for w in ("रो", "उदास", "दर्द", "खामोश", "अकेल", "भारी", "आँसू", "आंसू", "याद", "रात")):
             return {
+                "scene": idx,
+                "duration_sec": dur,
+                "time_of_day": "रात (Night — चाँदनी / हल्की लैंप लाइट)",
+                "view": "इमोशनल क्लोज़-अप और खिड़की/छत का शांत व्यू",
+                "place": "घर का कमरा या छत का कोना",
+                "characters": chars,
                 "bgm": "SoftPianoAmbient_BGM",
-                "what": "खामोशी या भावनात्मक गहराई का दृश्य",
-                "why": "दर्शक को पात्र के दिल के दर्द और अकेलेपन से जोड़ने के लिए",
-                "how": "धीमा कैमरा मूव, क्लोज़-अप और हल्के पियानो/एम्बिएंट बीजीएम के साथ",
+                "what_fits": "खामोशी, धीमा कैमरा मूव और हल्का पियानो बीजीएम सबसे अच्छा लगेगा",
                 "camera": "Slow Emotional Close-Up",
+                "narration": line,
             }
-        if any(w in low for w in ("देखा", "पहुंच", "निकला", "आया", "खड़ा", "सामने", "मोड़", "मोड", "अचानक")):
+
+        if any(w in low for w in ("सुबह", "दिन", "देखा", "पहुंच", "निकला", "आया", "खड़ा", "सामने", "मोड़", "मोड")):
             return {
+                "scene": idx,
+                "duration_sec": dur,
+                "time_of_day": "दिन (Day — साफ़ धूप और खुला माहौल)",
+                "view": "वाइड एस्टेब्लिशिंग व्यू से मीडियम ट्रैकिंग व्यू",
+                "place": "गाँव/शहर का रास्ता, घर के बाहर या चौक",
+                "characters": chars,
                 "bgm": "SuspenseDroneReveal_BGM",
-                "what": "नया प्रवेश या कहानी का अहम मोड़",
-                "why": "अगले मोड़ और माहौल की स्पष्ट झलक दिखाने के लिए",
-                "how": "वाइड-से-मीडियम ट्रैकिंग शॉट और सस्पेंस/रिवील बीजीएम के साथ",
+                "what_fits": "साफ़ विज़ुअल डिटेल, लोकेशन का व्यू और सस्पेंस/रिवील बीजीएम अच्छा लगेगा",
                 "camera": "Reveal Pan & Medium Tracking",
+                "narration": line,
             }
+
         return {
+            "scene": idx,
+            "duration_sec": dur,
+            "time_of_day": "दिन (Day — साफ़ प्राकृतिक रोशनी)",
+            "view": "मीडियम स्टोरी व्यू",
+            "place": "घर का मुख्य हिस्सा या कहानी का तय स्थान",
+            "characters": chars,
             "bgm": "CleanNarrativeScore_BGM",
-            "what": "कहानी को आगे बढ़ाने वाला मुख्य दृश्य",
-            "why": "सीन को साफ़, स्वाभाविक और जुड़ाव भरा रखने के लिए",
-            "how": "स्थिर फ़्रेम, साफ़ पात्र मूवमेंट और संतुलित बैकग्राउंड स्कोर के साथ",
+            "what_fits": "साफ़ संवाद, स्थिर फ़्रेम और संतुलित बैकग्राउंड स्कोर अच्छा लगेगा",
             "camera": "Smooth Story Frame",
+            "narration": line,
         }
 
-    def build_animation_blueprint(self, script_text, mode_hint="full_director"):
+    def build_animation_blueprint(self, script_text, mode_hint="director_plan"):
         try:
-            self._auto_detect_and_lock(script_text or "")
+            chars = self._detect_characters(script_text or "")
             lines = self._split_lines(script_text)
-            scenes = []
-            total_sec = 0
-
-            for idx, line in enumerate(lines, start=1):
-                dur = max(4, min(15, len(line.split()) + 4))
-                total_sec += dur
-                style = self._pick_bgm_and_style(line)
-                scenes.append(
-                    {
-                        "scene": idx,
-                        "duration_sec": dur,
-                        "bgm": style["bgm"],
-                        "what": style["what"],
-                        "why": style["why"],
-                        "how": style["how"],
-                        "camera": style["camera"],
-                        "narration": line,
-                    }
-                )
+            scenes = [self._direct_scene(i, line, chars) for i, line in enumerate(lines, start=1)]
+            total_sec = sum(s["duration_sec"] for s in scenes)
 
             bp = {
                 "mode": mode_hint,
@@ -127,16 +143,10 @@ class RedxAdvanceChip:
         if not bp or not bp.get("scenes"):
             return "अभी कोई सीन नहीं बन पाया।"
         s1 = bp["scenes"][0]
-        locks_txt = ""
-        if bp.get("locked_characters"):
-            pairs = [
-                f"{k} (आवाज़ व कपड़े लॉक)"
-                for k in bp["locked_characters"].keys()
-            ]
-            locks_txt = f" | लॉक पात्र: {', '.join(pairs)}"
+        c_txt = ", ".join(s1.get("characters", []))
         return (
-            f"एडवांस चिप ने {bp['total_scenes']} सीन (~{bp['estimated_sec']}s) का प्लान बना दिया है"
-            f"{locks_txt}। सीन-1 में BGM: {s1['bgm']} | कैमरा: {s1['camera']} | "
-            f"क्या: {s1['what']} | क्यों: {s1['why']} | कैसे: {s1['how']}।"
+            f"एडवांस चिप ने {bp['total_scenes']} सीन (~{bp['estimated_sec']}s) का प्लान बनाया है। "
+            f"सीन-1 में समय: {s1['time_of_day']} | व्यू: {s1['view']} | "
+            f"घर/जगह: {s1['place']} | कैरेक्टर: {c_txt} | BGM: {s1['bgm']} | "
+            f"क्या अच्छा लगेगा: {s1['what_fits']}।"
         )
-

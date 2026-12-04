@@ -9,7 +9,7 @@ except Exception:
 
 
 class RedxBrain:
-    """REDX का तेज़, वफ़ादार और एडवांस चिप-सक्षम दिमाग।"""
+    """REDX का एडवांस दिमाग: मूड, संदर्भ, क्या-क्यों-कैसे और एनीमेशन ब्लूप्रिंट को संभालता है।"""
 
     def __init__(self):
         self.scripts = []
@@ -43,7 +43,7 @@ class RedxBrain:
         if not chunks and (script_text or "").strip():
             chunks = [script_text.strip()]
         made = []
-        for i, line in enumerate(chunks[:10], start=1):
+        for i, line in enumerate(chunks[:15], start=1):
             item = {"scene": i, "text": line}
             self.scenes.append(item)
             made.append(item)
@@ -96,6 +96,7 @@ class RedxBrain:
             for k in (
                 "एनीमेशन",
                 "एनिमेशन",
+                "animation",
                 "एडिट",
                 "वॉइस",
                 "आवाज",
@@ -125,11 +126,11 @@ class RedxBrain:
             "हँसा",
         )
         words = (text or "").split()
-        if any(m in ql for m in markers) and len(words) >= 4:
+        if any(m in ql for m in markers) and len(words) >= 3:
             return True
-        if (":" in (text or "") or "—" in (text or "")) and len(words) >= 5:
+        if (":" in (text or "") or "—" in (text or "")) and len(words) >= 4:
             return True
-        if len(words) >= 10:
+        if len(words) >= 8:
             return True
         return False
 
@@ -157,16 +158,16 @@ class RedxBrain:
             if vids:
                 return (
                     f"वीडियो '{fname}'{sz} आ गया है और बड़े फ़्रेम में सुरक्षित रखा है। "
-                    "एडिटिंग और वॉइस के फ़ीचर आगे एक-एक करके जोड़ेंगे।"
+                    "एनीमेशन और एडिटिंग के अगले मॉड्यूल में इस पर काम करेंगे।"
                 )
             return (
                 f"फ़ोटो '{fname}'{sz} आ गई है। "
-                "इसे विज़ुअल और थंबनेल के संदर्भ में सेव कर लिया है; आगे के फ़ीचर एक-एक करके जोड़ेंगे।"
+                "इसे विज़ुअल और थंबनेल संदर्भ में सेव कर लिया है; आगे के मॉड्यूल में इस्तेमाल करेंगे।"
             )
 
         return (
             f"कुल {total} मीडिया फ़ाइलें ({len(imgs)} फ़ोटो, {len(vids)} वीडियो) सुरक्षित आ गई हैं। "
-            "सब बड़े फ़्रेम में दर्ज हैं; आगे के फ़ीचर एक-एक करके जोड़ेंगे।"
+            "सब बड़े फ़्रेम में दर्ज हैं; एनीमेशन और एडिटिंग मॉड्यूल आगे जोड़ेंगे।"
         )
 
     def think(self, text, media_paths=None):
@@ -190,13 +191,13 @@ class RedxBrain:
             return reply
 
         if any(w in ql for w in ("कैसे हो", "क्या हाल", "ठीक हो")):
-            reply = "मैं बिल्कुल साथ हूँ ओम—एडवांस चिप और दिमाग दोनों अलर्ट हैं। बोलो, क्या करना है?"
+            reply = "मैं बिल्कुल साथ हूँ ओम—एडवांस डायरेक्टर-दिमाग और चिप दोनों तैयार हैं। अब किस सीन या एनीमेशन पर बढ़ना है?"
             self.history.append(("user", q))
             self.history.append(("redx", reply))
             return reply
 
         if any(w in ql for w in ("कौन हो", "क्या हो", "redx", "redux", "तुम्हारा नाम")):
-            reply = "मैं REDX हूँ ओम—तुम्हारा वफ़ादार साथी। एडवांस चिप के साथ स्क्रिप्ट का सीन/वीडियो प्लान बनाता हूँ और झूठे दावे नहीं करता।"
+            reply = "मैं REDX हूँ ओम—तुम्हारा वफ़ादार साथी। स्क्रिप्ट के सीन, कैमरा, इमोशन और कैरेक्टर लॉक का प्लान बनाता हूँ और झूठे दावे नहीं करता।"
             self.history.append(("user", q))
             self.history.append(("redx", reply))
             return reply
@@ -205,8 +206,8 @@ class RedxBrain:
             bp_cnt = len(self.chip.blueprints) if self.chip else 0
             reply = (
                 f"सीधी और सच्ची बात ओम: {len(self.scripts)} स्क्रिप्ट, {len(self.scenes)} सीन, "
-                f"{bp_cnt} ब्लूप्रिंट, {len(self.photos)} फ़ोटो और {len(self.videos)} वीडियो दर्ज हैं। "
-                "बेस, चिप और सीन/वीडियो ब्लूप्रिंट प्लानर तैयार है; भारी वीडियो रेंडर/एक्सपोर्ट इंजन आगे के चरण में जोड़ेंगे।"
+                f"{bp_cnt} एनीमेशन ब्लूप्रिंट, {len(self.photos)} फ़ोटो और {len(self.videos)} वीडियो दर्ज हैं। "
+                "एडवांस दिमाग और चिप का ब्लूप्रिंट तैयार है; अगला कदम असली एनीमेशन रेंडरिंग का है।"
             )
             self.history.append(("user", q))
             self.history.append(("redx", reply))
@@ -227,7 +228,7 @@ class RedxBrain:
             self.last_mode = "support"
             reply = (
                 "जानता हूँ ओम कि चीज़ें अटकती हैं तो खीझ आती है। "
-                "एडवांस चिप (`redx_chip.py`) जोड़ दी है—अब स्क्रिप्ट देते ही सीन और कैमरा प्लान तैयार होगा।"
+                "एडवांस दिमाग और चिप को और तेज़ कर दिया है—अब स्क्रिप्ट का पूरा सीन/कैमरा/इमोशन प्लान बनेगा और आगे एनीमेशन पर बढ़ेंगे।"
             )
             self.history.append(("user", q))
             self.history.append(("redx", reply))
@@ -252,23 +253,25 @@ class RedxBrain:
                 "एनिमेशन बनाना",
                 "एनिमेशन बनाओ",
                 "एनीमेशन",
+                "animation",
                 "चिप",
+                "दिमाग",
             )
         ):
             self.last_mode = "animation"
             if self.scripts and self.chip:
-                bp = self.chip.build_video_blueprint(self.scripts[-1])
+                bp = self.chip.build_animation_blueprint(self.scripts[-1], mode_hint="animation_ready")
                 reply = (
                     f"{self.chip.format_blueprint_summary(bp)} "
-                    "असली वीडियो फ़ाइल रेंडरिंग हम आगे के चरण में जोड़ेंगे।"
+                    "ब्लूप्रिंट तैयार है—अब हम आगे एनीमेशन मॉड्यूल जोड़ने के लिए तैयार हैं।"
                 )
             elif self.scripts:
                 made = self._extract_scenes(self.scripts[-1])
                 reply = f"हाँ ओम, इस स्क्रिप्ट से {len(made)} सीन तैयार कर लिए हैं।"
             else:
                 reply = (
-                    "हाँ ओम, एडवांस चिप तैयार है। स्क्रिप्ट दोगे तो मैं उसके सीन और कैमरा प्लान बना लूँगा; "
-                    "असली वीडियो फ़ाइल रेंडरिंग आगे के चरण में जोड़ेंगे।"
+                    "हाँ ओम, एडवांस दिमाग और चिप तैयार हैं। स्क्रिप्ट दोगे तो सीन-दर-सीन कैमरा, इमोशन और कैरेक्टर प्लान बना लूँगा; "
+                    "और आगे एनीमेशन मॉड्यूल भी जोड़ेंगे।"
                 )
             self.history.append(("user", q))
             self.history.append(("redx", reply))
@@ -278,7 +281,7 @@ class RedxBrain:
             self.last_mode = "editing"
             reply = (
                 f"समझ गया ओम—एडिटिंग के लिए {len(self.videos)} वीडियो दर्ज हैं। "
-                "सीन/कट प्लानर तैयार है; भारी वीडियो एक्सपोर्ट इंजन आगे जोड़ेंगे।"
+                "सीन/कट प्लानर तैयार है; आगे एनीमेशन और एडिटिंग मॉड्यूल जोड़ेंगे।"
             )
             self.history.append(("user", q))
             self.history.append(("redx", reply))
@@ -287,10 +290,10 @@ class RedxBrain:
         if any(w in ql for w in ("वॉइस", "आवाज", "कैरेक्टर", "कपड़े")):
             self.last_mode = "voice_lock"
             if self.chip:
-                self.chip.lock_character("किल्लू", voice_profile="Locked Character Voice", outfit="Locked Outfit")
+                self.chip.lock_character("किल्लू", "Locked Character Voice", "Locked Outfit")
             reply = (
                 "पक्का ओम—कैरेक्टर की आवाज़ और कपड़े लॉक का नियम चिप में दर्ज कर लिया है। "
-                "बोलने/सुनने की आवाज़ और स्टॉप बटन तैयार है; वॉइस/कपड़े का पूरा इंजन आगे जोड़ेंगे।"
+                "आगे एनीमेशन और कैरेक्टर कंसिस्टेंसी मॉड्यूल जोड़ेंगे।"
             )
             self.history.append(("user", q))
             self.history.append(("redx", reply))
@@ -311,7 +314,7 @@ class RedxBrain:
             self.scripts.append(q)
             made = self._extract_scenes(q)
             if self.chip:
-                bp = self.chip.build_video_blueprint(q)
+                bp = self.chip.build_animation_blueprint(q, mode_hint="script_blueprint")
                 reply = (
                     f"स्क्रिप्ट #{len(self.scripts)} दर्ज कर ली है ({len(made)} सीन)। "
                     f"{self.chip.format_blueprint_summary(bp)}"
@@ -323,13 +326,13 @@ class RedxBrain:
             return reply
 
         if emotion == "positive":
-            reply = f"अच्छा लगा यह सुनकर ओम: '{q}'। बताओ, स्क्रिप्ट देनी है या आगे क्या करना है?"
+            reply = f"अच्छा लगा यह सुनकर ओम: '{q}'। स्क्रिप्ट या एनीमेशन की तरफ आगे बढ़ें?"
         elif self.last_mode == "animation":
-            reply = f"एनीमेशन चिप के संदर्भ में समझ गया ओम: '{q}'। स्क्रिप्ट या सीन की लाइनें दो।"
+            reply = f"एनीमेशन दिमाग के संदर्भ में समझ गया ओम: '{q}'। स्क्रिप्ट या सीन की डिटेल दो।"
         elif self.last_mode == "editing":
             reply = f"एडिटिंग के संदर्भ में समझ गया ओम: '{q}'। वीडियो या कट के बारे में बताओ।"
         else:
-            reply = f"समझ गया ओम: '{q}'। बताओ, आगे क्या करना है?"
+            reply = f"संदर्भ समझ गया ओम: '{q}'। स्क्रिप्ट देनी है या एनीमेशन की तरफ बढ़ना है?"
 
         self.history.append(("user", q))
         self.history.append(("redx", reply))

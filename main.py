@@ -42,7 +42,7 @@ def find_hindi_font():
     ]
     for path in candidates:
         try:
-            if path and os.path.exists(path) and os.path.getsize(path) > 10000:
+            if path and os.path.exists(path) and os.path.getsize(path) > 50000:
                 return path
         except Exception:
             pass
@@ -54,7 +54,7 @@ def find_hindi_font():
                 low = fname.lower()
                 if low.endswith(".ttf") and ("devanagari" in low or "hindi" in low):
                     fpath = os.path.join(fonts_dir, fname)
-                    if os.path.getsize(fpath) > 10000:
+                    if os.path.getsize(fpath) > 50000:
                         return fpath
         except Exception:
             pass
@@ -62,6 +62,36 @@ def find_hindi_font():
 
 
 HINDI_FONT = find_hindi_font()
+
+
+def _devanagari_to_ascii(s):
+    mapping = {
+        "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+        "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
+        "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
+        "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
+        "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+        "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+        "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+        "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
+        "ष": "sh", "स": "s", "ह": "h",
+        "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+        "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
+        "ं": "n", "ँ": "n", "ः": "h", "्": "", "़": "",
+        "।": ".", "॥": ".", "—": "-", "–": "-",
+    }
+    out = []
+    for ch in s:
+        code = ord(ch)
+        if code < 128:
+            out.append(ch)
+        elif ch in mapping:
+            out.append(mapping[ch])
+        elif 0x0900 <= code <= 0x097F:
+            out.append("")
+        else:
+            out.append(" ")
+    return "".join(out)
 
 
 def _safe_text(txt):
@@ -72,33 +102,7 @@ def _safe_text(txt):
         s.encode("ascii")
         return s
     except Exception:
-        pass
-    trans = {
-        "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
-        "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
-        "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n",
-        "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
-        "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
-        "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
-        "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
-        "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
-        "ष": "sh", "स": "s", "ह": "h",
-        "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
-        "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
-        "ं": "n", "ँ": "n", "ः": "h", "्": "", "़": "", "।": ".",
-    }
-    out = []
-    for ch in s:
-        try:
-            if ord(ch) < 128:
-                out.append(ch)
-            elif ch in trans:
-                out.append(trans[ch])
-            else:
-                out.append("*")
-        except Exception:
-            out.append("*")
-    return "".join(out)
+        return _devanagari_to_ascii(s)
 
 
 class HindiLabel(Label):
@@ -147,23 +151,6 @@ def is_image_file(path):
         return False
 
 
-def is_video_file(path):
-    if not path:
-        return False
-    try:
-        return os.path.splitext(str(path))[1].lower() in (
-            ".mp4",
-            ".mkv",
-            ".mov",
-            ".avi",
-            ".webm",
-            ".3gp",
-            ".m4v",
-        )
-    except Exception:
-        return False
-
-
 def format_size_label(path):
     try:
         if path and os.path.exists(path):
@@ -187,7 +174,7 @@ class ThreeDotsLoader(Widget):
     def start(self):
         try:
             if self._ev is None:
-                self._ev = Clock.schedule_interval(self._tick, 1.0 / 30.0)
+                self._ev = Clock.schedule_interval(self._tick, 1.0 / 24.0)
         except Exception:
             pass
 
@@ -201,7 +188,7 @@ class ThreeDotsLoader(Widget):
 
     def _tick(self, dt):
         try:
-            self.phase += (dt or 0.03) * 7.0
+            self.phase += (dt or 0.04) * 7.0
             self._redraw()
         except Exception:
             pass
@@ -281,7 +268,7 @@ class VoiceToggleButton(ButtonBehavior, Widget):
 
 
 class CleanVisualFrame(BoxLayout):
-    def __init__(self, media_path, height_dp=200, **kwargs):
+    def __init__(self, media_path, height_dp=190, **kwargs):
         super().__init__(
             orientation="vertical",
             size_hint_y=None,
@@ -298,50 +285,38 @@ class CleanVisualFrame(BoxLayout):
                 size=lambda inst, s: setattr(self._bg, "size", s),
             )
 
-            file_ok = bool(media_path and os.path.exists(media_path))
-            size_bytes = os.path.getsize(media_path) if file_ok else 0
+            sz = format_size_label(media_path)
+            kind = "PHOTO" if is_image_file(media_path) else "VIDEO"
+            badge_row = BoxLayout(size_hint_y=1)
+            circle = BoxLayout(size_hint=(None, None), size=(dp(56), dp(56)))
+            with circle.canvas.before:
+                Color(0.18, 0.48, 0.95, 0.95)
+                self._c = Ellipse(pos=circle.pos, size=circle.size)
+            circle.bind(
+                pos=lambda inst, p: setattr(self._c, "pos", p),
+                size=lambda inst, s: setattr(self._c, "size", s),
+            )
+            tri = Widget(size_hint=(1, 1))
+            tri.bind(pos=self._draw_tri, size=self._draw_tri)
+            circle.add_widget(tri)
 
-            # बड़े वीडियो/फ़ाइल को सीधे इमेज डिकोड में न डालकर स्मूद विज़ुअल फ़्रेम में रखें
-            if is_image_file(media_path) and file_ok and size_bytes <= 15 * 1024 * 1024:
-                img = Image(
-                    source=media_path,
-                    allow_stretch=True,
-                    keep_ratio=True,
-                )
-                self.add_widget(img)
-            else:
-                sz = format_size_label(media_path)
-                kind = "PHOTO" if is_image_file(media_path) else "VIDEO"
-                badge_row = BoxLayout(size_hint_y=1)
-                circle = BoxLayout(size_hint=(None, None), size=(dp(58), dp(58)))
-                with circle.canvas.before:
-                    Color(0.18, 0.48, 0.95, 0.95)
-                    self._c = Ellipse(pos=circle.pos, size=circle.size)
-                circle.bind(
-                    pos=lambda inst, p: setattr(self._c, "pos", p),
-                    size=lambda inst, s: setattr(self._c, "size", s),
-                )
-                tri = Widget(size_hint=(1, 1))
-                tri.bind(pos=self._draw_tri, size=self._draw_tri)
-                circle.add_widget(tri)
+            badge_row.add_widget(Widget())
+            badge_row.add_widget(circle)
+            badge_row.add_widget(Widget())
 
-                badge_row.add_widget(Widget())
-                badge_row.add_widget(circle)
-                badge_row.add_widget(Widget())
-
-                lbl = HindiLabel(
-                    text=f"REDX {kind}  {sz}".strip(),
-                    size_hint_y=None,
-                    height=dp(24),
-                    font_size=dp(12),
-                    bold=True,
-                    color=(0.75, 0.86, 1, 1),
-                    halign="center",
-                    valign="middle",
-                )
-                lbl.bind(size=lambda inst, s: setattr(inst, "text_size", s))
-                self.add_widget(badge_row)
-                self.add_widget(lbl)
+            lbl = HindiLabel(
+                text=f"REDX {kind}  {sz}".strip(),
+                size_hint_y=None,
+                height=dp(24),
+                font_size=dp(12),
+                bold=True,
+                color=(0.75, 0.86, 1, 1),
+                halign="center",
+                valign="middle",
+            )
+            lbl.bind(size=lambda inst, s: setattr(inst, "text_size", s))
+            self.add_widget(badge_row)
+            self.add_widget(lbl)
         except Exception:
             pass
 
@@ -537,7 +512,7 @@ class MediaPreviewStrip(BoxLayout):
                 size=lambda inst, s: setattr(self._bg, "size", s),
             )
 
-            self.circle_box = BoxLayout(size_hint=(None, None), size=(dp(64), dp(64)))
+            self.circle_box = BoxLayout(size_hint=(None, None), size=(dp(56), dp(56)))
             with self.circle_box.canvas.before:
                 Color(0.18, 0.19, 0.24, 1)
                 self._c_bg = Ellipse(pos=self.circle_box.pos, size=self.circle_box.size)
@@ -545,10 +520,6 @@ class MediaPreviewStrip(BoxLayout):
                 pos=lambda inst, p: setattr(self._c_bg, "pos", p),
                 size=lambda inst, s: setattr(self._c_bg, "size", s),
             )
-
-            self.thumb = Image(allow_stretch=True, keep_ratio=True)
-            self.play_icon = Widget(size_hint=(None, None), size=(dp(28), dp(28)))
-            self.play_icon.bind(pos=self._draw_play, size=self._draw_play)
 
             self.info_lbl = HindiLabel(
                 text="",
@@ -567,30 +538,6 @@ class MediaPreviewStrip(BoxLayout):
         except Exception:
             pass
 
-    def _draw_play(self, *args):
-        try:
-            self.play_icon.canvas.clear()
-            cx, cy = self.play_icon.center_x, self.play_icon.center_y
-            with self.play_icon.canvas:
-                Color(0.35, 0.72, 1.0, 1)
-                Line(
-                    points=[
-                        cx - dp(6),
-                        cy - dp(8),
-                        cx + dp(9),
-                        cy,
-                        cx - dp(6),
-                        cy + dp(8),
-                        cx - dp(6),
-                        cy - dp(8),
-                    ],
-                    width=dp(2.0),
-                    joint="round",
-                    close=True,
-                )
-        except Exception:
-            pass
-
     def show_paths(self, paths):
         try:
             if not paths:
@@ -598,41 +545,20 @@ class MediaPreviewStrip(BoxLayout):
                 return
             first = paths[0]
             count = len(paths)
-            self.circle_box.clear_widgets()
-            file_ok = bool(first and os.path.exists(first))
-            size_bytes = os.path.getsize(first) if file_ok else 0
-
+            sz = format_size_label(first)
             if count > 1:
                 self.info_lbl.text = f"{count} Media"
-                holder = BoxLayout(size_hint=(1, 1))
-                holder.add_widget(Widget())
-                holder.add_widget(self.play_icon)
-                holder.add_widget(Widget())
-                self.circle_box.add_widget(holder)
-                self._draw_play()
-            elif is_image_file(first) and file_ok and size_bytes <= 15 * 1024 * 1024:
-                self.thumb.source = first
-                self.thumb.reload()
-                self.circle_box.add_widget(self.thumb)
-                self.info_lbl.text = "Photo"
+            elif is_image_file(first):
+                self.info_lbl.text = f"Photo {sz}".strip()
             else:
-                holder = BoxLayout(size_hint=(1, 1))
-                holder.add_widget(Widget())
-                holder.add_widget(self.play_icon)
-                holder.add_widget(Widget())
-                self.circle_box.add_widget(holder)
-                self._draw_play()
-                sz = format_size_label(first)
                 self.info_lbl.text = f"Video {sz}".strip()
-
-            self.height = dp(80)
+            self.height = dp(74)
             self.opacity = 1
         except Exception:
             pass
 
     def hide(self):
         try:
-            self.thumb.source = ""
             self.info_lbl.text = ""
             self.height = 0
             self.opacity = 0
@@ -677,7 +603,7 @@ class ChatBubble(BoxLayout):
             )
 
             for p in paths:
-                col.add_widget(CleanVisualFrame(p, height_dp=195))
+                col.add_widget(CleanVisualFrame(p, height_dp=185))
 
             if text:
                 bubble_lbl = HindiLabel(
@@ -766,7 +692,7 @@ class RedxRoot(BoxLayout):
         self.last_spoken_reply = ""
         self._busy = False
         self._build_ui()
-        Clock.schedule_once(self._init_bridge_safe, 0.25)
+        Clock.schedule_once(self._init_bridge_safe, 0.3)
 
     def _build_ui(self):
         try:
@@ -957,8 +883,9 @@ class RedxRoot(BoxLayout):
             if not file_path:
                 self.clear_media()
                 return
-            if file_path not in self.selected_media_paths:
-                self.selected_media_paths.append(file_path)
+            safe_p = str(file_path)
+            if safe_p not in self.selected_media_paths:
+                self.selected_media_paths.append(safe_p)
             self.preview_strip.show_paths(self.selected_media_paths)
             self._update_action_btn()
         except Exception:
@@ -966,7 +893,7 @@ class RedxRoot(BoxLayout):
 
     def set_multi_preview(self, file_paths):
         try:
-            valid = [p for p in (file_paths or []) if p]
+            valid = [str(p) for p in (file_paths or []) if p]
             self.selected_media_paths = valid
             if valid:
                 self.preview_strip.show_paths(valid)
@@ -1008,7 +935,7 @@ class RedxRoot(BoxLayout):
                         )
                     except Exception:
                         pass
-                time.sleep(0.16)
+                time.sleep(0.14)
 
             if self.bridge and hasattr(self.bridge, "handle_command"):
                 try:
@@ -1032,7 +959,7 @@ class RedxRoot(BoxLayout):
             if status_bubble:
                 try:
                     Clock.schedule_once(
-                        lambda dt, b=status_bubble: self._remove_bubble(b), 0.12
+                        lambda dt, b=status_bubble: self._remove_bubble(b), 0.1
                     )
                 except Exception:
                     pass

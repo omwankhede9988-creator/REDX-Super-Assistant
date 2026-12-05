@@ -1,5 +1,6 @@
 import math
 import os
+import re
 import threading
 import time
 import traceback
@@ -103,13 +104,26 @@ def _has_devanagari(text):
 
 def _clean_ui_text(text, force_ascii=False):
     raw = str(text or "")
+    # संभावित डब्बा/replacement कैरेक्टर हटाएँ
+    raw = raw.replace("\ufffd", "").replace("□", "").replace("▯", "")
     if force_ascii:
         return "".join(ch for ch in raw if 32 <= ord(ch) < 128)
     cleaned = RedxChip.sanitize_text(raw)
     if not FONT_READY and _has_devanagari(cleaned):
         ascii_only = "".join(ch for ch in cleaned if ch in ("\n", "\t") or (32 <= ord(ch) < 128))
-        return ascii_only.strip() or "REDX"
+        ascii_only = re.sub(r"\s+", " ", ascii_only).strip()
+        return ascii_only if ascii_only else "REDX Ready"
     return cleaned
+
+
+def _friendly_media_name(raw_name, kind="photo", idx=1):
+    ext = ".mp4" if kind == "video" else ".jpg"
+    base_clean = RedxChip.clean_media_name(raw_name or "", ext="")
+    base_clean = re.sub(r"\.(jpg|jpeg|png|webp|mp4|mov|mkv|avi)$", "", base_clean, flags=re.I).strip("._- ")
+    # यदि नाम सिर्फ लंबे अंकों का टाइमस्टैम्प है, तो साफ़ नाम दें
+    if not base_clean or re.fullmatch(r"\d{8,}", base_clean):
+        return f"{'video' if kind == 'video' else 'photo'}_{idx}{ext}"
+    return f"{base_clean[:28]}{ext}"
 
 
 def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), halign="left", size_hint_y=None, height=None, force_ascii=False):
@@ -213,14 +227,14 @@ class HindiSpeaker:
         if self._ready and self._tts is not None:
             try:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                self._tts.speak(msg[:240], TextToSpeech.QUEUE_FLUSH, None, "redx_chunk")
+                self._tts.speak(msg[:220], TextToSpeech.QUEUE_FLUSH, None, "redx_chunk")
             except Exception:
                 try:
-                    self._tts.speak(msg[:240], 0, None)
+                    self._tts.speak(msg[:220], 0, None)
                 except Exception:
                     pass
         if auto_next and callable(self._on_done_chunk):
-            delay = max(2.4, min(8.5, len(msg) * 0.095))
+            delay = max(2.4, min(8.0, len(msg) * 0.09))
             self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), delay)
 
     def stop(self):
@@ -325,31 +339,32 @@ class MessageCard(RoundedCard):
         if not items and (image_path or media_name):
             items.append({
                 "kind": "photo" if image_path else ("video" if media_kind == "वीडियो" else "photo"),
-                "name": media_name or (os.path.basename(image_path) if image_path else "media"),
+                "name": media_name or (os.path.basename(image_path) if image_path else "photo_1.jpg"),
                 "path": image_path,
             })
 
         has_visual = False
-        for it in items:
+        for idx, it in enumerate(items, start=1):
             kind = it.get("kind", "photo")
             p = it.get("path", "")
-            nm = _clean_ui_text(RedxChip.clean_media_name(it.get("name", "media")), force_ascii=True)
+            nm = _clean_ui_text(_friendly_media_name(it.get("name", ""), kind=kind, idx=idx), force_ascii=True)
             if kind == "photo" and p and os.path.exists(p):
-                img_wrap = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(194), spacing=dp(4))
-                top_bar = BoxLayout(size_hint_y=None, height=dp(22))
-                top_bar.add_widget(make_label(text="PHOTO", font_size=10, bold=True, color=(0.75, 0.88, 1.0, 1), height=dp(20), force_ascii=True))
+                img_wrap = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(200), spacing=dp(4))
+                top_bar = BoxLayout(size_hint_y=None, height=dp(24))
+                top_bar.add_widget(make_label(text=f"PHOTO - {nm}", font_size=11, bold=True, color=(0.82, 0.92, 1.0, 1), height=dp(22), force_ascii=True))
                 if callable(on_more_media):
-                    dots = PillButton(text="...", width=32, height=22, bg=(0.12, 0.16, 0.24, 1), border=(0.35, 0.52, 0.82, 0.55), font_size=12, radius=11, force_ascii=True)
+                    dots = PillButton(text="...", width=34, height=22, bg=(0.12, 0.16, 0.24, 1), border=(0.35, 0.52, 0.82, 0.55), font_size=12, radius=11, force_ascii=True)
                     dots.bind(on_release=lambda b, meta=it: on_more_media(meta))
                     top_bar.add_widget(dots)
                 img_wrap.add_widget(top_bar)
                 img = Image(
                     source=p,
                     size_hint_y=None,
-                    height=dp(168),
+                    height=dp(170),
                     allow_stretch=True,
                     keep_ratio=True,
                 )
+                img.reload()
                 img_wrap.add_widget(img)
                 self.add_widget(img_wrap)
                 has_visual = True
@@ -360,12 +375,12 @@ class MessageCard(RoundedCard):
                     radius=12,
                     orientation="horizontal",
                     size_hint_y=None,
-                    height=dp(60),
+                    height=dp(62),
                     padding=[dp(10), dp(7)],
                     spacing=dp(8),
                 )
                 info_col = BoxLayout(orientation="vertical", spacing=dp(2))
-                tag = "VIDEO HD" if kind == "video" else "PHOTO"
+                tag = "VIDEO" if kind == "video" else "PHOTO"
                 info_col.add_widget(make_label(text=tag, font_size=10, bold=True, color=(0.55, 0.80, 1.0, 1), height=dp(16), force_ascii=True))
                 info_col.add_widget(make_label(text=nm, font_size=12, bold=True, color=(0.95, 0.96, 1.0, 1), height=dp(22), force_ascii=True))
                 med_box.add_widget(info_col)
@@ -378,7 +393,7 @@ class MessageCard(RoundedCard):
 
         clean = _clean_ui_text(RedxChip.clip_safe(text, RedxChip.MAX_RENDER_CHARS), force_ascii=False)
         if not clean and not has_visual:
-            clean = "Message"
+            clean = "REDX"
 
         if clean and (show_caption or not has_visual):
             lines_est = max(1, sum(max(1, math.ceil(len(ln) / 26.0)) for ln in clean.split("\n")))
@@ -465,16 +480,17 @@ class AttachmentChipCard(RoundedCard):
             radius=12,
             orientation="horizontal",
             size_hint=(None, None),
-            size=(dp(172), dp(58)),
+            size=(dp(176), dp(58)),
             padding=[dp(6), dp(5)],
             spacing=dp(6),
             **kwargs,
         )
         kind = item.get("kind", "photo")
         path = item.get("path", "")
-        safe_n = _clean_ui_text(RedxChip.clean_media_name(item.get("name", "media")), force_ascii=True)
+        safe_n = _clean_ui_text(item.get("name", "photo_1.jpg"), force_ascii=True)
         if kind == "photo" and path and os.path.exists(path):
             img = Image(source=path, size_hint=(None, None), size=(dp(46), dp(46)), allow_stretch=True, keep_ratio=True)
+            img.reload()
             self.add_widget(img)
         else:
             badge = make_label(text="VID" if kind == "video" else "IMG", font_size=11, bold=True, color=(0.55, 0.82, 1.0, 1), size_hint_y=None, height=dp(44), force_ascii=True)
@@ -484,7 +500,7 @@ class AttachmentChipCard(RoundedCard):
 
         lbl = make_label(text=safe_n, font_size=11, color=(0.95, 0.97, 1.0, 1), size_hint_y=None, height=dp(44), force_ascii=True)
         lbl.size_hint_x = None
-        lbl.width = dp(82)
+        lbl.width = dp(86)
         self.add_widget(lbl)
 
         rm_btn = PillButton(
@@ -519,7 +535,7 @@ class RedxScreen(BoxLayout):
         self._build()
         self._bind_system()
         self._push_message(
-            "REDX ready. Type, paste, attach photos/videos, or speak.",
+            "REDX ready.",
             is_user=False,
             speak=False,
         )
@@ -578,7 +594,7 @@ class RedxScreen(BoxLayout):
 
     def _open_media_menu(self, meta):
         nm = _clean_ui_text(meta.get("name", "media"), force_ascii=True)
-        kind = _clean_ui_text(meta.get("kind", "media"), force_ascii=True)
+        kind = _clean_ui_text(meta.get("kind", "photo"), force_ascii=True)
         path = meta.get("path", "")
         box = BoxLayout(orientation="vertical", spacing=dp(10), padding=[dp(12), dp(12)])
         box.add_widget(make_label(text=f"{kind.upper()}: {nm}", font_size=13, bold=True, height=dp(26), force_ascii=True))
@@ -625,11 +641,11 @@ class RedxScreen(BoxLayout):
         self._pending_media = [x for x in self._pending_media if x is not target_item]
         self._refresh_attach_tray()
 
-    def _add_attachment_item(self, kind, name, path):
+    def _add_attachment_item(self, kind, raw_name, path):
         if len(self._pending_media) >= 4:
             self._pending_media.pop(0)
-        ext = ".mp4" if kind == "video" else ".jpg"
-        clean_n = RedxChip.clean_media_name(name, ext=ext)
+        idx = len(self._pending_media) + 1
+        clean_n = _friendly_media_name(raw_name, kind=kind, idx=idx)
         self._pending_media.append({"kind": kind, "name": clean_n, "path": path})
         self._refresh_attach_tray()
 
@@ -770,7 +786,7 @@ class RedxScreen(BoxLayout):
 
     def _pick_media(self, btn=None):
         if not (HAS_ANDROID and autoclass):
-            self._add_attachment_item("photo", "sample.jpg", "")
+            self._add_attachment_item("photo", "photo_1.jpg", "")
             return
         try:
             Intent = autoclass("android.content.Intent")
@@ -820,14 +836,34 @@ class RedxScreen(BoxLayout):
         except Exception:
             pass
 
-    def _cache_photo(self, uri):
+    def _get_display_name(self, uri):
+        try:
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            OpenableColumns = autoclass("android.provider.OpenableColumns")
+            cr = PythonActivity.mActivity.getContentResolver()
+            cursor = cr.query(uri, None, None, None, None)
+            if cursor:
+                try:
+                    if cursor.moveToFirst():
+                        col_idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if col_idx >= 0:
+                            nm = cursor.getString(col_idx)
+                            if nm:
+                                return str(nm)
+                finally:
+                    cursor.close()
+        except Exception:
+            pass
+        return ""
+
+    def _cache_photo(self, uri, idx=1):
         try:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             ctx = PythonActivity.mActivity
             inp = ctx.getContentResolver().openInputStream(uri)
             if not inp:
                 return ""
-            out_p = os.path.join(_app_dir(), f"{int(time.time() * 1000)}.jpg")
+            out_p = os.path.join(_app_dir(), f"redx_img_{idx}_{int(time.time())}.jpg")
             j_buf = autoclass("[B")(65536)
             with open(out_p, "wb") as f:
                 while True:
@@ -867,14 +903,14 @@ class RedxScreen(BoxLayout):
         try:
             if req_code == self._req_media and res_code == -1 and intent:
                 uris = self._extract_uris_from_intent(intent)
-                for uri in uris[:4]:
+                for i, uri in enumerate(uris[:4], start=1):
                     s = str(uri.toString())
                     path = ""
                     kind = "photo"
-                    raw_label = str(int(time.time() * 1000))
-                    if s.startswith("file://") and os.path.exists(s[7:]):
+                    disp_name = self._get_display_name(uri)
+                    if not disp_name and s.startswith("file://") and os.path.exists(s[7:]):
                         path = s[7:]
-                        raw_label = os.path.basename(path)
+                        disp_name = os.path.basename(path)
                     try:
                         PythonActivity = autoclass("org.kivy.android.PythonActivity")
                         mime = str(PythonActivity.mActivity.getContentResolver().getType(uri) or "").lower()
@@ -883,10 +919,10 @@ class RedxScreen(BoxLayout):
                         else:
                             kind = "photo"
                             if not path:
-                                path = self._cache_photo(uri)
+                                path = self._cache_photo(uri, idx=i)
                     except Exception:
                         pass
-                    Clock.schedule_once(lambda dt, k=kind, nm=raw_label, p=path: self._add_attachment_item(k, nm, p), 0)
+                    Clock.schedule_once(lambda dt, k=kind, nm=disp_name, p=path: self._add_attachment_item(k, nm, p), 0)
             elif req_code == self._req_mic and res_code == -1 and intent:
                 RecognizerIntent = autoclass("android.speech.RecognizerIntent")
                 res = intent.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)

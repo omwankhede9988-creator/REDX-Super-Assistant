@@ -26,7 +26,7 @@ class RedxBrain:
         clean = " ".join(RedxChip.sanitize_text(note).split()).strip()
         if clean and len(clean) > 1 and clean not in self.memory_notes:
             self.memory_notes.append(clean)
-            self.memory_notes = self.memory_notes[-500:]
+            self.memory_notes = self.memory_notes[-200:]
 
     def _fix_typos(self, raw_text):
         txt = RedxChip.sanitize_text(raw_text).strip()
@@ -102,7 +102,7 @@ class RedxBrain:
         words = set(re.findall(r"[A-Za-z\u0900-\u097F]+", low))
         if words & {"नमस्ते", "हाय", "हेलो", "hi", "hello", "namaste"} and len(words) <= 3:
             return (
-                "नमस्ते! REDX पूरी तरह तैयार है। चाहे हल्की-फुल्की बात करनी हो या 1–2 घंटे की गहरी कहानी, एनीमेशन, लाइटिंग, बीजीएम और एडिटिंग प्लान बनाना हो—बताओ क्या शुरू करें?"
+                "नमस्ते! REDX पूरी तरह तैयार है। चाहे हल्की-फुल्की बात करनी हो या 1 से 2 घंटे की गहरी कहानी, एनीमेशन, लाइटिंग, बीजीएम और एडिटिंग प्लान बनाना हो—बताओ क्या शुरू करें?"
             )
         if "कैसे हो" in low or "क्या हाल" in low or ("kaise" in words and ("ho" in words or "hain" in words)):
             return "एकदम तैयार हूँ! बताओ, आज किस कहानी या एनीमेशन को लोगों के दिल में उतारना है?"
@@ -117,7 +117,7 @@ class RedxBrain:
             )
         ):
             return (
-                f"समझ गया: '{(text or '').strip()}'। इसे कहानी, एनीमेशन सीन या 1–2 घंटे के वीडियो प्लान में ढालना हो तो आगे की बात या स्क्रिप्ट दो।"
+                f"समझ गया: '{(text or '').strip()}'। इसे कहानी, एनीमेशन सीन या 1 से 2 घंटे के वीडियो प्लान में ढालना हो तो आगे की बात या स्क्रिप्ट दो।"
             )
         return None
 
@@ -128,18 +128,18 @@ class RedxBrain:
         if hrs >= 2:
             return (
                 f"{hrs} घंटे का महा-स्टूडियो प्लान: "
-                f"भाग 1 (0–30 मि.): शुरुआत व पात्र परिचय | "
-                f"भाग 2 (30–60 मि.): संघर्ष व मोड़ | "
-                f"भाग 3 (60–90 मि.): गहरा भावनात्मक उतार-चढ़ाव | "
-                f"भाग 4 (90–{hrs*60} मि.): क्लाइमेक्स व दिल छू लेने वाला अंत"
+                f"भाग 1 (0-30 मि.): शुरुआत व पात्र परिचय | "
+                f"भाग 2 (30-60 मि.): संघर्ष व मोड़ | "
+                f"भाग 3 (60-90 मि.): गहरा भावनात्मक उतार-चढ़ाव | "
+                f"भाग 4 (90-{hrs*60} मि.): क्लाइमेक्स व दिल छू लेने वाला अंत"
             )
         if hrs == 1:
             return (
                 "1 घंटे का पूर्ण स्टूडियो प्लान: "
-                "अध्याय 1 (0–15 मि.): माहौल व पात्र | "
-                "अध्याय 2 (15–30 मि.): मुख्य घटना | "
-                "अध्याय 3 (30–45 मि.): भावनात्मक मोड़ | "
-                "अध्याय 4 (45–60 मि.): निष्कर्ष व यादगार समापन"
+                "अध्याय 1 (0-15 मि.): माहौल व पात्र | "
+                "अध्याय 2 (15-30 मि.): मुख्य घटना | "
+                "अध्याय 3 (30-45 मि.): भावनात्मक मोड़ | "
+                "अध्याय 4 (45-60 मि.): निष्कर्ष व यादगार समापन"
             )
         return f"{hrs} घंटे का स्टूडियो प्लान (चैप्टर, सीन व एनीमेशन फ्लो सहित)"
 
@@ -217,7 +217,7 @@ class RedxBrain:
             ]
         scenes = []
         for idx, part in enumerate(parts[:4], start=1):
-            short = part if len(part) <= 54 else part[:51] + "..."
+            short = part if len(part) <= 52 else part[:49] + "..."
             scenes.append(f"सीन {idx}: {short}")
         return scenes
 
@@ -256,11 +256,11 @@ class RedxBrain:
             f"{style['mode']}{media_line}",
             f"टाइमलाइन प्लान: {duration_plan}",
             f"हुक व रिटेंशन: {style['hook']}",
-            f"पात्र व आवाज़: {chars} — हर पात्र की एक ही पक्की आवाज़",
+            f"पात्र व आवाज़: {chars} - हर पात्र की एक ही पक्की आवाज़",
             "सीन प्लान:",
         ]
         for sc in scenes:
-            lines.append(f"• {sc}")
+            lines.append(f"* {sc}")
         lines.append(f"एनीमेशन व गति: {style['animation']} ({style['pacing']})")
         lines.append(f"लाइटिंग व बैकग्राउंड: {style['lighting']}")
         lines.append(f"बीजीएम व बोलना: {style['bgm']}")

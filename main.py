@@ -7,7 +7,6 @@ import time
 import traceback
 from kivy.app import App
 from kivy.clock import Clock
-from kivy.core.clipboard import Clipboard
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
 from kivy.graphics import Color, Line, RoundedRectangle
@@ -105,37 +104,6 @@ def _safe_text(val):
         if code < 128 or (0x0900 <= code <= 0x097F) or ch in "•—–…“”‘’":
             cleaned.append(ch)
     return "".join(cleaned)
-
-
-def _copy_safe(text):
-    clean = _safe_text(text).strip()
-    if not clean:
-        return False
-    # बहुत बड़े टेक्स्ट पर क्लिपबोर्ड को सुरक्षित आकार में रखें ताकि ऐप बंद न हो
-    payload = clean[:8000]
-    try:
-        Clipboard.copy(payload)
-    except Exception:
-        pass
-    if HAS_ANDROID and autoclass:
-        try:
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            Context = autoclass("android.content.Context")
-            ClipData = autoclass("android.content.ClipData")
-            act = getattr(PythonActivity, "mActivity", None)
-            if act:
-                def _android_clip(dt):
-                    try:
-                        cm = act.getSystemService(Context.CLIPBOARD_SERVICE)
-                        if cm:
-                            clip = ClipData.newPlainText("REDX", payload)
-                            cm.setPrimaryClip(clip)
-                    except Exception:
-                        pass
-                Clock.schedule_once(_android_clip, 0.02)
-        except Exception:
-            pass
-    return True
 
 
 def make_label(text="", font_size=15, bold=False, color=(1, 1, 1, 1), halign="left", size_hint_y=None, height=None, force_ascii=False):
@@ -261,8 +229,21 @@ class RoundedCard(BoxLayout):
             pass
 
 
+class SelectableBubbleText(TextInput):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.readonly = True
+        self.multiline = True
+        self.allow_copy = True
+        self.background_color = (0, 0, 0, 0)
+        self.cursor_color = (0.35, 0.75, 1, 1)
+
+    def insert_text(self, substring, from_undo=False):
+        return
+
+
 class MessageCard(RoundedCard):
-    def __init__(self, text="", is_user=False, image_path="", show_copy=False, **kwargs):
+    def __init__(self, text="", is_user=False, image_path="", **kwargs):
         bg = (0.16, 0.27, 0.47, 1) if is_user else (0.10, 0.11, 0.15, 1)
         bd = (0.30, 0.48, 0.78, 0.65) if is_user else (0.22, 0.26, 0.35, 0.55)
         super().__init__(
@@ -289,48 +270,31 @@ class MessageCard(RoundedCard):
 
         clean = _safe_text(text).strip()
         if clean:
-            lines_est = max(1, sum(max(1, math.ceil(len(ln) / 30.0)) for ln in clean.split("\n")))
-            lbl_h = max(dp(24), dp(21) * lines_est + dp(6))
-            lbl = make_label(
-                text=clean,
-                font_size=15,
-                color=(1, 1, 1, 1),
-                halign="right" if is_user else "left",
-                size_hint_y=None,
-                height=lbl_h,
-            )
-            lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(50), w - dp(4)), None)))
+            lines_est = max(1, sum(max(1, math.ceil(len(ln) / 28.0)) for ln in clean.split("\n")))
+            box_h = max(dp(28), dp(22) * lines_est + dp(10))
+            txt_kw = {
+                "text": clean,
+                "font_size": dp(15),
+                "foreground_color": (1, 1, 1, 1),
+                "size_hint_y": None,
+                "height": box_h,
+                "padding": [dp(2), dp(4)],
+            }
+            if HINDI_FONT:
+                txt_kw["font_name"] = "RedxHindi"
+            txt_box = SelectableBubbleText(**txt_kw)
 
-            def _update_lbl_h(inst, ts):
+            def _sync_h(inst, mh):
                 try:
-                    if ts and ts[1] > dp(10):
-                        new_h = ts[1] + dp(6)
-                        if abs(new_h - inst.height) > 1:
-                            inst.height = new_h
-                            self._recompute_height()
+                    new_h = max(dp(28), float(mh or 0) + dp(10))
+                    if abs(new_h - inst.height) > 1:
+                        inst.height = new_h
+                        self._recompute_height()
                 except Exception:
                     pass
 
-            lbl.bind(texture_size=_update_lbl_h)
-            self.add_widget(lbl)
-
-        if not is_user and show_copy and clean:
-            copy_btn = make_button(text="Copy", width=74, height=32, bg=(0.16, 0.34, 0.62, 1), font_size=12, force_ascii=True)
-
-            def _do_copy(btn):
-                try:
-                    _copy_safe(clean)
-                    btn.text = "Copied"
-                    btn.background_color = (0.12, 0.58, 0.35, 1)
-                    Clock.schedule_once(lambda dt: (setattr(btn, "text", "Copy"), setattr(btn, "background_color", (0.16, 0.34, 0.62, 1))), 1.2)
-                except Exception:
-                    pass
-
-            copy_btn.bind(on_release=_do_copy)
-            btn_row = BoxLayout(size_hint_y=None, height=dp(32))
-            btn_row.add_widget(copy_btn)
-            btn_row.add_widget(BoxLayout())
-            self.add_widget(btn_row)
+            txt_box.bind(minimum_height=_sync_h)
+            self.add_widget(txt_box)
 
         self._recompute_height()
         Clock.schedule_once(lambda dt: self._recompute_height(), 0.04)
@@ -341,7 +305,7 @@ class MessageCard(RoundedCard):
             return
         total = dp(18) + dp(6) * (len(self.children) - 1)
         for ch in self.children:
-            total += max(dp(18), float(ch.height or 0))
+            total += max(dp(20), float(ch.height or 0))
         self.height = max(dp(36), total)
 
 
@@ -379,8 +343,8 @@ class RedxScreen(BoxLayout):
         self._last_name = ""
         self._last_kind = ""
         self._pending_photo = ""
-        self._req_media = 9201
-        self._req_mic = 9202
+        self._req_media = 9301
+        self._req_mic = 9302
         self.brain = RedxBrain() if RedxBrain else None
         self.speaker = HindiSpeaker()
         self._build()
@@ -390,7 +354,6 @@ class RedxScreen(BoxLayout):
             "REDX तैयार है। एक तरफ़ आपकी चैट और दूसरी तरफ़ REDX का जवाब।",
             is_user=False,
             speak=False,
-            show_copy=False,
         )
 
     def _bind_system(self):
@@ -631,12 +594,11 @@ class RedxScreen(BoxLayout):
         except Exception:
             pass
 
-    def _push_message(self, text="", is_user=False, image_path="", show_copy=True, speak=True):
+    def _push_message(self, text="", is_user=False, image_path="", speak=True):
         card = MessageCard(
             text=text,
             is_user=is_user,
             image_path=image_path,
-            show_copy=show_copy,
         )
         row = SideChatRow(card=card, is_user=is_user)
         self.feed.add_widget(row)
@@ -673,12 +635,12 @@ class RedxScreen(BoxLayout):
         self.preview_lbl.text = ""
         self.preview_lbl.height = dp(0)
 
-        self._push_message(clean or "मीडिया", is_user=True, image_path=img, show_copy=False, speak=False)
+        self._push_message(clean or "मीडिया", is_user=True, image_path=img, speak=False)
         reply = self._make_reply(clean, media_path=media_path, media_name=media_name, media_kind=media_kind)
 
         def _done(dt):
             self._busy = False
-            self._push_message(reply, is_user=False, show_copy=True, speak=True)
+            self._push_message(reply, is_user=False, speak=True)
             self._save_state()
 
         threading.Thread(target=lambda: (time.sleep(0.15), Clock.schedule_once(_done, 0)), daemon=True).start()

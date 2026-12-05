@@ -59,22 +59,21 @@ jobs:
           fi
           rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
 
-      - name: Install Android SDK Build-Tools & AIDL
+      - name: Install Android SDK Build-Tools, AIDL & sdkmanager
         run: |
           set -e
-          SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$SDK_ROOT/cmdline-tools"
-          if ! command -v sdkmanager >/dev/null 2>&1; then
-            CMDLINE_ZIP="$RUNNER_TEMP/commandlinetools.zip"
-            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$CMDLINE_ZIP"
-            unzip -q -o "$CMDLINE_ZIP" -d "$SDK_ROOT/cmdline-tools"
-            if [ -d "$SDK_ROOT/cmdline-tools/cmdline-tools" ] && [ ! -d "$SDK_ROOT/cmdline-tools/latest" ]; then
-              mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK_DIR/cmdline-tools" "$SDK_DIR/tools/bin"
+          if [ ! -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdtools.zip
+            unzip -q -o /tmp/cmdtools.zip -d "$SDK_DIR/cmdline-tools"
+            if [ -d "$SDK_DIR/cmdline-tools/cmdline-tools" ] && [ ! -d "$SDK_DIR/cmdline-tools/latest" ]; then
+              mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
             fi
           fi
-          SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1)"
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2" || true
+          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            ln -sf "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "$SDK_DIR/tools/bin/sdkmanager"
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2" || true
           fi
 
       - name: Build Android APK with Buildozer

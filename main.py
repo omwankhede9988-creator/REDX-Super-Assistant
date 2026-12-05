@@ -2,7 +2,6 @@ import json
 import math
 import os
 import re
-import shutil
 import threading
 import time
 import traceback
@@ -52,22 +51,6 @@ def _app_dir():
         return "."
 
 
-def _gallery_dir():
-    for path in ("/sdcard/DCIM/REDX", "/sdcard/Movies/REDX", "/sdcard/Download/REDX"):
-        try:
-            if os.path.isdir(os.path.dirname(path)):
-                os.makedirs(path, exist_ok=True)
-                return path
-        except Exception:
-            pass
-    fallback = os.path.join(_app_dir(), "REDX_Gallery")
-    try:
-        os.makedirs(fallback, exist_ok=True)
-    except Exception:
-        pass
-    return fallback
-
-
 def _state_file():
     return os.path.join(_app_dir(), "redx_state.json")
 
@@ -112,61 +95,52 @@ if HINDI_FONT:
         pass
 
 
-def _dev_to_hinglish(s):
-    table = {
-        "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
-        "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au",
-        "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
-        "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
-        "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
-        "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
-        "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
-        "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
-        "ष": "sh", "स": "s", "ह": "h",
-        "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
-        "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
-        "ं": "n", "ँ": "n", "ः": "h", "्": "", "़": "",
-        "०": "0", "१": "1", "२": "2", "३": "3", "४": "4",
-        "५": "5", "६": "6", "७": "7", "८": "8", "९": "9",
-        "।": ".", "॥": ".", "•": "-", "—": "-", "–": "-",
-    }
-    out = []
-    for ch in s:
-        code = ord(ch)
-        if code < 128:
-            out.append(ch)
-        elif ch in table:
-            out.append(table[ch])
-        elif 0x0900 <= code <= 0x097F:
-            out.append("")
-        else:
-            out.append(" ")
-    return " ".join("".join(out).split())
-
-
 def _safe_text(val):
     s = "" if val is None else str(val)
     s = re.sub(r"\]*\]", "", s)
     s = s.replace("\ufffd", "").replace("□", "").replace("▯", "")
-    # अनजान सिंबल / इमोजी बॉक्स हटाएँ ताकि डब्बे न दिखें
-    cleaned_chars = []
+    cleaned = []
     for ch in s:
         code = ord(ch)
         if code < 128 or (0x0900 <= code <= 0x097F) or ch in "•—–…“”‘’":
-            cleaned_chars.append(ch)
-    s = "".join(cleaned_chars)
-    if HINDI_FONT:
-        return s
+            cleaned.append(ch)
+    return "".join(cleaned)
+
+
+def _copy_safe(text):
+    clean = _safe_text(text).strip()
+    if not clean:
+        return False
+    # बहुत बड़े टेक्स्ट पर क्लिपबोर्ड को सुरक्षित आकार में रखें ताकि ऐप बंद न हो
+    payload = clean[:8000]
     try:
-        s.encode("ascii")
-        return s
+        Clipboard.copy(payload)
     except Exception:
-        return _dev_to_hinglish(s)
+        pass
+    if HAS_ANDROID and autoclass:
+        try:
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Context = autoclass("android.content.Context")
+            ClipData = autoclass("android.content.ClipData")
+            act = getattr(PythonActivity, "mActivity", None)
+            if act:
+                def _android_clip(dt):
+                    try:
+                        cm = act.getSystemService(Context.CLIPBOARD_SERVICE)
+                        if cm:
+                            clip = ClipData.newPlainText("REDX", payload)
+                            cm.setPrimaryClip(clip)
+                    except Exception:
+                        pass
+                Clock.schedule_once(_android_clip, 0.02)
+        except Exception:
+            pass
+    return True
 
 
 def make_label(text="", font_size=15, bold=False, color=(1, 1, 1, 1), halign="left", size_hint_y=None, height=None, force_ascii=False):
     raw = str(text or "")
-    shown = _dev_to_hinglish(raw) if force_ascii else _safe_text(raw)
+    shown = raw if force_ascii else _safe_text(raw)
     kw = {
         "text": shown,
         "font_size": dp(font_size),
@@ -185,9 +159,9 @@ def make_label(text="", font_size=15, bold=False, color=(1, 1, 1, 1), halign="le
     return lbl
 
 
-def make_button(text="", width=None, height=40, bg=(0.16, 0.22, 0.32, 1), fg=(1, 1, 1, 1), font_size=13, force_ascii=False):
+def make_button(text="", width=None, height=38, bg=(0.16, 0.22, 0.32, 1), fg=(1, 1, 1, 1), font_size=13, force_ascii=False):
     raw = str(text or "")
-    shown = _dev_to_hinglish(raw) if force_ascii else _safe_text(raw)
+    shown = raw if force_ascii else _safe_text(raw)
     kw = {
         "text": shown,
         "size_hint": (None, None) if width is not None else (1, None),
@@ -288,7 +262,7 @@ class RoundedCard(BoxLayout):
 
 
 class MessageCard(RoundedCard):
-    def __init__(self, text="", is_user=False, image_path="", on_save=None, show_save=False, **kwargs):
+    def __init__(self, text="", is_user=False, image_path="", show_copy=False, **kwargs):
         bg = (0.16, 0.27, 0.47, 1) if is_user else (0.10, 0.11, 0.15, 1)
         bd = (0.30, 0.48, 0.78, 0.65) if is_user else (0.22, 0.26, 0.35, 0.55)
         super().__init__(
@@ -297,9 +271,9 @@ class MessageCard(RoundedCard):
             radius=16,
             orientation="vertical",
             size_hint_y=None,
-            height=dp(64),
-            padding=[dp(12), dp(10)],
-            spacing=dp(8),
+            height=dp(44),
+            padding=[dp(12), dp(9)],
+            spacing=dp(6),
             **kwargs,
         )
 
@@ -307,7 +281,7 @@ class MessageCard(RoundedCard):
             img = Image(
                 source=image_path,
                 size_hint_y=None,
-                height=dp(155),
+                height=dp(150),
                 allow_stretch=True,
                 keep_ratio=True,
             )
@@ -315,8 +289,8 @@ class MessageCard(RoundedCard):
 
         clean = _safe_text(text).strip()
         if clean:
-            lines_est = max(1, sum(max(1, math.ceil(len(ln) / 28.0)) for ln in clean.split("\n")))
-            lbl_h = max(dp(34), dp(22) * lines_est + dp(10))
+            lines_est = max(1, sum(max(1, math.ceil(len(ln) / 30.0)) for ln in clean.split("\n")))
+            lbl_h = max(dp(24), dp(21) * lines_est + dp(6))
             lbl = make_label(
                 text=clean,
                 font_size=15,
@@ -325,12 +299,12 @@ class MessageCard(RoundedCard):
                 size_hint_y=None,
                 height=lbl_h,
             )
-            lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(50), w - dp(6)), None)))
+            lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (max(dp(50), w - dp(4)), None)))
 
             def _update_lbl_h(inst, ts):
                 try:
-                    if ts and ts[1] > dp(12):
-                        new_h = max(inst.height, ts[1] + dp(10))
+                    if ts and ts[1] > dp(10):
+                        new_h = ts[1] + dp(6)
                         if abs(new_h - inst.height) > 1:
                             inst.height = new_h
                             self._recompute_height()
@@ -340,29 +314,35 @@ class MessageCard(RoundedCard):
             lbl.bind(texture_size=_update_lbl_h)
             self.add_widget(lbl)
 
-        if not is_user and show_save:
-            save_btn = make_button(text="Save to Gallery", height=36, bg=(0.15, 0.52, 0.96, 1), font_size=13, force_ascii=True)
+        if not is_user and show_copy and clean:
+            copy_btn = make_button(text="Copy", width=74, height=32, bg=(0.16, 0.34, 0.62, 1), font_size=12, force_ascii=True)
 
-            def _do_save(btn):
+            def _do_copy(btn):
                 try:
-                    if callable(on_save):
-                        on_save()
-                    btn.text = "Saved"
-                    btn.background_color = (0.12, 0.62, 0.36, 1)
+                    _copy_safe(clean)
+                    btn.text = "Copied"
+                    btn.background_color = (0.12, 0.58, 0.35, 1)
+                    Clock.schedule_once(lambda dt: (setattr(btn, "text", "Copy"), setattr(btn, "background_color", (0.16, 0.34, 0.62, 1))), 1.2)
                 except Exception:
                     pass
 
-            save_btn.bind(on_release=_do_save)
-            self.add_widget(save_btn)
+            copy_btn.bind(on_release=_do_copy)
+            btn_row = BoxLayout(size_hint_y=None, height=dp(32))
+            btn_row.add_widget(copy_btn)
+            btn_row.add_widget(BoxLayout())
+            self.add_widget(btn_row)
 
         self._recompute_height()
-        Clock.schedule_once(lambda dt: self._recompute_height(), 0.05)
+        Clock.schedule_once(lambda dt: self._recompute_height(), 0.04)
 
     def _recompute_height(self, *args):
-        h = dp(20)
+        if not self.children:
+            self.height = dp(36)
+            return
+        total = dp(18) + dp(6) * (len(self.children) - 1)
         for ch in self.children:
-            h += max(dp(20), float(ch.height or 0)) + dp(8)
-        self.height = max(dp(54), h)
+            total += max(dp(18), float(ch.height or 0))
+        self.height = max(dp(36), total)
 
 
 class SideChatRow(BoxLayout):
@@ -374,13 +354,13 @@ class SideChatRow(BoxLayout):
             **kwargs,
         )
         if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.16))
-            card.size_hint_x = 0.84
+            self.add_widget(BoxLayout(size_hint_x=0.18))
+            card.size_hint_x = 0.82
             self.add_widget(card)
         else:
-            card.size_hint_x = 0.84
+            card.size_hint_x = 0.82
             self.add_widget(card)
-            self.add_widget(BoxLayout(size_hint_x=0.16))
+            self.add_widget(BoxLayout(size_hint_x=0.18))
 
         card.bind(height=lambda inst, val: setattr(self, "height", val))
 
@@ -393,25 +373,24 @@ class RedxScreen(BoxLayout):
             spacing=dp(8),
             **kwargs,
         )
-        self.voice_enabled = True
         self._busy = False
-        self._pasting = False
         self._notes = []
         self._last_media = ""
         self._last_name = ""
         self._last_kind = ""
         self._pending_photo = ""
-        self._req_media = 8901
-        self._req_mic = 8902
+        self._req_media = 9201
+        self._req_mic = 9202
         self.brain = RedxBrain() if RedxBrain else None
         self.speaker = HindiSpeaker()
         self._build()
         self._bind_system()
         self._load_state()
         self._push_message(
-            "REDX तैयार है। एक तरफ़ आपकी चैट और दूसरी तरफ़ REDX का जवाब। '+' से फ़ोटो/वीडियो चुनें, 'Paste' दबाएँ, या लिख/बोल कर स्क्रिप्ट दें।",
+            "REDX तैयार है। एक तरफ़ आपकी चैट और दूसरी तरफ़ REDX का जवाब।",
             is_user=False,
             speak=False,
+            show_copy=False,
         )
 
     def _bind_system(self):
@@ -449,55 +428,28 @@ class RedxScreen(BoxLayout):
         try:
             with open(p, "r", encoding="utf-8") as f:
                 data = json.load(f) or {}
-            self.voice_enabled = bool(data.get("voice_enabled", True))
             self._notes = list(data.get("notes") or [])[-400:]
-            self._sync_voice_btn()
         except Exception:
             pass
 
     def _save_state(self):
         try:
             with open(_state_file(), "w", encoding="utf-8") as f:
-                json.dump(
-                    {"voice_enabled": self.voice_enabled, "notes": self._notes[-400:]},
-                    f,
-                    ensure_ascii=False,
-                )
-            gdir = _gallery_dir()
-            if self._last_media and os.path.exists(self._last_media):
-                base = self._last_name or f"REDX_{int(time.time())}"
-                shutil.copy2(self._last_media, os.path.join(gdir, f"REDX_{base}"))
-            else:
-                out_txt = os.path.join(gdir, f"REDX_Script_{int(time.time())}.txt")
-                with open(out_txt, "w", encoding="utf-8") as tf:
-                    tf.write("\n".join(self._notes[-40:]) or "REDX Saved")
+                json.dump({"notes": self._notes[-400:]}, f, ensure_ascii=False)
         except Exception:
             pass
 
-    def _sync_voice_btn(self):
-        if self.voice_enabled:
-            self.voice_btn.text = "Voice: ON"
-            self.voice_btn.background_color = (0.82, 0.20, 0.22, 1)
-        else:
-            self.voice_btn.text = "Voice: OFF"
-            self.voice_btn.background_color = (0.18, 0.46, 0.88, 1)
-
-    def _toggle_voice(self, btn):
+    def _stop_speaking(self, btn=None):
         self.speaker.stop()
-        self.voice_enabled = not self.voice_enabled
-        self._sync_voice_btn()
-        if self.voice_enabled:
-            self.speaker.speak("REDX हिंदी आवाज़ चालू है")
-        self._save_state()
 
     def _build(self):
-        top = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        top = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
         title = make_label(text="REDX", font_size=22, bold=True, color=(1, 1, 1, 1), halign="left", size_hint_y=1, force_ascii=True)
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
-        self.voice_btn = make_button(text="Voice: ON", width=106, height=40, bg=(0.82, 0.20, 0.22, 1), force_ascii=True)
-        self.voice_btn.bind(on_release=self._toggle_voice)
+        stop_btn = make_button(text="Stop", width=82, height=36, bg=(0.78, 0.20, 0.22, 1), font_size=12, force_ascii=True)
+        stop_btn.bind(on_release=self._stop_speaking)
         top.add_widget(title)
-        top.add_widget(self.voice_btn)
+        top.add_widget(stop_btn)
         self.add_widget(top)
 
         self.preview_lbl = make_label(text="", font_size=12, color=(0.75, 0.88, 1, 1), halign="left", size_hint_y=None, height=0)
@@ -526,11 +478,11 @@ class RedxScreen(BoxLayout):
             spacing=dp(6),
         )
 
-        plus_btn = make_button(text="+", width=38, height=38, bg=(0.18, 0.21, 0.29, 1), font_size=19, force_ascii=True)
+        plus_btn = make_button(text="+", width=38, height=38, bg=(0.18, 0.21, 0.29, 1), font_size=20, force_ascii=True)
         plus_btn.bind(on_release=self._pick_media)
 
         inp_kw = {
-            "hint_text": _safe_text("स्क्रिप्ट लिखें या बोलें..."),
+            "hint_text": _safe_text("यहाँ लिखें या पेस्ट करें..."),
             "multiline": True,
             "allow_copy": True,
             "background_color": (0, 0, 0, 0),
@@ -545,78 +497,28 @@ class RedxScreen(BoxLayout):
         self.txt_input = TextInput(**inp_kw)
         self.txt_input.bind(text=self._on_text_change)
 
-        paste_btn = make_button(text="Paste", width=56, height=38, bg=(0.18, 0.24, 0.36, 1), font_size=12, force_ascii=True)
-        paste_btn.bind(on_release=self._paste_text)
-
-        mic_btn = make_button(text="Mic", width=48, height=38, bg=(0.20, 0.23, 0.31, 1), font_size=12, force_ascii=True)
+        mic_btn = make_button(text="Mic", width=50, height=38, bg=(0.20, 0.23, 0.31, 1), font_size=12, force_ascii=True)
         mic_btn.bind(on_release=self._start_mic)
 
-        send_btn = make_button(text="Send", width=56, height=38, bg=(0.15, 0.54, 0.98, 1), font_size=12, force_ascii=True)
+        send_btn = make_button(text="Send", width=60, height=38, bg=(0.15, 0.54, 0.98, 1), font_size=13, force_ascii=True)
         send_btn.bind(on_release=self._send_text)
 
         composer.add_widget(plus_btn)
         composer.add_widget(self.txt_input)
-        composer.add_widget(paste_btn)
         composer.add_widget(mic_btn)
         composer.add_widget(send_btn)
         self.add_widget(composer)
 
     def _on_text_change(self, instance, val):
-        if self._pasting:
-            return
         try:
             s = val or ""
             if "\n" in s:
-                cleaned = " ".join(s.split()).strip()
+                cleaned = " ".join(s.split()).strip()[:6000]
                 self.txt_input.text = ""
                 if cleaned or self._pending_photo:
                     self._handle_prompt(cleaned)
         except Exception:
             pass
-
-    def _read_clipboard_safe(self):
-        pasted = ""
-        try:
-            clip_val = Clipboard.paste()
-            if clip_val is not None:
-                pasted = str(clip_val).strip()
-        except Exception:
-            pasted = ""
-        if not pasted and HAS_ANDROID and autoclass:
-            try:
-                PythonActivity = autoclass("org.kivy.android.PythonActivity")
-                Context = autoclass("android.content.Context")
-                act = getattr(PythonActivity, "mActivity", None)
-                if act:
-                    cm = act.getSystemService(Context.CLIPBOARD_SERVICE)
-                    if cm and cm.hasPrimaryClip():
-                        item = cm.getPrimaryClip().getItemAt(0)
-                        if item:
-                            txt = item.coerceToText(act)
-                            if txt is not None:
-                                pasted = str(txt).strip()
-            except Exception:
-                pass
-        return pasted
-
-    def _paste_text(self, btn=None):
-        if self._pasting:
-            return
-        self._pasting = True
-        try:
-            pasted = self._read_clipboard_safe()
-            if pasted:
-                # एक साथ बहुत बड़ा टेक्स्ट आने पर सुरक्षित सीमा में रखें ताकि UI न अटके
-                safe_p = _safe_text(pasted.replace("\r\n", " ").replace("\n", " "))[:6000].strip()
-                if safe_p:
-                    existing = (self.txt_input.text or "").strip()
-                    merged = f"{existing} {safe_p}".strip() if existing else safe_p
-                    self.txt_input.text = merged[:6000]
-                    Clock.schedule_once(lambda dt: setattr(self.txt_input, "focus", True), 0.05)
-        except Exception:
-            pass
-        finally:
-            Clock.schedule_once(lambda dt: setattr(self, "_pasting", False), 0.1)
 
     def _pick_media(self, btn=None):
         if not (HAS_ANDROID and autoclass):
@@ -708,7 +610,7 @@ class RedxScreen(BoxLayout):
                 if kind == "फ़ोटो" and path:
                     self._pending_photo = path
                     self.preview_lbl.text = _safe_text(f"फ़ोटो जुड़ी: {name}")
-                    self.preview_lbl.height = dp(24)
+                    self.preview_lbl.height = dp(22)
                 Clock.schedule_once(
                     lambda dt: self._handle_prompt(
                         f"{kind}: {name}",
@@ -729,18 +631,17 @@ class RedxScreen(BoxLayout):
         except Exception:
             pass
 
-    def _push_message(self, text="", is_user=False, image_path="", show_save=False, speak=True):
+    def _push_message(self, text="", is_user=False, image_path="", show_copy=True, speak=True):
         card = MessageCard(
             text=text,
             is_user=is_user,
             image_path=image_path,
-            on_save=self._save_state,
-            show_save=show_save,
+            show_copy=show_copy,
         )
         row = SideChatRow(card=card, is_user=is_user)
         self.feed.add_widget(row)
         Clock.schedule_once(self._scroll_end, 0.05)
-        if not is_user and speak and self.voice_enabled and str(text or "").strip():
+        if not is_user and speak and str(text or "").strip():
             self.speaker.speak(text)
 
     def _make_reply(self, prompt, media_path="", media_name="", media_kind=""):
@@ -762,7 +663,7 @@ class RedxScreen(BoxLayout):
         if self._busy:
             return
         self._busy = True
-        clean = " ".join(str(prompt or "").split()).strip()
+        clean = " ".join(str(prompt or "").split()).strip()[:6000]
         if clean:
             self._notes.append(clean)
             self._notes = self._notes[-400:]
@@ -772,18 +673,18 @@ class RedxScreen(BoxLayout):
         self.preview_lbl.text = ""
         self.preview_lbl.height = dp(0)
 
-        self._push_message(clean or "मीडिया", is_user=True, image_path=img, speak=False)
+        self._push_message(clean or "मीडिया", is_user=True, image_path=img, show_copy=False, speak=False)
         reply = self._make_reply(clean, media_path=media_path, media_name=media_name, media_kind=media_kind)
 
         def _done(dt):
             self._busy = False
-            self._push_message(reply, is_user=False, show_save=True, speak=True)
+            self._push_message(reply, is_user=False, show_copy=True, speak=True)
             self._save_state()
 
         threading.Thread(target=lambda: (time.sleep(0.15), Clock.schedule_once(_done, 0)), daemon=True).start()
 
     def _send_text(self, instance=None):
-        raw = " ".join(str(self.txt_input.text or "").split()).strip()
+        raw = " ".join(str(self.txt_input.text or "").split()).strip()[:6000]
         if not raw and not self._pending_photo:
             return
         self.txt_input.text = ""

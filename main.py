@@ -5,6 +5,7 @@ import time
 import traceback
 from kivy.app import App
 from kivy.clock import Clock
+from kivy.core.clipboard import Clipboard
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
 from kivy.graphics import Color, Line, RoundedRectangle
@@ -251,17 +252,29 @@ class RoundedCard(BoxLayout):
             pass
 
 
-class SelectableBubbleText(TextInput):
-    def __init__(self, **kwargs):
+class CopyableBubbleLabel(Label):
+    def __init__(self, copy_text="", **kwargs):
         super().__init__(**kwargs)
-        self.readonly = True
-        self.multiline = True
-        self.allow_copy = True
-        self.background_color = (0, 0, 0, 0)
-        self.cursor_color = (0.35, 0.75, 1, 1)
+        self._copy_text = copy_text
+        self._press_ts = 0.0
 
-    def insert_text(self, substring, from_undo=False):
-        return
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            self._press_ts = time.time()
+        return super().on_touch_down(touch)
+
+    def on_touch_up(self, touch):
+        if self.collide_point(*touch.pos) and self._press_ts > 0:
+            held = time.time() - self._press_ts
+            self._press_ts = 0.0
+            if held >= 0.45 and self._copy_text:
+                try:
+                    Clipboard.copy(self._copy_text)
+                except Exception:
+                    pass
+                return True
+        self._press_ts = 0.0
+        return super().on_touch_up(touch)
 
 
 class MessageCard(RoundedCard):
@@ -284,7 +297,7 @@ class MessageCard(RoundedCard):
             img = Image(
                 source=image_path,
                 size_hint_y=None,
-                height=dp(170),
+                height=dp(180),
                 allow_stretch=True,
                 keep_ratio=True,
             )
@@ -307,19 +320,22 @@ class MessageCard(RoundedCard):
         clean = RedxChip.clip_safe(text, RedxChip.MAX_RENDER_CHARS)
         if clean and show_caption:
             lines_est = max(1, sum(max(1, math.ceil(len(ln) / 28.0)) for ln in clean.split("\n")))
-            box_h = min(dp(620), max(dp(28), dp(22) * lines_est + dp(10)))
-            txt_kw = {
+            box_h = min(dp(640), max(dp(28), dp(22) * lines_est + dp(10)))
+            lbl_kw = {
                 "text": clean,
+                "copy_text": clean,
                 "font_size": dp(15),
-                "foreground_color": (0.97, 0.98, 1.0, 1),
+                "color": (0.97, 0.98, 1.0, 1),
+                "halign": "left",
+                "valign": "top",
                 "size_hint_y": None,
                 "height": box_h,
-                "padding": [dp(2), dp(4)],
             }
             if HINDI_FONT and _should_use_hindi_font(clean):
-                txt_kw["font_name"] = "RedxHindi"
-            txt_box = SelectableBubbleText(**txt_kw)
-            self.add_widget(txt_box)
+                lbl_kw["font_name"] = "RedxHindi"
+            txt_lbl = CopyableBubbleLabel(**lbl_kw)
+            txt_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), s[1])))
+            self.add_widget(txt_lbl)
 
         if not is_user and callable(on_download):
             dl_btn = PillButton(
@@ -389,8 +405,8 @@ class RedxScreen(BoxLayout):
         self._busy = False
         self._pending_photo = ""
         self._pending_photo_name = ""
-        self._req_media = 9921
-        self._req_mic = 9922
+        self._req_media = 9931
+        self._req_mic = 9932
         self.bridge = RedxBridge(app_dir=_app_dir())
         self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech)
         self._build()
@@ -521,7 +537,6 @@ class RedxScreen(BoxLayout):
             "font_size": dp(15),
             "padding": [dp(6), dp(9)],
         }
-        # Hint और English दोनों के लिए डिफ़ॉल्ट फ़ॉन्ट रखें; हिंदी आने पर ज़रूरत के अनुसार रेंडर करें
         self.txt_input = TextInput(**inp_kw)
         self.txt_input.bind(text=self._on_text_change)
         self.txt_input.bind(focus=lambda inst, f: Clock.schedule_once(self._scroll_end, 0.18) if f else None)
@@ -560,7 +575,6 @@ class RedxScreen(BoxLayout):
         try:
             s = val or ""
             if len(s) > RedxChip.MAX_INPUT_CHARS:
-                # 20k-40k+ शब्दों के बड़े कॉपी-पेस्ट पर ऐप क्रैश से बचाने के लिए सुरक्षित सीमा
                 clipped = RedxChip.clip_safe(s, RedxChip.MAX_INPUT_CHARS)
                 if instance.text != clipped:
                     instance.text = clipped
@@ -575,7 +589,7 @@ class RedxScreen(BoxLayout):
 
     def _pick_media(self, btn=None):
         if not (HAS_ANDROID and autoclass):
-            self._attach_photo_only("REDX_sample.jpg", "")
+            self._attach_photo_only("sample.jpg", "")
             return
         try:
             Intent = autoclass("android.content.Intent")
@@ -628,13 +642,15 @@ class RedxScreen(BoxLayout):
             if not inp:
                 return ""
             out_p = os.path.join(_app_dir(), f"{int(time.time())}.jpg")
-            buf = bytearray(65536)
+            # Java byte[] अरे के साथ सुरक्षित रीड
+            j_buf = autoclass("[B")(65536)
             with open(out_p, "wb") as f:
                 while True:
-                    n = inp.read(buf)
+                    n = inp.read(j_buf)
                     if n is None or n <= 0:
                         break
-                    f.write(buf[:n])
+                    py_bytes = bytes(j_buf[:n])
+                    f.write(py_bytes)
             inp.close()
             if os.path.exists(out_p) and os.path.getsize(out_p) > 0:
                 return out_p
@@ -647,10 +663,17 @@ class RedxScreen(BoxLayout):
         self._pending_photo = path
         self._pending_photo_name = clean_n
         self.bridge.set_media(path=path, name=clean_n, kind="फ़ोटो")
-        self.preview_lbl.text = f"Photo: {clean_n}"
+        self.preview_lbl.text = RedxChip.sanitize_text(f"फ़ोटो: {clean_n}")
         self.preview_lbl.height = dp(20)
-        # फ़ोटो डालते ही बड़ा प्रॉम्प्ट या आवाज़ शुरू नहीं करेंगे—साफ़ फ़ोटो कार्ड दिखाएंगे
-        self._push_message("", is_user=True, image_path=path, media_kind="फ़ोटो", media_name=clean_n, show_caption=False, speak=False)
+        self._push_message(
+            "",
+            is_user=True,
+            image_path=path,
+            media_kind="फ़ोटो",
+            media_name=clean_n,
+            show_caption=False,
+            speak=False,
+        )
 
     def _on_result(self, req_code, res_code, intent):
         try:
@@ -737,14 +760,14 @@ class RedxScreen(BoxLayout):
         self.preview_lbl.text = ""
         self.preview_lbl.height = dp(0)
 
-        if clean:
+        if clean or img:
             self._push_message(
-                clean,
+                clean or "फ़ोटो",
                 is_user=True,
                 image_path=img,
                 media_kind=media_kind,
                 media_name=m_name,
-                show_caption=True,
+                show_caption=bool(clean),
                 speak=False,
             )
         reply = self.bridge.ask_brain(

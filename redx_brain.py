@@ -1,6 +1,7 @@
 import difflib
 import os
 import re
+from redx_chip import RedxChip
 
 
 class RedxBrain:
@@ -15,20 +16,20 @@ class RedxBrain:
         if path:
             self.last_media_path = str(path).strip()
         if name:
-            self.last_media_name = str(name).strip()
+            self.last_media_name = RedxChip.clean_media_name(name)
         elif self.last_media_path:
-            self.last_media_name = os.path.basename(self.last_media_path)
+            self.last_media_name = RedxChip.clean_media_name(os.path.basename(self.last_media_path))
         if kind:
-            self.last_media_kind = str(kind).strip()
+            self.last_media_kind = RedxChip.sanitize_text(kind).strip()
 
     def remember(self, note):
-        clean = " ".join((note or "").split()).strip()
+        clean = " ".join(RedxChip.sanitize_text(note).split()).strip()
         if clean and len(clean) > 1 and clean not in self.memory_notes:
             self.memory_notes.append(clean)
             self.memory_notes = self.memory_notes[-500:]
 
     def _fix_typos(self, raw_text):
-        txt = (raw_text or "").strip()
+        txt = RedxChip.sanitize_text(raw_text).strip()
         if not txt:
             return ""
         hinglish_map = {
@@ -73,13 +74,12 @@ class RedxBrain:
             "hours": "घंटे",
             "photo": "फ़ोटो",
             "gallery": "गैलरी",
-            "save": "सेव",
-            "paste": "पेस्ट",
             "dard": "दर्द",
             "dukhi": "दुखी",
             "emotional": "इमोशनल",
             "comedy": "कॉमेडी",
             "funny": "मज़ेदार",
+            "roast": "रोस्ट",
             "theek": "ठीक",
             "thik": "ठीक",
         }
@@ -92,10 +92,7 @@ class RedxBrain:
                 out.append(hinglish_map[low])
             elif low.isascii() and len(low) >= 4 and low.isalpha():
                 m = difflib.get_close_matches(low, keys, n=1, cutoff=0.76)
-                if m:
-                    out.append(hinglish_map[m[0]])
-                else:
-                    out.append(tok)
+                out.append(hinglish_map[m[0]] if m else tok)
             else:
                 out.append(tok)
         return " ".join(out).replace(" ,", ",").replace(" .", ".").replace(" ?", "?")
@@ -105,14 +102,12 @@ class RedxBrain:
         words = set(re.findall(r"[A-Za-z\u0900-\u097F]+", low))
         if words & {"नमस्ते", "हाय", "हेलो", "hi", "hello", "namaste"} and len(words) <= 3:
             return (
-                "नमस्ते ओम! REDX पूरी तरह तैयार है। चाहे हल्की-फुल्की बात हो या 1–2 घंटे की गहरी कहानी, एनीमेशन और एडिटिंग प्लान—बताओ क्या बनाना है?"
+                "नमस्ते! REDX पूरी तरह तैयार है। चाहे हल्की-फुल्की बात करनी हो या 1–2 घंटे की गहरी कहानी, एनीमेशन, लाइटिंग, बीजीएम और एडिटिंग प्लान बनाना हो—बताओ क्या शुरू करें?"
             )
         if "कैसे हो" in low or "क्या हाल" in low or ("kaise" in words and ("ho" in words or "hain" in words)):
-            return (
-                "एकदम तैयार हूँ! तुम बताओ, आज किस कहानी, एनीमेशन या वीडियो एडिट को दमदार बनाना है?"
-            )
+            return "एकदम तैयार हूँ! बताओ, आज किस कहानी या एनीमेशन को लोगों के दिल में उतारना है?"
         if any(k in low for k in ("धन्यवाद", "शुक्रिया", "thanks", "thank you")):
-            return "बिल्कुल! आगे जो भी कहानी, सीन, फ़ोटो या आइडिया हो, सीधा भेजो।"
+            return "बिल्कुल! आगे की स्क्रिप्ट, सीन या फ़ोटो भेजो, हम पूरा प्लान तैयार करते हैं।"
         if len((text or "").strip()) <= 16 and not any(
             k in low
             for k in (
@@ -122,7 +117,7 @@ class RedxBrain:
             )
         ):
             return (
-                f"समझ गया: '{(text or '').strip()}'। इसे कहानी, एनीमेशन सीन या एडिटिंग प्लान में बदलना हो तो आगे की बात या स्क्रिप्ट दो।"
+                f"समझ गया: '{(text or '').strip()}'। इसे कहानी, एनीमेशन सीन या 1–2 घंटे के वीडियो प्लान में ढालना हो तो आगे की बात या स्क्रिप्ट दो।"
             )
         return None
 
@@ -164,6 +159,7 @@ class RedxBrain:
         if any(w in low for w in sad_words):
             return {
                 "mode": "REDX स्टोरी स्टूडियो (गहरी भावनात्मक कहानी)",
+                "hook": "शुरुआती 15 सेकंड में ऐसा भाव व सवाल जो दर्शक को रोक ले",
                 "pacing": "धीमी, संवेदनशील गति और हर अहम वाक्य के बाद छोटा भावनात्मक ठहराव",
                 "animation": "सूक्ष्म चेहरे के भाव, धीमा कैमरा पुश-इन और स्वाभाविक चाल",
                 "lighting": "कम व गहरी लाइटिंग, मुलायम छाया और शांत मूड बैकग्राउंड",
@@ -173,6 +169,7 @@ class RedxBrain:
         if any(w in low for w in funny_words):
             return {
                 "mode": "REDX क्रिएटर स्टूडियो (मज़ेदार व दमदार अंदाज़)",
+                "hook": "शुरुआत में ही तेज़ पंच या मज़ेदार स्थिति से ध्यान खींचना",
                 "pacing": "चुस्त रिदम, तेज़ कट्स और पंचलाइन पर सटीक टाइमिंग",
                 "animation": "स्पष्ट रिएक्शन, हल्का कैमरा पैन-ज़ूम और जीवंत मोशन",
                 "lighting": "साफ़ व उजली लाइटिंग, स्पष्ट फोकस और जीवंत बैकग्राउंड",
@@ -182,6 +179,7 @@ class RedxBrain:
         if any(w in low for w in thrill_words):
             return {
                 "mode": "REDX हाई-इम्पैक्ट स्टूडियो",
+                "hook": "अचानक पैदा होने वाले तनाव या रहस्य से तुरंत पकड़ बनाना",
                 "pacing": "बढ़ता तनाव, सस्पेंस बिल्ड-अप और तेज़ सीन शिफ्ट",
                 "animation": "डायनामिक कैमरा एंगल, तेज़ मोशन और नाटकीय फ्रेमिंग",
                 "lighting": "गहरा कंट्रास्ट, डार्क बैकग्राउंड और तीखी हाइलाइट लाइटिंग",
@@ -190,6 +188,7 @@ class RedxBrain:
             }
         return {
             "mode": "REDX क्रिएटर स्टूडियो (कहानी, एनीमेशन व एडिट)",
+            "hook": "स्पष्ट शुरुआत और दर्शक को जोड़ने वाला पहला दृश्य",
             "pacing": "स्पष्ट शुरुआत, मजबूत मध्य भाग और दमदार समापन",
             "animation": "सुसंगत पात्र चाल, सहज कैमरा मूवमेंट और साफ़ सीन बदलाव",
             "lighting": "संतुलित स्टूडियो लाइटिंग और साफ़ बैकग्राउंड",
@@ -200,7 +199,7 @@ class RedxBrain:
     def _extract_characters(self, text):
         found = []
         for m in re.finditer(r"(?:^|\n)\s*([A-Za-z\u0900-\u097F]{2,20})\s*[:\-]", text or ""):
-            name = m.group(1).strip()
+            name = RedxChip.sanitize_text(m.group(1)).strip()
             if name and name not in found:
                 found.append(name)
         if not found:
@@ -226,7 +225,7 @@ class RedxBrain:
         if media_path or media_name or media_kind:
             self.set_media(path=media_path, name=media_name, kind=media_kind)
 
-        raw = (user_text or "").strip()
+        raw = RedxChip.sanitize_text(user_text).strip()
         fixed = self._fix_typos(raw)
         if fixed:
             self.remember(fixed)
@@ -234,7 +233,7 @@ class RedxBrain:
 
         casual = self._casual_reply(fixed or raw)
         if casual and not (media_path or media_name or media_kind):
-            return casual
+            return RedxChip.sanitize_text(casual)
 
         style = self._analyze_mood_and_style(fixed or raw)
         duration_plan = self._duration_plan(fixed or raw)
@@ -243,20 +242,20 @@ class RedxBrain:
 
         media_line = ""
         if self.last_media_name or self.last_media_path:
-            k_hin = (
-                "वीडियो"
-                if "video" in (self.last_media_kind or "").lower()
-                else (
-                    "फ़ोटो"
-                    if "photo" in (self.last_media_kind or "").lower()
-                    else (self.last_media_kind or "मीडिया")
-                )
-            )
-            media_line = f"\nजुड़ा मीडिया: {self.last_media_name or 'REDX_मीडिया'} ({k_hin})"
+            low_k = (self.last_media_kind or "").lower()
+            if "वीडियो" in self.last_media_kind or "video" in low_k:
+                k_hin = "वीडियो"
+            elif "फ़ोटो" in self.last_media_kind or "photo" in low_k or "image" in low_k:
+                k_hin = "फ़ोटो"
+            else:
+                k_hin = self.last_media_kind or "मीडिया"
+            safe_name = RedxChip.clean_media_name(self.last_media_name or "REDX_media")
+            media_line = f"\nजुड़ा मीडिया: {safe_name} ({k_hin})"
 
         lines = [
             f"{style['mode']}{media_line}",
             f"टाइमलाइन प्लान: {duration_plan}",
+            f"हुक व रिटेंशन: {style['hook']}",
             f"पात्र व आवाज़: {chars} — हर पात्र की एक ही पक्की आवाज़",
             "सीन प्लान:",
         ]
@@ -266,4 +265,4 @@ class RedxBrain:
         lines.append(f"लाइटिंग व बैकग्राउंड: {style['lighting']}")
         lines.append(f"बीजीएम व बोलना: {style['bgm']}")
         lines.append(f"एडिटिंग फ्लो: {style['editing']}")
-        return "\n".join(lines)
+        return RedxChip.sanitize_text("\n".join(lines))

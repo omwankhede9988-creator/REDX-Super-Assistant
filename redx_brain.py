@@ -20,28 +20,24 @@ class RedxBrain:
     def _analyze_script(self, low, raw):
         notes = []
 
-        # 1. एक वक्त में कितने किरदार / डायलॉग फ्लो
         if any(w in low for w in ("dialog", "dialogue", "bolna", "bolti", "kirdar", "character", "scene", "script", "baat")):
             notes.append(
                 "Dialogue & cast pacing: ek waqt mein 1-2 active speakers rakho, har line 6-12 sec ke andar tight rakho, "
                 "bina zaroorat 3+ log ek saath na bolein."
             )
 
-        # 2. आवाज़ व टोन
         if any(w in low for w in ("voice", "aawaz", "awaaz", "tone", "dub", "gussa", "shant", "sad", "funny")):
             notes.append(
                 "Voice & tone: emotion ke hisab se pitch aur speed badlo — calm/deep for serious, crisp/fast for punchline, "
                 "bina overacting ke natural delivery."
             )
 
-        # 3. कपड़े, चप्पल, शरीर, आँख, होंठ, चोट/टूटा हिस्सा
         if any(w in low for w in ("kapde", "cloth", "shirt", "jacket", "chappal", "shoe", "foot", "hand", "eye", "lip", "broken", "tut", "toot")):
             notes.append(
                 "Body, attire & props: outfit/footwear/injury/broken part ko story state se match rakho; "
                 "eyes blink + gaze direction + lip-sync + hand/foot movement ko action beat ke saath lock karo."
             )
 
-        # 4. बैकग्राउंड, दीवार, बल्ब, लाइटिंग, गाड़ियाँ, कुत्ते और X-Y-Z एलिमेंट्स
         if any(w in low for w in ("wall", "diwar", "background", "bg", "light", "bulb", "room", "car", "bike", "gaadi", "dog", "kutta", "animal", "wire")):
             notes.append(
                 "World, BG & X-Y-Z entities: wall color/texture, bulb/lamp light direction, vehicles/dogs/objects ki position "

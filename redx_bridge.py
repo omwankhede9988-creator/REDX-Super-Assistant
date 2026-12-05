@@ -33,7 +33,7 @@ class RedxBridge:
         try:
             with open(p, "r", encoding="utf-8") as f:
                 data = json.load(f) or {}
-            self.notes = [RedxChip.clip_safe(x, 2000) for x in (data.get("notes") or []) if str(x).strip()][-200:]
+            self.notes = [RedxChip.clip_safe(x, 2000) for x in (data.get("notes") or []) if str(x).strip()][-150:]
         except Exception:
             self.notes = []
 
@@ -41,7 +41,7 @@ class RedxBridge:
         try:
             os.makedirs(self.app_dir, exist_ok=True)
             with open(self._notes_path(), "w", encoding="utf-8") as f:
-                json.dump({"notes": self.notes[-200:], "updated_at": int(time.time())}, f, ensure_ascii=False)
+                json.dump({"notes": self.notes[-150:], "updated_at": int(time.time())}, f, ensure_ascii=False)
         except Exception:
             pass
 
@@ -49,7 +49,7 @@ class RedxBridge:
         clean = RedxChip.clip_safe(text, 3000)
         if clean:
             self.notes.append(clean)
-            self.notes = self.notes[-200:]
+            self.notes = self.notes[-150:]
             if self.brain and hasattr(self.brain, "remember"):
                 try:
                     self.brain.remember(clean)
@@ -139,7 +139,7 @@ class RedxBridge:
         return ""
 
     def ask_brain(self, prompt, media_path="", media_name="", media_kind=""):
-        clean_prompt = RedxChip.clip_safe(prompt, 4000)
+        clean_prompt = RedxChip.clip_safe(prompt, RedxChip.MAX_RENDER_CHARS)
         if media_path or media_name or media_kind:
             self.set_media(path=media_path, name=media_name, kind=media_kind)
         if clean_prompt:
@@ -154,7 +154,7 @@ class RedxBridge:
                     media_kind=media_kind or self.last_media_kind,
                 )
                 if res and str(res).strip():
-                    return RedxChip.clip_safe(res, 4000)
+                    return RedxChip.clip_safe(res, RedxChip.MAX_RENDER_CHARS)
             except Exception:
                 pass
-        return RedxChip.clip_safe(f"REDX प्लान तैयार है: {clean_prompt}", 4000)
+        return RedxChip.clip_safe(f"REDX प्लान तैयार है: {clean_prompt}", RedxChip.MAX_RENDER_CHARS)

@@ -9,7 +9,7 @@ from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
-from kivy.graphics import Color, Line, RoundedRectangle
+from kivy.graphics import Color, Line, PushMatrix, PopMatrix, Rotate, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -104,26 +104,21 @@ def _has_devanagari(text):
 
 def _clean_ui_text(text, force_ascii=False):
     raw = str(text or "")
-    # संभावित डब्बा/replacement कैरेक्टर हटाएँ
     raw = raw.replace("\ufffd", "").replace("□", "").replace("▯", "")
-    if force_ascii:
-        return "".join(ch for ch in raw if 32 <= ord(ch) < 128)
-    cleaned = RedxChip.sanitize_text(raw)
-    if not FONT_READY and _has_devanagari(cleaned):
-        ascii_only = "".join(ch for ch in cleaned if ch in ("\n", "\t") or (32 <= ord(ch) < 128))
-        ascii_only = re.sub(r"\s+", " ", ascii_only).strip()
-        return ascii_only if ascii_only else "REDX Ready"
-    return cleaned
+    if force_ascii or not FONT_READY:
+        ascii_only = "".join(ch for ch in raw if ch in ("\n", "\t") or (32 <= ord(ch) < 128))
+        ascii_only = re.sub(r"[ \t]+", " ", ascii_only).strip()
+        return ascii_only if ascii_only else "REDX"
+    return RedxChip.sanitize_text(raw)
 
 
 def _friendly_media_name(raw_name, kind="photo", idx=1):
     ext = ".mp4" if kind == "video" else ".jpg"
     base_clean = RedxChip.clean_media_name(raw_name or "", ext="")
     base_clean = re.sub(r"\.(jpg|jpeg|png|webp|mp4|mov|mkv|avi)$", "", base_clean, flags=re.I).strip("._- ")
-    # यदि नाम सिर्फ लंबे अंकों का टाइमस्टैम्प है, तो साफ़ नाम दें
-    if not base_clean or re.fullmatch(r"\d{8,}", base_clean):
+    if not base_clean or re.fullmatch(r"\d{6,}", base_clean):
         return f"{'video' if kind == 'video' else 'photo'}_{idx}{ext}"
-    return f"{base_clean[:28]}{ext}"
+    return f"{base_clean[:24]}{ext}"
 
 
 def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), halign="left", size_hint_y=None, height=None, force_ascii=False):
@@ -182,6 +177,52 @@ class PillButton(Button):
             self._r_bd.rounded_rectangle = (self.x, self.y, self.width, self.height, self._rad)
         except Exception:
             pass
+
+
+class SpinningDotsButton(PillButton):
+    def __init__(self, width=36, height=28, **kwargs):
+        super().__init__(
+            text="...",
+            width=width,
+            height=height,
+            bg=(0.14, 0.22, 0.36, 1),
+            border=(0.40, 0.72, 1.0, 0.75),
+            font_size=13,
+            radius=height // 2,
+            force_ascii=True,
+            **kwargs,
+        )
+        self._angle = 0.0
+        self._phase = 0
+        with self.canvas.before:
+            PushMatrix()
+            self._rot = Rotate(angle=0, origin=self.center)
+        with self.canvas.after:
+            PopMatrix()
+        self.bind(center=self._sync_origin)
+        self._ev = Clock.schedule_interval(self._tick_spin, 0.18)
+
+    def _sync_origin(self, *args):
+        try:
+            self._rot.origin = self.center
+        except Exception:
+            pass
+
+    def _tick_spin(self, dt):
+        try:
+            self._angle = (self._angle + 30.0) % 360.0
+            self._rot.angle = self._angle
+            self._phase = (self._phase + 1) % 3
+            self.text = [".", "..", "..."][self._phase]
+        except Exception:
+            pass
+
+    def on_parent(self, widget, parent):
+        if parent is None and getattr(self, "_ev", None):
+            try:
+                self._ev.cancel()
+            except Exception:
+                pass
 
 
 class HindiSpeaker:
@@ -349,18 +390,18 @@ class MessageCard(RoundedCard):
             p = it.get("path", "")
             nm = _clean_ui_text(_friendly_media_name(it.get("name", ""), kind=kind, idx=idx), force_ascii=True)
             if kind == "photo" and p and os.path.exists(p):
-                img_wrap = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(200), spacing=dp(4))
-                top_bar = BoxLayout(size_hint_y=None, height=dp(24))
-                top_bar.add_widget(make_label(text=f"PHOTO - {nm}", font_size=11, bold=True, color=(0.82, 0.92, 1.0, 1), height=dp(22), force_ascii=True))
+                img_wrap = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(228), spacing=dp(2))
                 if callable(on_more_media):
-                    dots = PillButton(text="...", width=34, height=22, bg=(0.12, 0.16, 0.24, 1), border=(0.35, 0.52, 0.82, 0.55), font_size=12, radius=11, force_ascii=True)
+                    top_bar = BoxLayout(size_hint_y=None, height=dp(26))
+                    top_bar.add_widget(BoxLayout())
+                    dots = SpinningDotsButton(width=34, height=24)
                     dots.bind(on_release=lambda b, meta=it: on_more_media(meta))
                     top_bar.add_widget(dots)
-                img_wrap.add_widget(top_bar)
+                    img_wrap.add_widget(top_bar)
                 img = Image(
                     source=p,
                     size_hint_y=None,
-                    height=dp(170),
+                    height=dp(200),
                     allow_stretch=True,
                     keep_ratio=True,
                 )
@@ -385,7 +426,7 @@ class MessageCard(RoundedCard):
                 info_col.add_widget(make_label(text=nm, font_size=12, bold=True, color=(0.95, 0.96, 1.0, 1), height=dp(22), force_ascii=True))
                 med_box.add_widget(info_col)
                 if callable(on_more_media):
-                    dots = PillButton(text="...", width=34, height=28, bg=(0.14, 0.20, 0.30, 1), border=(0.35, 0.55, 0.85, 0.60), font_size=13, radius=14, force_ascii=True)
+                    dots = SpinningDotsButton(width=38, height=30)
                     dots.bind(on_release=lambda b, meta=it: on_more_media(meta))
                     med_box.add_widget(dots)
                 self.add_widget(med_box)
@@ -480,7 +521,7 @@ class AttachmentChipCard(RoundedCard):
             radius=12,
             orientation="horizontal",
             size_hint=(None, None),
-            size=(dp(176), dp(58)),
+            size=(dp(156), dp(62)),
             padding=[dp(6), dp(5)],
             spacing=dp(6),
             **kwargs,
@@ -489,18 +530,18 @@ class AttachmentChipCard(RoundedCard):
         path = item.get("path", "")
         safe_n = _clean_ui_text(item.get("name", "photo_1.jpg"), force_ascii=True)
         if kind == "photo" and path and os.path.exists(path):
-            img = Image(source=path, size_hint=(None, None), size=(dp(46), dp(46)), allow_stretch=True, keep_ratio=True)
+            img = Image(source=path, size_hint=(None, None), size=(dp(50), dp(50)), allow_stretch=True, keep_ratio=True)
             img.reload()
             self.add_widget(img)
         else:
-            badge = make_label(text="VID" if kind == "video" else "IMG", font_size=11, bold=True, color=(0.55, 0.82, 1.0, 1), size_hint_y=None, height=dp(44), force_ascii=True)
+            badge = make_label(text="VIDEO", font_size=11, bold=True, color=(0.55, 0.82, 1.0, 1), size_hint_y=None, height=dp(44), force_ascii=True)
             badge.size_hint_x = None
-            badge.width = dp(34)
+            badge.width = dp(44)
             self.add_widget(badge)
 
         lbl = make_label(text=safe_n, font_size=11, color=(0.95, 0.97, 1.0, 1), size_hint_y=None, height=dp(44), force_ascii=True)
         lbl.size_hint_x = None
-        lbl.width = dp(86)
+        lbl.width = dp(64)
         self.add_widget(lbl)
 
         rm_btn = PillButton(
@@ -535,7 +576,7 @@ class RedxScreen(BoxLayout):
         self._build()
         self._bind_system()
         self._push_message(
-            "REDX ready.",
+            "REDX animation and editing engine ready.",
             is_user=False,
             speak=False,
         )
@@ -599,12 +640,12 @@ class RedxScreen(BoxLayout):
         box = BoxLayout(orientation="vertical", spacing=dp(10), padding=[dp(12), dp(12)])
         box.add_widget(make_label(text=f"{kind.upper()}: {nm}", font_size=13, bold=True, height=dp(26), force_ascii=True))
 
-        copy_b = PillButton(text="Copy File Name", height=36, bg=(0.14, 0.25, 0.42, 1), border=(0.35, 0.65, 0.98, 0.60), font_size=12, radius=16, force_ascii=True)
+        copy_b = PillButton(text="Copy Name", height=36, bg=(0.14, 0.25, 0.42, 1), border=(0.35, 0.65, 0.98, 0.60), font_size=12, radius=16, force_ascii=True)
         save_b = PillButton(text="Save Info", height=36, bg=(0.14, 0.36, 0.28, 1), border=(0.35, 0.80, 0.60, 0.60), font_size=12, radius=16, force_ascii=True)
         close_b = PillButton(text="Close", height=36, bg=(0.24, 0.14, 0.18, 1), border=(0.80, 0.40, 0.45, 0.60), font_size=12, radius=16, force_ascii=True)
 
         pop = Popup(
-            title="Media Options",
+            title="Media Menu",
             content=box,
             size_hint=(0.78, None),
             height=dp(215),
@@ -627,7 +668,7 @@ class RedxScreen(BoxLayout):
             self.bridge.clear_media()
             return
         self.attach_tray.opacity = 1
-        self.attach_tray.height = dp(68)
+        self.attach_tray.height = dp(70)
         for it in self._pending_media:
             self.attach_list.add_widget(AttachmentChipCard(item=it, on_remove=self._remove_single_attachment))
         first = self._pending_media[0]
@@ -670,7 +711,7 @@ class RedxScreen(BoxLayout):
 
         self.attach_tray = ScrollView(do_scroll_x=True, do_scroll_y=False, size_hint_y=None, height=dp(0), bar_width=dp(2))
         self.attach_tray.opacity = 0
-        self.attach_list = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(62), spacing=dp(8), padding=[dp(2), dp(2)])
+        self.attach_list = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(64), spacing=dp(8), padding=[dp(2), dp(2)])
         self.attach_list.bind(minimum_width=self.attach_list.setter("width"))
         self.attach_tray.add_widget(self.attach_list)
         self.add_widget(self.attach_tray)
@@ -968,16 +1009,17 @@ class RedxScreen(BoxLayout):
         m_kind = "वीडियो" if first_att.get("kind") == "video" else ("फ़ोटो" if first_att.get("kind") == "photo" else "")
         m_name = first_att.get("name", "")
         names_summary = ", ".join(x.get("name", "") for x in atts if x.get("name"))
+        has_valid_photo = any(x.get("kind") == "photo" and x.get("path") and os.path.exists(x.get("path")) for x in atts)
 
         if clean or atts:
             self._push_message(
-                clean or names_summary or "Media",
+                clean or ("" if has_valid_photo else names_summary),
                 is_user=True,
                 image_path=img,
                 media_kind=m_kind,
                 media_name=m_name,
                 attachments=atts,
-                show_caption=bool(clean),
+                show_caption=bool(clean) or not has_valid_photo,
                 speak=False,
             )
 

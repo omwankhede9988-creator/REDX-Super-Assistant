@@ -94,9 +94,15 @@ def _should_use_hindi_font(text):
     return False
 
 
-def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), halign="left", size_hint_y=None, height=None, force_ascii=False):
+def _clean_ui_text(text, force_ascii=False):
     raw = str(text or "")
-    shown = raw if force_ascii else RedxChip.sanitize_text(raw)
+    if force_ascii:
+        return "".join(ch for ch in raw if 32 <= ord(ch) < 128)
+    return RedxChip.sanitize_text(raw)
+
+
+def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), halign="left", size_hint_y=None, height=None, force_ascii=False):
+    shown = _clean_ui_text(text, force_ascii=force_ascii)
     kw = {
         "text": shown,
         "font_size": dp(font_size),
@@ -117,8 +123,7 @@ def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), h
 
 class PillButton(Button):
     def __init__(self, text="", width=None, height=38, bg=(0.14, 0.16, 0.22, 1), border=(0.30, 0.38, 0.52, 0.55), fg=(0.97, 0.98, 1.0, 1), font_size=13, radius=19, force_ascii=False, **kwargs):
-        raw = str(text or "")
-        shown = raw if force_ascii else RedxChip.sanitize_text(raw)
+        shown = _clean_ui_text(text, force_ascii=force_ascii)
         kw = {
             "text": shown,
             "size_hint": (None, None) if width is not None else (1, None),
@@ -197,14 +202,14 @@ class HindiSpeaker:
         if self._ready and self._tts is not None:
             try:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                self._tts.speak(msg[:280], TextToSpeech.QUEUE_FLUSH, None, "redx_chunk")
+                self._tts.speak(msg[:240], TextToSpeech.QUEUE_FLUSH, None, "redx_chunk")
             except Exception:
                 try:
-                    self._tts.speak(msg[:280], 0, None)
+                    self._tts.speak(msg[:240], 0, None)
                 except Exception:
                     pass
         if auto_next and callable(self._on_done_chunk):
-            delay = max(1.8, min(8.0, len(msg) * 0.085))
+            delay = max(2.4, min(8.5, len(msg) * 0.095))
             self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), delay)
 
     def stop(self):
@@ -255,7 +260,7 @@ class RoundedCard(BoxLayout):
 class CopyableBubbleLabel(Label):
     def __init__(self, copy_text="", **kwargs):
         super().__init__(**kwargs)
-        self._copy_text = copy_text
+        self._copy_text = RedxChip.sanitize_text(copy_text)
         self._press_ts = 0.0
 
     def on_touch_down(self, touch):
@@ -287,12 +292,13 @@ class MessageCard(RoundedCard):
             radius=18,
             orientation="vertical",
             size_hint_y=None,
-            height=dp(42),
+            height=dp(44),
             padding=[dp(13), dp(10)],
             spacing=dp(6),
             **kwargs,
         )
 
+        has_visual = False
         if image_path and os.path.exists(image_path):
             img = Image(
                 source=image_path,
@@ -302,25 +308,32 @@ class MessageCard(RoundedCard):
                 keep_ratio=True,
             )
             self.add_widget(img)
-        elif media_kind == "वीडियो" and media_name:
-            vid_box = RoundedCard(
+            has_visual = True
+        elif media_kind in ("वीडियो", "फ़ोटो") and media_name:
+            med_box = RoundedCard(
                 bg_color=(0.07, 0.08, 0.12, 1),
                 border_color=(0.30, 0.45, 0.72, 0.55),
                 radius=12,
                 orientation="vertical",
                 size_hint_y=None,
-                height=dp(72),
+                height=dp(64),
                 padding=[dp(10), dp(8)],
                 spacing=dp(2),
             )
-            vid_box.add_widget(make_label(text="VIDEO", font_size=11, bold=True, color=(0.55, 0.80, 1.0, 1), height=dp(18), force_ascii=True))
-            vid_box.add_widget(make_label(text=RedxChip.clean_media_name(media_name), font_size=13, color=(0.95, 0.96, 1.0, 1), height=dp(24), force_ascii=True))
-            self.add_widget(vid_box)
+            tag_str = "VIDEO" if media_kind == "वीडियो" else "PHOTO"
+            safe_mname = _clean_ui_text(RedxChip.clean_media_name(media_name), force_ascii=True)
+            med_box.add_widget(make_label(text=tag_str, font_size=11, bold=True, color=(0.55, 0.80, 1.0, 1), height=dp(18), force_ascii=True))
+            med_box.add_widget(make_label(text=safe_mname, font_size=13, color=(0.95, 0.96, 1.0, 1), height=dp(22), force_ascii=True))
+            self.add_widget(med_box)
+            has_visual = True
 
         clean = RedxChip.clip_safe(text, RedxChip.MAX_RENDER_CHARS)
-        if clean and show_caption:
-            lines_est = max(1, sum(max(1, math.ceil(len(ln) / 28.0)) for ln in clean.split("\n")))
-            box_h = min(dp(640), max(dp(28), dp(22) * lines_est + dp(10)))
+        if not clean and not has_visual:
+            clean = "मैसेज"
+
+        if clean and (show_caption or not has_visual):
+            lines_est = max(1, sum(max(1, math.ceil(len(ln) / 26.0)) for ln in clean.split("\n")))
+            box_h = max(dp(30), dp(23) * lines_est + dp(14))
             lbl_kw = {
                 "text": clean,
                 "copy_text": clean,
@@ -334,7 +347,8 @@ class MessageCard(RoundedCard):
             if HINDI_FONT and _should_use_hindi_font(clean):
                 lbl_kw["font_name"] = "RedxHindi"
             txt_lbl = CopyableBubbleLabel(**lbl_kw)
-            txt_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), s[1])))
+            txt_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), None)))
+            txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(30), ts[1] + dp(8))), self._recompute_height()))
             self.add_widget(txt_lbl)
 
         if not is_user and callable(on_download):
@@ -366,12 +380,12 @@ class MessageCard(RoundedCard):
 
     def _recompute_height(self, *args):
         if not self.children:
-            self.height = dp(36)
+            self.height = dp(38)
             return
         total = dp(20) + dp(6) * (len(self.children) - 1)
         for ch in self.children:
             total += max(dp(20), float(ch.height or 0))
-        self.height = max(dp(36), total)
+        self.height = max(dp(38), total)
 
 
 class SideChatRow(BoxLayout):
@@ -383,13 +397,13 @@ class SideChatRow(BoxLayout):
             **kwargs,
         )
         if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.16))
-            card.size_hint_x = 0.84
+            self.add_widget(BoxLayout(size_hint_x=0.14))
+            card.size_hint_x = 0.86
             self.add_widget(card)
         else:
-            card.size_hint_x = 0.84
+            card.size_hint_x = 0.86
             self.add_widget(card)
-            self.add_widget(BoxLayout(size_hint_x=0.16))
+            self.add_widget(BoxLayout(size_hint_x=0.14))
 
         card.bind(height=lambda inst, val: setattr(self, "height", val))
 
@@ -526,6 +540,7 @@ class RedxScreen(BoxLayout):
         )
         plus_btn.bind(on_release=self._pick_media)
 
+        # TextInput में सिस्टम/डिफ़ॉल्ट फ़ॉन्ट रखें ताकि कीबोर्ड/पेस्ट/इमोजी पर डब्बा न बने
         inp_kw = {
             "hint_text": "Type or paste...",
             "multiline": True,
@@ -577,9 +592,10 @@ class RedxScreen(BoxLayout):
             if len(s) > RedxChip.MAX_INPUT_CHARS:
                 clipped = RedxChip.clip_safe(s, RedxChip.MAX_INPUT_CHARS)
                 if instance.text != clipped:
-                    instance.text = clipped
+                    Clock.schedule_once(lambda dt, c=clipped: setattr(instance, "text", c), 0)
                 return
-            if "\n" in s:
+            # छोटे सिंगल-लाइन एंटर पर तुरंत भेजें, बड़े पेस्ट को Send दबाने पर सुरक्षित भेजें
+            if "\n" in s and len(s) < 220 and s.count("\n") == 1:
                 cleaned = " ".join(RedxChip.clip_safe(s, RedxChip.MAX_INPUT_CHARS).split()).strip()
                 instance.text = ""
                 if cleaned or self._pending_photo:
@@ -616,6 +632,10 @@ class RedxScreen(BoxLayout):
             pass
 
     def _start_mic(self, btn=None):
+        self.speaker.stop()
+        self.bridge.stop_speech()
+        self.stop_btn.text = "Resume"
+
         if not (HAS_ANDROID and autoclass):
             self._handle_prompt("आवाज़ से निर्देश")
             return
@@ -642,7 +662,6 @@ class RedxScreen(BoxLayout):
             if not inp:
                 return ""
             out_p = os.path.join(_app_dir(), f"{int(time.time())}.jpg")
-            # Java byte[] अरे के साथ सुरक्षित रीड
             j_buf = autoclass("[B")(65536)
             with open(out_p, "wb") as f:
                 while True:
@@ -666,12 +685,12 @@ class RedxScreen(BoxLayout):
         self.preview_lbl.text = RedxChip.sanitize_text(f"फ़ोटो: {clean_n}")
         self.preview_lbl.height = dp(20)
         self._push_message(
-            "",
+            f"फ़ोटो: {clean_n}",
             is_user=True,
             image_path=path,
             media_kind="फ़ोटो",
             media_name=clean_n,
-            show_caption=False,
+            show_caption=not bool(path and os.path.exists(path)),
             speak=False,
         )
 
@@ -709,7 +728,7 @@ class RedxScreen(BoxLayout):
                     self.bridge.set_media(path=path, name=name, kind=kind)
                     Clock.schedule_once(
                         lambda dt, n=name, p=path, k=kind: self._push_message(
-                            "",
+                            f"वीडियो: {n}",
                             is_user=True,
                             image_path="",
                             media_kind=k,
@@ -741,7 +760,7 @@ class RedxScreen(BoxLayout):
         )
         row = SideChatRow(card=card, is_user=is_user)
         self.feed.add_widget(row)
-        Clock.schedule_once(self._scroll_end, 0.06)
+        Clock.schedule_once(self._scroll_end, 0.08)
         if not is_user and speak and str(text or "").strip():
             self.stop_btn.text = "Stop"
             first_chunk = self.bridge.prepare_speech(text)
@@ -762,7 +781,7 @@ class RedxScreen(BoxLayout):
 
         if clean or img:
             self._push_message(
-                clean or "फ़ोटो",
+                clean or (f"फ़ोटो: {m_name}" if m_name else "फ़ोटो"),
                 is_user=True,
                 image_path=img,
                 media_kind=media_kind,
@@ -784,7 +803,7 @@ class RedxScreen(BoxLayout):
         threading.Thread(target=lambda: (time.sleep(0.15), Clock.schedule_once(_done, 0)), daemon=True).start()
 
     def _send_text(self, instance=None):
-        raw = " ".join(RedxChip.clip_safe(self.txt_input.text or "", RedxChip.MAX_INPUT_CHARS).split()).strip()
+        raw = RedxChip.clip_safe(self.txt_input.text or "", RedxChip.MAX_INPUT_CHARS).strip()
         if not raw and not self._pending_photo:
             return
         self.txt_input.text = ""

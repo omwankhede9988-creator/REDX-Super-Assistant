@@ -49,45 +49,52 @@ def _app_dir():
 
 def _find_hindi_font():
     base = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
+    cwd = os.getcwd()
     candidates = [
         os.path.join(base, "hindi.ttf"),
         os.path.join(base, "NotoSansDevanagari-Regular.ttf"),
         os.path.join(base, "NotoSansDevanagari-Bold.ttf"),
         os.path.join(base, "assets", "hindi.ttf"),
         os.path.join(base, "assets", "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(cwd, "hindi.ttf"),
+        os.path.join(cwd, "NotoSansDevanagari-Regular.ttf"),
         "/system/fonts/NotoSansDevanagari-Regular.ttf",
         "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
         "/system/fonts/NotoSerifDevanagari-Regular.ttf",
         "/system/fonts/DroidSansDevanagari-Regular.ttf",
+        "/system/fonts/NotoSans-Regular.ttf",
     ]
     for p in candidates:
         try:
-            if p and os.path.exists(p) and os.path.getsize(p) > 40000:
+            if p and os.path.exists(p) and os.path.getsize(p) > 25000:
                 return p
         except Exception:
             pass
-    if os.path.isdir("/system/fonts"):
-        try:
-            for fn in sorted(os.listdir("/system/fonts")):
-                low = fn.lower()
-                if low.endswith(".ttf") and ("devanagari" in low or "hindi" in low):
-                    fp = os.path.join("/system/fonts", fn)
-                    if os.path.getsize(fp) > 40000:
-                        return fp
-        except Exception:
-            pass
+    for font_dir in ("/system/fonts", "/product/fonts", "/system_ext/fonts"):
+        if os.path.isdir(font_dir):
+            try:
+                for fn in sorted(os.listdir(font_dir)):
+                    low = fn.lower()
+                    if low.endswith(".ttf") and ("devanagari" in low or "hindi" in low or "marathi" in low):
+                        fp = os.path.join(font_dir, fn)
+                        if os.path.getsize(fp) > 25000:
+                            return fp
+            except Exception:
+                pass
     return None
 
 
 HINDI_FONT = _find_hindi_font()
+FONT_READY = False
 if HINDI_FONT:
     try:
         LabelBase.register(name="RedxHindi", fn_regular=HINDI_FONT)
+        FONT_READY = True
     except Exception:
-        pass
+        FONT_READY = False
 
 
-def _should_use_hindi_font(text):
+def _has_devanagari(text):
     for ch in str(text or ""):
         if 0x0900 <= ord(ch) <= 0x097F:
             return True
@@ -98,7 +105,12 @@ def _clean_ui_text(text, force_ascii=False):
     raw = str(text or "")
     if force_ascii:
         return "".join(ch for ch in raw if 32 <= ord(ch) < 128)
-    return RedxChip.sanitize_text(raw)
+    cleaned = RedxChip.sanitize_text(raw)
+    # यदि देवनागरी फ़ॉन्ट उपलब्ध नहीं है, तो डब्बा बनने से बचाने के लिए केवल सुरक्षित ASCII रखें
+    if not FONT_READY and _has_devanagari(cleaned):
+        ascii_only = "".join(ch for ch in cleaned if ch in ("\n", "\t") or (32 <= ord(ch) < 128))
+        return ascii_only.strip() or "REDX"
+    return cleaned
 
 
 def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), halign="left", size_hint_y=None, height=None, force_ascii=False):
@@ -114,7 +126,7 @@ def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), h
     }
     if height is not None:
         kw["height"] = height
-    if HINDI_FONT and not force_ascii and _should_use_hindi_font(shown):
+    if FONT_READY and not force_ascii and _has_devanagari(shown):
         kw["font_name"] = "RedxHindi"
     lbl = Label(**kw)
     lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), s[1] if size_hint_y is not None else None)))
@@ -137,7 +149,7 @@ class PillButton(Button):
         }
         if width is not None:
             kw["width"] = dp(width)
-        if HINDI_FONT and not force_ascii and _should_use_hindi_font(shown):
+        if FONT_READY and not force_ascii and _has_devanagari(shown):
             kw["font_name"] = "RedxHindi"
         super().__init__(**kw, **kwargs)
         self._bg_col = list(bg)
@@ -303,7 +315,7 @@ class MessageCard(RoundedCard):
             img = Image(
                 source=image_path,
                 size_hint_y=None,
-                height=dp(180),
+                height=dp(190),
                 allow_stretch=True,
                 keep_ratio=True,
             )
@@ -327,9 +339,9 @@ class MessageCard(RoundedCard):
             self.add_widget(med_box)
             has_visual = True
 
-        clean = RedxChip.clip_safe(text, RedxChip.MAX_RENDER_CHARS)
+        clean = _clean_ui_text(RedxChip.clip_safe(text, RedxChip.MAX_RENDER_CHARS), force_ascii=False)
         if not clean and not has_visual:
-            clean = "मैसेज"
+            clean = "Message"
 
         if clean and (show_caption or not has_visual):
             lines_est = max(1, sum(max(1, math.ceil(len(ln) / 26.0)) for ln in clean.split("\n")))
@@ -344,7 +356,7 @@ class MessageCard(RoundedCard):
                 "size_hint_y": None,
                 "height": box_h,
             }
-            if HINDI_FONT and _should_use_hindi_font(clean):
+            if FONT_READY and _has_devanagari(clean):
                 lbl_kw["font_name"] = "RedxHindi"
             txt_lbl = CopyableBubbleLabel(**lbl_kw)
             txt_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), None)))
@@ -419,6 +431,8 @@ class RedxScreen(BoxLayout):
         self._busy = False
         self._pending_photo = ""
         self._pending_photo_name = ""
+        self._pending_video_path = ""
+        self._pending_video_name = ""
         self._req_media = 9931
         self._req_mic = 9932
         self.bridge = RedxBridge(app_dir=_app_dir())
@@ -426,7 +440,7 @@ class RedxScreen(BoxLayout):
         self._build()
         self._bind_system()
         self._push_message(
-            "REDX तैयार है। एक तरफ़ आपकी चैट और दूसरी तरफ़ REDX का जवाब।",
+            "REDX ready. Type, paste, attach photo/video, or speak.",
             is_user=False,
             speak=False,
         )
@@ -483,6 +497,40 @@ class RedxScreen(BoxLayout):
         except Exception:
             pass
 
+    def _clear_pending_media(self, btn=None):
+        self._pending_photo = ""
+        self._pending_photo_name = ""
+        self._pending_video_path = ""
+        self._pending_video_name = ""
+        self.bridge.clear_media()
+        self.attach_img.source = ""
+        self.attach_img.opacity = 0
+        self.attach_img.width = dp(0)
+        self.attach_lbl.text = ""
+        self.attach_box.height = dp(0)
+        self.attach_box.opacity = 0
+
+    def _show_pending_attachment(self, kind="photo", name="", path=""):
+        self.attach_box.opacity = 1
+        self.attach_box.height = dp(68)
+        safe_n = _clean_ui_text(name or "media", force_ascii=True)
+        if kind == "photo" and path and os.path.exists(path):
+            self.attach_img.source = path
+            self.attach_img.reload()
+            self.attach_img.opacity = 1
+            self.attach_img.width = dp(52)
+            self.attach_lbl.text = f"Photo: {safe_n}"
+        elif kind == "photo":
+            self.attach_img.source = ""
+            self.attach_img.opacity = 0
+            self.attach_img.width = dp(0)
+            self.attach_lbl.text = f"Photo: {safe_n}"
+        else:
+            self.attach_img.source = ""
+            self.attach_img.opacity = 0
+            self.attach_img.width = dp(0)
+            self.attach_lbl.text = f"Video: {safe_n}"
+
     def _build(self):
         top = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
         title = make_label(text="REDX", font_size=22, bold=True, color=(1, 1, 1, 1), halign="left", size_hint_y=1, force_ascii=True)
@@ -502,9 +550,37 @@ class RedxScreen(BoxLayout):
         top.add_widget(self.stop_btn)
         self.add_widget(top)
 
-        self.preview_lbl = make_label(text="", font_size=12, color=(0.72, 0.86, 1, 1), halign="left", size_hint_y=None, height=0)
-        self.preview_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", s))
-        self.add_widget(self.preview_lbl)
+        # चुनी हुई फ़ोटो/वीडियो का प्रीव्यू व डिलीट (x) बॉक्स — सीधे चैट में नहीं जाएगा
+        self.attach_box = RoundedCard(
+            bg_color=(0.08, 0.11, 0.17, 1),
+            border_color=(0.30, 0.52, 0.85, 0.65),
+            radius=14,
+            orientation="horizontal",
+            size_hint_y=None,
+            height=dp(0),
+            padding=[dp(8), dp(6)],
+            spacing=dp(8),
+        )
+        self.attach_box.opacity = 0
+        self.attach_img = Image(size_hint=(None, None), width=dp(0), height=dp(52), allow_stretch=True, keep_ratio=True)
+        self.attach_img.opacity = 0
+        self.attach_lbl = make_label(text="", font_size=12, color=(0.82, 0.90, 1.0, 1), halign="left", size_hint_y=1, force_ascii=True)
+        self.attach_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", s))
+        del_btn = PillButton(
+            text="x",
+            width=34,
+            height=34,
+            bg=(0.55, 0.14, 0.18, 1),
+            border=(0.95, 0.38, 0.42, 0.65),
+            font_size=14,
+            radius=17,
+            force_ascii=True,
+        )
+        del_btn.bind(on_release=self._clear_pending_media)
+        self.attach_box.add_widget(self.attach_img)
+        self.attach_box.add_widget(self.attach_lbl)
+        self.attach_box.add_widget(del_btn)
+        self.add_widget(self.attach_box)
 
         self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
         self.feed = BoxLayout(
@@ -540,7 +616,6 @@ class RedxScreen(BoxLayout):
         )
         plus_btn.bind(on_release=self._pick_media)
 
-        # TextInput में सिस्टम/डिफ़ॉल्ट फ़ॉन्ट रखें ताकि कीबोर्ड/पेस्ट/इमोजी पर डब्बा न बने
         inp_kw = {
             "hint_text": "Type or paste...",
             "multiline": True,
@@ -552,6 +627,8 @@ class RedxScreen(BoxLayout):
             "font_size": dp(15),
             "padding": [dp(6), dp(9)],
         }
+        if FONT_READY:
+            inp_kw["font_name"] = "RedxHindi"
         self.txt_input = TextInput(**inp_kw)
         self.txt_input.bind(text=self._on_text_change)
         self.txt_input.bind(focus=lambda inst, f: Clock.schedule_once(self._scroll_end, 0.18) if f else None)
@@ -594,18 +671,17 @@ class RedxScreen(BoxLayout):
                 if instance.text != clipped:
                     Clock.schedule_once(lambda dt, c=clipped: setattr(instance, "text", c), 0)
                 return
-            # छोटे सिंगल-लाइन एंटर पर तुरंत भेजें, बड़े पेस्ट को Send दबाने पर सुरक्षित भेजें
             if "\n" in s and len(s) < 220 and s.count("\n") == 1:
                 cleaned = " ".join(RedxChip.clip_safe(s, RedxChip.MAX_INPUT_CHARS).split()).strip()
                 instance.text = ""
-                if cleaned or self._pending_photo:
+                if cleaned or self._pending_photo or self._pending_video_path:
                     self._handle_prompt(cleaned)
         except Exception:
             pass
 
     def _pick_media(self, btn=None):
         if not (HAS_ANDROID and autoclass):
-            self._attach_photo_only("sample.jpg", "")
+            self._attach_photo_preview("sample.jpg", "")
             return
         try:
             Intent = autoclass("android.content.Intent")
@@ -637,7 +713,7 @@ class RedxScreen(BoxLayout):
         self.stop_btn.text = "Resume"
 
         if not (HAS_ANDROID and autoclass):
-            self._handle_prompt("आवाज़ से निर्देश")
+            self._handle_prompt("Voice command")
             return
         try:
             Intent = autoclass("android.content.Intent")
@@ -649,7 +725,7 @@ class RedxScreen(BoxLayout):
             intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX में बोलें...")
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX...")
             act.startActivityForResult(intent, self._req_mic)
         except Exception:
             pass
@@ -668,8 +744,7 @@ class RedxScreen(BoxLayout):
                     n = inp.read(j_buf)
                     if n is None or n <= 0:
                         break
-                    py_bytes = bytes(j_buf[:n])
-                    f.write(py_bytes)
+                    f.write(bytes(j_buf[:n]))
             inp.close()
             if os.path.exists(out_p) and os.path.getsize(out_p) > 0:
                 return out_p
@@ -677,22 +752,23 @@ class RedxScreen(BoxLayout):
             pass
         return ""
 
-    def _attach_photo_only(self, name, path):
+    def _attach_photo_preview(self, name, path):
         clean_n = RedxChip.clean_media_name(name, ext=".jpg")
         self._pending_photo = path
         self._pending_photo_name = clean_n
+        self._pending_video_path = ""
+        self._pending_video_name = ""
         self.bridge.set_media(path=path, name=clean_n, kind="फ़ोटो")
-        self.preview_lbl.text = RedxChip.sanitize_text(f"फ़ोटो: {clean_n}")
-        self.preview_lbl.height = dp(20)
-        self._push_message(
-            f"फ़ोटो: {clean_n}",
-            is_user=True,
-            image_path=path,
-            media_kind="फ़ोटो",
-            media_name=clean_n,
-            show_caption=not bool(path and os.path.exists(path)),
-            speak=False,
-        )
+        self._show_pending_attachment(kind="photo", name=clean_n, path=path)
+
+    def _attach_video_preview(self, name, path):
+        clean_n = RedxChip.clean_media_name(name, ext=".mp4")
+        self._pending_video_path = path
+        self._pending_video_name = clean_n
+        self._pending_photo = ""
+        self._pending_photo_name = ""
+        self.bridge.set_media(path=path, name=clean_n, kind="वीडियो")
+        self._show_pending_attachment(kind="video", name=clean_n, path=path)
 
     def _on_result(self, req_code, res_code, intent):
         try:
@@ -723,21 +799,9 @@ class RedxScreen(BoxLayout):
                     pass
                 name = RedxChip.clean_media_name(raw_label, ext=ext)
                 if kind == "फ़ोटो":
-                    Clock.schedule_once(lambda dt, n=name, p=path: self._attach_photo_only(n, p), 0)
+                    Clock.schedule_once(lambda dt, n=name, p=path: self._attach_photo_preview(n, p), 0)
                 else:
-                    self.bridge.set_media(path=path, name=name, kind=kind)
-                    Clock.schedule_once(
-                        lambda dt, n=name, p=path, k=kind: self._push_message(
-                            f"वीडियो: {n}",
-                            is_user=True,
-                            image_path="",
-                            media_kind=k,
-                            media_name=n,
-                            show_caption=False,
-                            speak=False,
-                        ),
-                        0,
-                    )
+                    Clock.schedule_once(lambda dt, n=name, p=path: self._attach_video_preview(n, p), 0)
             elif req_code == self._req_mic and res_code == -1 and intent:
                 RecognizerIntent = autoclass("android.speech.RecognizerIntent")
                 res = intent.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
@@ -773,27 +837,36 @@ class RedxScreen(BoxLayout):
         self._busy = True
         clean = " ".join(RedxChip.clip_safe(prompt, RedxChip.MAX_RENDER_CHARS).split()).strip()
         img = image_path or self._pending_photo
-        m_name = media_name or self._pending_photo_name
+        vid_p = media_path or self._pending_video_path
+        m_kind = media_kind or ("फ़ोटो" if img else ("वीडियो" if vid_p else ""))
+        m_name = media_name or (self._pending_photo_name if img else self._pending_video_name)
+
         self._pending_photo = ""
         self._pending_photo_name = ""
-        self.preview_lbl.text = ""
-        self.preview_lbl.height = dp(0)
+        self._pending_video_path = ""
+        self._pending_video_name = ""
+        self.attach_img.source = ""
+        self.attach_img.opacity = 0
+        self.attach_img.width = dp(0)
+        self.attach_lbl.text = ""
+        self.attach_box.height = dp(0)
+        self.attach_box.opacity = 0
 
-        if clean or img:
+        if clean or img or vid_p:
             self._push_message(
-                clean or (f"फ़ोटो: {m_name}" if m_name else "फ़ोटो"),
+                clean or (m_name if m_name else "Media"),
                 is_user=True,
                 image_path=img,
-                media_kind=media_kind,
+                media_kind=m_kind,
                 media_name=m_name,
-                show_caption=bool(clean),
+                show_caption=bool(clean) or (not bool(img and os.path.exists(img)) and m_kind != "वीडियो"),
                 speak=False,
             )
         reply = self.bridge.ask_brain(
             prompt=clean,
-            media_path=media_path,
+            media_path=vid_p or img,
             media_name=m_name,
-            media_kind=media_kind,
+            media_kind=m_kind,
         )
 
         def _done(dt):
@@ -804,7 +877,7 @@ class RedxScreen(BoxLayout):
 
     def _send_text(self, instance=None):
         raw = RedxChip.clip_safe(self.txt_input.text or "", RedxChip.MAX_INPUT_CHARS).strip()
-        if not raw and not self._pending_photo:
+        if not raw and not self._pending_photo and not self._pending_video_path:
             return
         self.txt_input.text = ""
         self._handle_prompt(raw)

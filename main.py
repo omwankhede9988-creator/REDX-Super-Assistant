@@ -103,8 +103,7 @@ def _has_devanagari(text):
 
 
 def _clean_ui_text(text, force_ascii=False):
-    raw = str(text or "")
-    raw = raw.replace("\ufffd", "").replace("□", "").replace("▯", "")
+    raw = str(text or "").replace("\ufffd", "").replace("□", "").replace("▯", "")
     if force_ascii or not FONT_READY:
         ascii_only = "".join(ch for ch in raw if ch in ("\n", "\t") or (32 <= ord(ch) < 128))
         ascii_only = re.sub(r"[ \t]+", " ", ascii_only).strip()
@@ -182,25 +181,24 @@ class PillButton(Button):
 class SpinningDotsButton(PillButton):
     def __init__(self, width=36, height=28, **kwargs):
         super().__init__(
-            text="...",
+            text=":",
             width=width,
             height=height,
             bg=(0.14, 0.22, 0.36, 1),
             border=(0.40, 0.72, 1.0, 0.75),
-            font_size=13,
+            font_size=14,
             radius=height // 2,
             force_ascii=True,
             **kwargs,
         )
         self._angle = 0.0
-        self._phase = 0
         with self.canvas.before:
             PushMatrix()
             self._rot = Rotate(angle=0, origin=self.center)
         with self.canvas.after:
             PopMatrix()
         self.bind(center=self._sync_origin)
-        self._ev = Clock.schedule_interval(self._tick_spin, 0.18)
+        self._ev = Clock.schedule_interval(self._tick_spin, 0.16)
 
     def _sync_origin(self, *args):
         try:
@@ -210,10 +208,8 @@ class SpinningDotsButton(PillButton):
 
     def _tick_spin(self, dt):
         try:
-            self._angle = (self._angle + 30.0) % 360.0
+            self._angle = (self._angle + 36.0) % 360.0
             self._rot.angle = self._angle
-            self._phase = (self._phase + 1) % 3
-            self.text = [".", "..", "..."][self._phase]
         except Exception:
             pass
 
@@ -390,24 +386,15 @@ class MessageCard(RoundedCard):
             p = it.get("path", "")
             nm = _clean_ui_text(_friendly_media_name(it.get("name", ""), kind=kind, idx=idx), force_ascii=True)
             if kind == "photo" and p and os.path.exists(p):
-                img_wrap = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(228), spacing=dp(2))
-                if callable(on_more_media):
-                    top_bar = BoxLayout(size_hint_y=None, height=dp(26))
-                    top_bar.add_widget(BoxLayout())
-                    dots = SpinningDotsButton(width=34, height=24)
-                    dots.bind(on_release=lambda b, meta=it: on_more_media(meta))
-                    top_bar.add_widget(dots)
-                    img_wrap.add_widget(top_bar)
                 img = Image(
                     source=p,
                     size_hint_y=None,
-                    height=dp(200),
+                    height=dp(210),
                     allow_stretch=True,
                     keep_ratio=True,
                 )
                 img.reload()
-                img_wrap.add_widget(img)
-                self.add_widget(img_wrap)
+                self.add_widget(img)
                 has_visual = True
             else:
                 med_box = RoundedCard(
@@ -416,7 +403,7 @@ class MessageCard(RoundedCard):
                     radius=12,
                     orientation="horizontal",
                     size_hint_y=None,
-                    height=dp(62),
+                    height=dp(60),
                     padding=[dp(10), dp(7)],
                     spacing=dp(8),
                 )
@@ -425,8 +412,9 @@ class MessageCard(RoundedCard):
                 info_col.add_widget(make_label(text=tag, font_size=10, bold=True, color=(0.55, 0.80, 1.0, 1), height=dp(16), force_ascii=True))
                 info_col.add_widget(make_label(text=nm, font_size=12, bold=True, color=(0.95, 0.96, 1.0, 1), height=dp(22), force_ascii=True))
                 med_box.add_widget(info_col)
-                if callable(on_more_media):
-                    dots = SpinningDotsButton(width=38, height=30)
+                # घूमता हुआ ⋮ सिर्फ़ वीडियो के लिए
+                if kind == "video" and callable(on_more_media):
+                    dots = SpinningDotsButton(width=36, height=30)
                     dots.bind(on_release=lambda b, meta=it: on_more_media(meta))
                     med_box.add_widget(dots)
                 self.add_widget(med_box)
@@ -576,7 +564,7 @@ class RedxScreen(BoxLayout):
         self._build()
         self._bind_system()
         self._push_message(
-            "REDX animation and editing engine ready.",
+            "REDX ready.",
             is_user=False,
             speak=False,
         )
@@ -634,25 +622,24 @@ class RedxScreen(BoxLayout):
             pass
 
     def _open_media_menu(self, meta):
-        nm = _clean_ui_text(meta.get("name", "media"), force_ascii=True)
-        kind = _clean_ui_text(meta.get("kind", "photo"), force_ascii=True)
+        nm = _clean_ui_text(meta.get("name", "video_1.mp4"), force_ascii=True)
         path = meta.get("path", "")
         box = BoxLayout(orientation="vertical", spacing=dp(10), padding=[dp(12), dp(12)])
-        box.add_widget(make_label(text=f"{kind.upper()}: {nm}", font_size=13, bold=True, height=dp(26), force_ascii=True))
+        box.add_widget(make_label(text=f"VIDEO: {nm}", font_size=13, bold=True, height=dp(26), force_ascii=True))
 
         copy_b = PillButton(text="Copy Name", height=36, bg=(0.14, 0.25, 0.42, 1), border=(0.35, 0.65, 0.98, 0.60), font_size=12, radius=16, force_ascii=True)
         save_b = PillButton(text="Save Info", height=36, bg=(0.14, 0.36, 0.28, 1), border=(0.35, 0.80, 0.60, 0.60), font_size=12, radius=16, force_ascii=True)
         close_b = PillButton(text="Close", height=36, bg=(0.24, 0.14, 0.18, 1), border=(0.80, 0.40, 0.45, 0.60), font_size=12, radius=16, force_ascii=True)
 
         pop = Popup(
-            title="Media Menu",
+            title="Video Menu",
             content=box,
             size_hint=(0.78, None),
             height=dp(215),
             background_color=(0.08, 0.10, 0.15, 1),
         )
         copy_b.bind(on_release=lambda b: (Clipboard.copy(nm), pop.dismiss()))
-        save_b.bind(on_release=lambda b: (self.bridge.download_media_or_script(text=f"{kind}: {nm}\nPath: {path}"), pop.dismiss()))
+        save_b.bind(on_release=lambda b: (self.bridge.download_media_or_script(text=f"VIDEO: {nm}\nPath: {path}"), pop.dismiss()))
         close_b.bind(on_release=lambda b: pop.dismiss())
 
         box.add_widget(copy_b)
@@ -803,17 +790,14 @@ class RedxScreen(BoxLayout):
         try:
             s = val or ""
             if len(s) > RedxChip.MAX_INPUT_CHARS:
-                s = RedxChip.clip_safe(s, RedxChip.MAX_INPUT_CHARS)
-            sanitized_live = _clean_ui_text(s, force_ascii=False)
-            if sanitized_live != s:
+                clipped = RedxChip.clip_safe(s, RedxChip.MAX_INPUT_CHARS)
                 self._normalizing_input = True
                 try:
-                    instance.text = sanitized_live
+                    instance.text = clipped
                 finally:
                     self._normalizing_input = False
-                s = sanitized_live
-
-            if "\n" in s and len(s) < 220 and s.count("\n") == 1:
+                return
+            if "\n" in s and len(s) < 160 and s.count("\n") == 1:
                 cleaned = " ".join(RedxChip.clip_safe(s, RedxChip.MAX_INPUT_CHARS).split()).strip()
                 self._normalizing_input = True
                 try:
@@ -904,7 +888,7 @@ class RedxScreen(BoxLayout):
             inp = ctx.getContentResolver().openInputStream(uri)
             if not inp:
                 return ""
-            out_p = os.path.join(_app_dir(), f"redx_img_{idx}_{int(time.time())}.jpg")
+            out_p = os.path.join(_app_dir(), f"redx_photo_{idx}_{int(time.time())}.jpg")
             j_buf = autoclass("[B")(65536)
             with open(out_p, "wb") as f:
                 while True:
@@ -949,13 +933,14 @@ class RedxScreen(BoxLayout):
                     path = ""
                     kind = "photo"
                     disp_name = self._get_display_name(uri)
-                    if not disp_name and s.startswith("file://") and os.path.exists(s[7:]):
+                    if s.startswith("file://") and os.path.exists(s[7:]):
                         path = s[7:]
-                        disp_name = os.path.basename(path)
+                        if not disp_name:
+                            disp_name = os.path.basename(path)
                     try:
                         PythonActivity = autoclass("org.kivy.android.PythonActivity")
                         mime = str(PythonActivity.mActivity.getContentResolver().getType(uri) or "").lower()
-                        if "video" in mime:
+                        if "video" in mime or (disp_name and disp_name.lower().endswith((".mp4", ".mov", ".mkv", ".avi"))):
                             kind = "video"
                         else:
                             kind = "photo"

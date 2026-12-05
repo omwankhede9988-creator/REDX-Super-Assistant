@@ -14,6 +14,7 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.image import Image
 from kivy.uix.label import Label
+from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 
@@ -29,7 +30,7 @@ except Exception:
     android_activity = None
     HAS_ANDROID = False
 
-Window.clearcolor = (0.045, 0.048, 0.062, 1)
+Window.clearcolor = (0.042, 0.046, 0.060, 1)
 Window.softinput_mode = "pan"
 
 
@@ -62,7 +63,6 @@ def _find_hindi_font():
         "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
         "/system/fonts/NotoSerifDevanagari-Regular.ttf",
         "/system/fonts/DroidSansDevanagari-Regular.ttf",
-        "/system/fonts/NotoSans-Regular.ttf",
     ]
     for p in candidates:
         try:
@@ -304,6 +304,7 @@ class MessageCard(RoundedCard):
         attachments=None,
         show_caption=True,
         on_download=None,
+        on_more_media=None,
         **kwargs,
     ):
         bg = (0.14, 0.25, 0.45, 1) if is_user else (0.09, 0.10, 0.14, 1)
@@ -334,29 +335,44 @@ class MessageCard(RoundedCard):
             p = it.get("path", "")
             nm = _clean_ui_text(RedxChip.clean_media_name(it.get("name", "media")), force_ascii=True)
             if kind == "photo" and p and os.path.exists(p):
+                img_wrap = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(194), spacing=dp(4))
+                top_bar = BoxLayout(size_hint_y=None, height=dp(22))
+                top_bar.add_widget(make_label(text="PHOTO", font_size=10, bold=True, color=(0.75, 0.88, 1.0, 1), height=dp(20), force_ascii=True))
+                if callable(on_more_media):
+                    dots = PillButton(text="...", width=32, height=22, bg=(0.12, 0.16, 0.24, 1), border=(0.35, 0.52, 0.82, 0.55), font_size=12, radius=11, force_ascii=True)
+                    dots.bind(on_release=lambda b, meta=it: on_more_media(meta))
+                    top_bar.add_widget(dots)
+                img_wrap.add_widget(top_bar)
                 img = Image(
                     source=p,
                     size_hint_y=None,
-                    height=dp(180),
+                    height=dp(168),
                     allow_stretch=True,
                     keep_ratio=True,
                 )
-                self.add_widget(img)
+                img_wrap.add_widget(img)
+                self.add_widget(img_wrap)
                 has_visual = True
             else:
                 med_box = RoundedCard(
                     bg_color=(0.07, 0.08, 0.12, 1),
                     border_color=(0.30, 0.45, 0.72, 0.55),
                     radius=12,
-                    orientation="vertical",
+                    orientation="horizontal",
                     size_hint_y=None,
-                    height=dp(58),
+                    height=dp(60),
                     padding=[dp(10), dp(7)],
-                    spacing=dp(2),
+                    spacing=dp(8),
                 )
-                tag = "VIDEO" if kind == "video" else "PHOTO"
-                med_box.add_widget(make_label(text=tag, font_size=11, bold=True, color=(0.55, 0.80, 1.0, 1), height=dp(17), force_ascii=True))
-                med_box.add_widget(make_label(text=nm, font_size=12, color=(0.95, 0.96, 1.0, 1), height=dp(20), force_ascii=True))
+                info_col = BoxLayout(orientation="vertical", spacing=dp(2))
+                tag = "VIDEO HD" if kind == "video" else "PHOTO"
+                info_col.add_widget(make_label(text=tag, font_size=10, bold=True, color=(0.55, 0.80, 1.0, 1), height=dp(16), force_ascii=True))
+                info_col.add_widget(make_label(text=nm, font_size=12, bold=True, color=(0.95, 0.96, 1.0, 1), height=dp(22), force_ascii=True))
+                med_box.add_widget(info_col)
+                if callable(on_more_media):
+                    dots = PillButton(text="...", width=34, height=28, bg=(0.14, 0.20, 0.30, 1), border=(0.35, 0.55, 0.85, 0.60), font_size=13, radius=14, force_ascii=True)
+                    dots.bind(on_release=lambda b, meta=it: on_more_media(meta))
+                    med_box.add_widget(dots)
                 self.add_widget(med_box)
                 has_visual = True
 
@@ -449,7 +465,7 @@ class AttachmentChipCard(RoundedCard):
             radius=12,
             orientation="horizontal",
             size_hint=(None, None),
-            size=(dp(168), dp(56)),
+            size=(dp(172), dp(58)),
             padding=[dp(6), dp(5)],
             spacing=dp(6),
             **kwargs,
@@ -458,7 +474,7 @@ class AttachmentChipCard(RoundedCard):
         path = item.get("path", "")
         safe_n = _clean_ui_text(RedxChip.clean_media_name(item.get("name", "media")), force_ascii=True)
         if kind == "photo" and path and os.path.exists(path):
-            img = Image(source=path, size_hint=(None, None), size=(dp(44), dp(44)), allow_stretch=True, keep_ratio=True)
+            img = Image(source=path, size_hint=(None, None), size=(dp(46), dp(46)), allow_stretch=True, keep_ratio=True)
             self.add_widget(img)
         else:
             badge = make_label(text="VID" if kind == "video" else "IMG", font_size=11, bold=True, color=(0.55, 0.82, 1.0, 1), size_hint_y=None, height=dp(44), force_ascii=True)
@@ -468,7 +484,7 @@ class AttachmentChipCard(RoundedCard):
 
         lbl = make_label(text=safe_n, font_size=11, color=(0.95, 0.97, 1.0, 1), size_hint_y=None, height=dp(44), force_ascii=True)
         lbl.size_hint_x = None
-        lbl.width = dp(80)
+        lbl.width = dp(82)
         self.add_widget(lbl)
 
         rm_btn = PillButton(
@@ -497,6 +513,7 @@ class RedxScreen(BoxLayout):
         self._pending_media = []
         self._req_media = 9931
         self._req_mic = 9932
+        self._normalizing_input = False
         self.bridge = RedxBridge(app_dir=_app_dir())
         self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech)
         self._build()
@@ -559,6 +576,33 @@ class RedxScreen(BoxLayout):
         except Exception:
             pass
 
+    def _open_media_menu(self, meta):
+        nm = _clean_ui_text(meta.get("name", "media"), force_ascii=True)
+        kind = _clean_ui_text(meta.get("kind", "media"), force_ascii=True)
+        path = meta.get("path", "")
+        box = BoxLayout(orientation="vertical", spacing=dp(10), padding=[dp(12), dp(12)])
+        box.add_widget(make_label(text=f"{kind.upper()}: {nm}", font_size=13, bold=True, height=dp(26), force_ascii=True))
+
+        copy_b = PillButton(text="Copy File Name", height=36, bg=(0.14, 0.25, 0.42, 1), border=(0.35, 0.65, 0.98, 0.60), font_size=12, radius=16, force_ascii=True)
+        save_b = PillButton(text="Save Info", height=36, bg=(0.14, 0.36, 0.28, 1), border=(0.35, 0.80, 0.60, 0.60), font_size=12, radius=16, force_ascii=True)
+        close_b = PillButton(text="Close", height=36, bg=(0.24, 0.14, 0.18, 1), border=(0.80, 0.40, 0.45, 0.60), font_size=12, radius=16, force_ascii=True)
+
+        pop = Popup(
+            title="Media Options",
+            content=box,
+            size_hint=(0.78, None),
+            height=dp(215),
+            background_color=(0.08, 0.10, 0.15, 1),
+        )
+        copy_b.bind(on_release=lambda b: (Clipboard.copy(nm), pop.dismiss()))
+        save_b.bind(on_release=lambda b: (self.bridge.download_media_or_script(text=f"{kind}: {nm}\nPath: {path}"), pop.dismiss()))
+        close_b.bind(on_release=lambda b: pop.dismiss())
+
+        box.add_widget(copy_b)
+        box.add_widget(save_b)
+        box.add_widget(close_b)
+        pop.open()
+
     def _refresh_attach_tray(self):
         self.attach_list.clear_widgets()
         if not self._pending_media:
@@ -567,7 +611,7 @@ class RedxScreen(BoxLayout):
             self.bridge.clear_media()
             return
         self.attach_tray.opacity = 1
-        self.attach_tray.height = dp(66)
+        self.attach_tray.height = dp(68)
         for it in self._pending_media:
             self.attach_list.add_widget(AttachmentChipCard(item=it, on_remove=self._remove_single_attachment))
         first = self._pending_media[0]
@@ -608,10 +652,9 @@ class RedxScreen(BoxLayout):
         top.add_widget(self.stop_btn)
         self.add_widget(top)
 
-        # मल्टी-फ़ोटो / मल्टी-वीडियो प्रीव्यू ट्रे + डिलीट (x) बटन
         self.attach_tray = ScrollView(do_scroll_x=True, do_scroll_y=False, size_hint_y=None, height=dp(0), bar_width=dp(2))
         self.attach_tray.opacity = 0
-        self.attach_list = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(60), spacing=dp(8), padding=[dp(2), dp(2)])
+        self.attach_list = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(62), spacing=dp(8), padding=[dp(2), dp(2)])
         self.attach_list.bind(minimum_width=self.attach_list.setter("width"))
         self.attach_tray.add_widget(self.attach_list)
         self.add_widget(self.attach_tray)
@@ -661,6 +704,8 @@ class RedxScreen(BoxLayout):
             "font_size": dp(15),
             "padding": [dp(6), dp(9)],
         }
+        if FONT_READY:
+            inp_kw["font_name"] = "RedxHindi"
         self.txt_input = TextInput(**inp_kw)
         self.txt_input.bind(text=self._on_text_change)
         self.txt_input.bind(focus=lambda inst, f: Clock.schedule_once(self._scroll_end, 0.18) if f else None)
@@ -696,20 +741,32 @@ class RedxScreen(BoxLayout):
         self.add_widget(composer)
 
     def _on_text_change(self, instance, val):
+        if self._normalizing_input:
+            return
         try:
             s = val or ""
             if len(s) > RedxChip.MAX_INPUT_CHARS:
-                clipped = RedxChip.clip_safe(s, RedxChip.MAX_INPUT_CHARS)
-                if instance.text != clipped:
-                    Clock.schedule_once(lambda dt, c=clipped: setattr(instance, "text", c), 0)
-                return
+                s = RedxChip.clip_safe(s, RedxChip.MAX_INPUT_CHARS)
+            sanitized_live = _clean_ui_text(s, force_ascii=False)
+            if sanitized_live != s:
+                self._normalizing_input = True
+                try:
+                    instance.text = sanitized_live
+                finally:
+                    self._normalizing_input = False
+                s = sanitized_live
+
             if "\n" in s and len(s) < 220 and s.count("\n") == 1:
                 cleaned = " ".join(RedxChip.clip_safe(s, RedxChip.MAX_INPUT_CHARS).split()).strip()
-                instance.text = ""
+                self._normalizing_input = True
+                try:
+                    instance.text = ""
+                finally:
+                    self._normalizing_input = False
                 if cleaned or self._pending_media:
                     self._handle_prompt(cleaned)
         except Exception:
-            pass
+            self._normalizing_input = False
 
     def _pick_media(self, btn=None):
         if not (HAS_ANDROID and autoclass):
@@ -850,6 +907,7 @@ class RedxScreen(BoxLayout):
             attachments=attachments,
             show_caption=show_caption,
             on_download=(None if is_user else self._download_item),
+            on_more_media=self._open_media_menu,
         )
         row = SideChatRow(card=card, is_user=is_user)
         self.feed.add_widget(row)

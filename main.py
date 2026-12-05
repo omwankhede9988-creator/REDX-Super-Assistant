@@ -33,7 +33,7 @@ except Exception:
     HAS_ANDROID = False
 
 Window.clearcolor = (0.04, 0.04, 0.06, 1)
-Window.softinput_mode = "pan"
+Window.softinput_mode = "resize"
 
 
 def _app_dir():
@@ -178,7 +178,7 @@ class HindiSpeaker:
         msg = " ".join(_safe_text(text).split()).strip()
         if not msg:
             return
-        short_msg = msg[:450]
+        short_msg = msg[:500]
         if self._ready and self._tts is not None:
             try:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
@@ -262,7 +262,7 @@ class MessageCard(RoundedCard):
             img = Image(
                 source=image_path,
                 size_hint_y=None,
-                height=dp(150),
+                height=dp(160),
                 allow_stretch=True,
                 keep_ratio=True,
             )
@@ -343,8 +343,8 @@ class RedxScreen(BoxLayout):
         self._last_name = ""
         self._last_kind = ""
         self._pending_photo = ""
-        self._req_media = 9301
-        self._req_mic = 9302
+        self._req_media = 9501
+        self._req_mic = 9502
         self.brain = RedxBrain() if RedxBrain else None
         self.speaker = HindiSpeaker()
         self._build()
@@ -370,11 +370,11 @@ class RedxScreen(BoxLayout):
     def _on_kb(self, win, kh):
         try:
             k = float(kh or 0)
-            if k > dp(40):
-                self.padding = [dp(10), dp(10), dp(10), max(dp(14), k + dp(12))]
+            if k > dp(35):
+                self.padding = [dp(10), dp(10), dp(10), max(dp(16), k + dp(14))]
             else:
                 self.padding = [dp(10), dp(10), dp(10), dp(14)]
-            Clock.schedule_once(self._scroll_end, 0.05)
+            Clock.schedule_once(self._scroll_end, 0.06)
         except Exception:
             pass
 
@@ -391,14 +391,14 @@ class RedxScreen(BoxLayout):
         try:
             with open(p, "r", encoding="utf-8") as f:
                 data = json.load(f) or {}
-            self._notes = list(data.get("notes") or [])[-400:]
+            self._notes = list(data.get("notes") or [])[-500:]
         except Exception:
             pass
 
     def _save_state(self):
         try:
             with open(_state_file(), "w", encoding="utf-8") as f:
-                json.dump({"notes": self._notes[-400:]}, f, ensure_ascii=False)
+                json.dump({"notes": self._notes[-500:]}, f, ensure_ascii=False)
         except Exception:
             pass
 
@@ -459,6 +459,7 @@ class RedxScreen(BoxLayout):
             inp_kw["font_name"] = "RedxHindi"
         self.txt_input = TextInput(**inp_kw)
         self.txt_input.bind(text=self._on_text_change)
+        self.txt_input.bind(focus=lambda inst, f: Clock.schedule_once(self._scroll_end, 0.15) if f else None)
 
         mic_btn = make_button(text="Mic", width=50, height=38, bg=(0.20, 0.23, 0.31, 1), font_size=12, force_ascii=True)
         mic_btn.bind(on_release=self._start_mic)
@@ -476,7 +477,7 @@ class RedxScreen(BoxLayout):
         try:
             s = val or ""
             if "\n" in s:
-                cleaned = " ".join(s.split()).strip()[:6000]
+                cleaned = " ".join(s.split()).strip()[:8000]
                 self.txt_input.text = ""
                 if cleaned or self._pending_photo:
                     self._handle_prompt(cleaned)
@@ -625,10 +626,10 @@ class RedxScreen(BoxLayout):
         if self._busy:
             return
         self._busy = True
-        clean = " ".join(str(prompt or "").split()).strip()[:6000]
+        clean = " ".join(str(prompt or "").split()).strip()[:8000]
         if clean:
             self._notes.append(clean)
-            self._notes = self._notes[-400:]
+            self._notes = self._notes[-500:]
 
         img = image_path or self._pending_photo
         self._pending_photo = ""
@@ -646,7 +647,7 @@ class RedxScreen(BoxLayout):
         threading.Thread(target=lambda: (time.sleep(0.15), Clock.schedule_once(_done, 0)), daemon=True).start()
 
     def _send_text(self, instance=None):
-        raw = " ".join(str(self.txt_input.text or "").split()).strip()[:6000]
+        raw = " ".join(str(self.txt_input.text or "").split()).strip()[:8000]
         if not raw and not self._pending_photo:
             return
         self.txt_input.text = ""

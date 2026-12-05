@@ -26,7 +26,7 @@ class RedxBrain:
         clean = " ".join(RedxChip.sanitize_text(note).split()).strip()
         if clean and len(clean) > 1 and clean not in self.memory_notes:
             self.memory_notes.append(clean)
-            self.memory_notes = self.memory_notes[-200:]
+            self.memory_notes = self.memory_notes[-150:]
 
     def _fix_typos(self, raw_text):
         txt = RedxChip.sanitize_text(raw_text).strip()
@@ -83,7 +83,7 @@ class RedxBrain:
             "theek": "ठीक",
             "thik": "ठीक",
         }
-        tokens = re.findall(r"[A-Za-z0-9\u0900-\u097F]+|[^\w\s]", txt)
+        tokens = re.findall(r"[A-Za-z0-9\u0900-\u097F]+|[^\w\s]", txt[:4000])
         out = []
         keys = list(hinglish_map.keys())
         for tok in tokens:
@@ -102,7 +102,7 @@ class RedxBrain:
         words = set(re.findall(r"[A-Za-z\u0900-\u097F]+", low))
         if words & {"नमस्ते", "हाय", "हेलो", "hi", "hello", "namaste"} and len(words) <= 3:
             return (
-                "नमस्ते! REDX पूरी तरह तैयार है। चाहे हल्की-फुल्की बात करनी हो या 1 से 2 घंटे की गहरी कहानी, एनीमेशन, लाइटिंग, बीजीएम और एडिटिंग प्लान बनाना हो—बताओ क्या शुरू करें?"
+                "नमस्ते! REDX तैयार है। चाहे हल्की-फुल्की बात हो या 1 से 2 घंटे की कहानी, एनीमेशन, लाइटिंग, बीजीएम और एडिटिंग प्लान—बताओ क्या शुरू करें?"
             )
         if "कैसे हो" in low or "क्या हाल" in low or ("kaise" in words and ("ho" in words or "hain" in words)):
             return "एकदम तैयार हूँ! बताओ, आज किस कहानी या एनीमेशन को लोगों के दिल में उतारना है?"
@@ -198,7 +198,7 @@ class RedxBrain:
 
     def _extract_characters(self, text):
         found = []
-        for m in re.finditer(r"(?:^|\n)\s*([A-Za-z\u0900-\u097F]{2,20})\s*[:\-]", text or ""):
+        for m in re.finditer(r"(?:^|\n)\s*([A-Za-z\u0900-\u097F]{2,20})\s*[:\-]", (text or "")[:3000]):
             name = RedxChip.sanitize_text(m.group(1)).strip()
             if name and name not in found:
                 found.append(name)
@@ -207,7 +207,7 @@ class RedxBrain:
         return ", ".join(found[:4])
 
     def _build_scenes(self, text):
-        parts = [p.strip() for p in re.split(r"[.!?\n।]+", text or "") if p.strip()]
+        parts = [p.strip() for p in re.split(r"[.!?\n।]+", (text or "")[:3000]) if p.strip()]
         if not parts:
             return [
                 "सीन 1: कहानी की दमदार शुरुआत और माहौल",
@@ -249,7 +249,7 @@ class RedxBrain:
                 k_hin = "फ़ोटो"
             else:
                 k_hin = self.last_media_kind or "मीडिया"
-            safe_name = RedxChip.clean_media_name(self.last_media_name or "REDX_media")
+            safe_name = RedxChip.clean_media_name(self.last_media_name or "media")
             media_line = f"\nजुड़ा मीडिया: {safe_name} ({k_hin})"
 
         lines = [

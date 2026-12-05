@@ -13,7 +13,7 @@ class RedxBrain:
         if h in self._seen:
             return True
         self._seen.append(h)
-        if len(self._seen) > 50:
+        if len(self._seen) > 60:
             self._seen.pop(0)
         return False
 
@@ -25,33 +25,36 @@ class RedxBrain:
         low = (raw or mn).lower()
 
         if not raw and not mn:
-            return "क्या बनाना या काटना है ओम?"
+            return "Scene, cut, BGM ya thumbnail — kya set karna hai?"
 
-        if any(w in low for w in ("नमस्ते", "hello", "hi ", "hey", "कैसे हो", "क्या हाल")):
-            opts = [
-                "तैयार हूँ ओम। किस सीन या एडिट पर काम करें?",
-                "बोलो ओम, एनीमेशन, कटिंग, BGM या थंबनेल—क्या सेट करना है?",
-                "दिमाग चालू है। सीधा काम बताओ।",
+        if any(w in low for w in ("namaste", "hello", "hi", "hey", "om", "नमस्ते", "कैसे हो")):
+            lines = [
+                "REDX brain active. Character, eyes-lips-motion, wall-bulb-light, BGM-SFX, cuts aur thumbnail — seedha kaam batao.",
+                "Ready. Kis scene, script, video cut, BGM ya thumbnail par kaam karna hai?",
             ]
-            out = opts[self._step % len(opts)]
-        elif any(w in low for w in ("क्या-क्या", "क्या कर सकते", "काम क्या", "what can you do")):
+            out = lines[self._step % len(lines)]
+        elif any(w in low for w in ("kaam", "kya-kya", "kya kar", "animation", "mission", "क्या-क्या", "एनीमेशन")):
             out = (
-                "एनीमेशन (आँख, होंठ/लिप-सिंक, बॉडी, दीवार/रंग/तार/बल्ब/लाइट), "
-                "एडिटिंग (स्मार्ट कट, हुक, रिटेंशन, BGM/SFX), और थंबनेल—सब एक साथ।"
+                "Animation: eyes focus/blink, lip-sync, hands/feet/body motion, wall color/cables/bulb/lighting. "
+                "Editing: smart cut, hook, retention, BGM/SFX, character voice. "
+                "Thumbnail: 1-3 bold words, clear subject pop, high contrast."
+            )
+        elif any(w in low for w in ("edit", "cut", "bgm", "sound", "hook", "एडिट", "कट", "बीजीएम")):
+            out = (
+                "Edit & BGM: slow parts cut karo, 0-4s strong hook rakho, scene pace ke hisab se BGM/SFX aur "
+                "character voice lock karo."
+            )
+        elif any(w in low for w in ("thumbnail", "ctr", "थंबनेल")):
+            out = (
+                "Thumbnail: kam shabd, mota font, saaf subject/expression, wall/background se alag pop aur "
+                "high contrast."
             )
         elif mn:
-            tag = f" ({mk or 'मीडिया'}: {mn})"
-            out = f"मीडिया लॉक{tag}। सुस्त हिस्से काटो, हुक तेज़ रखो, आवाज़ और BGM सीन के हिसाब से सेट करो।"
+            tag = f"{mk or 'media'}: {mn}"
+            out = f"Media locked ({tag}). Boring cuts hatao, hook tight rakho, voice + BGM + lighting match karo."
         else:
-            short_q = re.sub(r"\s+", " ", raw).strip()[:150]
-            if any(k in low for k in ("थंबनेल", "thumbnail", "ctr")):
-                out = f"थंबनेल ({short_q}): 1-3 बोल्ड शब्द, साफ़ चेहरा/कैरेक्टर फोकस, हाई कंट्रास्ट।"
-            elif any(k in low for k in ("कट", "cut", "काट", "एडिट", "edit", "bgm", "बीजीएम", "हुक", "hook")):
-                out = f"एडिट ({short_q}): बोरियत व खिंचाव काटो, 0-4s में हुक, लय के मुताबिक BGM/SFX और तेज़ कट।"
-            elif any(k in low for k in ("एनीमेशन", "animation", "आँख", "आंख", "होंठ", "lip", "कैरेक्टर", "दीवार", "लाइट", "बल्ब", "तार")):
-                out = f"एनीमेशन ({short_q}): आँख-होंठ-बॉडी हरकत, दीवार/रंग/तार/बल्ब लाइटिंग, और किरदार के हिसाब से आवाज़ लॉक।"
-            else:
-                out = f"{short_q} — सीधा और साफ़: अगला कदम क्या है?"
+            q = re.sub(r"\s+", " ", raw).strip()[:160]
+            out = f"{q} -> Animation, cut, BGM aur thumbnail ke hisab se agla step kya lock karna hai?"
 
         out = RedxChip.clip_safe(RedxChip.sanitize_text(out), RedxChip.MAX_RENDER_CHARS).strip()
         if self._is_dup(out):

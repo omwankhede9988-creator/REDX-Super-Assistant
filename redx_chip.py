@@ -3,7 +3,9 @@ import time
 
 
 class RedxChip:
-    MAX_TEXT_LEN = 4000
+    # बड़े पेस्ट (20k-40k+ शब्द) पर Android Kivy को क्रैश से बचाने के लिए सुरक्षित सीमा
+    MAX_INPUT_CHARS = 25000
+    MAX_RENDER_CHARS = 6000
 
     @staticmethod
     def sanitize_text(val):
@@ -13,6 +15,7 @@ class RedxChip:
         cleaned = []
         for ch in s:
             code = ord(ch)
+            # ASCII (इंग्लिश/अंक/चिह्न) और देवनागरी (हिंदी) दोनों को साफ़ रखें
             if code < 128 or (0x0900 <= code <= 0x097F):
                 cleaned.append(ch)
         out = "".join(cleaned)
@@ -24,16 +27,14 @@ class RedxChip:
         base = str(raw_name or "").strip().split("/")[-1].split("\\")[-1]
         if ext and base.lower().endswith(ext.lower()):
             base = base[: -len(ext)]
-        ascii_part = re.sub(r"[^A-Za-z0-9_-]+", "", base)
-        if not ascii_part:
-            ascii_part = f"REDX_{int(time.time())}"
-        if not ascii_part.upper().startswith("REDX"):
-            ascii_part = f"REDX_{ascii_part}"
-        return f"{ascii_part}{ext}" if ext else ascii_part
+        digits_or_alnum = re.sub(r"[^A-Za-z0-9_-]+", "", base)
+        if not digits_or_alnum:
+            digits_or_alnum = str(int(time.time()))
+        return f"{digits_or_alnum}{ext}" if ext else digits_or_alnum
 
     @classmethod
     def clip_safe(cls, text, limit=None):
-        lim = limit or cls.MAX_TEXT_LEN
+        lim = limit or cls.MAX_RENDER_CHARS
         return cls.sanitize_text(text).strip()[:lim]
 
     @staticmethod

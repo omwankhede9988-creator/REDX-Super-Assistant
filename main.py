@@ -52,7 +52,10 @@ def _app_dir():
 def _find_hindi_font():
     base = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
     cwd = os.getcwd()
+    app_d = _app_dir()
     candidates = [
+        os.path.join(app_d, "hindi.ttf"),
+        os.path.join(app_d, "NotoSansDevanagari-Regular.ttf"),
         os.path.join(base, "hindi.ttf"),
         os.path.join(base, "NotoSansDevanagari-Regular.ttf"),
         os.path.join(base, "NotoSansDevanagari-Bold.ttf"),
@@ -92,13 +95,10 @@ def _has_devanagari(text):
 
 
 def _ui_safe_text(text):
-    raw = str(text or "").replace("\ufffd", "").replace("□", "").replace("▯", "")
-    if not FONT_READY and _has_devanagari(raw):
-        cleaned = "".join(ch if (32 <= ord(ch) < 128 or ch in ("\n", "\t")) else " " for ch in raw)
-        cleaned = re.sub(r"[ \t]+", " ", cleaned).strip()
-        return cleaned if cleaned else "REDX"
-    safe = "".join(ch for ch in raw if ch in ("\n", "\t") or (32 <= ord(ch) < 128) or (0x0900 <= ord(ch) <= 0x097F))
-    return RedxChip.sanitize_text(safe)
+    raw = str(text or "")
+    for bad in ("\ufffd", "□", "▯"):
+        raw = raw.replace(bad, "")
+    return RedxChip.sanitize_text(raw)
 
 
 def _friendly_media_name(raw_name, kind="photo", idx=1):
@@ -870,7 +870,6 @@ class RedxScreen(BoxLayout):
         try:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             BitmapFactory = autoclass("android.graphics.BitmapFactory")
-            Bitmap = autoclass("android.graphics.Bitmap")
             CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
             FileOutputStream = autoclass("java.io.FileOutputStream")
             inp2 = PythonActivity.mActivity.getContentResolver().openInputStream(uri)

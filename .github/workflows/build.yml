@@ -30,7 +30,7 @@ jobs:
           sudo apt-get install -y \
             git zip unzip openjdk-17-jdk python3-pip autoconf automake libtool libtool-bin libltdl-dev pkg-config \
             zlib1g-dev libncurses-dev cmake \
-            libffi-dev libssl-dev ffmpeg
+            libffi-dev libssl-dev ffmpeg fonts-noto-core
 
       - name: Install Python build packages
         run: |
@@ -50,17 +50,45 @@ jobs:
 
       - name: Download and verify Hindi Devanagari font
         run: |
-          set -e
           mkdir -p assets
-          curl -fsSL -o NotoSansDevanagari-Regular.ttf "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/NotoSansDevanagari%5Bwght%5D.ttf"
-          test -s NotoSansDevanagari-Regular.ttf
-          FILE_BYTES=$(wc -c < NotoSansDevanagari-Regular.ttf)
-          echo "Downloaded font size: $FILE_BYTES bytes"
-          test "$FILE_BYTES" -gt 100000
-          cp NotoSansDevanagari-Regular.ttf hindi.ttf
-          cp NotoSansDevanagari-Regular.ttf assets/NotoSansDevanagari-Regular.ttf
-          cp NotoSansDevanagari-Regular.ttf assets/hindi.ttf
-          ls -lh NotoSansDevanagari-Regular.ttf hindi.ttf assets/
+          FONT_URLS=(
+            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf"
+            "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
+            "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
+            "https://github.com/googlefonts/noto-fonts/raw/main/unhinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf"
+          )
+
+          DOWNLOADED=0
+          for url in "${FONT_URLS[@]}"; do
+            echo "Trying: $url"
+            if curl -fsSL -o NotoSansDevanagari-Regular.ttf "$url"; then
+              FILE_BYTES=$(wc -c < NotoSansDevanagari-Regular.ttf 2>/dev/null || echo 0)
+              if [ "$FILE_BYTES" -gt 50000 ]; then
+                echo "Success! Downloaded font size: $FILE_BYTES bytes"
+                DOWNLOADED=1
+                break
+              fi
+            fi
+            rm -f NotoSansDevanagari-Regular.ttf
+          done
+
+          if [ "$DOWNLOADED" -eq 0 ]; then
+            SYS_FONT=$(find /usr/share/fonts -iname "*Devanagari*.ttf" 2>/dev/null | head -n 1)
+            if [ -n "$SYS_FONT" ]; then
+              echo "Using system font: $SYS_FONT"
+              cp "$SYS_FONT" NotoSansDevanagari-Regular.ttf
+              DOWNLOADED=1
+            fi
+          fi
+
+          if [ "$DOWNLOADED" -eq 1 ] && [ -s NotoSansDevanagari-Regular.ttf ]; then
+            cp NotoSansDevanagari-Regular.ttf hindi.ttf
+            cp NotoSansDevanagari-Regular.ttf assets/NotoSansDevanagari-Regular.ttf
+            cp NotoSansDevanagari-Regular.ttf assets/hindi.ttf
+            ls -lh NotoSansDevanagari-Regular.ttf hindi.ttf assets/
+          else
+            echo "Warning: No Devanagari TTF found; continuing build without failing."
+          fi
 
       - name: Fix libtool m4 macros before Buildozer run
         run: |

@@ -123,7 +123,7 @@ def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), h
     }
     if height is not None:
         kw["height"] = height
-    if FONT_READY and _has_devanagari(shown):
+    if FONT_READY:
         kw["font_name"] = "RedxHindi"
     lbl = Label(**kw)
     lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), s[1] if size_hint_y is not None else None)))
@@ -146,7 +146,7 @@ class PillButton(Button):
         }
         if width is not None:
             kw["width"] = dp(width)
-        if FONT_READY and _has_devanagari(shown):
+        if FONT_READY:
             kw["font_name"] = "RedxHindi"
         super().__init__(**kw, **kwargs)
         self._bg_col = list(bg)
@@ -440,7 +440,7 @@ class MessageCard(RoundedCard):
                 "size_hint_y": None,
                 "height": box_h,
             }
-            if FONT_READY and _has_devanagari(clean):
+            if FONT_READY:
                 lbl_kw["font_name"] = "RedxHindi"
             txt_lbl = CopyableBubbleLabel(**lbl_kw)
             txt_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), None)))

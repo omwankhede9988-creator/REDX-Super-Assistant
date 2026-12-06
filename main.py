@@ -54,15 +54,15 @@ def _find_hindi_font():
     cwd = os.getcwd()
     app_d = _app_dir()
     candidates = [
-        os.path.join(base, "hindi.ttf"),
         os.path.join(base, "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(base, "hindi.ttf"),
         os.path.join(base, "NotoSansDevanagari-Bold.ttf"),
-        os.path.join(app_d, "hindi.ttf"),
         os.path.join(app_d, "NotoSansDevanagari-Regular.ttf"),
-        os.path.join(cwd, "hindi.ttf"),
+        os.path.join(app_d, "hindi.ttf"),
         os.path.join(cwd, "NotoSansDevanagari-Regular.ttf"),
-        os.path.join(base, "assets", "hindi.ttf"),
+        os.path.join(cwd, "hindi.ttf"),
         os.path.join(base, "assets", "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(base, "assets", "hindi.ttf"),
         "/system/fonts/NotoSansDevanagari-Regular.ttf",
         "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
         "/system/fonts/NotoSerifDevanagari-Regular.ttf",
@@ -96,7 +96,7 @@ def _has_devanagari(text):
 
 def _ui_safe_text(text):
     raw = str(text or "")
-    for bad in ("\ufffd", "□", "▯"):
+    for bad in ("\ufffd", "□", "▯", "☒"):
         raw = raw.replace(bad, "")
     return RedxChip.sanitize_text(raw)
 
@@ -123,7 +123,7 @@ def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), h
     }
     if height is not None:
         kw["height"] = height
-    if FONT_READY and _has_devanagari(shown):
+    if FONT_READY:
         kw["font_name"] = "RedxHindi"
     lbl = Label(**kw)
     lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), s[1] if size_hint_y is not None else None)))
@@ -146,7 +146,7 @@ class PillButton(Button):
         }
         if width is not None:
             kw["width"] = dp(width)
-        if FONT_READY and _has_devanagari(shown):
+        if FONT_READY:
             kw["font_name"] = "RedxHindi"
         super().__init__(**kw, **kwargs)
         self._bg_col = list(bg)

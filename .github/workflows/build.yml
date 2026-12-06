@@ -30,7 +30,7 @@ jobs:
           sudo apt-get install -y \
             git zip unzip openjdk-17-jdk python3-pip autoconf automake libtool libtool-bin libltdl-dev pkg-config \
             zlib1g-dev libncurses-dev cmake \
-            libffi-dev libssl-dev ffmpeg fonts-noto-core
+            libffi-dev libssl-dev ffmpeg fonts-noto-core fonts-roboto
 
       - name: Install Python build packages
         run: |
@@ -48,47 +48,82 @@ jobs:
           ffmpeg -y -f lavfi -i sine=frequency=880:duration=1 redx_assets_pack/sfx/alert_880.wav >/dev/null 2>&1 || true
           du -sh redx_assets_pack || true
 
-      - name: Download and verify Hindi Devanagari font
+      - name: Download and prepare Hindi + English + Digits fonts
         run: |
           mkdir -p assets
-          FONT_URLS=(
+
+          # 1. Hindi Devanagari font
+          HINDI_URLS=(
             "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf"
             "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
             "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
             "https://github.com/googlefonts/noto-fonts/raw/main/unhinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf"
           )
 
-          DOWNLOADED=0
-          for url in "${FONT_URLS[@]}"; do
-            echo "Trying: $url"
+          HINDI_OK=0
+          for url in "${HINDI_URLS[@]}"; do
+            echo "Trying Hindi font: $url"
             if curl -fsSL -o NotoSansDevanagari-Regular.ttf "$url"; then
-              FILE_BYTES=$(wc -c < NotoSansDevanagari-Regular.ttf 2>/dev/null || echo 0)
-              if [ "$FILE_BYTES" -gt 50000 ]; then
-                echo "Success! Downloaded font size: $FILE_BYTES bytes"
-                DOWNLOADED=1
+              BYTES=$(wc -c < NotoSansDevanagari-Regular.ttf 2>/dev/null || echo 0)
+              if [ "$BYTES" -gt 50000 ]; then
+                echo "Hindi font downloaded: $BYTES bytes"
+                HINDI_OK=1
                 break
               fi
             fi
             rm -f NotoSansDevanagari-Regular.ttf
           done
 
-          if [ "$DOWNLOADED" -eq 0 ]; then
-            SYS_FONT=$(find /usr/share/fonts -iname "*Devanagari*.ttf" 2>/dev/null | head -n 1)
-            if [ -n "$SYS_FONT" ]; then
-              echo "Using system font: $SYS_FONT"
-              cp "$SYS_FONT" NotoSansDevanagari-Regular.ttf
-              DOWNLOADED=1
+          if [ "$HINDI_OK" -eq 0 ]; then
+            SYS_HI=$(find /usr/share/fonts -iname "*Devanagari*.ttf" 2>/dev/null | head -n 1)
+            if [ -n "$SYS_HI" ]; then
+              cp "$SYS_HI" NotoSansDevanagari-Regular.ttf
+              HINDI_OK=1
             fi
           fi
 
-          if [ "$DOWNLOADED" -eq 1 ] && [ -s NotoSansDevanagari-Regular.ttf ]; then
+          if [ "$HINDI_OK" -eq 1 ] && [ -s NotoSansDevanagari-Regular.ttf ]; then
             cp NotoSansDevanagari-Regular.ttf hindi.ttf
             cp NotoSansDevanagari-Regular.ttf assets/NotoSansDevanagari-Regular.ttf
             cp NotoSansDevanagari-Regular.ttf assets/hindi.ttf
-            ls -lh NotoSansDevanagari-Regular.ttf hindi.ttf assets/
-          else
-            echo "Warning: No Devanagari TTF found; continuing build without failing."
           fi
+
+          # 2. English + Digits (Latin) font
+          EN_URLS=(
+            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf"
+            "https://github.com/google/fonts/raw/main/ofl/notosans/static/NotoSans-Regular.ttf"
+            "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosans/static/NotoSans-Regular.ttf"
+          )
+
+          EN_OK=0
+          for url in "${EN_URLS[@]}"; do
+            echo "Trying English/Digits font: $url"
+            if curl -fsSL -o NotoSans-Regular.ttf "$url"; then
+              BYTES=$(wc -c < NotoSans-Regular.ttf 2>/dev/null || echo 0)
+              if [ "$BYTES" -gt 50000 ]; then
+                echo "English/Digits font downloaded: $BYTES bytes"
+                EN_OK=1
+                break
+              fi
+            fi
+            rm -f NotoSans-Regular.ttf
+          done
+
+          if [ "$EN_OK" -eq 0 ]; then
+            SYS_EN=$(find /usr/share/fonts -iname "*Roboto*Regular*.ttf" -o -iname "*NotoSans-Regular*.ttf" 2>/dev/null | head -n 1)
+            if [ -n "$SYS_EN" ]; then
+              cp "$SYS_EN" NotoSans-Regular.ttf
+              EN_OK=1
+            fi
+          fi
+
+          if [ "$EN_OK" -eq 1 ] && [ -s NotoSans-Regular.ttf ]; then
+            cp NotoSans-Regular.ttf english.ttf
+            cp NotoSans-Regular.ttf assets/NotoSans-Regular.ttf
+            cp NotoSans-Regular.ttf assets/english.ttf
+          fi
+
+          ls -lh NotoSansDevanagari-Regular.ttf hindi.ttf NotoSans-Regular.ttf english.ttf assets/ 2>/dev/null || true
 
       - name: Fix libtool m4 macros before Buildozer run
         run: |

@@ -1,29 +1,74 @@
 [app]
+
+# (str) Title of your application
 title = REDX
+
+# (str) Package name
 package.name = redxstudio
+
+# (str) Package domain (needed for android/ios packaging)
 package.domain = org.redx.studio
 
+# (str) Source code where the main.py live
 source.dir = .
+
+# (list) Source files to include (let empty to include all the files)
 source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,mp4,ttf,yml,html,css,js
+
+# (list) List of inclusions using pattern matching
+source.include_patterns = assets/*.ttf,*.ttf
+
+# (list) Source files to exclude (let empty to not exclude anything)
 source.exclude_dirs = tests,bin,.git,.github,__pycache__,buildozer
 
+# (str) Application versioning (method 1)
 version = 1.0.0
 
+# (list) Application requirements
 requirements = python3,kivy,pyjnius,pillow,android
 
+# (str) Presplash of the application
+#presplash.filename = %(source.dir)s/data/presplash.png
+
+# (str) Icon of the application
+#icon.filename = %(source.dir)s/data/icon.png
+
+# (list) Supported orientations
+# (one of landscape, sensorLandscape, portrait or all)
 orientation = portrait
+
+# (bool) Indicate if the application should be fullscreen or not
 fullscreen = 0
 
-android.permissions = INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO,RECORD_AUDIO
+# (list) Permissions
+android.permissions = INTERNET,RECORD_AUDIO,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO
+
+# (int) Target Android API, should be as high as possible.
 android.api = 33
+
+# (int) Minimum API required
 android.minapi = 21
+
+# (str) Android NDK version to use
 android.ndk = 25c
+
+# (str) Android SDK build tools version
 android.build_tools_version = 33.0.2
+
+# (bool) Accept SDK license automatically, or show the license in the terminal?
 android.accept_sdk_license = True
+
+# (list) Supported architectures for android build
 android.archs = arm64-v8a
 
+# (str) python-for-android branch to use, defaults to master
 p4a.branch = master
 
 [buildozer]
+
+# (int) Log level (0 = error only, 1 = info, 2 = debug (with command output))
 log_level = 2
+
+# (bool) Display warning if buildozer is run as root
 warn_on_root = 1
+

@@ -54,15 +54,15 @@ def _find_hindi_font():
     cwd = os.getcwd()
     app_d = _app_dir()
     candidates = [
-        os.path.join(app_d, "hindi.ttf"),
-        os.path.join(app_d, "NotoSansDevanagari-Regular.ttf"),
         os.path.join(base, "hindi.ttf"),
         os.path.join(base, "NotoSansDevanagari-Regular.ttf"),
         os.path.join(base, "NotoSansDevanagari-Bold.ttf"),
-        os.path.join(base, "assets", "hindi.ttf"),
-        os.path.join(base, "assets", "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(app_d, "hindi.ttf"),
+        os.path.join(app_d, "NotoSansDevanagari-Regular.ttf"),
         os.path.join(cwd, "hindi.ttf"),
         os.path.join(cwd, "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(base, "assets", "hindi.ttf"),
+        os.path.join(base, "assets", "NotoSansDevanagari-Regular.ttf"),
         "/system/fonts/NotoSansDevanagari-Regular.ttf",
         "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
         "/system/fonts/NotoSerifDevanagari-Regular.ttf",
@@ -429,7 +429,7 @@ class MessageCard(RoundedCard):
 
         if clean and (show_caption or not has_visual):
             lines_est = max(1, sum(max(1, math.ceil(len(ln) / 26.0)) for ln in clean.split("\n")))
-            box_h = max(dp(30), dp(23) * lines_est + dp(14))
+            box_h = max(dp(30), dp(24) * lines_est + dp(14))
             lbl_kw = {
                 "text": clean,
                 "copy_text": clean,
@@ -440,7 +440,7 @@ class MessageCard(RoundedCard):
                 "size_hint_y": None,
                 "height": box_h,
             }
-            if FONT_READY and _has_devanagari(clean):
+            if FONT_READY:
                 lbl_kw["font_name"] = "RedxHindi"
             txt_lbl = CopyableBubbleLabel(**lbl_kw)
             txt_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), None)))
@@ -563,7 +563,7 @@ class RedxScreen(BoxLayout):
         self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech)
         self._build()
         self._bind_system()
-        self._push_message("REDX ready.", is_user=False, speak=False)
+        self._push_message("REDX तैयार है।", is_user=False, speak=False)
 
     def _bind_system(self):
         try:

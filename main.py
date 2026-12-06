@@ -54,6 +54,10 @@ def _find_hindi_font():
     cwd = os.getcwd()
     app_d = _app_dir()
     candidates = [
+        "NotoSansDevanagari-Regular.ttf",
+        "hindi.ttf",
+        "assets/NotoSansDevanagari-Regular.ttf",
+        "assets/hindi.ttf",
         os.path.join(base, "NotoSansDevanagari-Regular.ttf"),
         os.path.join(base, "hindi.ttf"),
         os.path.join(base, "NotoSansDevanagari-Bold.ttf"),
@@ -85,13 +89,6 @@ if HINDI_FONT:
         FONT_READY = True
     except Exception:
         FONT_READY = False
-
-
-def _has_devanagari(text):
-    for ch in str(text or ""):
-        if 0x0900 <= ord(ch) <= 0x097F:
-            return True
-    return False
 
 
 def _ui_safe_text(text):

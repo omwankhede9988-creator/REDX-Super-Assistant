@@ -69,7 +69,7 @@ class RedxBrain:
                 "wall/bulb/light, vehicles/dogs/props, smart cuts + BGM/SFX aur thumbnail hook decide karta hai."
             )
 
-        if any(w in low for w in ("hi", "hello", "hey", "namaste", "namaskar", "om", "i love you", "love you")):
+        if any(w in low for w in ("hi", "hello", "hey", "namaste", "namaskar", "om")):
             greetings = [
                 "REDX Pro mode on. Script ya scene daalo — characters, voice, clothes, BG, cuts aur thumbnail set karte hain.",
                 "Ready. Koi script, dialogue line ya scene bhejo — seedha kaam ka breakdown dete hain.",

@@ -94,47 +94,11 @@ def _has_devanagari(text):
     return False
 
 
-_DEV_MAP = {
-    "\u0905": "a", "\u0906": "aa", "\u0907": "i", "\u0908": "ee", "\u0909": "u", "\u090a": "oo",
-    "\u090f": "e", "\u0910": "ai", "\u0913": "o", "\u0914": "au", "\u0902": "n", "\u0903": "h",
-    "\u0915": "k", "\u0916": "kh", "\u0917": "g", "\u0918": "gh", "\u0919": "ng",
-    "\u091a": "ch", "\u091b": "chh", "\u091c": "j", "\u091d": "jh", "\u091e": "ny",
-    "\u091f": "t", "\u0920": "th", "\u0921": "d", "\u0922": "dh", "\u0923": "n",
-    "\u0924": "t", "\u0925": "th", "\u0926": "d", "\u0927": "dh", "\u0928": "n",
-    "\u092a": "p", "\u092b": "ph", "\u092c": "b", "\u092d": "bh", "\u092e": "m",
-    "\u092f": "y", "\u0930": "r", "\u0932": "l", "\u0935": "v",
-    "\u0936": "sh", "\u0937": "sh", "\u0938": "s", "\u0939": "h",
-    "\u093e": "aa", "\u093f": "i", "\u0940": "ee", "\u0941": "u", "\u0942": "oo",
-    "\u0947": "e", "\u0948": "ai", "\u094b": "o", "\u094c": "au", "\u094d": "",
-    "\u0964": ".", "\u0965": ".",
-}
-
-
-def _devanagari_to_roman(text):
-    out = []
-    for ch in str(text or ""):
-        if ch in _DEV_MAP:
-            out.append(_DEV_MAP[ch])
-        elif 0x0966 <= ord(ch) <= 0x096F:
-            out.append(str(ord(ch) - 0x0966))
-        elif 0x0900 <= ord(ch) <= 0x097F:
-            out.append("")
-        else:
-            out.append(ch)
-    res = "".join(out)
-    res = re.sub(r"[ \t]+", " ", res).strip()
-    return res
-
-
 def _ui_safe_text(text):
     raw = str(text or "")
     for bad in ("\ufffd", "□", "▯", "☒"):
         raw = raw.replace(bad, "")
-    clean = RedxChip.sanitize_text(raw)
-    if not FONT_READY and _has_devanagari(clean):
-        roman = _devanagari_to_roman(clean)
-        return roman if roman else "REDX"
-    return clean
+    return RedxChip.sanitize_text(raw)
 
 
 def _friendly_media_name(raw_name, kind="photo", idx=1):

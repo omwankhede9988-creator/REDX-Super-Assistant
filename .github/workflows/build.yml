@@ -48,12 +48,26 @@ jobs:
           ffmpeg -y -f lavfi -i sine=frequency=880:duration=1 redx_assets_pack/sfx/alert_880.wav >/dev/null 2>&1 || true
           du -sh redx_assets_pack || true
 
+      - name: Download and verify Hindi Devanagari font
+        run: |
+          set -e
+          mkdir -p assets
+          curl -fsSL -o NotoSansDevanagari-Regular.ttf "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/NotoSansDevanagari%5Bwght%5D.ttf"
+          test -s NotoSansDevanagari-Regular.ttf
+          FILE_BYTES=$(wc -c < NotoSansDevanagari-Regular.ttf)
+          echo "Downloaded font size: $FILE_BYTES bytes"
+          test "$FILE_BYTES" -gt 100000
+          cp NotoSansDevanagari-Regular.ttf hindi.ttf
+          cp NotoSansDevanagari-Regular.ttf assets/NotoSansDevanagari-Regular.ttf
+          cp NotoSansDevanagari-Regular.ttf assets/hindi.ttf
+          ls -lh NotoSansDevanagari-Regular.ttf hindi.ttf assets/
+
       - name: Fix libtool m4 macros before Buildozer run
         run: |
           M4_DIR="/usr/share/aclocal"
-          LT_M4_DIR="$(dirname "$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1)")"
-          if [ -n "$LT_M4_DIR" ] && [ "$LT_M4_DIR" != "." ]; then
-            for f in "$LT_M4_DIR"/*.m4; do
+          ALT_M4_DIR="$(dirname "$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1)")"
+          if [ -n "$ALT_M4_DIR" ] && [ "$ALT_M4_DIR" != "." ]; then
+            for f in "$ALT_M4_DIR"/*.m4; do
               [ -e "$f" ] && ln -sf "$f" "$M4_DIR/$(basename "$f")" || true
             done
           fi

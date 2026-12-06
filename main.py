@@ -820,8 +820,10 @@ class RedxScreen(BoxLayout):
         )
         plus_btn.bind(on_release=self._pick_media)
 
+        input_font = HINDI_FONT_NAME if HINDI_FONT_NAME != "Roboto" else ENGLISH_FONT_NAME
+        input_hint = "यहाँ लिखें..." if input_font == "RedxHindi" else "Type here..."
         inp_kw = {
-            "hint_text": "Type or paste...",
+            "hint_text": input_hint,
             "multiline": True,
             "allow_copy": True,
             "background_color": (0, 0, 0, 0),
@@ -832,7 +834,7 @@ class RedxScreen(BoxLayout):
             "padding": [dp(6), dp(9)],
         }
         if FONT_READY:
-            inp_kw["font_name"] = ENGLISH_FONT_NAME
+            inp_kw["font_name"] = input_font
         self.txt_input = TextInput(**inp_kw)
         self.txt_input.bind(focus=lambda inst, f: Clock.schedule_once(self._scroll_end, 0.18) if f else None)
 

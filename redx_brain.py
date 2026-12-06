@@ -21,8 +21,8 @@ class RedxBrain:
     def _extract_focus(self, raw):
         words = re.findall(r"[A-Za-z0-9_\u0900-\u097F]+", raw or "")
         stop = {
-            "hai", "hain", "aur", "ke", "ki", "ka", "ko", "se", "me", "mein", "par",
-            "kya", "kyun", "kaise", "kab", "kahan", "kaun", "batao", "karo", "do", "de",
+            "है", "हैं", "और", "के", "की", "का", "को", "से", "में", "पर",
+            "क्या", "क्यों", "कैसे", "कब", "कहाँ", "कौन", "बताओ", "करो", "दो", "दे",
             "the", "is", "are", "a", "an", "to", "for", "of", "in", "on", "with", "what", "how",
         }
         picked = []
@@ -32,55 +32,49 @@ class RedxBrain:
                 picked.append(w)
             if len(picked) >= 5:
                 break
-        return ", ".join(picked) if picked else "current scene"
+        return "، ".join(picked) if picked else "मौजूदा सीन"
 
     def _build_dynamic_plan(self, low, raw, focus):
         sections = []
 
-        # 1. एक वक्त में बोलने वाले किरदार व संवाद की गति
-        if any(k in low for k in ("bol", "bolna", "bolti", "dialog", "dialogue", "baat", "kirdar", "character", "log", "ek waqt")):
+        if any(k in low for k in ("बोल", "संवाद", "बात", "किरदार", "लोग", "एक वक्त", "bol", "dialog", "character", "log")):
             sections.append(
-                f"Cast & dialogue ({focus}): ek waqt mein 1-2 active speakers rakho; har dialogue 5-10 sec mein crisp rakho "
-                f"aur bina wajah 3+ log ek saath na bolein."
+                f"किरदार और संवाद ({focus}): एक समय में 1-2 किरदार ही बोलें, हर लाइन 5-10 सेकंड में सधी रखें "
+                f"और बेवजह कई लोग एक साथ न बोलें।"
             )
 
-        # 2. आवाज़, टोन और डबिंग
-        if any(k in low for k in ("aawaz", "awaaz", "voice", "tone", "dub", "gussa", "shant", "udar", "sad", "has", "funny", "dar", "fear")):
+        if any(k in low for k in ("आवाज", "टोन", "डब", "गुस्सा", "शांत", "उदास", "हंसी", "डर", "voice", "tone", "dub", "sad", "funny")):
             sections.append(
-                f"Voice & emotion ({focus}): scene ke mood ke mutabik pitch aur pace set karo — tension/serious mein calm & steady, "
-                f"fast action mein sharp delivery, bina artificial overacting ke."
+                f"आवाज़ और भाव ({focus}): सीन के भाव के अनुसार आवाज़ की गति और टोन रखें — "
+                f"गंभीर या तनाव वाले दृश्य में साफ़ और स्थिर आवाज़, और तेज़ दृश्य में चुस्त आवाज़ रखें।"
             )
 
-        # 3. कपड़े, चप्पल/जूते, शरीर, आँख, होंठ और टूटा/चोट वाला हिस्सा
-        if any(k in low for k in ("kapd", "cloth", "shirt", "jacket", "pant", "jeans", "chappal", "shoe", "foot", "hand", "eye", "lip", "tut", "toot", "broken", "chot")):
+        if any(k in low for k in ("कपड़े", "चप्पल", "जूते", "शरीर", "आँख", "होंठ", "टूटा", "चोट", "cloth", "shoe", "foot", "hand", "eye", "lip", "broken")):
             sections.append(
-                f"Body, attire & state ({focus}): kapde, footwear, injury ya broken prop ka state har shot mein same rakho; "
-                f"eyes blink + gaze target + lip-sync + hand/foot movement ko action beat ke saath sync karo."
+                f"शरीर, कपड़े और दृश्य स्थिति ({focus}): कपड़े, चप्पल/जूते, चोट या टूटी चीज़ की स्थिति हर कट में एक जैसी रखें; "
+                f"आँखों का झपकना, देखने की दिशा, होंठों का तालमेल और हाथ-पैर की हरकत को एक्शन के साथ मिलाएँ।"
             )
 
-        # 4. वातावरण, दीवार, बल्ब/लाइट, तार, गाड़ियाँ, कुत्ते/जानवर
-        if any(k in low for k in ("diwar", "wall", "bulb", "light", "wire", "room", "kamra", "gali", "road", "car", "bike", "gaadi", "kutta", "dog", "animal", "bg", "background")):
+        if any(k in low for k in ("दीवार", "बल्ब", "लाइट", "तार", "कमरा", "सड़क", "गाड़ी", "कुत्ता", "जानवर", "बैकग्राउंड", "wall", "bulb", "light", "wire", "car", "dog", "bg")):
             sections.append(
-                f"Environment & X-Y-Z continuity ({focus}): wall texture, bulb/light direction, vehicles, dogs/animals aur props "
-                f"ki position aur movement direction ko cut ke baad bhi consistent rakho."
+                f"वातावरण और निरंतरता ({focus}): दीवार, बल्ब/लाइट की दिशा, गाड़ियाँ, कुत्ते या अन्य चीज़ों की जगह और दिशा "
+                f"हर शॉट में एक जैसी बनाए रखें।"
             )
 
-        # 5. कटिंग, रिटेंशन, BGM और थंबनेल
-        if any(k in low for k in ("cut", "edit", "trim", "hook", "retention", "bgm", "music", "sfx", "sound", "thumb", "thumbnail", "ctr")):
+        if any(k in low for k in ("कट", "एडिट", "हुक", "रिटेंशन", "संगीत", "ध्वनि", "थंबनेल", "cut", "edit", "hook", "bgm", "music", "sfx", "thumb")):
             sections.append(
-                f"Edit, BGM & thumbnail ({focus}): 0-3s hook tight rakho, dead air cut karo, dialogue ke dauran BGM low rakho, "
-                f"aur thumbnail mein 1-3 bold words + sharp expression + clear contrast rakho."
+                f"एडिटिंग, साउंड और थंबनेल ({focus}): शुरुआत के 0-3 सेकंड में मजबूत हुक रखें, फालतू हिस्सा काटें, "
+                f"बोलते समय बैकग्राउंड म्यूजिक धीमा रखें और थंबनेल में कम शब्द व साफ़ भाव रखें।"
             )
 
-        # 6. सामान्य / बेसिक सवाल या किसी भी नए विषय पर सीधा जवाब
         if not sections:
-            prev_hint = f" (pichhla topic: {self._history[-1]})" if self._history else ""
+            prev_hint = f" (पिछला विषय: {self._history[-1]})" if self._history else ""
             sections.append(
-                f"Direct breakdown for '{focus}'{prev_hint}: pehle main subject aur scene goal clear karo, "
-                f"phir active character/voice/props/BG ko action sequence mein jodo, aur end mein tight cut + BGM + thumbnail lock karo."
+                f"'{focus}'{prev_hint} पर सीधा प्लान: पहले मुख्य विषय और दृश्य का मकसद तय करें, "
+                f"फिर किरदार, आवाज़, चीज़ें और बैकग्राउंड को क्रम में जोड़ें, और अंत में सधे कट, साउंड व थंबनेल पक्के करें।"
             )
 
-        return " || ".join(sections)
+        return " | ".join(sections)
 
     def think(self, prompt="", media_path="", media_name="", media_kind=""):
         self._step += 1
@@ -91,22 +85,22 @@ class RedxBrain:
         low = combined.lower()
 
         if not combined:
-            return "Koi script, scene, character, voice, BG, cut ya thumbnail ka point bhejo — turant plan banate hain."
+            return "कोई स्क्रिप्ट, सीन, किरदार, आवाज़, बैकग्राउंड, कट या थंबनेल का विषय भेजें — तुरंत तैयार करते हैं।"
 
-        if any(w in low for w in ("kya karte", "what do you do", "kaam kya", "features", "help")):
+        if any(w in low for w in ("क्या करते", "काम क्या", "मदद", "what do you do", "features", "help")):
             return (
-                "REDX Director: tumhare prompt/script ke hisab se character count, voice tone, clothes/footwear/props, "
-                "wall/bulb/light, vehicles/dogs/BG, smart cuts + BGM/SFX aur thumbnail direction banata hai."
+                "REDX आपकी स्क्रिप्ट और सीन के अनुसार किरदार, आवाज़ का भाव, कपड़े/चीज़ें, "
+                "दीवार/लाइट/बैकग्राउंड, कटिंग/साउंड और थंबनेल की दिशा तैयार करता है।"
             )
 
-        if raw and low in ("hi", "hello", "hey", "namaste", "namaskar", "om"):
-            return "REDX ready hai. Script, scene ya koi bhi sawaal bhejo — seedha kaam ka jawab dete hain."
+        if raw and low in ("hi", "hello", "hey", "namaste", "namaskar", "om", "नमस्ते", "हाय", "हेलो"):
+            return "REDX तैयार है। स्क्रिप्ट, सीन या कोई भी बात लिखें — हिंदी में सीधा जवाब मिलेगा।"
 
         focus = self._extract_focus(combined)
         if mn and not raw:
             out = (
-                f"Media breakdown [{mk or 'file'}: {mn}]: opening hook set karo, slow/extra parts trim karo, "
-                f"voice + BGM/SFX balance karo, aur main frame se thumbnail lock karo."
+                f"मीडिया तैयार [{mk or 'फ़ाइल'}: {mn}]: शुरुआती हुक सेट करें, अनावश्यक हिस्सा काटें, "
+                f"आवाज़ और बैकग्राउंड साउंड संतुलित करें और मुख्य फ्रेम से थंबनेल तय करें।"
             )
         else:
             out = self._build_dynamic_plan(low, raw, focus)
@@ -117,5 +111,5 @@ class RedxBrain:
 
         out = RedxChip.clip_safe(RedxChip.sanitize_text(out), RedxChip.MAX_RENDER_CHARS).strip()
         if self._is_dup(out):
-            out = f"{out} (step {self._step})"
+            out = f"{out} (चरण {self._step})"
         return out

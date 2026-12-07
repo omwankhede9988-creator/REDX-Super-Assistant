@@ -32,7 +32,6 @@ except Exception:
     android_activity = None
     HAS_ANDROID = False
 
-# यहाँ अपना APK / GitHub Release लिंक या लोकल APK पाथ डाल सकते हैं
 APK_DOWNLOAD_URL = ""
 
 Window.clearcolor = (0.042, 0.046, 0.060, 1)
@@ -146,7 +145,7 @@ elif ENGLISH_FONT_NAME == "RedxEnglish" and HINDI_FONT_NAME == "Roboto":
 
 def _strip_markdown_noise(text):
     t = str(text or "")
-    t = re.sub(r"\*\*+", "", t)
+    t = re.sub(r"\*+", "", t)
     t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)
     t = re.sub(r"`{1,3}", "", t)
     return t
@@ -266,27 +265,32 @@ class PillButton(Button):
             pass
 
 
-class SpinningDotsButton(PillButton):
-    def __init__(self, width=48, height=30, **kwargs):
-        super().__init__(
-            text="...",
-            width=width,
-            height=height,
-            bg=(0.14, 0.22, 0.36, 1),
-            border=(0.40, 0.72, 1.0, 0.75),
-            font_size=13,
-            radius=height // 2,
-            **kwargs,
-        )
-        self._angle = 0.0
+class FloatingDots(Label):
+    def __init__(self, **kwargs):
+        use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
+        kw = {
+            "text": "•••",
+            "markup": use_markup,
+            "font_size": dp(22),
+            "bold": True,
+            "color": (0.55, 0.80, 1.0, 1),
+            "halign": "left",
+            "valign": "middle",
+            "size_hint": (None, None),
+            "size": (dp(72), dp(34)),
+        }
+        if FONT_READY:
+            kw["font_name"] = ENGLISH_FONT_NAME
+        super().__init__(**kw, **kwargs)
         self._phase = 0
+        self._angle = 0.0
         with self.canvas.before:
             PushMatrix()
             self._rot = Rotate(angle=0, origin=self.center)
         with self.canvas.after:
             PopMatrix()
         self.bind(center=self._sync_origin)
-        self._ev = Clock.schedule_interval(self._tick_spin, 0.16)
+        self._ev = Clock.schedule_interval(self._tick, 0.22)
 
     def _sync_origin(self, *args):
         try:
@@ -294,12 +298,13 @@ class SpinningDotsButton(PillButton):
         except Exception:
             pass
 
-    def _tick_spin(self, dt):
+    def _tick(self, dt):
         try:
-            self._angle = (self._angle + 30.0) % 360.0
-            self._rot.angle = self._angle
             self._phase = (self._phase + 1) % 3
-            self.set_label([".", "..", "..."][self._phase])
+            self._angle = (self._angle + 18.0) % 360.0
+            self._rot.angle = math.sin(math.radians(self._angle)) * 12.0
+            frames = ["•  ", "•• ", "•••"]
+            self.text = frames[self._phase]
         except Exception:
             pass
 
@@ -439,7 +444,7 @@ class CopyableBubbleLabel(Label):
         return super().on_touch_up(touch)
 
 
-class MessageCard(RoundedCard):
+class MessageCard(BoxLayout):
     def __init__(
         self,
         text="",
@@ -454,19 +459,22 @@ class MessageCard(RoundedCard):
         on_more_media=None,
         **kwargs,
     ):
-        bg = (0.14, 0.25, 0.45, 1) if is_user else (0.09, 0.10, 0.14, 1)
-        bd = (0.32, 0.52, 0.85, 0.55) if is_user else (0.22, 0.26, 0.36, 0.45)
         super().__init__(
-            bg_color=bg,
-            border_color=bd,
-            radius=18,
             orientation="vertical",
             size_hint_y=None,
-            height=dp(44),
-            padding=[dp(12), dp(10)],
+            height=dp(42),
+            padding=[dp(8), dp(6)],
             spacing=dp(6),
             **kwargs,
         )
+
+        if is_user:
+            with self.canvas.before:
+                Color(0.14, 0.25, 0.45, 1)
+                self._u_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(18)])
+                Color(0.32, 0.52, 0.85, 0.55)
+                self._u_bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=dp(1))
+            self.bind(pos=self._sync_user_bg, size=self._sync_user_bg)
 
         items = list(attachments or [])
         if not items and (image_path or media_name):
@@ -515,9 +523,9 @@ class MessageCard(RoundedCard):
                 info_col.add_widget(make_label(text=nm, font_size=12, bold=True, color=(0.95, 0.96, 1.0, 1), height=dp(22)))
                 med_box.add_widget(info_col)
                 if callable(on_more_media):
-                    dots = SpinningDotsButton(width=42, height=28)
-                    dots.bind(on_release=lambda b, meta=it: on_more_media(meta))
-                    med_box.add_widget(dots)
+                    more_b = PillButton(text="•••", width=44, height=28, bg=(0.14, 0.22, 0.36, 1), border=(0.40, 0.72, 1.0, 0.75), font_size=12, radius=14)
+                    more_b.bind(on_release=lambda b, meta=it: on_more_media(meta))
+                    med_box.add_widget(more_b)
                 self.add_widget(med_box)
                 has_visual = True
             else:
@@ -546,8 +554,8 @@ class MessageCard(RoundedCard):
                 "text": _to_mixed_markup(clean) if use_markup else clean,
                 "markup": use_markup,
                 "copy_text": clean,
-                "font_size": dp(15),
-                "color": (0.97, 0.98, 1.0, 1),
+                "font_size": dp(15.5),
+                "color": (0.97, 0.98, 1.0, 1) if is_user else (0.94, 0.95, 0.98, 1),
                 "halign": "left",
                 "valign": "top",
                 "size_hint_y": None,
@@ -587,11 +595,19 @@ class MessageCard(RoundedCard):
 
         self._recompute_height()
 
+    def _sync_user_bg(self, *args):
+        try:
+            self._u_bg.pos = self.pos
+            self._u_bg.size = self.size
+            self._u_bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(18))
+        except Exception:
+            pass
+
     def _recompute_height(self, *args):
         if not self.children:
             self.height = dp(38)
             return
-        total = dp(20) + dp(6) * (len(self.children) - 1)
+        total = dp(14) + dp(6) * (len(self.children) - 1)
         for ch in self.children:
             total += max(dp(20), float(ch.height or 0))
         self.height = max(dp(38), total)
@@ -599,21 +615,9 @@ class MessageCard(RoundedCard):
 
 class ThinkingRow(BoxLayout):
     def __init__(self, **kwargs):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(42), **kwargs)
-        card = RoundedCard(
-            bg_color=(0.09, 0.10, 0.14, 1),
-            border_color=(0.24, 0.34, 0.52, 0.50),
-            radius=16,
-            orientation="horizontal",
-            size_hint=(None, None),
-            size=(dp(120), dp(40)),
-            padding=[dp(10), dp(5)],
-            spacing=dp(8),
-        )
-        self.dots = SpinningDotsButton(width=44, height=28)
-        card.add_widget(self.dots)
-        card.add_widget(make_label(text="REDX", font_size=12, bold=True, color=(0.75, 0.85, 1.0, 1), height=dp(26)))
-        self.add_widget(card)
+        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(36), padding=[dp(10), dp(2)], **kwargs)
+        self.dots = FloatingDots()
+        self.add_widget(self.dots)
         self.add_widget(BoxLayout())
 
     def cleanup(self):
@@ -632,13 +636,13 @@ class SideChatRow(BoxLayout):
             **kwargs,
         )
         if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.14))
-            card.size_hint_x = 0.86
+            self.add_widget(BoxLayout(size_hint_x=0.16))
+            card.size_hint_x = 0.84
             self.add_widget(card)
         else:
-            card.size_hint_x = 0.86
+            card.size_hint_x = 0.96
             self.add_widget(card)
-            self.add_widget(BoxLayout(size_hint_x=0.14))
+            self.add_widget(BoxLayout(size_hint_x=0.04))
 
         card.bind(height=lambda inst, val: setattr(self, "height", val))
 
@@ -800,7 +804,7 @@ class RedxScreen(BoxLayout):
         link = (APK_DOWNLOAD_URL or os.environ.get("REDX_APK_URL") or "").strip()
         if not link:
             self._push_message(
-                "APK डाउनलोड लिंक अभी सेट नहीं है। GitHub Release या APK का लिंक जोड़ते ही यहाँ से सीधे खुल जाएगा।",
+                "APK डाउनलोड लिंक अभी सेट नहीं है। लिंक जोड़ते ही यहाँ से सीधे खुल जाएगा।",
                 is_user=False,
                 speak=False,
                 allow_download=False,
@@ -1190,17 +1194,13 @@ class RedxScreen(BoxLayout):
         except Exception:
             pass
 
-    def _is_downloadable_output(self, reply_text, media_path="", media_kind=""):
-        if media_path and os.path.exists(media_path):
+    def _is_thumbnail_or_video_output(self, reply_text, media_path="", media_kind=""):
+        if media_kind == "video":
             return True
-        if media_kind in ("photo", "video") and media_path:
-            return True
-        t = str(reply_text or "").lower()
-        keywords = [
-            "thumbnail", "थंबनेल", "edited video", "एडिटेड वीडियो", "वीडियो एडिट",
-            "scene by scene", "सीन", "script", "स्क्रिप्ट", "voiceover", "वॉइस डबिंग",
-        ]
-        return any(k in t for k in keywords) and len(t.strip()) > 60
+        if media_kind == "photo":
+            t = str(reply_text or "").lower()
+            return any(k in t for k in ["thumbnail", "थंबनेल", "thumb", "photo", "फोटो", "इमेज", "image"])
+        return False
 
     def _push_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=True, speak=True, allow_download=False):
         card = MessageCard(
@@ -1275,7 +1275,7 @@ class RedxScreen(BoxLayout):
     def _finish_prompt(self, reply, media_path="", media_kind=""):
         self._hide_thinking()
         self._busy = False
-        can_dl = self._is_downloadable_output(reply, media_path=media_path, media_kind=media_kind)
+        can_dl = self._is_thumbnail_or_video_output(reply, media_path=media_path, media_kind=media_kind)
         self._push_message(reply, is_user=False, speak=True, allow_download=can_dl)
 
     def _send_text(self, instance=None):

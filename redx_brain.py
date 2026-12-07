@@ -65,7 +65,7 @@ def _build_ssl_context():
 
 
 class RedxBrain:
-    def __init__(self, api_key=None, model="gemini-2.5-flash"):
+    def __init__(self, api_key=None, model="gemini-3.5-flash-lite"):
         self._seen = []
         self._history = []
         self._step = 0
@@ -76,7 +76,7 @@ class RedxBrain:
             or _load_key_from_files()
             or DEFAULT_KEY
         ).strip()
-        self._model = model
+        self._model = model or "gemini-3.5-flash-lite"
         self._memory = {
             "hair_clothes": [],
             "speakers": [],
@@ -101,7 +101,7 @@ class RedxBrain:
         words = re.findall(r"[A-Za-z0-9_\u0900-\u097F]+", raw or "")
         stop = {
             "है", "हैं", "और", "के", "की", "का", "को", "में", "से", "था",
-            "था", "कैसे", "क्या", "क्यों", "कौन", "वाली", "वाले", "ही", "ये",
+            "कैसे", "क्या", "क्यों", "कौन", "वाली", "वाले", "ही", "ये",
             "the", "is", "are", "a", "an", "to", "for", "of", "in", "on",
         }
         picked = []
@@ -256,4 +256,3 @@ class RedxBrain:
         if self._is_dup(out):
             out = f"{out} "
         return out
-

@@ -71,4 +71,3 @@ log_level = 2
 
 # (bool) Display warning if buildozer is run as root
 warn_on_root = 1
-

@@ -2,9 +2,15 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import urllib.error
 import urllib.request
 from redx_chip import RedxChip
+
+try:
+    import certifi
+except Exception:
+    certifi = None
 
 DEFAULT_KEY = ""
 
@@ -39,6 +45,23 @@ def _load_key_from_files():
         except Exception:
             pass
     return ""
+
+
+def _build_ssl_context():
+    if certifi is not None:
+        try:
+            ca_file = certifi.where()
+            if ca_file and os.path.exists(ca_file):
+                return ssl.create_default_context(cafile=ca_file)
+        except Exception:
+            pass
+    try:
+        return ssl.create_default_context()
+    except Exception:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
 
 
 class RedxBrain:
@@ -165,9 +188,10 @@ class RedxBrain:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
+        ssl_ctx = _build_ssl_context()
 
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            with urllib.request.urlopen(req, timeout=20, context=ssl_ctx) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
                 candidates = data.get("candidates") or []
                 if not candidates:

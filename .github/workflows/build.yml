@@ -119,12 +119,17 @@ jobs:
           fi
 
           if [ "$EN_OK" -eq 1 ] && [ -s NotoSans-Regular.ttf ]; then
-            cp NotoSansDevanagari-Regular.ttf english.ttf
+            cp NotoSans-Regular.ttf english.ttf
             cp NotoSans-Regular.ttf assets/NotoSans-Regular.ttf
             cp NotoSans-Regular.ttf assets/english.ttf
           fi
 
           ls -lh NotoSansDevanagari-Regular.ttf hindi.ttf NotoSans-Regular.ttf english.ttf assets/ 2>/dev/null || true
+
+      - name: Inject GEMINI_API_KEY into APK assets
+        run: |
+          mkdir -p assets
+          printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
 
       - name: Fix libtool m4 macros before Buildozer run
         run: |

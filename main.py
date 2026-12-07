@@ -289,9 +289,9 @@ class FloatingDots(BoxLayout):
             )
             lbl = Label(
                 text="•",
-                font_size=dp(24),
+                font_size=dp(25),
                 bold=True,
-                color=(0.45, 0.78, 1.0, 0.9),
+                color=(1.0, 1.0, 1.0, 0.95),
                 size_hint=(1, 1),
                 halign="center",
                 valign="middle",
@@ -311,7 +311,7 @@ class FloatingDots(BoxLayout):
                 lift = max(0.0, wave) * dp(6.0)
                 alpha = 0.35 + 0.65 * max(0.0, wave)
                 slot.padding = [0, dp(2) + lift, 0, max(0.0, dp(2) - lift * 0.5)]
-                dot.color = (0.42, 0.76, 1.0, alpha)
+                dot.color = (1.0, 1.0, 1.0, alpha)
         except Exception:
             pass
 
@@ -1199,12 +1199,11 @@ class RedxScreen(BoxLayout):
             pass
 
     def _is_thumbnail_or_video_output(self, reply_text, media_path="", media_kind=""):
-        if media_kind == "video":
-            return True
-        if media_kind == "photo":
-            t = str(reply_text or "").lower()
-            return any(k in t for k in ["thumbnail", "थंबनेल", "thumb", "photo", "फोटो", "इमेज", "image"])
-        return False
+        t = str(reply_text or "").lower()
+        created_words = ["बन गया", "बन गई", "तैयार है", "तैयार हो गया", "तैयार हो गई", "बना दिया", "बना दी", "एडिट हो गया", "एडिट हो गई", "generated", "edited", "ready", "saved"]
+        output_words = ["video", "वीडियो", "animation", "एनिमेशन", "thumbnail", "थंबनेल", "thumb", "photo", "फोटो", "इमेज", "image"]
+        has_output_type = any(k in t for k in output_words) or (media_kind in ("video", "photo") and bool(media_path) and os.path.exists(media_path) and any(w in t for w in created_words))
+        return has_output_type and any(w in t for w in created_words)
 
     def _push_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=True, speak=True, allow_download=False):
         card = MessageCard(

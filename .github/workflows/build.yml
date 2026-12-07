@@ -2,12 +2,14 @@ name: Build REDX Android APK
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: ["main", "master"]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
     steps:
       - name: Checkout repository
@@ -28,9 +30,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk python3-pip autoconf automake libtool libtool-bin libltdl-dev pkg-config \
-            zlib1g-dev libncurses-dev cmake \
-            libffi-dev libssl-dev ffmpeg fonts-noto-core fonts-roboto
+            git zip unzip openjdk-17-jdk python3-pip autoconf automake libtool libltdl-dev pkg-config \
+            libncurses-dev cmake \
+            libssl-dev ffmpeg fonts-noto-core fonts-roboto
 
       - name: Install Python build packages
         run: |
@@ -46,7 +48,7 @@ jobs:
           fi
           ffmpeg -y -f lavfi -i sine=frequency=440:duration=1 redx_assets_pack/sfx/hit_440.wav >/dev/null 2>&1 || true
           ffmpeg -y -f lavfi -i sine=frequency=880:duration=1 redx_assets_pack/sfx/alert_880.wav >/dev/null 2>&1 || true
-          du -sh redx_assets_pack || true
+          ls -lh redx_assets_pack || true
 
       - name: Download and prepare Hindi + English + Digits fonts
         run: |
@@ -57,7 +59,6 @@ jobs:
             "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf"
             "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
             "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
-            "https://github.com/googlefonts/noto-fonts/raw/main/unhinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf"
           )
 
           HINDI_OK=0
@@ -118,7 +119,7 @@ jobs:
           fi
 
           if [ "$EN_OK" -eq 1 ] && [ -s NotoSans-Regular.ttf ]; then
-            cp NotoSans-Regular.ttf english.ttf
+            cp NotoSansDevanagari-Regular.ttf english.ttf
             cp NotoSans-Regular.ttf assets/NotoSans-Regular.ttf
             cp NotoSans-Regular.ttf assets/english.ttf
           fi
@@ -148,10 +149,10 @@ jobs:
               mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
             fi
           fi
-          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+          if [ ! -x "$SDK_DIR/tools/bin/sdkmanager" ]; then
             ln -sf "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "$SDK_DIR/tools/bin/sdkmanager"
-            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2" || true
           fi
+          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2" || true
 
       - name: Build Android APK with Buildozer
         run: |

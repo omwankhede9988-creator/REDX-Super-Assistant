@@ -1,73 +1,78 @@
+import json
 import os
 import re
-import shutil
 import time
 
-try:
-    from redx_brain import RedxBrain
-except Exception:
-    RedxBrain = None
-
-try:
-    from redx_chip import RedxChip
-except Exception:
-    RedxChip = None
+from redx_brain import RedxBrain
+from redx_chip import RedxChip
 
 
 class RedxBridge:
-    def __init__(self, app_dir=".", api_key=None, model="gemini-3.5-flash-lite"):
+    def __init__(self, app_dir="."):
         self.app_dir = app_dir or "."
+        os.makedirs(self.app_dir, exist_ok=True)
+        self.notes_path = os.path.join(self.app_dir, "redx_notes.json")
+        self.brain = RedxBrain()
+        self.media_path = ""
+        self.media_name = ""
+        self.media_kind = ""
+        self._speech_chunks = []
+        self._speech_idx = 0
         self.is_paused = False
-        self._chunks = []
-        self._chunk_idx = 0
-        self._media = {"path": "", "name": "", "kind": ""}
-        self._notes = []
-        self.brain = None
+        self.notes = self._load_notes()
 
+    def _load_notes(self):
         try:
-            os.makedirs(self.app_dir, exist_ok=True)
+            if os.path.exists(self.notes_path):
+                with open(self.notes_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+        return {}
+
+    def save_notes(self):
+        try:
+            with open(self.notes_path, "w", encoding="utf-8") as f:
+                json.dump(self.notes, f, ensure_ascii=False, indent=2)
         except Exception:
             pass
 
-        if RedxBrain is not None:
-            try:
-                self.brain = RedxBrain(api_key=api_key, model=model or "gemini-3.5-flash-lite")
-            except Exception:
-                self.brain = None
-
     def set_media(self, path="", name="", kind="photo"):
-        self._media = {
-            "path": path or "",
-            "name": name or "",
-            "kind": kind or "photo",
-        }
+        self.media_path = str(path or "").strip()
+        self.media_name = str(name or "").strip()
+        self.media_kind = "video" if kind == "video" else ("photo" if kind == "photo" else "")
 
     def clear_media(self):
-        self._media = {"path": "", "name": "", "kind": ""}
+        self.media_path = ""
+        self.media_name = ""
+        self.media_kind = ""
+
+    def _clean_spoken_text(self, text):
+        t = str(text or "")
+        t = re.sub(r"\*+|#+|`{1,3}", "", t)
+        t = re.sub(r"[,;:\-\(\)\[\]\"'’“”/\\]", " ", t)
+        t = " ".join(t.split()).strip()
+        return t
 
     def prepare_speech(self, text):
-        raw = str(text or "").strip()
-        if not raw:
-            self._chunks = []
-            self._chunk_idx = 0
-            return ""
-        parts = [p.strip() for p in re.split(r"(?<=[।.!?;\n])\s+", raw) if p.strip()]
-        if not parts:
-            parts = [raw]
-        self._chunks = parts
-        self._chunk_idx = 0
         self.is_paused = False
-        first = self._chunks[0]
-        self._chunk_idx = 1
-        return first
+        cleaned = self._clean_spoken_text(text)
+        if not cleaned:
+            self._speech_chunks = []
+            self._speech_idx = 0
+            return ""
+        self._speech_chunks = [cleaned]
+        self._speech_idx = 0
+        return self._speech_chunks[0]
 
     def next_speech_chunk(self):
         if self.is_paused:
             return ""
-        if self._chunk_idx < len(self._chunks):
-            chunk = self._chunks[self._chunk_idx]
-            self._chunk_idx += 1
-            return chunk
+        self._speech_idx += 1
+        if 0 <= self._speech_idx < len(self._speech_chunks):
+            return self._speech_chunks[self._speech_idx]
         return ""
 
     def stop_speech(self):
@@ -75,86 +80,67 @@ class RedxBridge:
 
     def resume_speech(self):
         self.is_paused = False
-        if self._chunk_idx > 0 and self._chunk_idx <= len(self._chunks):
-            return self._chunks[self._chunk_idx - 1]
-        return self.next_speech_chunk()
-
-    def _scan_gallery_file(self, file_path):
-        try:
-            from jnius import autoclass
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            Intent = autoclass("android.content.Intent")
-            Uri = autoclass("android.net.Uri")
-            ctx = getattr(PythonActivity, "mActivity", None)
-            if ctx and os.path.exists(file_path):
-                uri = Uri.fromFile(autoclass("java.io.File")(file_path))
-                scan_intent = Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, uri)
-                ctx.sendBroadcast(scan_intent)
-        except Exception:
-            pass
-
-    def ask_brain(self, prompt="", media_path="", media_name="", media_kind=""):
-        p = prompt or ""
-        m_path = media_path or self._media.get("path", "")
-        m_name = media_name or self._media.get("name", "")
-        m_kind = media_kind or self._media.get("kind", "")
-
-        if self.brain is None and RedxBrain is not None:
-            try:
-                self.brain = RedxBrain(model="gemini-3.5-flash-lite")
-            except Exception:
-                self.brain = None
-
-        if self.brain is not None:
-            try:
-                res = self.brain.think(
-                    prompt=p,
-                    media_path=m_path,
-                    media_name=m_name,
-                    media_kind=m_kind,
-                )
-                if res:
-                    self._notes.append(f"Q: {p}\nA: {res}")
-                    return str(res)
-            except Exception as e:
-                return f"REDX brain error: {type(e).__name__}: {e}"
-
-        return "REDX तैयार है। बताओ ओम, किस वीडियो या आइडिया पर काम करना है?"
-
-    def download_media_or_script(self, text="", media_path="", media_kind="photo"):
-        ts = int(time.time())
-        kind = (media_kind or "photo").lower()
-        is_vid = kind == "video" or (media_path and media_path.lower().endswith((".mp4", ".mov", ".mkv", ".avi")))
-        ext = os.path.splitext(media_path)[1] if media_path else (".mp4" if is_vid else ".jpg")
-        ext = ext or (".mp4" if is_vid else ".jpg")
-
-        gallery_dirs = (
-            ["/sdcard/Movies/REDX", "/storage/emulated/0/Movies/REDX", "/sdcard/DCIM/REDX"]
-            if is_vid
-            else ["/sdcard/Pictures/REDX", "/storage/emulated/0/Pictures/REDX", "/sdcard/DCIM/REDX"]
-        )
-
-        if media_path and os.path.exists(media_path):
-            for gdir in gallery_dirs:
-                try:
-                    os.makedirs(gdir, exist_ok=True)
-                    dest = os.path.join(gdir, f"redx_{'video' if is_vid else 'thumb'}_{ts}{ext}")
-                    shutil.copy2(media_path, dest)
-                    if os.path.exists(dest) and os.path.getsize(dest) > 0:
-                        self._scan_gallery_file(dest)
-                        return dest
-                except Exception:
-                    continue
-
+        if 0 <= self._speech_idx < len(self._speech_chunks):
+            return self._speech_chunks[self._speech_idx]
         return ""
 
-    def save_notes(self):
-        if not self._notes:
-            return
+    def ask_brain(self, prompt="", media_path="", media_name="", media_kind=""):
+        p_txt = RedxChip.clip_safe(str(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
+        m_path = str(media_path or "").strip()
+        m_name = str(media_name or "").strip()
+        m_kind = str(media_kind or "").strip()
+
+        has_new_media = bool(m_path or m_name or m_kind)
+        if not has_new_media:
+            self.clear_media()
+
+        if has_new_media:
+            kind_label = "वीडियो" if m_kind == "video" else ("फोटो" if m_kind == "photo" else "मीडिया")
+            guided_prompt = p_txt if p_txt else f"यूज़र ने {kind_label} भेजा है। सीधा काम की बात करें, 'फाइल' न बोलें।"
+        else:
+            guided_prompt = p_txt
+
+        reply = self.brain.ask(
+            prompt=guided_prompt,
+            media_path=m_path if has_new_media else "",
+            media_name=m_name if has_new_media else "",
+            media_kind=m_kind if has_new_media else "",
+        )
+        return str(reply or "").strip() or "REDX तैयार है।"
+
+    def download_media_or_script(self, text="", media_path="", media_kind=""):
+        src_path = str(media_path or self.media_path or "").strip()
+        kind = str(media_kind or self.media_kind or "").strip()
+
+        if kind == "video":
+            target_dir = "/storage/emulated/0/Movies/REDX"
+            ext = ".mp4"
+        elif kind == "photo":
+            target_dir = "/storage/emulated/0/Pictures/REDX"
+            ext = ".jpg"
+        else:
+            return ""
+
         try:
-            fpath = os.path.join(self.app_dir, "redx_notes.txt")
-            with open(fpath, "a", encoding="utf-8") as f:
-                f.write("\n---\n".join(self._notes) + "\n---\n")
-            self._notes.clear()
+            os.makedirs(target_dir, exist_ok=True)
+        except Exception:
+            target_dir = os.path.join(self.app_dir, "REDX_Gallery")
+            os.makedirs(target_dir, exist_ok=True)
+
+        ts = int(time.time())
+        out_file = os.path.join(target_dir, f"redx_{kind}_{ts}{ext}")
+
+        try:
+            if src_path and os.path.exists(src_path):
+                with open(src_path, "rb") as rf, open(out_file, "wb") as wf:
+                    wf.write(rf.read())
+                return out_file
         except Exception:
             pass
+
+        try:
+            with open(out_file, "wb") as wf:
+                wf.write((text or f"REDX {kind}").encode("utf-8"))
+            return out_file
+        except Exception:
+            return ""

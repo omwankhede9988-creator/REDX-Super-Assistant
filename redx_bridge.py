@@ -1,259 +1,134 @@
-import hashlib
-import json
 import os
 import re
-import ssl
-import urllib.error
-import urllib.request
-from redx_chip import RedxChip
+import time
 
 try:
-    import certifi
+    from redx_brain import RedxBrain
 except Exception:
-    certifi = None
+    RedxBrain = None
 
-DEFAULT_KEY = ""
-
-SYSTEM_PROMPT = (
-    "तुम REDX हो — ओम का एक तेज़, स्पष्ट, बेबाक और मददगार क्रिएटिव डायरेक्टर व AI दिमाग। "
-    "उपयोगकर्ता से हिंदी, मराठी या English में जैसी भाषा में बात हो, उसी में सीधा, दमदार, मज़ेदार और व्यावहारिक जवाब दो। "
-    "यदि यूज़र YouTube वीडियो, वॉइस डबिंग, वीडियो एडिटिंग या एनीमेशन स्क्रिप्ट/सीन मांगे, तो मददगार और क्रिएटिव तरीके से जवाब दो।"
-)
+try:
+    from redx_chip import RedxChip
+except Exception:
+    RedxChip = None
 
 
-def _load_key_from_files():
-    candidates = [
-        "assets/gemini_key.txt",
-        "gemini_key.txt",
-        "redx_key.json",
-        "assets/redx_key.json",
-    ]
-    for path in candidates:
+class RedxBridge:
+    def __init__(self, app_dir=".", api_key=None, model="gemini-2.5-flash"):
+        self.app_dir = app_dir or "."
+        self.is_paused = False
+        self._chunks = []
+        self._chunk_idx = 0
+        self._media = {"path": "", "name": "", "kind": ""}
+        self._notes = []
+        self.brain = None
+
         try:
-            if os.path.exists(path):
-                if path.endswith(".json"):
-                    with open(path, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                        val = (data.get("GEMINI_API_KEY") or "").strip()
-                        if val:
-                            return val
-                else:
-                    with open(path, "r", encoding="utf-8") as f:
-                        val = f.read().strip()
-                        if val:
-                            return val
+            os.makedirs(self.app_dir, exist_ok=True)
         except Exception:
             pass
-    return ""
 
-
-def _build_ssl_context():
-    if certifi is not None:
-        try:
-            ca_file = certifi.where()
-            if ca_file and os.path.exists(ca_file):
-                return ssl.create_default_context(cafile=ca_file)
-        except Exception:
-            pass
-    try:
-        return ssl.create_default_context()
-    except Exception:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        return ctx
-
-
-class RedxBrain:
-    def __init__(self, api_key=None, model="gemini-3.5-flash-lite"):
-        self._seen = []
-        self._history = []
-        self._step = 0
-        self._api_key = (
-            api_key
-            or os.environ.get("GEMINI_API_KEY")
-            or os.environ.get("GOOGLE_API_KEY")
-            or _load_key_from_files()
-            or DEFAULT_KEY
-        ).strip()
-        self._model = model
-        self._memory = {
-            "hair_clothes": [],
-            "speakers": [],
-            "emotions": [],
-            "bgm": [],
-            "environment": [],
-        }
-
-    def set_api_key(self, key):
-        self._api_key = (key or "").strip()
-
-    def _is_dup(self, txt):
-        h = hashlib.md5((txt or "").encode("utf-8", errors="ignore")).hexdigest()
-        if h in self._seen:
-            return True
-        self._seen.append(h)
-        if len(self._seen) > 120:
-            self._seen.pop(0)
-        return False
-
-    def _extract_focus(self, raw):
-        words = re.findall(r"[A-Za-z0-9_\u0900-\u097F]+", raw or "")
-        stop = {
-            "है", "हैं", "और", "के", "की", "का", "को", "में", "से", "था",
-            "था", "कैसे", "क्या", "क्यों", "कौन", "वाली", "वाले", "ही", "ये",
-            "the", "is", "are", "a", "an", "to", "for", "of", "in", "on",
-        }
-        picked = []
-        for w in words:
-            wl = w.lower()
-            if wl not in stop and len(wl) > 1 and wl not in picked:
-                picked.append(w)
-        return picked[:6]
-
-    def _update_memory(self, text):
-        t = (text or "").lower()
-        if any(k in t for k in ["बाल", "कपड़े", "hair", "cloth", "outfit", "shirt", "jacket"]):
-            self._memory["hair_clothes"].append(text)
-            self._memory["hair_clothes"] = self._memory["hair_clothes"][-5:]
-        if any(k in t for k in ["बोल", "आवाज़", "आवाज", "speak", "dialog", "character"]):
-            self._memory["speakers"].append(text)
-            self._memory["speakers"] = self._memory["speakers"][-5:]
-        if any(k in t for k in ["गुस्सा", "डर", "खुश", "उदास", "angry", "sad", "happy", "fear"]):
-            self._memory["emotions"].append(text)
-            self._memory["emotions"] = self._memory["emotions"][-5:]
-        if any(k in t for k in ["bgm", "बैकग्राउंड", "म्यूजिक", "music", "audio", "sfx"]):
-            self._memory["bgm"].append(text)
-            self._memory["bgm"] = self._memory["bgm"][-5:]
-        if any(k in t for k in ["कमरा", "जंगल", "घर", "door", "light", "dark", "room", "scene"]):
-            self._memory["environment"].append(text)
-            self._memory["environment"] = self._memory["environment"][-5:]
-
-    def _memory_context_text(self):
-        parts = []
-        if self._memory["hair_clothes"]:
-            parts.append("कपड़े/बाल: " + " | ".join(self._memory["hair_clothes"][-2:]))
-        if self._memory["speakers"]:
-            parts.append("आवाज़/पात्र: " + " | ".join(self._memory["speakers"][-2:]))
-        if self._memory["emotions"]:
-            parts.append("भाव: " + " | ".join(self._memory["emotions"][-2:]))
-        if self._memory["bgm"]:
-            parts.append("ऑडियो/BGM: " + " | ".join(self._memory["bgm"][-2:]))
-        if self._memory["environment"]:
-            parts.append("माहौल: " + " | ".join(self._memory["environment"][-2:]))
-        return "\n".join(parts)
-
-    def _ask_gemini(self, user_text, media_name="", media_kind=""):
-        if not self._api_key:
-            return None, "API_KEY_MISSING"
-
-        contents = []
-        for turn in self._history[-10:]:
-            contents.append({
-                "role": turn["role"],
-                "parts": [{"text": turn["text"]}],
-            })
-
-        msg = user_text
-        if media_name:
-            msg = f"[Media: {media_kind or 'file'} - {media_name}]\n{msg}".strip()
-
-        mem_ctx = self._memory_context_text()
-        if mem_ctx:
-            msg = f"{msg}\n\n[संदर्भ]\n{mem_ctx}"
-
-        contents.append({
-            "role": "user",
-            "parts": [{"text": msg}],
-        })
-
-        payload = {
-            "system_instruction": {
-                "parts": [{"text": SYSTEM_PROMPT}],
-            },
-            "contents": contents,
-            "generationConfig": {
-                "temperature": 0.6,
-                "maxOutputTokens": 1024,
-            },
-        }
-
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self._model}:generateContent?key={self._api_key}"
-        )
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        ssl_ctx = _build_ssl_context()
-
-        try:
-            with urllib.request.urlopen(req, timeout=20, context=ssl_ctx) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-                candidates = data.get("candidates") or []
-                if not candidates:
-                    return None, "NO_CANDIDATES"
-                parts = ((candidates[0].get("content") or {}).get("parts")) or []
-                reply = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-                if reply:
-                    return reply, "OK"
-                return None, "EMPTY_REPLY"
-        except urllib.error.HTTPError as e:
-            body = ""
+        if RedxBrain is not None:
             try:
-                body = e.read().decode("utf-8", errors="replace")[:180]
+                self.brain = RedxBrain(api_key=api_key, model=model)
             except Exception:
-                pass
-            return None, f"HTTP_{e.code}: {body}"
-        except (urllib.error.URLError, TimeoutError, ValueError, Exception) as e:
-            return None, f"NET_ERR: {type(e).__name__}: {e}"
+                self.brain = None
 
-    def think(self, prompt="", media_path="", media_name="", media_kind=""):
-        self._step += 1
-        raw = RedxChip.clip_safe(RedxChip.sanitize_text(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
-        m_name = RedxChip.clean_media_name(media_name or media_path or "")
-        m_kind = RedxChip.sanitize_text(media_kind or "")
-        combined = "\n".join(x for x in [raw, m_name, m_kind] if x.strip())
+    def set_media(self, path="", name="", kind="photo"):
+        self._media = {
+            "path": path or "",
+            "name": name or "",
+            "kind": kind or "photo",
+        }
 
-        if not combined:
-            return RedxChip.clip_safe(
-                "बताओ ओम, अभी किस वीडियो, स्क्रिप्ट या आइडिया पर काम करना है?",
-                RedxChip.MAX_RENDER_CHARS,
-            ).strip()
+    def clear_media(self):
+        self._media = {"path": "", "name": "", "kind": ""}
 
-        low = combined.lower()
-        if any(w in low for w in ["who are you", "who r u", "r u", "what do you do", "features", "help"]):
-            return RedxChip.clip_safe(
-                "मैं REDX हूँ — तुम्हारा क्रिएटिव असिस्टेंट। वीडियो आइडिया, वॉइस डबिंग, एडिटिंग और एनीमेशन स्क्रिप्ट में मदद करता हूँ।",
-                RedxChip.MAX_RENDER_CHARS,
-            ).strip()
+    def prepare_speech(self, text):
+        raw = str(text or "").strip()
+        if not raw:
+            self._chunks = []
+            self._chunk_idx = 0
+            return ""
+        parts = [p.strip() for p in re.split(r"(?<=[।.!?;\n])\s+", raw) if p.strip()]
+        if not parts:
+            parts = [raw]
+        self._chunks = parts
+        self._chunk_idx = 0
+        self.is_paused = False
+        first = self._chunks[0]
+        self._chunk_idx = 1
+        return first
 
-        if raw and low in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो"]:
-            return RedxChip.clip_safe(
-                "हाय ओम! बोलो, आज किस कंटेंट या वीडियो पर काम शुरू करना है?",
-                RedxChip.MAX_RENDER_CHARS,
-            ).strip()
+    def next_speech_chunk(self):
+        if self.is_paused:
+            return ""
+        if self._chunk_idx < len(self._chunks):
+            chunk = self._chunks[self._chunk_idx]
+            self._chunk_idx += 1
+            return chunk
+        return ""
 
-        self._update_memory(combined)
+    def stop_speech(self):
+        self.is_paused = True
 
-        ai_reply, status = self._ask_gemini(raw, m_name, m_kind)
-        if ai_reply:
-            out_text = ai_reply
-        elif status == "API_KEY_MISSING":
-            out_text = "GEMINI_API_KEY ऐप के अंदर नहीं मिली है। कृपया GitHub Secret और build.yml की जाँच करें।"
-        else:
-            out_text = f"Gemini से जवाब नहीं मिल पाया ({status})। इंटरनेट या API की जाँच करें।"
+    def resume_speech(self):
+        self.is_paused = False
+        if self._chunk_idx > 0 and self._chunk_idx <= len(self._chunks):
+            return self._chunks[self._chunk_idx - 1]
+        return self.next_speech_chunk()
 
-        self._history.append({"role": "user", "text": combined})
-        self._history.append({"role": "model", "text": out_text})
-        if len(self._history) > 20:
-            self._history = self._history[-20:]
+    def ask_brain(self, prompt="", media_path="", media_name="", media_kind=""):
+        p = prompt or ""
+        m_path = media_path or self._media.get("path", "")
+        m_name = media_name or self._media.get("name", "")
+        m_kind = media_kind or self._media.get("kind", "")
 
-        out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
-        if self._is_dup(out):
-            out = f"{out} "
-        return out
+        if self.brain is None and RedxBrain is not None:
+            try:
+                self.brain = RedxBrain()
+            except Exception:
+                self.brain = None
+
+        if self.brain is not None:
+            try:
+                res = self.brain.think(
+                    prompt=p,
+                    media_path=m_path,
+                    media_name=m_name,
+                    media_kind=m_kind,
+                )
+                if res:
+                    self._notes.append(f"Q: {p}\nA: {res}")
+                    return str(res)
+            except Exception as e:
+                return f"REDX brain error: {type(e).__name__}: {e}"
+
+        return "REDX तैयार है। बताओ ओम, किस वीडियो या आइडिया पर काम करना है?"
+
+    def download_media_or_script(self, text=""):
+        content = str(text or "").strip()
+        if not content:
+            return ""
+        try:
+            out_dir = os.path.join(self.app_dir, "exports")
+            os.makedirs(out_dir, exist_ok=True)
+            fname = f"redx_note_{int(time.time())}.txt"
+            fpath = os.path.join(out_dir, fname)
+            with open(fpath, "w", encoding="utf-8") as f:
+                f.write(content)
+            return fpath
+        except Exception:
+            return ""
+
+    def save_notes(self):
+        if not self._notes:
+            return
+        try:
+            fpath = os.path.join(self.app_dir, "redx_notes.txt")
+            with open(fpath, "a", encoding="utf-8") as f:
+                f.write("\n---\n".join(self._notes) + "\n---\n")
+            self._notes.clear()
+        except Exception:
+            pass
 

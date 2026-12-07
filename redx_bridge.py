@@ -14,7 +14,7 @@ except Exception:
 
 
 class RedxBridge:
-    def __init__(self, app_dir=".", api_key=None, model="gemini-2.5-flash"):
+    def __init__(self, app_dir=".", api_key=None, model="gemini-3.5-flash-lite"):
         self.app_dir = app_dir or "."
         self.is_paused = False
         self._chunks = []
@@ -30,7 +30,7 @@ class RedxBridge:
 
         if RedxBrain is not None:
             try:
-                self.brain = RedxBrain(api_key=api_key, model=model)
+                self.brain = RedxBrain(api_key=api_key, model=model or "gemini-3.5-flash-lite")
             except Exception:
                 self.brain = None
 
@@ -86,7 +86,7 @@ class RedxBridge:
 
         if self.brain is None and RedxBrain is not None:
             try:
-                self.brain = RedxBrain()
+                self.brain = RedxBrain(model="gemini-3.5-flash-lite")
             except Exception:
                 self.brain = None
 
@@ -131,4 +131,3 @@ class RedxBridge:
             self._notes.clear()
         except Exception:
             pass
-

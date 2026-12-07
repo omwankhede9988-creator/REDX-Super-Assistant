@@ -13,7 +13,7 @@ package.domain = org.redx.studio
 source.dir = .
 
 # (list) Source files to include (let empty to include all the files)
-source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,mp4,ttf,txt,yml,html,css,js
+source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,mp4,ttf,txt,xml,html,css,js
 
 # (list) List of inclusions using pattern matching
 source.include_patterns = assets/*.ttf,*.ttf,assets/gemini_key.txt
@@ -25,7 +25,7 @@ source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
 version = 1.0.0
 
 # (list) Application requirements
-requirements = python3,kivy,pyjnius,pillow,android
+requirements = python3,kivy,pyjnius,pillow,android,certifi
 
 # (str) Presplash of the application
 #presplash.filename = %(source.dir)s/data/presplash.png

@@ -25,7 +25,7 @@ source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
 version = 1.0.0
 
 # (list) Application requirements
-requirements = python3,kivy,pyjnius,pillow,android,certifi
+requirements = python3,kivy,pyjnius,pillow,android
 
 # (str) Presplash of the application
 #presplash.filename = %(source.dir)s/data/presplash.png
@@ -71,3 +71,4 @@ log_level = 2
 
 # (bool) Display warning if buildozer is run as root
 warn_on_root = 1
+

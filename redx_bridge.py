@@ -121,18 +121,20 @@ class RedxBridge:
 
         return "REDX तैयार है। बताओ ओम, किस वीडियो या आइडिया पर काम करना है?"
 
-    def download_media_or_script(self, text="", media_path="", media_kind="script"):
+    def download_media_or_script(self, text="", media_path="", media_kind="photo"):
         ts = int(time.time())
-        kind = (media_kind or "script").lower()
+        kind = (media_kind or "photo").lower()
+        is_vid = kind == "video" or (media_path and media_path.lower().endswith((".mp4", ".mov", ".mkv", ".avi")))
+        ext = os.path.splitext(media_path)[1] if media_path else (".mp4" if is_vid else ".jpg")
+        ext = ext or (".mp4" if is_vid else ".jpg")
+
+        gallery_dirs = (
+            ["/sdcard/Movies/REDX", "/storage/emulated/0/Movies/REDX", "/sdcard/DCIM/REDX"]
+            if is_vid
+            else ["/sdcard/Pictures/REDX", "/storage/emulated/0/Pictures/REDX", "/sdcard/DCIM/REDX"]
+        )
 
         if media_path and os.path.exists(media_path):
-            is_vid = kind == "video" or media_path.lower().endswith((".mp4", ".mov", ".mkv", ".avi"))
-            ext = os.path.splitext(media_path)[1] or (".mp4" if is_vid else ".jpg")
-            gallery_dirs = (
-                ["/sdcard/Movies/REDX", "/storage/emulated/0/Movies/REDX", "/sdcard/DCIM/REDX"]
-                if is_vid
-                else ["/sdcard/Pictures/REDX", "/storage/emulated/0/Pictures/REDX", "/sdcard/DCIM/REDX"]
-            )
             for gdir in gallery_dirs:
                 try:
                     os.makedirs(gdir, exist_ok=True)
@@ -144,22 +146,6 @@ class RedxBridge:
                 except Exception:
                     continue
 
-        content = str(text or "").strip()
-        if not content:
-            return ""
-
-        doc_dirs = ["/sdcard/Download/REDX", "/storage/emulated/0/Download/REDX", os.path.join(self.app_dir, "exports")]
-        for d in doc_dirs:
-            try:
-                os.makedirs(d, exist_ok=True)
-                fpath = os.path.join(d, f"redx_script_{ts}.txt")
-                with open(fpath, "w", encoding="utf-8") as f:
-                    f.write(content)
-                if os.path.exists(fpath) and os.path.getsize(fpath) > 0:
-                    self._scan_gallery_file(fpath)
-                    return fpath
-            except Exception:
-                continue
         return ""
 
     def save_notes(self):
@@ -172,4 +158,3 @@ class RedxBridge:
             self._notes.clear()
         except Exception:
             pass
-

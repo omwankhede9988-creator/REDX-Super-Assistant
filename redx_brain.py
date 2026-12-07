@@ -3,6 +3,7 @@ import json
 import os
 import re
 import ssl
+import time
 import urllib.error
 import urllib.request
 from redx_chip import RedxChip
@@ -190,26 +191,38 @@ class RedxBrain:
         )
         ssl_ctx = _build_ssl_context()
 
-        try:
-            with urllib.request.urlopen(req, timeout=20, context=ssl_ctx) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-                candidates = data.get("candidates") or []
-                if not candidates:
-                    return None, "NO_CANDIDATES"
-                parts = ((candidates[0].get("content") or {}).get("parts")) or []
-                reply = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-                if reply:
-                    return reply, "OK"
-                return None, "EMPTY_REPLY"
-        except urllib.error.HTTPError as e:
-            body = ""
+        last_err = "UNKNOWN_ERR"
+        for attempt in range(3):
             try:
-                body = e.read().decode("utf-8", errors="replace")[:180]
-            except Exception:
-                pass
-            return None, f"HTTP_{e.code}: {body}"
-        except (urllib.error.URLError, TimeoutError, ValueError, Exception) as e:
-            return None, f"NET_ERR: {type(e).__name__}: {e}"
+                with urllib.request.urlopen(req, timeout=25, context=ssl_ctx) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    candidates = data.get("candidates") or []
+                    if not candidates:
+                        return None, "NO_CANDIDATES"
+                    parts = ((candidates[0].get("content") or {}).get("parts")) or []
+                    reply = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+                    if reply:
+                        return reply, "OK"
+                    return None, "EMPTY_REPLY"
+            except urllib.error.HTTPError as e:
+                body = ""
+                try:
+                    body = e.read().decode("utf-8", errors="replace")[:180]
+                except Exception:
+                    pass
+                last_err = f"HTTP_{e.code}: {body}"
+                if e.code == 503 and attempt < 2:
+                    time.sleep(1.2)
+                    continue
+                return None, last_err
+            except (urllib.error.URLError, TimeoutError, ValueError, Exception) as e:
+                last_err = f"NET_ERR: {type(e).__name__}: {e}"
+                if attempt < 2:
+                    time.sleep(1.0)
+                    continue
+                return None, last_err
+
+        return None, last_err
 
     def think(self, prompt="", media_path="", media_name="", media_kind=""):
         self._step += 1
@@ -256,3 +269,4 @@ class RedxBrain:
         if self._is_dup(out):
             out = f"{out} "
         return out
+

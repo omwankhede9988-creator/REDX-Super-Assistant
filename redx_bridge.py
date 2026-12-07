@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import time
 
 try:
@@ -78,6 +79,20 @@ class RedxBridge:
             return self._chunks[self._chunk_idx - 1]
         return self.next_speech_chunk()
 
+    def _scan_gallery_file(self, file_path):
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Intent = autoclass("android.content.Intent")
+            Uri = autoclass("android.net.Uri")
+            ctx = getattr(PythonActivity, "mActivity", None)
+            if ctx and os.path.exists(file_path):
+                uri = Uri.fromFile(autoclass("java.io.File")(file_path))
+                scan_intent = Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, uri)
+                ctx.sendBroadcast(scan_intent)
+        except Exception:
+            pass
+
     def ask_brain(self, prompt="", media_path="", media_name="", media_kind=""):
         p = prompt or ""
         m_path = media_path or self._media.get("path", "")
@@ -106,20 +121,46 @@ class RedxBridge:
 
         return "REDX तैयार है। बताओ ओम, किस वीडियो या आइडिया पर काम करना है?"
 
-    def download_media_or_script(self, text=""):
+    def download_media_or_script(self, text="", media_path="", media_kind="script"):
+        ts = int(time.time())
+        kind = (media_kind or "script").lower()
+
+        if media_path and os.path.exists(media_path):
+            is_vid = kind == "video" or media_path.lower().endswith((".mp4", ".mov", ".mkv", ".avi"))
+            ext = os.path.splitext(media_path)[1] or (".mp4" if is_vid else ".jpg")
+            gallery_dirs = (
+                ["/sdcard/Movies/REDX", "/storage/emulated/0/Movies/REDX", "/sdcard/DCIM/REDX"]
+                if is_vid
+                else ["/sdcard/Pictures/REDX", "/storage/emulated/0/Pictures/REDX", "/sdcard/DCIM/REDX"]
+            )
+            for gdir in gallery_dirs:
+                try:
+                    os.makedirs(gdir, exist_ok=True)
+                    dest = os.path.join(gdir, f"redx_{'video' if is_vid else 'thumb'}_{ts}{ext}")
+                    shutil.copy2(media_path, dest)
+                    if os.path.exists(dest) and os.path.getsize(dest) > 0:
+                        self._scan_gallery_file(dest)
+                        return dest
+                except Exception:
+                    continue
+
         content = str(text or "").strip()
         if not content:
             return ""
-        try:
-            out_dir = os.path.join(self.app_dir, "exports")
-            os.makedirs(out_dir, exist_ok=True)
-            fname = f"redx_note_{int(time.time())}.txt"
-            fpath = os.path.join(out_dir, fname)
-            with open(fpath, "w", encoding="utf-8") as f:
-                f.write(content)
-            return fpath
-        except Exception:
-            return ""
+
+        doc_dirs = ["/sdcard/Download/REDX", "/storage/emulated/0/Download/REDX", os.path.join(self.app_dir, "exports")]
+        for d in doc_dirs:
+            try:
+                os.makedirs(d, exist_ok=True)
+                fpath = os.path.join(d, f"redx_script_{ts}.txt")
+                with open(fpath, "w", encoding="utf-8") as f:
+                    f.write(content)
+                if os.path.exists(fpath) and os.path.getsize(fpath) > 0:
+                    self._scan_gallery_file(fpath)
+                    return fpath
+            except Exception:
+                continue
+        return ""
 
     def save_notes(self):
         if not self._notes:
@@ -131,3 +172,4 @@ class RedxBridge:
             self._notes.clear()
         except Exception:
             pass
+

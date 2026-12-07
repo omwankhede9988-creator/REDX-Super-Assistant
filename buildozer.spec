@@ -13,13 +13,13 @@ package.domain = org.redx.studio
 source.dir = .
 
 # (list) Source files to include (let empty to include all the files)
-source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,mp4,ttf,yml,html,css,js
+source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,mp4,ttf,txt,yml,html,css,js
 
 # (list) List of inclusions using pattern matching
-source.include_patterns = assets/*.ttf,*.ttf
+source.include_patterns = assets/*.ttf,*.ttf,assets/gemini_key.txt
 
 # (list) Source files to exclude (let empty to not exclude anything)
-source.exclude_dirs = tests,bin,.git,.github,__pycache__,buildozer
+source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
 
 # (str) Application versioning (method 1)
 version = 1.0.0
@@ -71,4 +71,3 @@ log_level = 2
 
 # (bool) Display warning if buildozer is run as root
 warn_on_root = 1
-

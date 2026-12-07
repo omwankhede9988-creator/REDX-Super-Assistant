@@ -9,7 +9,7 @@ from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
-from kivy.graphics import Color, Line, PushMatrix, PopMatrix, Rotate, RoundedRectangle
+from kivy.graphics import Color, Line, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -148,6 +148,8 @@ def _strip_markdown_noise(text):
     t = re.sub(r"\*+", "", t)
     t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)
     t = re.sub(r"`{1,3}", "", t)
+    t = re.sub(r"[,\;]+", " ", t)
+    t = re.sub(r"[ \t]{2,}", " ", t)
     return t
 
 
@@ -265,46 +267,51 @@ class PillButton(Button):
             pass
 
 
-class FloatingDots(Label):
+class FloatingDots(BoxLayout):
     def __init__(self, **kwargs):
-        use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
-        kw = {
-            "text": "•••",
-            "markup": use_markup,
-            "font_size": dp(22),
-            "bold": True,
-            "color": (0.55, 0.80, 1.0, 1),
-            "halign": "left",
-            "valign": "middle",
-            "size_hint": (None, None),
-            "size": (dp(72), dp(34)),
-        }
-        if FONT_READY:
-            kw["font_name"] = ENGLISH_FONT_NAME
-        super().__init__(**kw, **kwargs)
-        self._phase = 0
-        self._angle = 0.0
-        with self.canvas.before:
-            PushMatrix()
-            self._rot = Rotate(angle=0, origin=self.center)
-        with self.canvas.after:
-            PopMatrix()
-        self.bind(center=self._sync_origin)
-        self._ev = Clock.schedule_interval(self._tick, 0.22)
+        super().__init__(
+            orientation="horizontal",
+            size_hint=(None, None),
+            size=(dp(84), dp(34)),
+            spacing=dp(6),
+            padding=[dp(4), dp(2)],
+            **kwargs,
+        )
+        self._phase = 0.0
+        self._dots = []
+        self._slots = []
+        for _ in range(3):
+            slot = BoxLayout(
+                orientation="vertical",
+                size_hint=(None, None),
+                size=(dp(20), dp(30)),
+                padding=[0, dp(2), 0, dp(2)],
+            )
+            lbl = Label(
+                text="•",
+                font_size=dp(24),
+                bold=True,
+                color=(0.45, 0.78, 1.0, 0.9),
+                size_hint=(1, 1),
+                halign="center",
+                valign="middle",
+            )
+            slot.add_widget(lbl)
+            self._slots.append(slot)
+            self._dots.append(lbl)
+            self.add_widget(slot)
 
-    def _sync_origin(self, *args):
-        try:
-            self._rot.origin = self.center
-        except Exception:
-            pass
+        self._ev = Clock.schedule_interval(self._tick, 0.04)
 
     def _tick(self, dt):
         try:
-            self._phase = (self._phase + 1) % 3
-            self._angle = (self._angle + 18.0) % 360.0
-            self._rot.angle = math.sin(math.radians(self._angle)) * 12.0
-            frames = ["•  ", "•• ", "•••"]
-            self.text = frames[self._phase]
+            self._phase += 0.22
+            for idx, (slot, dot) in enumerate(zip(self._slots, self._dots)):
+                wave = math.sin(self._phase - idx * 0.85)
+                lift = max(0.0, wave) * dp(6.0)
+                alpha = 0.35 + 0.65 * max(0.0, wave)
+                slot.padding = [0, dp(2) + lift, 0, max(0.0, dp(2) - lift * 0.5)]
+                dot.color = (0.42, 0.76, 1.0, alpha)
         except Exception:
             pass
 
@@ -350,7 +357,7 @@ class HindiSpeaker:
             self._tts = None
             self._ready = False
 
-    def speak_chunk(self, text, auto_next=True):
+    def speak_chunk(self, text, auto_next=False):
         if self._timer:
             try:
                 self._timer.cancel()
@@ -364,15 +371,12 @@ class HindiSpeaker:
         if self._ready and self._tts is not None:
             try:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                self._tts.speak(msg[:220], TextToSpeech.QUEUE_FLUSH, None, "redx_chunk")
+                self._tts.speak(msg[:600], TextToSpeech.QUEUE_FLUSH, None, "redx_full")
             except Exception:
                 try:
-                    self._tts.speak(msg[:220], 0, None)
+                    self._tts.speak(msg[:600], 0, None)
                 except Exception:
                     pass
-        if auto_next and callable(self._on_done_chunk):
-            delay = max(2.4, min(8.0, len(msg) * 0.09))
-            self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), delay)
 
     def stop(self):
         if self._timer:
@@ -615,7 +619,7 @@ class MessageCard(BoxLayout):
 
 class ThinkingRow(BoxLayout):
     def __init__(self, **kwargs):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(36), padding=[dp(10), dp(2)], **kwargs)
+        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(38), padding=[dp(10), dp(2)], **kwargs)
         self.dots = FloatingDots()
         self.add_widget(self.dots)
         self.add_widget(BoxLayout())
@@ -787,7 +791,7 @@ class RedxScreen(BoxLayout):
             return
         nxt = self.bridge.next_speech_chunk()
         if nxt:
-            self.speaker.speak_chunk(nxt, auto_next=True)
+            self.speaker.speak_chunk(nxt, auto_next=False)
 
     def _toggle_stop_resume(self, btn=None):
         if not self.bridge.is_paused:
@@ -798,7 +802,7 @@ class RedxScreen(BoxLayout):
             nxt = self.bridge.resume_speech()
             self.stop_btn.set_label("Stop")
             if nxt:
-                self.speaker.speak_chunk(nxt, auto_next=True)
+                self.speaker.speak_chunk(nxt, auto_next=False)
 
     def _open_app_download(self, btn=None):
         link = (APK_DOWNLOAD_URL or os.environ.get("REDX_APK_URL") or "").strip()
@@ -1222,7 +1226,7 @@ class RedxScreen(BoxLayout):
             self.stop_btn.set_label("Stop")
             first_chunk = self.bridge.prepare_speech(text)
             if first_chunk:
-                self.speaker.speak_chunk(first_chunk, auto_next=True)
+                self.speaker.speak_chunk(first_chunk, auto_next=False)
 
     def _handle_prompt(self, prompt):
         if self._busy:

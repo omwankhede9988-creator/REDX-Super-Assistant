@@ -6,6 +6,13 @@ import time
 from redx_brain import RedxBrain
 from redx_chip import RedxChip
 
+try:
+    from jnius import autoclass
+    HAS_ANDROID = True
+except Exception:
+    autoclass = None
+    HAS_ANDROID = False
+
 
 class RedxBridge:
     def __init__(self, app_dir="."):
@@ -108,6 +115,19 @@ class RedxBridge:
         )
         return str(reply or "").strip() or "REDX तैयार है।"
 
+    def _scan_to_gallery(self, file_path, mime_type=None):
+        if not (HAS_ANDROID and autoclass and file_path):
+            return
+        try:
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            MediaScannerConnection = autoclass("android.media.MediaScannerConnection")
+            ctx = getattr(PythonActivity, "mActivity", None)
+            if ctx and os.path.exists(file_path):
+                mimes = [mime_type] if mime_type else None
+                MediaScannerConnection.scanFile(ctx, [file_path], mimes, None)
+        except Exception:
+            pass
+
     def download_media_or_script(self, text="", media_path="", media_kind=""):
         src_path = str(media_path or self.media_path or "").strip()
         kind = str(media_kind or self.media_kind or "").strip()
@@ -115,9 +135,11 @@ class RedxBridge:
         if kind == "video":
             target_dir = "/storage/emulated/0/Movies/REDX"
             ext = ".mp4"
+            mime = "video/mp4"
         elif kind == "photo":
             target_dir = "/storage/emulated/0/Pictures/REDX"
             ext = ".jpg"
+            mime = "image/jpeg"
         else:
             return ""
 
@@ -134,6 +156,7 @@ class RedxBridge:
             if src_path and os.path.exists(src_path):
                 with open(src_path, "rb") as rf, open(out_file, "wb") as wf:
                     wf.write(rf.read())
+                self._scan_to_gallery(out_file, mime)
                 return out_file
         except Exception:
             pass
@@ -141,6 +164,7 @@ class RedxBridge:
         try:
             with open(out_file, "wb") as wf:
                 wf.write((text or f"REDX {kind}").encode("utf-8"))
+            self._scan_to_gallery(out_file, mime)
             return out_file
         except Exception:
             return ""

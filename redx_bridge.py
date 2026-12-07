@@ -219,4 +219,3 @@ class RedxBridge:
                 f"ब्रेन कॉल में एरर आया ({type(e).__name__}: {e})।",
                 RedxChip.MAX_RENDER_CHARS,
             )
-

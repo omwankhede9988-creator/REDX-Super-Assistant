@@ -172,21 +172,51 @@ class RedxBridge:
 
     def ask_brain(self, prompt, media_path="", media_name="", media_kind=""):
         clean_prompt = RedxChip.clip_safe(prompt, RedxChip.MAX_RENDER_CHARS)
+        m_path = media_path or self.last_media_path
+        m_name = media_name or self.last_media_name
+        m_kind = media_kind or self.last_media_kind
+
         if media_path or media_name or media_kind:
             self.set_media(path=media_path, name=media_name, kind=media_kind)
         if clean_prompt:
             self.add_note(clean_prompt)
 
-        if self.brain and hasattr(self.brain, "process_request"):
-            try:
+        if self.brain is None:
+            return RedxChip.clip_safe(
+                "RedxBrain लोड नहीं हो सका। कृपया redx_brain.py की जाँच करें।",
+                RedxChip.MAX_RENDER_CHARS,
+            )
+
+        try:
+            if hasattr(self.brain, "think"):
+                res = self.brain.think(
+                    prompt=clean_prompt,
+                    media_path=m_path,
+                    media_name=m_name,
+                    media_kind=m_kind,
+                )
+            elif hasattr(self.brain, "process_request"):
                 res = self.brain.process_request(
                     user_text=clean_prompt,
-                    media_path=media_path or self.last_media_path,
-                    media_name=media_name or self.last_media_name,
-                    media_kind=media_kind or self.last_media_kind,
+                    media_path=m_path,
+                    media_name=m_name,
+                    media_kind=m_kind,
                 )
-                if res and str(res).strip():
-                    return RedxChip.clip_safe(res, RedxChip.MAX_RENDER_CHARS)
-            except Exception:
-                pass
-        return RedxChip.clip_safe(f"समझ गया: {clean_prompt}", RedxChip.MAX_RENDER_CHARS)
+            else:
+                return RedxChip.clip_safe(
+                    "RedxBrain में think मेथड नहीं मिला।",
+                    RedxChip.MAX_RENDER_CHARS,
+                )
+
+            if res and str(res).strip():
+                return RedxChip.clip_safe(res, RedxChip.MAX_RENDER_CHARS)
+            return RedxChip.clip_safe(
+                "Gemini से खाली जवाब आया। कृपया दोबारा कोशिश करें।",
+                RedxChip.MAX_RENDER_CHARS,
+            )
+        except Exception as e:
+            return RedxChip.clip_safe(
+                f"ब्रेन कॉल में एरर आया ({type(e).__name__}: {e})।",
+                RedxChip.MAX_RENDER_CHARS,
+            )
+

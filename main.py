@@ -636,6 +636,25 @@ class AttachmentChipCard(RoundedCard):
         self.add_widget(rm_btn)
 
 
+class _FallbackBridge:
+    is_paused = False
+    def set_media(self, **kw): pass
+    def clear_media(self): pass
+    def prepare_speech(self, t): return ""
+    def next_speech_chunk(self): return ""
+    def stop_speech(self): self.is_paused = True
+    def resume_speech(self): self.is_paused = False; return ""
+    def ask_brain(self, **kw): return "REDX तैयार है।"
+    def download_media_or_script(self, **kw): return ""
+    def save_notes(self): pass
+
+
+class _FallbackSpeaker:
+    def speak_chunk(self, *a, **kw): pass
+    def stop(self): pass
+    def shutdown(self): pass
+
+
 class RedxScreen(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(
@@ -648,8 +667,14 @@ class RedxScreen(BoxLayout):
         self._pending_media = []
         self._req_media = 9931
         self._req_mic = 9932
-        self.bridge = RedxBridge(app_dir=_app_dir())
-        self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech)
+        try:
+            self.bridge = RedxBridge(app_dir=_app_dir())
+        except Exception:
+            self.bridge = _FallbackBridge()
+        try:
+            self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech)
+        except Exception:
+            self.speaker = _FallbackSpeaker()
         self._build()
         self._bind_system()
         self._push_message("REDX तैयार है।", is_user=False, speak=False)
@@ -1085,18 +1110,25 @@ class RedxScreen(BoxLayout):
             )
 
         brain_prompt = clean if clean else (f"Attached media: {names_summary}" if names_summary else "")
-        reply = self.bridge.ask_brain(
-            prompt=brain_prompt,
-            media_path=first_att.get("path", ""),
-            media_name=m_name,
-            media_kind=m_kind,
-        )
+        m_path = first_att.get("path", "")
 
-        def _done(dt):
-            self._busy = False
-            self._push_message(reply, is_user=False, speak=True)
+        def _worker():
+            try:
+                res = self.bridge.ask_brain(
+                    prompt=brain_prompt,
+                    media_path=m_path,
+                    media_name=m_name,
+                    media_kind=m_kind,
+                )
+            except Exception as e:
+                res = f"REDX error: {type(e).__name__}: {e}"
+            Clock.schedule_once(lambda dt, r=res: self._finish_prompt(r), 0)
 
-        threading.Thread(target=lambda: (time.sleep(0.15), Clock.schedule_once(_done, 0)), daemon=True).start()
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _finish_prompt(self, reply):
+        self._busy = False
+        self._push_message(reply, is_user=False, speak=True)
 
     def _send_text(self, instance=None):
         raw = RedxChip.clip_safe(self.txt_input.text or "", RedxChip.MAX_INPUT_CHARS).strip()
@@ -1122,14 +1154,26 @@ class RedxMainApp(App):
 
     def on_pause(self):
         if self._screen:
-            self._screen.bridge.save_notes()
-            self._screen.speaker.stop()
+            try:
+                self._screen.bridge.save_notes()
+            except Exception:
+                pass
+            try:
+                self._screen.speaker.stop()
+            except Exception:
+                pass
         return True
 
     def on_stop(self):
         if self._screen:
-            self._screen.bridge.save_notes()
-            self._screen.speaker.shutdown()
+            try:
+                self._screen.bridge.save_notes()
+            except Exception:
+                pass
+            try:
+                self._screen.speaker.shutdown()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":

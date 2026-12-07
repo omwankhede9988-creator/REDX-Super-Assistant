@@ -32,6 +32,9 @@ except Exception:
     android_activity = None
     HAS_ANDROID = False
 
+# यहाँ अपना APK / GitHub Release लिंक या लोकल APK पाथ डाल सकते हैं
+APK_DOWNLOAD_URL = ""
+
 Window.clearcolor = (0.042, 0.046, 0.060, 1)
 Window.softinput_mode = "pan"
 
@@ -141,8 +144,16 @@ elif ENGLISH_FONT_NAME == "RedxEnglish" and HINDI_FONT_NAME == "Roboto":
     HINDI_FONT_NAME = "RedxEnglish"
 
 
+def _strip_markdown_noise(text):
+    t = str(text or "")
+    t = re.sub(r"\*\*+", "", t)
+    t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)
+    t = re.sub(r"`{1,3}", "", t)
+    return t
+
+
 def _ui_safe_text(text):
-    raw = str(text or "")
+    raw = _strip_markdown_noise(str(text or ""))
     for bad in ("\ufffd", "□", "▯", "☒"):
         raw = raw.replace(bad, "")
     return RedxChip.sanitize_text(raw)
@@ -256,7 +267,7 @@ class PillButton(Button):
 
 
 class SpinningDotsButton(PillButton):
-    def __init__(self, width=38, height=28, **kwargs):
+    def __init__(self, width=48, height=30, **kwargs):
         super().__init__(
             text="...",
             width=width,
@@ -292,12 +303,17 @@ class SpinningDotsButton(PillButton):
         except Exception:
             pass
 
-    def on_parent(self, widget, parent):
-        if parent is None and getattr(self, "_ev", None):
+    def stop_spin(self):
+        if getattr(self, "_ev", None):
             try:
                 self._ev.cancel()
             except Exception:
                 pass
+            self._ev = None
+
+    def on_parent(self, widget, parent):
+        if parent is None:
+            self.stop_spin()
 
 
 class HindiSpeaker:
@@ -433,6 +449,7 @@ class MessageCard(RoundedCard):
         media_name="",
         attachments=None,
         show_caption=True,
+        allow_download=False,
         on_download=None,
         on_more_media=None,
         **kwargs,
@@ -459,11 +476,18 @@ class MessageCard(RoundedCard):
                 "path": image_path,
             })
 
+        primary_media_path = ""
+        primary_media_kind = ""
         has_visual = False
+
         for idx, it in enumerate(items, start=1):
             kind = it.get("kind", "photo")
             p = it.get("path", "")
             nm = _friendly_media_name(it.get("name", ""), kind=kind, idx=idx)
+            if not primary_media_path and p:
+                primary_media_path = p
+                primary_media_kind = kind
+
             if kind == "photo" and p and os.path.exists(p):
                 img = Image(
                     source=p,
@@ -491,7 +515,7 @@ class MessageCard(RoundedCard):
                 info_col.add_widget(make_label(text=nm, font_size=12, bold=True, color=(0.95, 0.96, 1.0, 1), height=dp(22)))
                 med_box.add_widget(info_col)
                 if callable(on_more_media):
-                    dots = SpinningDotsButton(width=38, height=28)
+                    dots = SpinningDotsButton(width=42, height=28)
                     dots.bind(on_release=lambda b, meta=it: on_more_media(meta))
                     med_box.add_widget(dots)
                 self.add_widget(med_box)
@@ -536,26 +560,27 @@ class MessageCard(RoundedCard):
             txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(30), ts[1] + dp(8))), self._recompute_height()))
             self.add_widget(txt_lbl)
 
-        if not is_user and callable(on_download):
+        can_download = (not is_user) and allow_download and callable(on_download)
+        if can_download:
             dl_btn = PillButton(
-                text="Download",
-                width=94,
-                height=30,
+                text="Gallery में सेव करें",
+                width=136,
+                height=32,
                 bg=(0.13, 0.24, 0.42, 1),
                 border=(0.35, 0.65, 0.98, 0.60),
                 font_size=11,
-                radius=15,
+                radius=16,
             )
 
             def _do_dl(btn):
                 try:
-                    on_download(clean)
-                    btn.set_label("Saved")
+                    saved = on_download(clean, primary_media_path, primary_media_kind)
+                    btn.set_label("Saved" if saved else "Download")
                 except Exception:
                     pass
 
             dl_btn.bind(on_release=_do_dl)
-            row_dl = BoxLayout(size_hint_y=None, height=dp(30))
+            row_dl = BoxLayout(size_hint_y=None, height=dp(32))
             row_dl.add_widget(dl_btn)
             row_dl.add_widget(BoxLayout())
             self.add_widget(row_dl)
@@ -570,6 +595,32 @@ class MessageCard(RoundedCard):
         for ch in self.children:
             total += max(dp(20), float(ch.height or 0))
         self.height = max(dp(38), total)
+
+
+class ThinkingRow(BoxLayout):
+    def __init__(self, **kwargs):
+        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(42), **kwargs)
+        card = RoundedCard(
+            bg_color=(0.09, 0.10, 0.14, 1),
+            border_color=(0.24, 0.34, 0.52, 0.50),
+            radius=16,
+            orientation="horizontal",
+            size_hint=(None, None),
+            size=(dp(120), dp(40)),
+            padding=[dp(10), dp(5)],
+            spacing=dp(8),
+        )
+        self.dots = SpinningDotsButton(width=44, height=28)
+        card.add_widget(self.dots)
+        card.add_widget(make_label(text="REDX", font_size=12, bold=True, color=(0.75, 0.85, 1.0, 1), height=dp(26)))
+        self.add_widget(card)
+        self.add_widget(BoxLayout())
+
+    def cleanup(self):
+        try:
+            self.dots.stop_spin()
+        except Exception:
+            pass
 
 
 class SideChatRow(BoxLayout):
@@ -664,6 +715,7 @@ class RedxScreen(BoxLayout):
             **kwargs,
         )
         self._busy = False
+        self._thinking_row = None
         self._pending_media = []
         self._req_media = 9931
         self._req_mic = 9932
@@ -677,7 +729,7 @@ class RedxScreen(BoxLayout):
             self.speaker = _FallbackSpeaker()
         self._build()
         self._bind_system()
-        self._push_message("REDX तैयार है।", is_user=False, speak=False)
+        self._push_message("REDX तैयार है।", is_user=False, speak=False, allow_download=False)
 
     def _bind_system(self):
         try:
@@ -707,6 +759,25 @@ class RedxScreen(BoxLayout):
         except Exception:
             pass
 
+    def _show_thinking(self):
+        self._hide_thinking()
+        row = ThinkingRow()
+        self._thinking_row = row
+        self.feed.add_widget(row)
+        Clock.schedule_once(self._scroll_end, 0.06)
+
+    def _hide_thinking(self):
+        if self._thinking_row is not None:
+            try:
+                self._thinking_row.cleanup()
+            except Exception:
+                pass
+            try:
+                self.feed.remove_widget(self._thinking_row)
+            except Exception:
+                pass
+            self._thinking_row = None
+
     def _auto_continue_speech(self):
         if self.bridge.is_paused:
             return
@@ -725,20 +796,62 @@ class RedxScreen(BoxLayout):
             if nxt:
                 self.speaker.speak_chunk(nxt, auto_next=True)
 
-    def _download_item(self, text_val):
+    def _open_app_download(self, btn=None):
+        link = (APK_DOWNLOAD_URL or os.environ.get("REDX_APK_URL") or "").strip()
+        if not link:
+            self._push_message(
+                "APK डाउनलोड लिंक अभी सेट नहीं है। GitHub Release या APK का लिंक जोड़ते ही यहाँ से सीधे खुल जाएगा।",
+                is_user=False,
+                speak=False,
+                allow_download=False,
+            )
+            return
+
+        if HAS_ANDROID and autoclass:
+            try:
+                Intent = autoclass("android.content.Intent")
+                Uri = autoclass("android.net.Uri")
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                act = getattr(PythonActivity, "mActivity", None)
+                if act:
+                    if link.startswith(("http://", "https://")):
+                        intent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+                        act.startActivity(intent)
+                        return
+                    if os.path.exists(link):
+                        intent = Intent(Intent.ACTION_VIEW)
+                        intent.setDataAndType(Uri.fromFile(autoclass("java.io.File")(link)), "application/vnd.android.package-archive")
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        act.startActivity(intent)
+                        return
+            except Exception:
+                pass
+
         try:
-            self.bridge.download_media_or_script(text=text_val)
+            Clipboard.copy(link)
         except Exception:
             pass
+        self._push_message(f"APK लिंक कॉपी हो गया है: {link}", is_user=False, speak=False, allow_download=False)
+
+    def _download_item(self, text_val, media_path="", media_kind=""):
+        saved_path = self.bridge.download_media_or_script(
+            text=text_val,
+            media_path=media_path,
+            media_kind=media_kind,
+        )
+        if saved_path:
+            self._push_message(f"गैलरी में सेव हो गया: {saved_path}", is_user=False, speak=False, allow_download=False)
+        return saved_path
 
     def _open_media_menu(self, meta):
         nm = _friendly_media_name(meta.get("name", "video_1.mp4"), kind="video", idx=1)
         path = meta.get("path", "")
+        kind = meta.get("kind", "video")
         box = BoxLayout(orientation="vertical", spacing=dp(10), padding=[dp(12), dp(12)])
         box.add_widget(make_label(text=f"VIDEO: {nm}", font_size=13, bold=True, height=dp(26)))
 
         copy_b = PillButton(text="Copy Name", height=36, bg=(0.14, 0.25, 0.42, 1), border=(0.35, 0.65, 0.98, 0.60), font_size=12, radius=16)
-        save_b = PillButton(text="Save Info", height=36, bg=(0.14, 0.36, 0.28, 1), border=(0.35, 0.80, 0.60, 0.60), font_size=12, radius=16)
+        save_b = PillButton(text="Gallery में सेव करें", height=36, bg=(0.14, 0.36, 0.28, 1), border=(0.35, 0.80, 0.60, 0.60), font_size=12, radius=16)
         close_b = PillButton(text="Close", height=36, bg=(0.24, 0.14, 0.18, 1), border=(0.80, 0.40, 0.45, 0.60), font_size=12, radius=16)
 
         pop = Popup(
@@ -749,7 +862,7 @@ class RedxScreen(BoxLayout):
             background_color=(0.08, 0.10, 0.15, 1),
         )
         copy_b.bind(on_release=lambda b: (Clipboard.copy(nm), pop.dismiss()))
-        save_b.bind(on_release=lambda b: (self.bridge.download_media_or_script(text=f"VIDEO: {nm}\nPath: {path}"), pop.dismiss()))
+        save_b.bind(on_release=lambda b: (self._download_item(f"VIDEO: {nm}\nPath: {path}", path, kind), pop.dismiss()))
         close_b.bind(on_release=lambda b: pop.dismiss())
 
         box.add_widget(copy_b)
@@ -791,6 +904,18 @@ class RedxScreen(BoxLayout):
         top = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
         title = make_label(text="REDX", font_size=22, bold=True, color=(1, 1, 1, 1), halign="left", size_hint_y=1)
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
+
+        app_btn = PillButton(
+            text="App",
+            width=66,
+            height=34,
+            bg=(0.14, 0.24, 0.38, 1),
+            border=(0.35, 0.65, 0.98, 0.60),
+            font_size=12,
+            radius=17,
+        )
+        app_btn.bind(on_release=self._open_app_download)
+
         self.stop_btn = PillButton(
             text="Stop",
             width=82,
@@ -802,6 +927,7 @@ class RedxScreen(BoxLayout):
         )
         self.stop_btn.bind(on_release=self._toggle_stop_resume)
         top.add_widget(title)
+        top.add_widget(app_btn)
         top.add_widget(self.stop_btn)
         self.add_widget(top)
 
@@ -963,8 +1089,8 @@ class RedxScreen(BoxLayout):
             pass
         return ""
 
-    def _cache_photo(self, uri, idx=1):
-        out_p = os.path.join(_app_dir(), f"redx_photo_{idx}_{int(time.time() * 1000)}.jpg")
+    def _cache_media(self, uri, idx=1, ext=".jpg"):
+        out_p = os.path.join(_app_dir(), f"redx_media_{idx}_{int(time.time() * 1000)}{ext}")
         try:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             ctx = PythonActivity.mActivity
@@ -983,25 +1109,26 @@ class RedxScreen(BoxLayout):
                     return out_p
         except Exception:
             pass
-        try:
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            BitmapFactory = autoclass("android.graphics.BitmapFactory")
-            CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
-            FileOutputStream = autoclass("java.io.FileOutputStream")
-            inp2 = PythonActivity.mActivity.getContentResolver().openInputStream(uri)
-            if inp2:
-                bmp = BitmapFactory.decodeStream(inp2)
-                inp2.close()
-                if bmp:
-                    fos = FileOutputStream(out_p)
-                    bmp.compress(CompressFormat.JPEG, 90, fos)
-                    fos.flush()
-                    fos.close()
-                    bmp.recycle()
-                    if os.path.exists(out_p) and os.path.getsize(out_p) > 0:
-                        return out_p
-        except Exception:
-            pass
+        if ext == ".jpg":
+            try:
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                BitmapFactory = autoclass("android.graphics.BitmapFactory")
+                CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
+                FileOutputStream = autoclass("java.io.FileOutputStream")
+                inp2 = PythonActivity.mActivity.getContentResolver().openInputStream(uri)
+                if inp2:
+                    bmp = BitmapFactory.decodeStream(inp2)
+                    inp2.close()
+                    if bmp:
+                        fos = FileOutputStream(out_p)
+                        bmp.compress(CompressFormat.JPEG, 90, fos)
+                        fos.flush()
+                        fos.close()
+                        bmp.recycle()
+                        if os.path.exists(out_p) and os.path.getsize(out_p) > 0:
+                            return out_p
+            except Exception:
+                pass
         return ""
 
     def _extract_uris_from_intent(self, intent):
@@ -1043,10 +1170,13 @@ class RedxScreen(BoxLayout):
                         mime = str(PythonActivity.mActivity.getContentResolver().getType(uri) or "").lower()
                         if "video" in mime or (disp_name and disp_name.lower().endswith((".mp4", ".mov", ".mkv", ".avi"))):
                             kind = "video"
+                            if not path:
+                                ext = os.path.splitext(disp_name)[1].lower() or ".mp4"
+                                path = self._cache_media(uri, idx=i, ext=ext)
                         else:
                             kind = "photo"
                             if not path:
-                                path = self._cache_photo(uri, idx=i)
+                                path = self._cache_media(uri, idx=i, ext=".jpg")
                     except Exception:
                         pass
                     Clock.schedule_once(lambda dt, k=kind, nm=disp_name, p=path: self._add_attachment_item(k, nm, p), 0)
@@ -1060,7 +1190,19 @@ class RedxScreen(BoxLayout):
         except Exception:
             pass
 
-    def _push_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=True, speak=True):
+    def _is_downloadable_output(self, reply_text, media_path="", media_kind=""):
+        if media_path and os.path.exists(media_path):
+            return True
+        if media_kind in ("photo", "video") and media_path:
+            return True
+        t = str(reply_text or "").lower()
+        keywords = [
+            "thumbnail", "थंबनेल", "edited video", "एडिटेड वीडियो", "वीडियो एडिट",
+            "scene by scene", "सीन", "script", "स्क्रिप्ट", "voiceover", "वॉइस डबिंग",
+        ]
+        return any(k in t for k in keywords) and len(t.strip()) > 60
+
+    def _push_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=True, speak=True, allow_download=False):
         card = MessageCard(
             text=text,
             is_user=is_user,
@@ -1069,6 +1211,7 @@ class RedxScreen(BoxLayout):
             media_name=media_name,
             attachments=attachments,
             show_caption=show_caption,
+            allow_download=allow_download,
             on_download=(None if is_user else self._download_item),
             on_more_media=self._open_media_menu,
         )
@@ -1107,7 +1250,10 @@ class RedxScreen(BoxLayout):
                 attachments=atts,
                 show_caption=bool(clean) or not has_valid_photo,
                 speak=False,
+                allow_download=False,
             )
+
+        self._show_thinking()
 
         brain_prompt = clean if clean else (f"Attached media: {names_summary}" if names_summary else "")
         m_path = first_att.get("path", "")
@@ -1122,13 +1268,15 @@ class RedxScreen(BoxLayout):
                 )
             except Exception as e:
                 res = f"REDX error: {type(e).__name__}: {e}"
-            Clock.schedule_once(lambda dt, r=res: self._finish_prompt(r), 0)
+            Clock.schedule_once(lambda dt, r=res, mp=m_path, mk=m_kind: self._finish_prompt(r, mp, mk), 0)
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _finish_prompt(self, reply):
+    def _finish_prompt(self, reply, media_path="", media_kind=""):
+        self._hide_thinking()
         self._busy = False
-        self._push_message(reply, is_user=False, speak=True)
+        can_dl = self._is_downloadable_output(reply, media_path=media_path, media_kind=media_kind)
+        self._push_message(reply, is_user=False, speak=True, allow_download=can_dl)
 
     def _send_text(self, instance=None):
         raw = RedxChip.clip_safe(self.txt_input.text or "", RedxChip.MAX_INPUT_CHARS).strip()

@@ -3,6 +3,7 @@ import json
 import os
 import re
 import ssl
+import time
 import urllib.error
 import urllib.request
 from redx_chip import RedxChip
@@ -76,6 +77,7 @@ class RedxBrain:
         self._seen = []
         self._history = []
         self._step = 0
+        self._last_status = ""
         self._api_key = (
             api_key
             or os.environ.get("GEMINI_API_KEY")
@@ -94,6 +96,26 @@ class RedxBrain:
 
     def set_api_key(self, key):
         self._api_key = (key or "").strip()
+
+    def notify_status(self, stage="start", detail="", media_name=""):
+        """नोटिफिकेशन/स्टेटस मैसेज तैयार करता है ताकि हर स्टेप का अपडेट मिले।"""
+        media_tag = f" ({media_name})" if media_name else ""
+        if stage == "start":
+            msg = f"REDX अलर्ट: काम शुरू हो गया है{media_tag}... {detail}".strip()
+        elif stage == "processing":
+            msg = f"REDX प्रोसेस: {detail or 'मीडिया/एडिटिंग/सीन तैयार किया जा रहा है'}...{media_tag}".strip()
+        elif stage == "done":
+            msg = f"REDX पूरा हुआ: {detail or 'काम सफलतापूर्वक पूरा हो गया'}!{media_tag}".strip()
+        elif stage == "error":
+            msg = f"REDX सूचना: {detail or 'प्रोसेस में रुकावट आई है'}{media_tag}".strip()
+        else:
+            msg = f"REDX अपडेट: {detail}{media_tag}".strip()
+
+        self._last_status = RedxChip.clip_safe(RedxChip.sanitize_text(msg), RedxChip.MAX_RENDER_CHARS).strip()
+        return self._last_status
+
+    def get_last_status(self):
+        return self._last_status
 
     def _is_dup(self, txt):
         h = hashlib.md5((txt or "").encode("utf-8", errors="ignore")).hexdigest()
@@ -161,7 +183,7 @@ class RedxBrain:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=25, context=ssl_ctx) as resp:
+        with urllib.request.urlopen(req, timeout=35, context=ssl_ctx) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         candidates = data.get("candidates") or []
         if not candidates:
@@ -212,23 +234,33 @@ class RedxBrain:
 
         last_err = "UNKNOWN_ERR"
         for m_name in models_to_try:
-            try:
-                reply, status = self._post_generate_content(m_name, payload, ssl_ctx)
-                if reply:
-                    self._model = m_name
-                    return reply, status
-                last_err = status
-            except urllib.error.HTTPError as e:
-                body = ""
+            for attempt in range(2):
                 try:
-                    body = e.read().decode("utf-8", errors="replace")[:180]
-                except Exception:
-                    pass
-                last_err = f"HTTP_{e.code}: {body}"
-                if e.code not in (404, 429):
-                    return None, last_err
-            except (urllib.error.URLError, TimeoutError, ValueError, Exception) as e:
-                last_err = f"NET_ERR: {type(e).__name__}: {e}"
+                    reply, status = self._post_generate_content(m_name, payload, ssl_ctx)
+                    if reply:
+                        self._model = m_name
+                        return reply, status
+                    last_err = status
+                    break
+                except urllib.error.HTTPError as e:
+                    body = ""
+                    try:
+                        body = e.read().decode("utf-8", errors="replace")[:180]
+                    except Exception:
+                        pass
+                    last_err = f"HTTP_{e.code}: {body}"
+                    if e.code in (503, 429) and attempt == 0:
+                        time.sleep(1.5)
+                        continue
+                    if e.code not in (404, 429, 503):
+                        return None, last_err
+                    break
+                except (urllib.error.URLError, TimeoutError, ValueError, Exception) as e:
+                    last_err = f"NET_ERR: {type(e).__name__}: {e}"
+                    if attempt == 0:
+                        time.sleep(1.5)
+                        continue
+                    break
 
         return None, last_err
 
@@ -239,7 +271,10 @@ class RedxBrain:
         m_kind = RedxChip.sanitize_text(media_kind or "")
         combined = "\n".join(x for x in [raw, m_name, m_kind] if x.strip())
 
+        self.notify_status("start", raw or "इनपुट जांचा जा रहा है", m_name)
+
         if not combined:
+            self.notify_status("done", "प्रॉम्प्ट का इंतज़ार है")
             return RedxChip.clip_safe(
                 "बताओ ओम, अभी किस वीडियो, स्क्रिप्ट या आइडिया पर काम करना है?",
                 RedxChip.MAX_RENDER_CHARS,
@@ -247,26 +282,32 @@ class RedxBrain:
 
         low = combined.lower()
         if any(w in low for w in ["who are you", "who r u", "r u", "what do you do", "features", "help"]):
+            self.notify_status("done", "परिचय भेजा गया")
             return RedxChip.clip_safe(
                 "मैं REDX हूँ — तुम्हारा क्रिएटिव असिस्टेंट। वीडियो आइडिया, वॉइस डबिंग, एडिटिंग और एनीमेशन स्क्रिप्ट में मदद करता हूँ।",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
 
         if raw and low in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो"]:
+            self.notify_status("done", "स्वागत संदेश भेजा गया")
             return RedxChip.clip_safe(
                 "हाय ओम! बोलो, आज किस कंटेंट या वीडियो पर काम शुरू करना है?",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
 
         self._update_memory(combined)
+        self.notify_status("processing", "Gemini से जवाब और डायरेक्शन तैयार हो रहा है", m_name)
 
         ai_reply, status = self._ask_gemini(raw, m_name, m_kind)
         if ai_reply:
             out_text = ai_reply
+            self.notify_status("done", f"जवाब तैयार ({self._model})", m_name)
         elif status == "API_KEY_MISSING":
             out_text = "GEMINI_API_KEY ऐप के अंदर नहीं मिली। कृपया GitHub Secret और build.yml की जाँच करें।"
+            self.notify_status("error", "API Key नहीं मिली", m_name)
         else:
             out_text = f"Gemini से जवाब नहीं मिल पाया ({status})। इंटरनेट या API की जाँच करें"
+            self.notify_status("error", status, m_name)
 
         self._history.append({"role": "user", "text": combined})
         self._history.append({"role": "model", "text": out_text})
@@ -277,4 +318,3 @@ class RedxBrain:
         if self._is_dup(out):
             out = f"{out} "
         return out
-

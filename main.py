@@ -39,6 +39,7 @@ Window.softinput_mode = "pan"
 
 
 def append_voice_to_input(text_input, spoken_text, separator=" "):
+    """माइक से बोला गया टेक्स्ट सीधे भेजने के बजाय TextInput ड्राफ़्ट में जोड़ता है।"""
     spoken = (spoken_text or "").strip()
     if not spoken or text_input is None:
         return
@@ -55,34 +56,55 @@ def append_voice_to_input(text_input, spoken_text, separator=" "):
         pass
 
 
-def _is_script_request(text):
-    t = str(text or "").strip()
-    if not t:
-        return False
-    low = t.lower()
-    script_words = [
-        "स्क्रिप्ट", "script", "सीन", "scene", "कहानी", "story",
-        "एनिमेशन", "animation", "वीडियो बना", "video bana", "डायलॉग", "dialogue"
-    ]
-    has_keyword = any(w in t or w in low for w in script_words)
-    return has_keyword or len(t.split()) >= 18
+def _build_explicit_command_prompt(text):
+    """
+    जब यूज़र साफ़ तौर पर एनिमेशन, थंबनेल, लोगो, बैनर या किसी आस्पेक्ट रेशियो
+    (जैसे 9:16 या 9/5) में कुछ बनाने को कहे, तभी स्पष्ट निर्देश तैयार करता है।
+    बाकी आम बातचीत या सवालों को सीधे सामान्य प्रॉम्प्ट के रूप में भेजता है।
+    """
+    raw = " ".join(str(text or "").split()).strip()
+    if not raw:
+        return ""
 
+    low = raw.lower()
 
-def _is_yes_confirmation(text):
-    t = str(text or "").strip().lower()
-    yes_tokens = [
-        "हाँ", "हां", "haan", "ha", "करो", "करूँ", "karo", "karu",
-        "बनाओ", "बनाऊँ", "banao", "banau", "yes", "ok", "okay", "ठीक है", "चलो"
-    ]
-    return any(tok in t for tok in yes_tokens)
+    # अनुपात / फ़ॉर्मेट जैसे 9:16, 9/16, 9/5, 16:9 आदि पहचानना
+    ratio_match = re.search(r"\b(\d{1,2}\s*[:/]\s*\d{1,2})\b", low)
+    ratio_tag = ratio_match.group(1).replace(" ", "") if ratio_match else ""
 
+    has_create_verb = bool(
+        re.search(
+            r"(बनाओ|बनाना|बना दो|बना दे|करो|करना|create|make|generate|design|build)",
+            raw,
+            flags=re.I,
+        )
+    )
 
-def _is_no_confirmation(text):
-    t = str(text or "").strip().lower()
-    no_tokens = [
-        "नहीं", "nahi", "nahin", "ना", "मत करो", "मत बनाओ", "no", "cancel", "रुक जाओ"
-    ]
-    return any(tok in t for tok in no_tokens)
+    # 1. एनिमेशन बनाने का स्पष्ट निर्देश
+    if re.search(r"(एनिमेशन|animation)", raw, flags=re.I) and (has_create_verb or re.search(r"(इसका|इसकी|स्क्रिप्ट|script|स्टोरी|story)", raw, flags=re.I)):
+        extra = f" (Aspect ratio: {ratio_tag})" if ratio_tag else ""
+        return f"इस अनुरोध के लिए एनिमेशन तैयार करो{extra}: {raw}"
+
+    # 2. थंबनेल बनाने का स्पष्ट निर्देश
+    if re.search(r"(थंबनेल|thumbnail|thumb)", raw, flags=re.I) and (has_create_verb or "बना" in raw or "banao" in low):
+        extra = f" (Aspect ratio: {ratio_tag})" if ratio_tag else ""
+        return f"इस अनुरोध के लिए थंबनेल तैयार करो{extra}: {raw}"
+
+    # 3. लोगो बनाने का स्पष्ट निर्देश
+    if re.search(r"(लोगो|logo)", raw, flags=re.I) and (has_create_verb or "बना" in raw or "banao" in low):
+        extra = f" (Aspect ratio: {ratio_tag})" if ratio_tag else ""
+        return f"इस अनुरोध के लिए लोगो तैयार करो{extra}: {raw}"
+
+    # 4. बैनर बनाने का स्पष्ट निर्देश
+    if re.search(r"(बैनर|banner)", raw, flags=re.I) and (has_create_verb or "बना" in raw or "banao" in low):
+        extra = f" (Aspect ratio: {ratio_tag})" if ratio_tag else ""
+        return f"इस अनुरोध के लिए बैनर तैयार करो{extra}: {raw}"
+
+    # 5. अनुपात (जैसे 9/5 या 9:16) के साथ कुछ बनाने का स्पष्ट निर्देश
+    if ratio_tag and has_create_verb:
+        return f"इस अनुरोध के अनुसार {ratio_tag} फ़ॉर्मेट में क्रिएटिव आउटपुट तैयार करो: {raw}"
+
+    return raw
 
 
 def _app_dir():
@@ -773,7 +795,6 @@ class RedxScreen(BoxLayout):
         self._busy = False
         self._thinking_row = None
         self._pending_media = []
-        self._pending_script_prompt = ""
         self._req_media = 9931
         self._req_mic = 9932
         try:
@@ -1281,6 +1302,7 @@ class RedxScreen(BoxLayout):
     def _handle_prompt(self, prompt):
         if self._busy:
             return
+        self._busy = True
         clean = " ".join(RedxChip.clip_safe(prompt, RedxChip.MAX_RENDER_CHARS).split()).strip()
         atts = list(self._pending_media)
         self._pending_media = []
@@ -1306,37 +1328,10 @@ class RedxScreen(BoxLayout):
                 allow_download=False,
             )
 
-        # यदि पिछली स्क्रिप्ट पर कंफर्मेशन का इंतज़ार चल रहा है
-        if self._pending_script_prompt and clean and not atts:
-            if _is_yes_confirmation(clean):
-                saved_script = self._pending_script_prompt
-                self._pending_script_prompt = ""
-                clean = f"इस स्क्रिप्ट के लिए एनिमेशन/वीडियो प्लान तैयार करो: {saved_script}"
-            elif _is_no_confirmation(clean):
-                self._pending_script_prompt = ""
-                self._push_message(
-                    "ठीक है, अभी एनिमेशन वीडियो नहीं बना रहा। कुछ और बदलना या पूछना हो तो बताओ।",
-                    is_user=False,
-                    speak=True,
-                    allow_download=False,
-                )
-                return
-
-        # नई स्क्रिप्ट आने पर सीधे काम शुरू करने के बजाय "करूँ या नहीं?" पूछें
-        if clean and not atts and _is_script_request(clean):
-            self._pending_script_prompt = clean
-            self._push_message(
-                "यह स्क्रिप्ट मिल गई। क्या इसका एनिमेशन वीडियो बनाना है — करूँ या नहीं?",
-                is_user=False,
-                speak=True,
-                allow_download=False,
-            )
-            return
-
-        self._busy = True
         self._show_thinking()
 
-        brain_prompt = clean if clean else (f"Attached media: {names_summary}" if names_summary else "")
+        formatted_clean = _build_explicit_command_prompt(clean) if clean else ""
+        brain_prompt = formatted_clean if formatted_clean else (f"Attached media: {names_summary}" if names_summary else "")
         m_path = first_att.get("path", "")
 
         def _worker():

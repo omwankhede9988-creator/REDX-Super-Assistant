@@ -23,6 +23,7 @@ class RedxBridge:
         self.media_path = ""
         self.media_name = ""
         self.media_kind = ""
+        self.last_saved_media_path = ""
         self._speech_chunks = []
         self._speech_idx = 0
         self.is_paused = False
@@ -46,15 +47,35 @@ class RedxBridge:
         except Exception:
             pass
 
-    def set_media(self, path="", name="", kind="photo"):
-        self.media_path = str(path or "").strip()
-        self.media_name = str(name or "").strip()
-        self.media_kind = "video" if kind == "video" else ("photo" if kind == "photo" else "")
+    def set_media(self, path="", name="", kind=""):
+        clean_path = str(path or "").strip()
+        clean_name = str(name or "").strip()
+        k = str(kind or "").strip().lower()
+
+        if k in ("video", "photo"):
+            self.media_kind = k
+        elif clean_path.lower().endswith((".mp4", ".mov", ".mkv", ".webm", ".3gp")):
+            self.media_kind = "video"
+        elif clean_path.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+            self.media_kind = "photo"
+        else:
+            self.media_kind = ""
+
+        self.media_path = clean_path
+        self.media_name = clean_name or (os.path.basename(clean_path) if clean_path else "")
+
+        if not (self.media_path or self.media_name or self.media_kind):
+            self.clear_media()
 
     def clear_media(self):
         self.media_path = ""
         self.media_name = ""
         self.media_kind = ""
+
+    def has_saveable_media(self, media_path="", media_kind=""):
+        src_path = str(media_path or self.media_path or "").strip()
+        kind = str(media_kind or self.media_kind or "").strip().lower()
+        return bool(kind in ("photo", "video") and src_path and os.path.exists(src_path))
 
     def _clean_spoken_text(self, text):
         t = str(text or "")
@@ -95,25 +116,45 @@ class RedxBridge:
         p_txt = RedxChip.clip_safe(str(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
         m_path = str(media_path or "").strip()
         m_name = str(media_name or "").strip()
-        m_kind = str(media_kind or "").strip()
+        m_kind = str(media_kind or "").strip().lower()
 
-        has_new_media = bool(m_path or m_name or m_kind)
-        if not has_new_media:
-            self.clear_media()
-
+        has_new_media = bool(m_path or m_name or (m_kind in ("photo", "video")))
         if has_new_media:
-            kind_label = "वीडियो" if m_kind == "video" else ("फोटो" if m_kind == "photo" else "मीडिया")
-            guided_prompt = p_txt if p_txt else f"यूज़र ने {kind_label} भेजा है। सीधा काम की बात करें, 'फाइल' न बोलें।"
+            self.set_media(path=m_path, name=m_name, kind=m_kind)
+            kind_label = "वीडियो" if self.media_kind == "video" else ("फोटो" if self.media_kind == "photo" else "मीडिया")
+            guided_prompt = (
+                p_txt
+                if p_txt
+                else f"यूज़र ने {kind_label} भेजा है। सीधा काम की बात करें और अनावश्यक 'फाइल' शब्द न दोहराएँ।"
+            )
+            reply = self.brain.ask(
+                prompt=guided_prompt,
+                media_path=self.media_path,
+                media_name=self.media_name,
+                media_kind=self.media_kind,
+            )
         else:
-            guided_prompt = p_txt
+            self.clear_media()
+            reply = self.brain.ask(
+                prompt=p_txt,
+                media_path="",
+                media_name="",
+                media_kind="",
+            )
 
-        reply = self.brain.ask(
-            prompt=guided_prompt,
-            media_path=m_path if has_new_media else "",
-            media_name=m_name if has_new_media else "",
-            media_kind=m_kind if has_new_media else "",
-        )
-        return str(reply or "").strip() or "REDX तैयार है।"
+        clean_reply = str(reply or "").strip()
+        if not has_new_media:
+            # टेक्स्ट चैट में अनावश्यक "फाइल आ गई है" भ्रम को रोकें
+            bad_phrases = [
+                "फाइल आ गई है",
+                "लगता है तूने फाइल भेजी",
+                "लगता है आपने फाइल भेजी",
+                "फाइल के साथ उसका कॉन्टेक्स्ट",
+            ]
+            if any(bp in clean_reply for bp in bad_phrases) and not p_txt:
+                clean_reply = "बताओ ओम, आज किस वीडियो, स्क्रिप्ट या आइडिया पर काम करना है?"
+
+        return clean_reply or "REDX तैयार है।"
 
     def _scan_to_gallery(self, file_path, mime_type=None):
         if not (HAS_ANDROID and autoclass and file_path):
@@ -130,7 +171,10 @@ class RedxBridge:
 
     def download_media_or_script(self, text="", media_path="", media_kind=""):
         src_path = str(media_path or self.media_path or "").strip()
-        kind = str(media_kind or self.media_kind or "").strip()
+        kind = str(media_kind or self.media_kind or "").strip().lower()
+
+        if not (src_path and os.path.exists(src_path)):
+            return ""
 
         if kind == "video":
             target_dir = "/storage/emulated/0/Movies/REDX"
@@ -153,18 +197,11 @@ class RedxBridge:
         out_file = os.path.join(target_dir, f"redx_{kind}_{ts}{ext}")
 
         try:
-            if src_path and os.path.exists(src_path):
-                with open(src_path, "rb") as rf, open(out_file, "wb") as wf:
-                    wf.write(rf.read())
-                self._scan_to_gallery(out_file, mime)
-                return out_file
-        except Exception:
-            pass
-
-        try:
-            with open(out_file, "wb") as wf:
-                wf.write((text or f"REDX {kind}").encode("utf-8"))
+            with open(src_path, "rb") as rf, open(out_file, "wb") as wf:
+                wf.write(rf.read())
+            self.last_saved_media_path = out_file
             self._scan_to_gallery(out_file, mime)
             return out_file
         except Exception:
             return ""
+

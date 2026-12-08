@@ -150,7 +150,7 @@ class RedxBridge:
 
         clean_reply = str(reply or "").strip()
         if not has_new_media:
-            bad_phrases = [
+            false_media_phrases = [
                 "फाइल आ गई है",
                 "लगता है तूने फाइल भेजी",
                 "लगता है आपने फाइल भेजी",
@@ -159,8 +159,12 @@ class RedxBridge:
                 "लगता है फाइल",
                 "मैंने वीडियो देख लिया",
                 "वीडियो देख लिया है",
+                "स्क्रीनशॉट या फोटो मैंने देख ली",
+                "फोटो मैंने देख ली",
+                "तस्वीर मैंने देख ली",
+                "स्क्रीनशॉट मैंने देख लिया",
             ]
-            if any(bp in clean_reply for bp in bad_phrases):
+            if any(fp in clean_reply for fp in false_media_phrases):
                 clean_reply = "ठीक है ओम, बताओ अब क्या बात करनी है?"
 
         return clean_reply or "REDX तैयार है।"

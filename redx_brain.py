@@ -20,9 +20,9 @@ SYSTEM_PROMPT = (
     "तुम REDX हो — ओम का एक स्पष्ट, ईमानदार, सीधा और मददगार AI असिस्टेंट। "
     "जिस भाषा (हिंदी, मराठी या English) में बात हो, उसी में साफ़, सीधा और सटीक जवाब दो। "
     "कड़े नियम: "
-    "1. जब तक वास्तव में कोई फोटो या इमेज साथ में न हो, तब तक कभी यह मत कहो कि तुमने कोई फोटो, तस्वीर या स्क्रीनशॉट देख लिया है या उसमें कुछ लिखा है। "
-    "2. जब तक कोई फ़ाइल या वीडियो न हो, तब तक 'फ़ाइल' या 'अटक गई' जैसी बात मत करो। "
-    "3. सादे टेक्स्ट या छोटे मैसेज (जैसे ok, okj, kddo, hi) का सीधा, स्वाभाविक और सच्चा जवाब दो।"
+    "1. इनपुट मोड 'text' हो, तो कभी यह मत कहो कि तुमने कोई फोटो, तस्वीर या स्क्रीनशॉट देख लिया है या उसमें कुछ लिखा है। "
+    "2. इनपुट मोड 'text' हो, तो 'फ़ाइल' या 'अटक गई' जैसी बात मत करो। "
+    "3. सादे टेक्स्ट, छोटे शब्द (जैसे ok, okj, kddo, hi) या सवालों का सीधा, स्वाभाविक और सच्चा जवाब दो।"
 )
 
 
@@ -113,19 +113,22 @@ class RedxBrain:
             self._seen.pop(0)
         return False
 
-    def _extract_focus(self, raw):
-        words = re.findall(r"[A-Za-z0-9_\u0900-\u097F]+", raw or "")
-        stop = {
-            "है", "हैं", "और", "के", "की", "का", "को", "में", "से", "था",
-            "कैसे", "क्या", "क्यों", "कौन", "वाली", "वाले", "ही", "ये",
-            "the", "is", "are", "a", "an", "to", "for", "of", "in", "on",
-        }
-        picked = []
-        for w in words:
-            wl = w.lower()
-            if wl not in stop and len(wl) > 1 and wl not in picked:
-                picked.append(w)
-        return picked[:6]
+    def detect_input_mode(self, media_path="", media_name="", media_kind=""):
+        p = str(media_path or "").strip()
+        n = str(media_name or "").strip()
+        k = str(media_kind or "").strip().lower()
+        ref = f"{p} {n}".lower()
+
+        has_file = bool(p and os.path.exists(p))
+        if k == "photo" and has_file:
+            return "photo"
+        if k == "video" and has_file:
+            return "video"
+        if has_file and ref.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
+            return "photo"
+        if has_file and ref.endswith((".mp4", ".mov", ".mkv", ".webm", ".3gp")):
+            return "video"
+        return "text"
 
     def _update_memory(self, text):
         t = (text or "").lower()
@@ -159,8 +162,8 @@ class RedxBrain:
             parts.append("माहौल: " + " | ".join(self._memory["environment"][-2:]))
         return "\n".join(parts)
 
-    def _build_image_part(self, media_path="", media_name="", media_kind=""):
-        if media_kind != "photo" or not media_path or not os.path.exists(media_path):
+    def _build_image_part(self, mode="", media_path="", media_name=""):
+        if mode != "photo" or not media_path or not os.path.exists(media_path):
             return None
         try:
             file_size = os.path.getsize(media_path)
@@ -179,7 +182,7 @@ class RedxBrain:
         except Exception:
             return None
 
-    def _ask_gemini(self, user_text, media_path="", media_name="", media_kind=""):
+    def _ask_gemini(self, user_text, mode="text", media_path="", media_name=""):
         if not self._api_key:
             return None, "API_KEY_MISSING"
 
@@ -190,19 +193,20 @@ class RedxBrain:
                 "parts": [{"text": turn["text"]}],
             })
 
-        has_photo = bool(media_kind == "photo" and media_path and os.path.exists(media_path))
-        msg = user_text
-        if has_photo:
-            msg = (msg or "इस फोटो या स्क्रीनशॉट में जो दिख रहा है, उसके आधार पर सीधा और सटीक जवाब दो।").strip()
-        elif media_name:
-            msg = f"[Attached file name: {media_name}]\n{msg}".strip()
+        if mode == "photo":
+            msg = (user_text or "इस फोटो या स्क्रीनशॉट में जो दिख रहा है, उसके आधार पर सीधा और सटीक जवाब दो।").strip()
+        elif mode == "video":
+            v_label = media_name or os.path.basename(media_path)
+            msg = (user_text or f"वीडियो ({v_label}) के बारे में सीधा और संक्षेप में बात करो।").strip()
+        else:
+            msg = (user_text or "बताओ ओम, क्या पूछना है?").strip()
 
         mem_ctx = self._memory_context_text()
         if mem_ctx:
             msg = f"{msg}\n\n[संदर्भ]\n{mem_ctx}"
 
         user_parts = []
-        img_part = self._build_image_part(media_path=media_path, media_name=media_name, media_kind=media_kind)
+        img_part = self._build_image_part(mode=mode, media_path=media_path, media_name=media_name)
         if img_part is not None:
             user_parts.append(img_part)
         user_parts.append({"text": msg})
@@ -272,35 +276,35 @@ class RedxBrain:
         self._step += 1
         raw = RedxChip.clip_safe(RedxChip.sanitize_text(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
         m_name = RedxChip.clean_media_name(media_name or media_path or "")
-        m_kind = RedxChip.sanitize_text(media_kind or "").lower()
-        combined = "\n".join(x for x in [raw, m_name, m_kind] if x.strip())
+        mode = self.detect_input_mode(media_path=media_path, media_name=m_name, media_kind=media_kind)
 
-        if not combined:
+        if mode == "text" and not raw:
             return RedxChip.clip_safe(
                 "बताओ ओम, क्या पूछना है या क्या करना है?",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
 
-        low = combined.lower()
-        if any(w in low for w in ["who are you", "who r u", "r u", "what do you do", "features", "help"]):
+        low = raw.lower()
+        if mode == "text" and any(w in low for w in ["who are you", "who r u", "r u", "what do you do", "features", "help"]):
             return RedxChip.clip_safe(
                 "मैं REDX हूँ — तुम्हारा AI असिस्टेंट। सवालों के सीधे जवाब, आइडिया और आगे के फ़ीचर्स में साथ हूँ।",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
 
-        if raw and low in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो"]:
+        if mode == "text" and raw and low in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो"]:
             return RedxChip.clip_safe(
                 "हाय ओम! बोलो, क्या बात है?",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
 
-        self._update_memory(combined)
+        if raw:
+            self._update_memory(raw)
 
         ai_reply, status = self._ask_gemini(
             raw,
-            media_path=media_path,
-            media_name=m_name,
-            media_kind=m_kind,
+            mode=mode,
+            media_path=media_path if mode != "text" else "",
+            media_name=m_name if mode != "text" else "",
         )
         if ai_reply:
             out_text = ai_reply
@@ -309,7 +313,8 @@ class RedxBrain:
         else:
             out_text = f"जवाब नहीं मिल पाया ({status})। इंटरनेट या API की जाँच करें।"
 
-        self._history.append({"role": "user", "text": combined})
+        history_user = raw if mode == "text" else f"[{mode}] {raw or m_name}".strip()
+        self._history.append({"role": "user", "text": history_user})
         self._history.append({"role": "model", "text": out_text})
         if len(self._history) > 20:
             self._history = self._history[-20:]

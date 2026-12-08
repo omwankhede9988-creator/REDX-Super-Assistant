@@ -24,6 +24,8 @@ class RedxBridge:
         self._chunk_idx = 0
         self._media = {"path": "", "name": "", "kind": ""}
         self._notes = []
+        self._notifications = []
+        self._notif_id = 1001
         self.brain = None
 
         try:
@@ -40,12 +42,103 @@ class RedxBridge:
             except Exception:
                 self.brain = None
 
+    def _record_status(self, stage, detail="", media_name="", send_push=True, title="REDX"):
+        msg = ""
+        if self.brain is not None and hasattr(self.brain, "notify_status"):
+            try:
+                msg = self.brain.notify_status(stage=stage, detail=detail, media_name=media_name)
+            except Exception:
+                msg = ""
+        if not msg:
+            m_tag = f" ({media_name})" if media_name else ""
+            msg = f"REDX [{stage}]: {detail}{m_tag}".strip()
+
+        self._notifications.append(msg)
+        if len(self._notifications) > 50:
+            self._notifications = self._notifications[-50:]
+
+        if send_push:
+            self.push_notification(title=title, message=msg)
+        return msg
+
+    def push_notification(self, title="REDX", message=""):
+        """Android नोटिफिकेशन बार में अलर्ट दिखाने की कोशिश करता है (सेफ फ़ॉलबैक के साथ)।"""
+        text = str(message or "").strip()
+        head = str(title or "REDX").strip()
+        if not text:
+            return False
+
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Context = autoclass("android.content.Context")
+            NotificationManager = autoclass("android.app.NotificationManager")
+            NotificationChannel = autoclass("android.app.NotificationChannel")
+            NotificationBuilder = autoclass("android.app.Notification$Builder")
+            BuildVERSION = autoclass("android.os.Build$VERSION")
+            R_drawable = autoclass("android.R$drawable")
+
+            ctx = getattr(PythonActivity, "mActivity", None)
+            if ctx is None:
+                return False
+
+            nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
+            if nm is None:
+                return False
+
+            channel_id = "redx_live_status"
+            if BuildVERSION.SDK_INT >= 26:
+                channel = NotificationChannel(
+                    channel_id,
+                    "REDX Live Updates",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                )
+                nm.createNotificationChannel(channel)
+
+            if BuildVERSION.SDK_INT >= 26:
+                builder = NotificationBuilder(ctx, channel_id)
+            else:
+                builder = NotificationBuilder(ctx)
+
+            builder.setContentTitle(head)
+            builder.setContentText(text)
+            builder.setStyle(
+                autoclass("android.app.Notification$BigTextStyle")().bigText(text)
+            )
+            builder.setSmallIcon(R_drawable.ic_dialog_info)
+            builder.setAutoCancel(True)
+
+            self._notif_id += 1
+            nm.notify(self._notif_id, builder.build())
+            return True
+        except Exception:
+            return False
+
+    def get_last_status(self):
+        if self.brain is not None and hasattr(self.brain, "get_last_status"):
+            try:
+                st = self.brain.get_last_status()
+                if st:
+                    return st
+            except Exception:
+                pass
+        return self._notifications[-1] if self._notifications else ""
+
+    def get_notifications(self):
+        return list(self._notifications)
+
     def set_media(self, path="", name="", kind="photo"):
         self._media = {
             "path": path or "",
             "name": name or "",
             "kind": kind or "photo",
         }
+        self._record_status(
+            "processing",
+            f"मीडिया लॉक किया गया ({kind or 'photo'})",
+            name or path,
+            send_push=False,
+        )
 
     def clear_media(self):
         self._media = {"path": "", "name": "", "kind": ""}
@@ -110,6 +203,13 @@ class RedxBridge:
         m_name = media_name or self._media.get("name", "")
         m_kind = media_kind or self._media.get("kind", "")
 
+        self._record_status(
+            "start",
+            p[:60] if p else "रिक्वेस्ट प्रोसेस शुरू",
+            m_name,
+            send_push=False,
+        )
+
         if self.brain is None and RedxBrain is not None:
             try:
                 self.brain = RedxBrain(
@@ -129,15 +229,25 @@ class RedxBridge:
                 )
                 if res:
                     self._notes.append(f"Q: {p}\nA: {res}")
+                    self._record_status(
+                        "done",
+                        "जवाब और डायरेक्शन तैयार है",
+                        m_name,
+                        send_push=True,
+                        title="REDX तैयार",
+                    )
                     return str(res)
             except Exception as e:
-                return f"REDX brain error: {type(e).__name__}: {e}"
+                err_msg = f"REDX brain error: {type(e).__name__}: {e}"
+                self._record_status("error", err_msg, m_name, send_push=True, title="REDX अलर्ट")
+                return err_msg
 
         return "REDX तैयार है। बताओ ओम, किस वीडियो या आइडिया पर काम करना है?"
 
     def download_media_or_script(self, text="", media_path="", media_kind="script"):
         ts = int(time.time())
         kind = (media_kind or "script").lower()
+        self._record_status("processing", f"{kind} सेव किया जा रहा है", media_path, send_push=False)
 
         if media_path and os.path.exists(media_path):
             is_vid = kind == "video" or media_path.lower().endswith((".mp4", ".mov", ".mkv", ".avi"))
@@ -154,12 +264,20 @@ class RedxBridge:
                     shutil.copy2(media_path, dest)
                     if os.path.exists(dest) and os.path.getsize(dest) > 0:
                         self._scan_gallery_file(dest)
+                        self._record_status(
+                            "done",
+                            f"गैलरी में सेव हो गया: {dest}",
+                            os.path.basename(dest),
+                            send_push=True,
+                            title="REDX मीडिया सेव",
+                        )
                         return dest
                 except Exception:
                     continue
 
         content = str(text or "").strip()
         if not content:
+            self._record_status("error", "सेव करने के लिए कोई कंटेंट नहीं मिला", send_push=False)
             return ""
 
         doc_dirs = ["/sdcard/Download/REDX", "/storage/emulated/0/Download/REDX", os.path.join(self.app_dir, "exports")]
@@ -171,9 +289,18 @@ class RedxBridge:
                     f.write(content)
                 if os.path.exists(fpath) and os.path.getsize(fpath) > 0:
                     self._scan_gallery_file(fpath)
+                    self._record_status(
+                        "done",
+                        f"स्क्रिप्ट सेव हो गई: {fpath}",
+                        os.path.basename(fpath),
+                        send_push=True,
+                        title="REDX स्क्रिप्ट सेव",
+                    )
                     return fpath
             except Exception:
                 continue
+
+        self._record_status("error", "फ़ाइल सेव करने में समस्या आई", send_push=True, title="REDX अलर्ट")
         return ""
 
     def save_notes(self):
@@ -184,6 +311,7 @@ class RedxBridge:
             with open(fpath, "a", encoding="utf-8") as f:
                 f.write("\n---\n".join(self._notes) + "\n---\n")
             self._notes.clear()
+            self._record_status("done", "नोट्स सेव हो गए", "redx_notes.txt", send_push=False)
         except Exception:
             pass
 

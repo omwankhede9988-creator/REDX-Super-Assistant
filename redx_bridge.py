@@ -20,6 +20,7 @@ class RedxBridge:
         self.api_key = (api_key or "").strip()
         self.model = (model or "gemini-2.5-flash").strip()
         self.is_paused = False
+        self._is_foreground = True
         self._chunks = []
         self._chunk_idx = 0
         self._media = {"path": "", "name": "", "kind": ""}
@@ -42,11 +43,37 @@ class RedxBridge:
             except Exception:
                 self.brain = None
 
+    def set_app_foreground(self, is_foreground):
+        """ऐप अंदर (True) है या बाहर/बैकग्राउंड (False) में है, यह सेट करता है।"""
+        self._is_foreground = bool(is_foreground)
+        if self.brain is not None and hasattr(self.brain, "set_app_foreground"):
+            try:
+                self.brain.set_app_foreground(self._is_foreground)
+            except Exception:
+                pass
+
+    def is_app_foreground(self):
+        return bool(self._is_foreground)
+
+    def _clean_for_speech(self, text):
+        s = str(text or "").strip()
+        if not s:
+            return ""
+        s = re.sub(r"[*_`#>-]{2,}", " ", s)
+        s = s.replace("*", "").replace("`", "")
+        s = re.sub(r"\s+", " ", s).strip()
+        return s
+
     def _record_status(self, stage, detail="", media_name="", send_push=True, title="REDX"):
         msg = ""
         if self.brain is not None and hasattr(self.brain, "notify_status"):
             try:
-                msg = self.brain.notify_status(stage=stage, detail=detail, media_name=media_name)
+                msg = self.brain.notify_status(
+                    stage=stage,
+                    detail=detail,
+                    media_name=media_name,
+                    force_background_alert=False,
+                )
             except Exception:
                 msg = ""
         if not msg:
@@ -57,12 +84,47 @@ class RedxBridge:
         if len(self._notifications) > 50:
             self._notifications = self._notifications[-50:]
 
-        if send_push:
+        # जब यूज़र ऐप के बाहर हो और काम पूरा/अपडेट हो, तभी नोटिफिकेशन बार में अलर्ट भेजो
+        if send_push and (not self._is_foreground):
             self.push_notification(title=title, message=msg)
         return msg
 
-    def push_notification(self, title="REDX", message=""):
-        """Android नोटिफिकेशन बार में अलर्ट दिखाने की कोशिश करता है (सेफ फ़ॉलबैक के साथ)।"""
+    def _build_content_intent(self, ctx):
+        """नोटिफिकेशन पर क्लिक करने पर सीधा REDX ऐप खोलने वाला PendingIntent बनाता है।"""
+        try:
+            from jnius import autoclass
+            Intent = autoclass("android.content.Intent")
+            PendingIntent = autoclass("android.app.PendingIntent")
+            BuildVERSION = autoclass("android.os.Build$VERSION")
+
+            launch_intent = None
+            pm = ctx.getPackageManager()
+            if pm is not None:
+                launch_intent = pm.getLaunchIntentForPackage(ctx.getPackageName())
+
+            if launch_intent is None:
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                launch_intent = Intent(ctx, PythonActivity)
+
+            launch_intent.setFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
+
+            flags = PendingIntent.FLAG_UPDATE_CURRENT
+            if BuildVERSION.SDK_INT >= 23:
+                flags |= getattr(PendingIntent, "FLAG_IMMUTABLE", 0x04000000)
+
+            return PendingIntent.getActivity(ctx, self._notif_id, launch_intent, flags)
+        except Exception:
+            return None
+
+    def push_notification(self, title="REDX", message="", force=False):
+        """Android नोटिफिकेशन बार में क्लिक करने योग्य अलर्ट दिखाता है।"""
+        if self._is_foreground and not force:
+            return False
+
         text = str(message or "").strip()
         head = str(title or "REDX").strip()
         if not text:
@@ -100,6 +162,9 @@ class RedxBridge:
             else:
                 builder = NotificationBuilder(ctx)
 
+            self._notif_id += 1
+            pending_intent = self._build_content_intent(ctx)
+
             builder.setContentTitle(head)
             builder.setContentText(text)
             builder.setStyle(
@@ -107,8 +172,9 @@ class RedxBridge:
             )
             builder.setSmallIcon(R_drawable.ic_dialog_info)
             builder.setAutoCancel(True)
+            if pending_intent is not None:
+                builder.setContentIntent(pending_intent)
 
-            self._notif_id += 1
             nm.notify(self._notif_id, builder.build())
             return True
         except Exception:
@@ -150,20 +216,47 @@ class RedxBridge:
         return bool(media_kind or self._media.get("kind", ""))
 
     def prepare_speech(self, text):
-        raw = str(text or "").strip()
-        if not raw:
+        cleaned = self._clean_for_speech(text)
+        if not cleaned:
             self._chunks = []
             self._chunk_idx = 0
             return ""
-        parts = [p.strip() for p in re.split(r"(?<=[.!?।!\n])\s+", raw) if p.strip()]
+
+        parts = [p.strip() for p in re.split(r"(?<=[.!?।!\n])\s+", cleaned) if p.strip()]
         if not parts:
-            parts = [raw]
-        self._chunks = parts
+            parts = [cleaned]
+
+        # बहुत छोटे टुकड़ों को जोड़ें ताकि TTS बीच में अटक-अटक या आधा न बोले
+        merged = []
+        buf = ""
+        for part in parts:
+            candidate = f"{buf} {part}".strip() if buf else part
+            if len(candidate) < 40:
+                buf = candidate
+            else:
+                if buf:
+                    merged.append(buf)
+                    buf = part
+                else:
+                    merged.append(part)
+        if buf:
+            if merged and len(buf) < 25:
+                merged[-1] = f"{merged[-1]} {buf}".strip()
+            else:
+                merged.append(buf)
+
+        self._chunks = merged if merged else [cleaned]
         self._chunk_idx = 0
         self.is_paused = False
         first = self._chunks[0]
         self._chunk_idx = 1
         return first
+
+    def get_speech_chunks(self):
+        return list(self._chunks)
+
+    def get_full_speech_text(self):
+        return " ".join(self._chunks).strip()
 
     def next_speech_chunk(self):
         if self.is_paused:
@@ -179,8 +272,9 @@ class RedxBridge:
 
     def resume_speech(self):
         self.is_paused = False
-        if self._chunk_idx > 0 and self._chunk_idx <= len(self._chunks):
-            return self._chunks[self._chunk_idx - 1]
+        if 0 < self._chunk_idx <= len(self._chunks):
+            chunk = self._chunks[self._chunk_idx - 1]
+            return chunk
         return self.next_speech_chunk()
 
     def _scan_gallery_file(self, file_path):
@@ -221,6 +315,8 @@ class RedxBridge:
 
         if self.brain is not None:
             try:
+                if hasattr(self.brain, "set_app_foreground"):
+                    self.brain.set_app_foreground(self._is_foreground)
                 res = self.brain.think(
                     prompt=p,
                     media_path=m_path,
@@ -231,7 +327,7 @@ class RedxBridge:
                     self._notes.append(f"Q: {p}\nA: {res}")
                     self._record_status(
                         "done",
-                        "जवाब और डायरेक्शन तैयार है",
+                        "जवाब और डायरेक्शन तैयार है, क्लिक करके देखें",
                         m_name,
                         send_push=True,
                         title="REDX तैयार",

@@ -19,7 +19,9 @@ class RedxBridge:
         self.app_dir = app_dir or "."
         os.makedirs(self.app_dir, exist_ok=True)
         self.notes_path = os.path.join(self.app_dir, "redx_notes.json")
-        self.brain = RedxBrain()
+        self.memory_path = os.path.join(self.app_dir, "redx_memory.json")
+        self.memory = self._load_memory()
+        self.brain = RedxBrain(memory_data=self.memory)
         self.input_mode = "text"
         self.media_path = ""
         self.media_name = ""
@@ -29,6 +31,54 @@ class RedxBridge:
         self._speech_idx = 0
         self.is_paused = False
         self.notes = self._load_notes()
+
+    def _load_memory(self):
+        default_mem = {
+            "rules": [
+                "जो कामकाजी नियम या स्टाइल एक बार तय हो जाए, उसे हमेशा याद रखो और डिलीट मत करो।",
+                "यूज़र का टेक्स्ट वापस दोहराकर 'समझ गया ओम... बताओ इसे आगे किस तरह पूरा करना है' मत बोलो।",
+                "लंबे वीडियो, थंबनेल और एनिमेशन में यूज़र जो कहे वह और जो छूट जाए वह अपने आप पूरा रखो।"
+            ],
+            "saved_facts": []
+        }
+        try:
+            if os.path.exists(self.memory_path):
+                with open(self.memory_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    rules = data.get("rules")
+                    facts = data.get("saved_facts")
+                    merged_rules = list(default_mem["rules"])
+                    if isinstance(rules, list):
+                        for r in rules:
+                            if isinstance(r, str) and r.strip() and r.strip() not in merged_rules:
+                                merged_rules.append(r.strip())
+                    merged_facts = []
+                    if isinstance(facts, list):
+                        for item in facts:
+                            if isinstance(item, str) and item.strip() and item.strip() not in merged_facts:
+                                merged_facts.append(item.strip())
+                    return {"rules": merged_rules, "saved_facts": merged_facts}
+        except Exception:
+            pass
+        self._write_memory(default_mem)
+        return default_mem
+
+    def _write_memory(self, mem_obj):
+        try:
+            with open(self.memory_path, "w", encoding="utf-8") as f:
+                json.dump(mem_obj, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    def remember_fact(self, fact_text):
+        clean = str(fact_text or "").strip()
+        if not clean:
+            return
+        if clean not in self.memory["saved_facts"]:
+            self.memory["saved_facts"].append(clean)
+            self._write_memory(self.memory)
+            self.brain.update_memory(self.memory)
 
     def _load_notes(self):
         try:
@@ -91,8 +141,6 @@ class RedxBridge:
             self.media_kind = mode
             self.media_path = clean_path
             self.media_name = clean_name or (os.path.basename(clean_path) if clean_path else f"{mode}_1")
-        else:
-            self.clear_media()
 
     def clear_media(self):
         self.input_mode = "text"
@@ -146,14 +194,15 @@ class RedxBridge:
             return self._speech_chunks[self._speech_idx]
         return ""
 
-    def _sanitize_text_only_reply(self, reply_text, user_prompt=""):
+    def _sanitize_reply(self, reply_text, user_prompt=""):
         txt = str(reply_text or "").strip()
         if not txt:
-            return "ठीक है ओम, बताओ आगे क्या करना है?"
+            return "बताओ ओम, अभी क्या करना है?"
 
         false_patterns = [
             r".*(फोटो|तस्वीर|स्क्रीनशॉट|इमेज|वीडियो|फ़ाइल|फाइल).*(देख ली|देख लिया|देखा|आ गई|भेजी|अटक गई|नंबर बनकर).*",
             r".*(मैंने|मैने).*(फोटो|तस्वीर|स्क्रीनशॉट|इमेज|वीडियो).*(देख).*",
+            r"^समझ गया ओम\s*:.*बताओ इसे आगे किस तरह पूरा करना है\??$",
         ]
         cleaned_lines = []
         for line in txt.splitlines():
@@ -170,11 +219,21 @@ class RedxBridge:
 
         p_low = str(user_prompt or "").strip().lower()
         if p_low in ("ok", "okj", "kddo", "okay", "hmm", "hm", "haan", "हां"):
-            return "ठीक है ओम, बताओ आगे क्या बात करनी है?"
-        return "ठीक है ओम, बताओ अब क्या करना है?"
+            return "ठीक है ओम, बताओ आगे क्या करना है?"
+        return "बताओ ओम, इस पर आगे क्या करना है?"
+
+    def _auto_save_memory_from_prompt(self, prompt_text):
+        t = str(prompt_text or "").strip()
+        if not t:
+            return
+        triggers = ("याद रखना", "हमेशा", "डिलीट मत", "भूलना मत", "नियम", "सेट कर लो")
+        if any(k in t.lower() for k in triggers):
+            self.remember_fact(t)
 
     def ask_brain(self, prompt="", media_path="", media_name="", media_kind=""):
         p_txt = RedxChip.clip_safe(str(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
+        self._auto_save_memory_from_prompt(p_txt)
+
         m_path = str(media_path or "").strip()
         m_name = str(media_name or "").strip()
         m_kind = str(media_kind or "").strip().lower()
@@ -187,23 +246,20 @@ class RedxBridge:
 
         if mode in ("photo", "video"):
             self.set_media(path=m_path, name=m_name, kind=mode)
-            label_name = self.media_name or (os.path.basename(self.media_path) if self.media_path else f"{mode}_1")
-            reply = self.brain.ask(
-                prompt=p_txt,
-                media_path=self.media_path,
-                media_name=label_name,
-                media_kind=mode,
-            )
-            return str(reply or "").strip() or f"{label_name} प्राप्त हो गया है। बताओ इसका क्या करना है?"
+        elif not (self.media_path or self.media_name):
+            self.clear_media()
 
-        self.clear_media()
+        active_path = self.media_path
+        active_name = self.media_name or (os.path.basename(active_path) if active_path else "")
+        active_kind = self.media_kind or (mode if mode in ("photo", "video") else "")
+
         reply = self.brain.ask(
             prompt=p_txt,
-            media_path="",
-            media_name="",
-            media_kind="",
+            media_path=active_path,
+            media_name=active_name,
+            media_kind=active_kind,
         )
-        return self._sanitize_text_only_reply(reply, user_prompt=p_txt)
+        return self._sanitize_reply(reply, user_prompt=p_txt)
 
     def _scan_to_gallery(self, file_path, mime_type=None):
         if not (HAS_ANDROID and autoclass and file_path):

@@ -24,11 +24,13 @@ from redx_bridge import RedxBridge
 from redx_chip import RedxChip
 
 try:
-    from jnius import autoclass
+    from jnius import autoclass, PythonJavaClass, java_method
     from android import activity as android_activity
     HAS_ANDROID = True
 except Exception:
     autoclass = None
+    PythonJavaClass = object
+    java_method = lambda *a, **kw: (lambda f: f)
     android_activity = None
     HAS_ANDROID = False
 
@@ -290,8 +292,8 @@ def _friendly_media_name(raw_name, kind="photo", idx=1):
 
 class AndroidBackgroundNotifier:
     """
-    काम चलते रहने तक WakeLock चालू रखता है और काम पूरा होने पर
-    फ़ोन के ऊपर नोटिफिकेशन दिखाता है। काम खत्म होने पर WakeLock रिलीज़ कर देता है।
+    काम चलते रहने तक WakeLock चालू रखता है और ऐप बाहर होने पर काम पूरा होने पर
+    फ़ोन के ऊपर क्लिक करने योग्य नोटिफिकेशन दिखाता है।
     """
 
     CHANNEL_ID = "redx_render_channel"
@@ -354,7 +356,9 @@ class AndroidBackgroundNotifier:
         except Exception:
             pass
 
-    def notify_done(self, title="REDX", body="काम पूरा हो गया है, डाउनलोड कर सकते हैं।"):
+    def notify_done(self, title="REDX", body="काम पूरा हो गया है, क्लिक करके देखें।", is_foreground=False):
+        if is_foreground:
+            return
         act = self._get_activity()
         if not act:
             return
@@ -371,7 +375,11 @@ class AndroidBackgroundNotifier:
             self._ensure_channel(act, nm)
 
             open_intent = Intent(act, act.getClass())
-            open_intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            open_intent.setFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
             pi_flags = PendingIntent.FLAG_UPDATE_CURRENT
             if int(BuildVersion.SDK_INT) >= 23:
                 pi_flags |= PendingIntent.FLAG_IMMUTABLE
@@ -383,9 +391,12 @@ class AndroidBackgroundNotifier:
             else:
                 builder = Notification.Builder(act)
 
+            safe_title = _ui_safe_text(title) or "REDX"
+            safe_body = _ui_safe_text(body) or "काम पूरा हो गया है।"
             builder.setSmallIcon(icon_id)
-            builder.setContentTitle(_ui_safe_text(title) or "REDX")
-            builder.setContentText(_ui_safe_text(body) or "काम पूरा हो गया है।")
+            builder.setContentTitle(safe_title)
+            builder.setContentText(safe_body)
+            builder.setStyle(Notification.BigTextStyle().bigText(safe_body))
             builder.setContentIntent(pi)
             builder.setAutoCancel(True)
 
@@ -521,12 +532,39 @@ class FloatingDots(BoxLayout):
             self.stop_spin()
 
 
+if HAS_ANDROID and autoclass:
+    class _TtsUtteranceListener(PythonJavaClass):
+        __javainterfaces__ = ["android/speech/tts/UtteranceProgressListener"]
+        __javacontext__ = "app"
+
+        def __init__(self, callback):
+            super().__init__()
+            self._callback = callback
+
+        @java_method("(Ljava/lang/String;)V")
+        def onStart(self, utteranceId):
+            pass
+
+        @java_method("(Ljava/lang/String;)V")
+        def onDone(self, utteranceId):
+            if callable(self._callback):
+                Clock.schedule_once(lambda dt: self._callback(), 0)
+
+        @java_method("(Ljava/lang/String;)V")
+        def onError(self, utteranceId):
+            if callable(self._callback):
+                Clock.schedule_once(lambda dt: self._callback(), 0)
+else:
+    _TtsUtteranceListener = None
+
+
 class HindiSpeaker:
     def __init__(self, on_done_chunk=None):
         self._tts = None
         self._ready = False
         self._on_done_chunk = on_done_chunk
         self._timer = None
+        self._listener = None
         self._setup()
 
     def _setup(self):
@@ -544,13 +582,19 @@ class HindiSpeaker:
                 tts.setLanguage(Locale("hi", "IN"))
             except Exception:
                 pass
+            if _TtsUtteranceListener is not None and callable(self._on_done_chunk):
+                try:
+                    self._listener = _TtsUtteranceListener(self._on_done_chunk)
+                    tts.setOnUtteranceProgressListener(self._listener)
+                except Exception:
+                    self._listener = None
             self._tts = tts
             self._ready = True
         except Exception:
             self._tts = None
             self._ready = False
 
-    def speak_chunk(self, text, auto_next=False):
+    def speak_chunk(self, text, auto_next=True):
         if self._timer:
             try:
                 self._timer.cancel()
@@ -561,15 +605,23 @@ class HindiSpeaker:
         msg = " ".join(_ui_safe_text(text).split()).strip()
         if not msg:
             return
+
         if self._ready and self._tts is not None:
             try:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                self._tts.speak(msg[:600], TextToSpeech.QUEUE_FLUSH, None, "redx_full")
+                # पूरा वाक्य बिना काटे बोलें (लंबा वाक्य हो तो सुरक्षित सीमा में)
+                spoken_part = msg[:1200]
+                self._tts.speak(spoken_part, TextToSpeech.QUEUE_ADD, None, f"redx_{int(time.time() * 1000)}")
             except Exception:
                 try:
-                    self._tts.speak(msg[:600], 0, None)
+                    self._tts.speak(msg[:1200], 1, None)
                 except Exception:
                     pass
+
+        # बैकअप टाइमर ताकि किसी डिवाइस पर onDone न आए तब भी अगला हिस्सा पूरा बोला जाए
+        if auto_next and callable(self._on_done_chunk):
+            est_seconds = max(2.2, min(14.0, len(msg) / 14.0))
+            self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
 
     def stop(self):
         if self._timer:
@@ -890,6 +942,8 @@ class AttachmentChipCard(RoundedCard):
 
 class _FallbackBridge:
     is_paused = False
+    def set_app_foreground(self, f): pass
+    def is_app_foreground(self): return True
     def set_media(self, **kw): pass
     def clear_media(self): pass
     def has_saveable_media(self, **kw): return False
@@ -921,6 +975,7 @@ class RedxScreen(BoxLayout):
         self._pending_media = []
         self._req_media = 9931
         self._req_mic = 9932
+        self._speaking_active = False
         self.bg_notifier = AndroidBackgroundNotifier()
         try:
             self.bridge = RedxBridge(app_dir=_app_dir())
@@ -982,14 +1037,17 @@ class RedxScreen(BoxLayout):
             self._thinking_row = None
 
     def _auto_continue_speech(self):
-        if self.bridge.is_paused:
+        if not self._speaking_active or self.bridge.is_paused:
             return
         nxt = self.bridge.next_speech_chunk()
         if nxt:
-            self.speaker.speak_chunk(nxt, auto_next=False)
+            self.speaker.speak_chunk(nxt, auto_next=True)
+        else:
+            self._speaking_active = False
 
     def _toggle_stop_resume(self, btn=None):
         if not self.bridge.is_paused:
+            self._speaking_active = False
             self.speaker.stop()
             self.bridge.stop_speech()
             self.stop_btn.set_label("Resume")
@@ -997,7 +1055,8 @@ class RedxScreen(BoxLayout):
             nxt = self.bridge.resume_speech()
             self.stop_btn.set_label("Stop")
             if nxt:
-                self.speaker.speak_chunk(nxt, auto_next=False)
+                self._speaking_active = True
+                self.speaker.speak_chunk(nxt, auto_next=True)
 
     def _open_app_download(self, btn=None):
         link = (APK_DOWNLOAD_URL or os.environ.get("REDX_APK_URL") or "").strip()
@@ -1253,6 +1312,7 @@ class RedxScreen(BoxLayout):
             pass
 
     def _start_mic(self, btn=None):
+        self._speaking_active = False
         self.speaker.stop()
         self.bridge.stop_speech()
         self.stop_btn.set_label("Resume")
@@ -1424,7 +1484,8 @@ class RedxScreen(BoxLayout):
             self.stop_btn.set_label("Stop")
             first_chunk = self.bridge.prepare_speech(text)
             if first_chunk:
-                self.speaker.speak_chunk(first_chunk, auto_next=False)
+                self._speaking_active = True
+                self.speaker.speak_chunk(first_chunk, auto_next=True)
 
     def _handle_prompt(self, prompt):
         if self._busy:
@@ -1482,9 +1543,11 @@ class RedxScreen(BoxLayout):
         self._busy = False
         can_dl = self._is_thumbnail_or_video_output(reply, media_path=media_path, media_kind=media_kind)
         self._push_message(reply, is_user=False, speak=True, allow_download=can_dl)
+        is_fg = self.bridge.is_app_foreground() if hasattr(self.bridge, "is_app_foreground") else True
         self.bg_notifier.notify_done(
             title="REDX",
-            body="काम पूरा हो गया है, आप डाउनलोड कर सकते हैं।" if can_dl else "REDX का जवाब तैयार है।",
+            body="काम पूरा हो गया है, क्लिक करके देखें।" if can_dl else "REDX का जवाब तैयार है, क्लिक करके देखें।",
+            is_foreground=is_fg,
         )
         if not can_dl:
             self.bg_notifier.release_work_lock()
@@ -1511,13 +1574,26 @@ class RedxMainApp(App):
             box.add_widget(Label(text=traceback.format_exc(), color=(1, 0.35, 0.35, 1), font_size=dp(12)))
             return box
 
+    def on_resume(self):
+        if self._screen:
+            try:
+                self._screen.bridge.set_app_foreground(True)
+            except Exception:
+                pass
+            Clock.schedule_once(self._screen._scroll_end, 0.1)
+
     def on_pause(self):
         if self._screen:
+            try:
+                self._screen.bridge.set_app_foreground(False)
+            except Exception:
+                pass
             try:
                 self._screen.bridge.save_notes()
             except Exception:
                 pass
             try:
+                self._screen._speaking_active = False
                 self._screen.speaker.stop()
             except Exception:
                 pass
@@ -1525,6 +1601,10 @@ class RedxMainApp(App):
 
     def on_stop(self):
         if self._screen:
+            try:
+                self._screen.bridge.set_app_foreground(False)
+            except Exception:
+                pass
             try:
                 self._screen.bridge.save_notes()
             except Exception:
@@ -1535,6 +1615,7 @@ class RedxMainApp(App):
                 except Exception:
                     pass
                 try:
+                    self._screen._speaking_active = False
                     self._screen.speaker.shutdown()
                 except Exception:
                     pass

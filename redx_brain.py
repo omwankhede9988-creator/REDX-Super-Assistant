@@ -17,10 +17,12 @@ except Exception:
 DEFAULT_KEY = ""
 
 SYSTEM_PROMPT = (
-    "तुम REDX हो — ओम का सीधा, स्पष्ट और मददगार AI असिस्टेंट। "
-    "उपयोगकर्ता से जिस भाषा (हिंदी, मराठी या English) में बात हो, उसी में सीधा, छोटा और सटीक जवाब दो। "
-    "महत्वपूर्ण नियम: जब तक यूज़र ने वास्तव में कोई फोटो या इमेज अटैच न की हो, तब तक कभी मत कहो कि तुमने कोई फोटो, तस्वीर या स्क्रीनशॉट देख लिया है। "
-    "यदि यूज़र सिर्फ़ टेक्स्ट या छोटा शब्द (जैसे ok, okj, kddo, hi) भेजे, तो बिना किसी फालतू बहाने या झूठी बात के सीधा और सहज जवाब दो।"
+    "तुम REDX हो — ओम का एक स्पष्ट, ईमानदार, सीधा और मददगार AI असिस्टेंट। "
+    "जिस भाषा (हिंदी, मराठी या English) में बात हो, उसी में साफ़, सीधा और सटीक जवाब दो। "
+    "कड़े नियम: "
+    "1. जब तक वास्तव में कोई फोटो या इमेज साथ में न हो, तब तक कभी यह मत कहो कि तुमने कोई फोटो, तस्वीर या स्क्रीनशॉट देख लिया है या उसमें कुछ लिखा है। "
+    "2. जब तक कोई फ़ाइल या वीडियो न हो, तब तक 'फ़ाइल' या 'अटक गई' जैसी बात मत करो। "
+    "3. सादे टेक्स्ट या छोटे मैसेज (जैसे ok, okj, kddo, hi) का सीधा, स्वाभाविक और सच्चा जवाब दो।"
 )
 
 
@@ -191,7 +193,7 @@ class RedxBrain:
         has_photo = bool(media_kind == "photo" and media_path and os.path.exists(media_path))
         msg = user_text
         if has_photo:
-            msg = (msg or "इस फोटो/स्क्रीनशॉट में दिख रही चीज़ या टेक्स्ट को देखकर सीधा काम की बात करो।").strip()
+            msg = (msg or "इस फोटो या स्क्रीनशॉट में जो दिख रहा है, उसके आधार पर सीधा और सटीक जवाब दो।").strip()
         elif media_name:
             msg = f"[Attached file name: {media_name}]\n{msg}".strip()
 
@@ -216,7 +218,7 @@ class RedxBrain:
             },
             "contents": contents,
             "generationConfig": {
-                "temperature": 0.6,
+                "temperature": 0.5,
                 "maxOutputTokens": 1024,
             },
         }
@@ -275,20 +277,20 @@ class RedxBrain:
 
         if not combined:
             return RedxChip.clip_safe(
-                "बताओ ओम, अभी क्या बात करनी है या किस चीज़ पर काम करना है?",
+                "बताओ ओम, क्या पूछना है या क्या करना है?",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
 
         low = combined.lower()
         if any(w in low for w in ["who are you", "who r u", "r u", "what do you do", "features", "help"]):
             return RedxChip.clip_safe(
-                "मैं REDX हूँ — तुम्हारा AI असिस्टेंट। सवालों के जवाब देने, आइडिया, स्क्रिप्ट और आगे के फ़ीचर्स में साथ हूँ।",
+                "मैं REDX हूँ — तुम्हारा AI असिस्टेंट। सवालों के सीधे जवाब, आइडिया और आगे के फ़ीचर्स में साथ हूँ।",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
 
         if raw and low in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो"]:
             return RedxChip.clip_safe(
-                "हाय ओम! बोलो, अभी क्या बात करनी है?",
+                "हाय ओम! बोलो, क्या बात है?",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
 
@@ -305,7 +307,7 @@ class RedxBrain:
         elif status == "API_KEY_MISSING":
             out_text = "GEMINI_API_KEY ऐप के अंदर नहीं मिली है। कृपया GitHub Secret और build.yml की जाँच करें।"
         else:
-            out_text = f"Gemini से जवाब नहीं मिल पाया ({status})। इंटरनेट या API की जाँच करें।"
+            out_text = f"जवाब नहीं मिल पाया ({status})। इंटरनेट या API की जाँच करें।"
 
         self._history.append({"role": "user", "text": combined})
         self._history.append({"role": "model", "text": out_text})

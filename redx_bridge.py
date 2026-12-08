@@ -144,15 +144,16 @@ class RedxBridge:
 
         clean_reply = str(reply or "").strip()
         if not has_new_media:
-            # टेक्स्ट चैट में अनावश्यक "फाइल आ गई है" भ्रम को रोकें
             bad_phrases = [
                 "फाइल आ गई है",
                 "लगता है तूने फाइल भेजी",
                 "लगता है आपने फाइल भेजी",
                 "फाइल के साथ उसका कॉन्टेक्स्ट",
+                "फाइल फिर से अटक गई",
+                "लगता है फाइल",
             ]
-            if any(bp in clean_reply for bp in bad_phrases) and not p_txt:
-                clean_reply = "बताओ ओम, आज किस वीडियो, स्क्रिप्ट या आइडिया पर काम करना है?"
+            if any(bp in clean_reply for bp in bad_phrases):
+                clean_reply = "ठीक है ओम, बताओ अब आगे क्या करना है?"
 
         return clean_reply or "REDX तैयार है।"
 
@@ -204,4 +205,3 @@ class RedxBridge:
             return out_file
         except Exception:
             return ""
-

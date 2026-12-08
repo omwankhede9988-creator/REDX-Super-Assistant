@@ -112,62 +112,76 @@ class RedxBridge:
             return self._speech_chunks[self._speech_idx]
         return ""
 
+    def _sanitize_text_only_reply(self, reply_text, user_prompt=""):
+        txt = str(reply_text or "").strip()
+        if not txt:
+            return "ठीक है ओम, बताओ आगे क्या करना है?"
+
+        false_patterns = [
+            r".*(फोटो|तस्वीर|स्क्रीनशॉट|इमेज|वीडियो|फ़ाइल|फाइल).*(देख ली|देख लिया|देखा|आ गई|भेजी|अटक गई|नंबर बनकर).*",
+            r".*(मैंने|मैने).*(फोटो|तस्वीर|स्क्रीनशॉट|इमेज|वीडियो).*(देख).*",
+        ]
+        cleaned_lines = []
+        for line in txt.splitlines():
+            ln = line.strip()
+            if not ln:
+                continue
+            if any(re.search(pat, ln, flags=re.IGNORECASE) for pat in false_patterns):
+                continue
+            cleaned_lines.append(ln)
+
+        result = "\n".join(cleaned_lines).strip()
+        if result:
+            return result
+
+        p_low = str(user_prompt or "").strip().lower()
+        if p_low in ("ok", "okj", "kddo", "okay", "hmm", "hm", "haan", "हां"):
+            return "ठीक है ओम, बताओ आगे क्या बात करनी है?"
+        return "ठीक है ओम, बताओ अब क्या करना है?"
+
     def ask_brain(self, prompt="", media_path="", media_name="", media_kind=""):
         p_txt = RedxChip.clip_safe(str(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
         m_path = str(media_path or "").strip()
         m_name = str(media_name or "").strip()
         m_kind = str(media_kind or "").strip().lower()
 
-        has_new_media = bool(m_path or m_name or (m_kind in ("photo", "video")))
+        has_real_photo = bool(m_kind == "photo" and m_path and os.path.exists(m_path))
+        has_real_video = bool(m_kind == "video" and m_path and os.path.exists(m_path))
+        has_new_media = has_real_photo or has_real_video or bool(m_name)
+
         if has_new_media:
             self.set_media(path=m_path, name=m_name, kind=m_kind)
-            if self.media_kind == "video":
+            if has_real_photo:
                 guided_prompt = (
                     p_txt
                     if p_txt
-                    else f"यूज़र ने वीडियो ({self.media_name or 'video'}) अटैच किया है। यह मत कहो कि तुमने वीडियो फ्रेम-बाय-फ्रेम देख लिया है; बस संक्षेप में पूछो कि इस वीडियो के साथ क्या करना है।"
+                    else "यूज़र ने फोटो/स्क्रीनशॉट भेजा है। दिख रही चीज़ या टेक्स्ट के आधार पर सीधा जवाब दो।"
+                )
+            elif has_real_video:
+                guided_prompt = (
+                    p_txt
+                    if p_txt
+                    else f"यूज़र ने वीडियो ({self.media_name or 'video'}) अटैच किया है। सीधा और संक्षेप में पूछो कि इसके साथ क्या करना है।"
                 )
             else:
-                guided_prompt = (
-                    p_txt
-                    if p_txt
-                    else "यूज़र ने फोटो/स्क्रीनशॉट भेजा है। दिख रही जानकारी या सीन के आधार पर सीधा काम की बात करें।"
-                )
+                guided_prompt = p_txt if p_txt else "बताओ ओम, क्या करना है?"
+
             reply = self.brain.ask(
                 prompt=guided_prompt,
-                media_path=self.media_path,
+                media_path=self.media_path if (has_real_photo or has_real_video) else "",
                 media_name=self.media_name,
                 media_kind=self.media_kind,
             )
-        else:
-            self.clear_media()
-            reply = self.brain.ask(
-                prompt=p_txt,
-                media_path="",
-                media_name="",
-                media_kind="",
-            )
+            return str(reply or "").strip() or "REDX तैयार है।"
 
-        clean_reply = str(reply or "").strip()
-        if not has_new_media:
-            false_media_phrases = [
-                "फाइल आ गई है",
-                "लगता है तूने फाइल भेजी",
-                "लगता है आपने फाइल भेजी",
-                "फाइल के साथ उसका कॉन्टेक्स्ट",
-                "फाइल फिर से अटक गई",
-                "लगता है फाइल",
-                "मैंने वीडियो देख लिया",
-                "वीडियो देख लिया है",
-                "स्क्रीनशॉट या फोटो मैंने देख ली",
-                "फोटो मैंने देख ली",
-                "तस्वीर मैंने देख ली",
-                "स्क्रीनशॉट मैंने देख लिया",
-            ]
-            if any(fp in clean_reply for fp in false_media_phrases):
-                clean_reply = "ठीक है ओम, बताओ अब क्या बात करनी है?"
-
-        return clean_reply or "REDX तैयार है।"
+        self.clear_media()
+        reply = self.brain.ask(
+            prompt=p_txt,
+            media_path="",
+            media_name="",
+            media_kind="",
+        )
+        return self._sanitize_text_only_reply(reply, user_prompt=p_txt)
 
     def _scan_to_gallery(self, file_path, mime_type=None):
         if not (HAS_ANDROID and autoclass and file_path):

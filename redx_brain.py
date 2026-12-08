@@ -277,4 +277,3 @@ class RedxBrain:
         if self._is_dup(out):
             out = f"{out} "
         return out
-

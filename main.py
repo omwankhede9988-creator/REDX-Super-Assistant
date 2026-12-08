@@ -56,11 +56,32 @@ def append_voice_to_input(text_input, spoken_text, separator=" "):
         pass
 
 
+def _build_full_animation_direction(raw_text, ratio_tag=""):
+    """
+    जब यूज़र साफ़ तौर पर एनिमेशन बनाने को कहे, तो कैरेक्टर, बाल/आइब्रो/कपड़े,
+    आवाज़ लॉक, बैकग्राउंड (पेड़/घर/माहौल), लाइटिंग, BGM, गाने/बीट और पंच/कॉमेडी
+    का पूरा प्रोडक्शन डायरेक्शन अपने आप साथ जोड़कर भेजता है।
+    """
+    ratio_line = f"- Aspect Ratio / Format: {ratio_tag}\n" if ratio_tag else ""
+    return (
+        "इस स्क्रिप्ट/अनुरोध के लिए पूरा एनिमेशन प्रोडक्शन प्लान और सीन डायरेक्शन तैयार करो। "
+        "यूज़र ने जो कहा है उसे प्राथमिकता दो और जो नहीं बोला या भूल गया है उसे अपने हिसाब से पूरा करो "
+        "(बिना फालतू सवाल पूछे सीधे कामकाजी डायरेक्शन दो):\n"
+        f"{ratio_line}"
+        "- Characters & Consistency: कितने कैरेक्टर हैं, हर कैरेक्टर के बाल, आइब्रो, चेहरे के भाव और कपड़े हर सीन में एक जैसे रहें।\n"
+        "- Voice Lock: हर कैरेक्टर पर एक ही आवाज़, टोन, स्पीड और बोलने का अंदाज़ तय व स्थिर रहे।\n"
+        "- Environment & Props: पेड़, घर, जगह, समय और ज़रूरी दृश्य तत्व स्पष्ट हों।\n"
+        "- Lighting & Mood: दृश्य के समय और मूड के हिसाब से लाइटिंग, रंग और कैमरा फ़ील तय हो।\n"
+        "- BGM, Music & Punch/Comedy: कहाँ बैकग्राउंड म्यूजिक (BGM) चलेगा, कहाँ गाना/बीट या साउंड इफ़ेक्ट आएगा, और कहाँ पंचलाइन या फनी रिएक्शन/बीट फिट होगा।\n\n"
+        f"Request:\n{raw_text}"
+    )
+
+
 def _build_explicit_command_prompt(text):
     """
-    जब यूज़र साफ़ तौर पर एनिमेशन, थंबनेल, लोगो, बैनर या किसी आस्पेक्ट रेशियो
+    केवल जब यूज़र साफ़ तौर पर एनिमेशन, थंबनेल, लोगो, बैनर या किसी अनुपात
     (जैसे 9:16 या 9/5) में कुछ बनाने को कहे, तभी स्पष्ट निर्देश तैयार करता है।
-    बाकी आम बातचीत या सवालों को सीधे सामान्य प्रॉम्प्ट के रूप में भेजता है।
+    बाकी आम बातचीत, "हाय" या सामान्य टाइपिंग को बिना छेड़े सीधे भेजता है।
     """
     raw = " ".join(str(text or "").split()).strip()
     if not raw:
@@ -68,39 +89,35 @@ def _build_explicit_command_prompt(text):
 
     low = raw.lower()
 
-    # अनुपात / फ़ॉर्मेट जैसे 9:16, 9/16, 9/5, 16:9 आदि पहचानना
     ratio_match = re.search(r"\b(\d{1,2}\s*[:/]\s*\d{1,2})\b", low)
     ratio_tag = ratio_match.group(1).replace(" ", "") if ratio_match else ""
 
     has_create_verb = bool(
         re.search(
-            r"(बनाओ|बनाना|बना दो|बना दे|करो|करना|create|make|generate|design|build)",
+            r"(बनाओ|बनाना|बना दो|बना दे|बना के दो|करो|करना|create|make|generate|design|build)",
             raw,
             flags=re.I,
         )
     )
 
-    # 1. एनिमेशन बनाने का स्पष्ट निर्देश
-    if re.search(r"(एनिमेशन|animation)", raw, flags=re.I) and (has_create_verb or re.search(r"(इसका|इसकी|स्क्रिप्ट|script|स्टोरी|story)", raw, flags=re.I)):
-        extra = f" (Aspect ratio: {ratio_tag})" if ratio_tag else ""
-        return f"इस अनुरोध के लिए एनिमेशन तैयार करो{extra}: {raw}"
+    if re.search(r"(एनिमेशन|animation)", raw, flags=re.I) and (
+        has_create_verb
+        or re.search(r"(इसका|इसकी|स्क्रिप्ट|script|स्टोरी|story|कहानी)", raw, flags=re.I)
+    ):
+        return _build_full_animation_direction(raw, ratio_tag=ratio_tag)
 
-    # 2. थंबनेल बनाने का स्पष्ट निर्देश
     if re.search(r"(थंबनेल|thumbnail|thumb)", raw, flags=re.I) and (has_create_verb or "बना" in raw or "banao" in low):
         extra = f" (Aspect ratio: {ratio_tag})" if ratio_tag else ""
         return f"इस अनुरोध के लिए थंबनेल तैयार करो{extra}: {raw}"
 
-    # 3. लोगो बनाने का स्पष्ट निर्देश
     if re.search(r"(लोगो|logo)", raw, flags=re.I) and (has_create_verb or "बना" in raw or "banao" in low):
         extra = f" (Aspect ratio: {ratio_tag})" if ratio_tag else ""
         return f"इस अनुरोध के लिए लोगो तैयार करो{extra}: {raw}"
 
-    # 4. बैनर बनाने का स्पष्ट निर्देश
     if re.search(r"(बैनर|banner)", raw, flags=re.I) and (has_create_verb or "बना" in raw or "banao" in low):
         extra = f" (Aspect ratio: {ratio_tag})" if ratio_tag else ""
         return f"इस अनुरोध के लिए बैनर तैयार करो{extra}: {raw}"
 
-    # 5. अनुपात (जैसे 9/5 या 9:16) के साथ कुछ बनाने का स्पष्ट निर्देश
     if ratio_tag and has_create_verb:
         return f"इस अनुरोध के अनुसार {ratio_tag} फ़ॉर्मेट में क्रिएटिव आउटपुट तैयार करो: {raw}"
 

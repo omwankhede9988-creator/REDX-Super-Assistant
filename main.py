@@ -532,7 +532,7 @@ class MessageCard(BoxLayout):
                     med_box.add_widget(more_b)
                 self.add_widget(med_box)
                 has_visual = True
-            else:
+            elif p and os.path.exists(p):
                 med_box = RoundedCard(
                     bg_color=(0.07, 0.08, 0.12, 1),
                     border_color=(0.30, 0.45, 0.72, 0.55),
@@ -572,7 +572,7 @@ class MessageCard(BoxLayout):
             txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(30), ts[1] + dp(8))), self._recompute_height()))
             self.add_widget(txt_lbl)
 
-        can_download = (not is_user) and allow_download and callable(on_download)
+        can_download = (not is_user) and allow_download and callable(on_download) and bool(primary_media_path) and os.path.exists(primary_media_path)
         if can_download:
             dl_btn = PillButton(
                 text="Gallery में सेव करें",
@@ -699,6 +699,7 @@ class _FallbackBridge:
     is_paused = False
     def set_media(self, **kw): pass
     def clear_media(self): pass
+    def has_saveable_media(self, **kw): return False
     def prepare_speech(self, t): return ""
     def next_speech_chunk(self): return ""
     def stop_speech(self): self.is_paused = True
@@ -859,22 +860,24 @@ class RedxScreen(BoxLayout):
         box.add_widget(make_label(text=f"VIDEO: {nm}", font_size=13, bold=True, height=dp(26)))
 
         copy_b = PillButton(text="Copy Name", height=36, bg=(0.14, 0.25, 0.42, 1), border=(0.35, 0.65, 0.98, 0.60), font_size=12, radius=16)
-        save_b = PillButton(text="Gallery में सेव करें", height=36, bg=(0.14, 0.36, 0.28, 1), border=(0.35, 0.80, 0.60, 0.60), font_size=12, radius=16)
         close_b = PillButton(text="Close", height=36, bg=(0.24, 0.14, 0.18, 1), border=(0.80, 0.40, 0.45, 0.60), font_size=12, radius=16)
 
         pop = Popup(
             title="Video Menu",
             content=box,
             size_hint=(0.78, None),
-            height=dp(215),
+            height=dp(175),
             background_color=(0.08, 0.10, 0.15, 1),
         )
         copy_b.bind(on_release=lambda b: (Clipboard.copy(nm), pop.dismiss()))
-        save_b.bind(on_release=lambda b: (self._download_item(f"VIDEO: {nm}\nPath: {path}", path, kind), pop.dismiss()))
         close_b.bind(on_release=lambda b: pop.dismiss())
 
         box.add_widget(copy_b)
-        box.add_widget(save_b)
+        if path and os.path.exists(path):
+            save_b = PillButton(text="Gallery में सेव करें", height=36, bg=(0.14, 0.36, 0.28, 1), border=(0.35, 0.80, 0.60, 0.60), font_size=12, radius=16)
+            save_b.bind(on_release=lambda b: (self._download_item(f"VIDEO: {nm}\nPath: {path}", path, kind), pop.dismiss()))
+            box.add_widget(save_b)
+            pop.height = dp(215)
         box.add_widget(close_b)
         pop.open()
 
@@ -1027,7 +1030,6 @@ class RedxScreen(BoxLayout):
 
     def _pick_media(self, btn=None):
         if not (HAS_ANDROID and autoclass):
-            self._add_attachment_item("photo", "photo_1.jpg", "")
             return
         try:
             Intent = autoclass("android.content.Intent")
@@ -1199,11 +1201,12 @@ class RedxScreen(BoxLayout):
             pass
 
     def _is_thumbnail_or_video_output(self, reply_text, media_path="", media_kind=""):
+        if not self.bridge.has_saveable_media(media_path=media_path, media_kind=media_kind):
+            return False
         t = str(reply_text or "").lower()
         created_words = ["बन गया", "बन गई", "तैयार है", "तैयार हो गया", "तैयार हो गई", "बना दिया", "बना दी", "एडिट हो गया", "एडिट हो गई", "generated", "edited", "ready", "saved"]
         output_words = ["video", "वीडियो", "animation", "एनिमेशन", "thumbnail", "थंबनेल", "thumb", "photo", "फोटो", "इमेज", "image"]
-        has_output_type = any(k in t for k in output_words) or (media_kind in ("video", "photo") and bool(media_path) and os.path.exists(media_path) and any(w in t for w in created_words))
-        return has_output_type and any(w in t for w in created_words)
+        return any(k in t for k in output_words) and any(w in t for w in created_words)
 
     def _push_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=True, speak=True, allow_download=False):
         card = MessageCard(

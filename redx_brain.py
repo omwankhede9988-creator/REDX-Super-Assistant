@@ -23,8 +23,8 @@ SYSTEM_PROMPT = (
 
 FALLBACK_MODELS = [
     "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
     "gemini-2.0-flash",
-    "gemini-1.5-flash",
 ]
 
 
@@ -277,3 +277,4 @@ class RedxBrain:
         if self._is_dup(out):
             out = f"{out} "
         return out
+

@@ -1,15 +1,17 @@
+import json
 import os
 import re
+import urllib.error
+import urllib.request
 
 
 class RedxBrain:
     """
     REDX का मुख्य दिमाग:
-    - परमानेंट मेमोरी (rules + saved_facts) को हमेशा साथ रखना
-    - लंबे वीडियो (30m / 1h+) और शॉर्ट वीडियो की प्रोफेशनल एडिटिंग प्लानिंग
-    - फ़ोटो या टेक्स्ट से खतरनाक थंबनेल (Thumbnail) डायरेक्शन व प्लान
-    - एनिमेशन / कैरेक्टर / वॉइस / लोकेशन / लाइटिंग / BGM / पंच-कॉमेडी का पूरा सेट
-    - टेक्स्ट वापस दोहराए बिना सीधा जवाब
+    - Gemini API से सीधे, साफ़ और कामकाजी उत्तर लाना
+    - परमानेंट मेमोरी (rules + saved_facts) और मीडिया कॉन्टेक्स्ट साथ रखना
+    - लंबे वीडियो, खतरनाक थंबनेल और एनिमेशन के लिए पूरा सपोर्ट
+    - सवाल वापस न दोहराना और API फेल होने पर बैकअप प्लान देना
     """
 
     VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".avi", ".webm", ".3gp", ".m4v", ".ts")
@@ -108,6 +110,78 @@ class RedxBrain:
         t = str(prompt or "").strip().lower()
         return any(k in t for k in ("edit kar sakte", "kar sakte ho", "कर सकते हो", "कर पाओगे", "क्या कर सकते"))
 
+    def _build_system_instruction(self):
+        rules = self.memory.get("rules") if isinstance(self.memory, dict) else []
+        facts = self.memory.get("saved_facts") if isinstance(self.memory, dict) else []
+        lines = [
+            "तुम REDX का दिमाग हो। यूज़र (ओम) के सवालों का सीधा, साफ़ और कामकाजी उत्तर दो।",
+            "यूज़र का सवाल या टेक्स्ट वापस दोहराकर 'समझ गया ओम... बताओ इसे आगे किस तरह पूरा करना है' कभी मत बोलो।",
+            "वीडियो एडिटिंग, थंबनेल और एनिमेशन के काम में यूज़र के निर्देश और ज़रूरी चीज़ें (हुक, कट्स, लाइटिंग, लोकेशन, कैरेक्टर, वॉइस लॉक, BGM, पंच/कॉमेडी) पूरी रखो।"
+        ]
+        if isinstance(rules, list) and rules:
+            lines.append("स्थायी नियम: " + " | ".join(str(r) for r in rules))
+        if isinstance(facts, list) and facts:
+            lines.append("याद रखी गई बातें: " + " | ".join(str(f) for f in facts))
+        return "\n".join(lines)
+
+    def _call_gemini_api(self, prompt, media_path="", media_name="", mode="text"):
+        api_key = (
+            self.api_key
+            or os.environ.get("GEMINI_API_KEY")
+            or os.environ.get("GOOGLE_API_KEY")
+            or ""
+        ).strip()
+        if not api_key:
+            return ""
+
+        media_context = ""
+        if mode in ("photo", "video") and (media_path or media_name):
+            label = media_name or os.path.basename(media_path)
+            size_mb = self._get_file_size_mb(media_path)
+            size_txt = f", साइज़: {size_mb} MB" if size_mb > 0 else ""
+            media_context = f"\n[सक्रिय मीडिया: {mode} | फ़ाइल: {label}{size_txt}]"
+
+        final_prompt = f"{prompt or 'इस पर आगे क्या करना है?'}{media_context}".strip()
+        model = (self.model_name or "gemini-2.5-flash").strip()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+
+        payload = {
+            "systemInstruction": {
+                "parts": [{"text": self._build_system_instruction()}]
+            },
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [{"text": final_prompt}]
+                }
+            ],
+            "generationConfig": {
+                "temperature": 0.7
+            }
+        }
+
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw)
+            candidates = data.get("candidates") or []
+            if candidates:
+                content = candidates[0].get("content") or {}
+                parts = content.get("parts") or []
+                texts = [str(p.get("text") or "").strip() for p in parts if isinstance(p, dict) and p.get("text")]
+                joined = "\n".join(t for t in texts if t).strip()
+                if joined:
+                    return joined
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, Exception):
+            return ""
+        return ""
+
     def _build_long_video_editing_plan(self, prompt, media_path="", media_name=""):
         name = media_name or (os.path.basename(media_path) if media_path else "attached_video.mp4")
         size_mb = self._get_file_size_mb(media_path)
@@ -173,6 +247,21 @@ class RedxBrain:
             media_kind=media_kind,
         )
 
+        if not p_txt and mode == "text":
+            return "REDX तैयार है। बताओ आगे क्या करना है?"
+
+        if self._is_greeting_or_casual(p_txt) and mode == "text":
+            return "नमस्ते ओम! बताओ, अभी क्या करना है?"
+
+        gemini_reply = self._call_gemini_api(
+            prompt=p_txt,
+            media_path=media_path,
+            media_name=media_name,
+            mode=mode,
+        )
+        if gemini_reply:
+            return gemini_reply
+
         if mode == "video":
             if self._wants_thumbnail(p_txt, mode="video"):
                 return self._build_thumbnail_plan(p_txt, media_path=media_path, media_name=media_name, mode="video")
@@ -182,12 +271,6 @@ class RedxBrain:
             if self._wants_thumbnail(p_txt, mode="photo"):
                 return self._build_thumbnail_plan(p_txt, media_path=media_path, media_name=media_name, mode="photo")
             return self._build_photo_reply(p_txt, media_path=media_path, media_name=media_name)
-
-        if not p_txt:
-            return "REDX तैयार है। बताओ आगे क्या करना है?"
-
-        if self._is_greeting_or_casual(p_txt):
-            return "नमस्ते ओम! बताओ, अभी क्या करना है?"
 
         if self._wants_thumbnail(p_txt, mode="text"):
             return self._build_thumbnail_plan(p_txt, mode="text")
@@ -209,4 +292,3 @@ class RedxBrain:
             return f"पुराने सेव किए हुए निर्देश ({len(facts)} सुरक्षित) के साथ आगे बढ़ने के लिए तैयार हूँ। बताओ अभी क्या करना है?"
 
         return "बताओ ओम, इस काम को किस तरह आगे बढ़ाना है?"
-

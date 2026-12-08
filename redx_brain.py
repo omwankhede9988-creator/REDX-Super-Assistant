@@ -270,3 +270,11 @@ class RedxBrain:
             out = f"{out} "
         return out
 
+    def ask(self, prompt="", media_path="", media_name="", media_kind=""):
+        return self.think(
+            prompt=prompt,
+            media_path=media_path,
+            media_name=media_name,
+            media_kind=media_kind,
+        )
+

@@ -288,6 +288,113 @@ def _friendly_media_name(raw_name, kind="photo", idx=1):
     return f"{base_clean[:24]}{ext}"
 
 
+class AndroidBackgroundNotifier:
+    """
+    काम चलते रहने तक WakeLock चालू रखता है और काम पूरा होने पर
+    फ़ोन के ऊपर नोटिफिकेशन दिखाता है। काम खत्म होने पर WakeLock रिलीज़ कर देता है।
+    """
+
+    CHANNEL_ID = "redx_render_channel"
+    NOTIF_ID = 7071
+
+    def __init__(self):
+        self._wake_lock = None
+        self._channel_ready = False
+
+    def _get_activity(self):
+        if not (HAS_ANDROID and autoclass):
+            return None
+        try:
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            return getattr(PythonActivity, "mActivity", None)
+        except Exception:
+            return None
+
+    def acquire_work_lock(self):
+        act = self._get_activity()
+        if not act:
+            return
+        try:
+            if self._wake_lock is None:
+                Context = autoclass("android.content.Context")
+                PowerManager = autoclass("android.os.PowerManager")
+                pm = act.getSystemService(Context.POWER_SERVICE)
+                if pm:
+                    wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "REDX:RenderWorkLock")
+                    wl.setReferenceCounted(False)
+                    self._wake_lock = wl
+            if self._wake_lock and not self._wake_lock.isHeld():
+                self._wake_lock.acquire()
+        except Exception:
+            pass
+
+    def release_work_lock(self):
+        try:
+            if self._wake_lock and self._wake_lock.isHeld():
+                self._wake_lock.release()
+        except Exception:
+            pass
+
+    def _ensure_channel(self, act, nm):
+        if self._channel_ready:
+            return
+        try:
+            BuildVersion = autoclass("android.os.Build$VERSION")
+            if int(BuildVersion.SDK_INT) >= 26:
+                NotificationChannel = autoclass("android.app.NotificationChannel")
+                NotificationManager = autoclass("android.app.NotificationManager")
+                channel = NotificationChannel(
+                    self.CHANNEL_ID,
+                    "REDX काम सूचना",
+                    NotificationManager.IMPORTANCE_HIGH,
+                )
+                channel.setDescription("एनिमेशन या वीडियो तैयार होने पर सूचना")
+                nm.createNotificationChannel(channel)
+            self._channel_ready = True
+        except Exception:
+            pass
+
+    def notify_done(self, title="REDX", body="काम पूरा हो गया है, डाउनलोड कर सकते हैं।"):
+        act = self._get_activity()
+        if not act:
+            return
+        try:
+            Context = autoclass("android.content.Context")
+            Intent = autoclass("android.content.Intent")
+            PendingIntent = autoclass("android.app.PendingIntent")
+            BuildVersion = autoclass("android.os.Build$VERSION")
+            Notification = autoclass("android.app.Notification")
+
+            nm = act.getSystemService(Context.NOTIFICATION_SERVICE)
+            if not nm:
+                return
+            self._ensure_channel(act, nm)
+
+            open_intent = Intent(act, act.getClass())
+            open_intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            pi_flags = PendingIntent.FLAG_UPDATE_CURRENT
+            if int(BuildVersion.SDK_INT) >= 23:
+                pi_flags |= PendingIntent.FLAG_IMMUTABLE
+            pi = PendingIntent.getActivity(act, self.NOTIF_ID, open_intent, pi_flags)
+
+            icon_id = act.getApplicationInfo().icon
+            if int(BuildVersion.SDK_INT) >= 26:
+                builder = Notification.Builder(act, self.CHANNEL_ID)
+            else:
+                builder = Notification.Builder(act)
+
+            builder.setSmallIcon(icon_id)
+            builder.setContentTitle(_ui_safe_text(title) or "REDX")
+            builder.setContentText(_ui_safe_text(body) or "काम पूरा हो गया है।")
+            builder.setContentIntent(pi)
+            builder.setAutoCancel(True)
+
+            notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
+            nm.notify(self.NOTIF_ID, notif)
+        except Exception:
+            pass
+
+
 def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), halign="left", size_hint_y=None, height=None):
     shown = _ui_safe_text(text)
     use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
@@ -814,6 +921,7 @@ class RedxScreen(BoxLayout):
         self._pending_media = []
         self._req_media = 9931
         self._req_mic = 9932
+        self.bg_notifier = AndroidBackgroundNotifier()
         try:
             self.bridge = RedxBridge(app_dir=_app_dir())
         except Exception:
@@ -936,6 +1044,8 @@ class RedxScreen(BoxLayout):
         )
         if saved_path:
             self._push_message(f"गैलरी में सेव हो गया: {saved_path}", is_user=False, speak=False, allow_download=False)
+            if not self._busy:
+                self.bg_notifier.release_work_lock()
         return saved_path
 
     def _open_media_menu(self, meta):
@@ -1320,6 +1430,8 @@ class RedxScreen(BoxLayout):
         if self._busy:
             return
         self._busy = True
+        self.bg_notifier.acquire_work_lock()
+
         clean = " ".join(RedxChip.clip_safe(prompt, RedxChip.MAX_RENDER_CHARS).split()).strip()
         atts = list(self._pending_media)
         self._pending_media = []
@@ -1363,13 +1475,19 @@ class RedxScreen(BoxLayout):
                 res = f"REDX error: {type(e).__name__}: {e}"
             Clock.schedule_once(lambda dt, r=res, mp=m_path, mk=m_kind: self._finish_prompt(r, mp, mk), 0)
 
-        threading.Thread(target=_worker, daemon=True).start()
+        threading.Thread(target=_worker, daemon=False).start()
 
     def _finish_prompt(self, reply, media_path="", media_kind=""):
         self._hide_thinking()
         self._busy = False
         can_dl = self._is_thumbnail_or_video_output(reply, media_path=media_path, media_kind=media_kind)
         self._push_message(reply, is_user=False, speak=True, allow_download=can_dl)
+        self.bg_notifier.notify_done(
+            title="REDX",
+            body="काम पूरा हो गया है, आप डाउनलोड कर सकते हैं।" if can_dl else "REDX का जवाब तैयार है।",
+        )
+        if not can_dl:
+            self.bg_notifier.release_work_lock()
 
     def _send_text(self, instance=None):
         raw = RedxChip.clip_safe(self.txt_input.text or "", RedxChip.MAX_INPUT_CHARS).strip()
@@ -1411,10 +1529,15 @@ class RedxMainApp(App):
                 self._screen.bridge.save_notes()
             except Exception:
                 pass
-            try:
-                self._screen.speaker.shutdown()
-            except Exception:
-                pass
+            if not getattr(self._screen, "_busy", False):
+                try:
+                    self._screen.bg_notifier.release_work_lock()
+                except Exception:
+                    pass
+                try:
+                    self._screen.speaker.shutdown()
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":

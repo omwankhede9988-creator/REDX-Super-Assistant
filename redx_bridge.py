@@ -20,6 +20,7 @@ class RedxBridge:
         os.makedirs(self.app_dir, exist_ok=True)
         self.notes_path = os.path.join(self.app_dir, "redx_notes.json")
         self.brain = RedxBrain()
+        self.input_mode = "text"
         self.media_path = ""
         self.media_name = ""
         self.media_kind = ""
@@ -50,32 +51,36 @@ class RedxBridge:
     def set_media(self, path="", name="", kind=""):
         clean_path = str(path or "").strip()
         clean_name = str(name or "").strip()
-        k = str(kind or "").strip().lower()
-
-        if k in ("video", "photo"):
-            self.media_kind = k
-        elif clean_path.lower().endswith((".mp4", ".mov", ".mkv", ".webm", ".3gp")):
-            self.media_kind = "video"
-        elif clean_path.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
-            self.media_kind = "photo"
+        mode = self.brain.detect_input_mode(
+            media_path=clean_path,
+            media_name=clean_name,
+            media_kind=kind,
+        )
+        if mode in ("photo", "video") and clean_path and os.path.exists(clean_path):
+            self.input_mode = mode
+            self.media_kind = mode
+            self.media_path = clean_path
+            self.media_name = clean_name or os.path.basename(clean_path)
         else:
-            self.media_kind = ""
-
-        self.media_path = clean_path
-        self.media_name = clean_name or (os.path.basename(clean_path) if clean_path else "")
-
-        if not (self.media_path or self.media_name or self.media_kind):
             self.clear_media()
 
     def clear_media(self):
+        self.input_mode = "text"
         self.media_path = ""
         self.media_name = ""
         self.media_kind = ""
 
     def has_saveable_media(self, media_path="", media_kind=""):
         src_path = str(media_path or self.media_path or "").strip()
-        kind = str(media_kind or self.media_kind or "").strip().lower()
-        return bool(kind in ("photo", "video") and src_path and os.path.exists(src_path))
+        mode = self.brain.detect_input_mode(
+            media_path=src_path,
+            media_name=os.path.basename(src_path) if src_path else self.media_name,
+            media_kind=media_kind or self.media_kind,
+        )
+        return bool(mode in ("photo", "video") and src_path and os.path.exists(src_path) and os.path.getsize(src_path) > 0)
+
+    def can_show_download_option(self, media_path="", media_kind=""):
+        return self.has_saveable_media(media_path=media_path, media_kind=media_kind)
 
     def _clean_spoken_text(self, text):
         t = str(text or "")
@@ -145,30 +150,17 @@ class RedxBridge:
         m_name = str(media_name or "").strip()
         m_kind = str(media_kind or "").strip().lower()
 
-        has_real_photo = bool(m_kind == "photo" and m_path and os.path.exists(m_path))
-        has_real_video = bool(m_kind == "video" and m_path and os.path.exists(m_path))
-        has_new_media = has_real_photo or has_real_video or bool(m_name)
+        mode = self.brain.detect_input_mode(
+            media_path=m_path,
+            media_name=m_name,
+            media_kind=m_kind,
+        )
 
-        if has_new_media:
-            self.set_media(path=m_path, name=m_name, kind=m_kind)
-            if has_real_photo:
-                guided_prompt = (
-                    p_txt
-                    if p_txt
-                    else "यूज़र ने फोटो/स्क्रीनशॉट भेजा है। दिख रही चीज़ या टेक्स्ट के आधार पर सीधा जवाब दो।"
-                )
-            elif has_real_video:
-                guided_prompt = (
-                    p_txt
-                    if p_txt
-                    else f"यूज़र ने वीडियो ({self.media_name or 'video'}) अटैच किया है। सीधा और संक्षेप में पूछो कि इसके साथ क्या करना है।"
-                )
-            else:
-                guided_prompt = p_txt if p_txt else "बताओ ओम, क्या करना है?"
-
+        if mode in ("photo", "video"):
+            self.set_media(path=m_path, name=m_name, kind=mode)
             reply = self.brain.ask(
-                prompt=guided_prompt,
-                media_path=self.media_path if (has_real_photo or has_real_video) else "",
+                prompt=p_txt,
+                media_path=self.media_path,
                 media_name=self.media_name,
                 media_kind=self.media_kind,
             )
@@ -198,21 +190,23 @@ class RedxBridge:
 
     def download_media_or_script(self, text="", media_path="", media_kind=""):
         src_path = str(media_path or self.media_path or "").strip()
-        kind = str(media_kind or self.media_kind or "").strip().lower()
+        mode = self.brain.detect_input_mode(
+            media_path=src_path,
+            media_name=os.path.basename(src_path) if src_path else self.media_name,
+            media_kind=media_kind or self.media_kind,
+        )
 
-        if not (src_path and os.path.exists(src_path)):
+        if mode not in ("photo", "video") or not src_path or not os.path.exists(src_path):
             return ""
 
-        if kind == "video":
+        if mode == "video":
             target_dir = "/storage/emulated/0/Movies/REDX"
             ext = ".mp4"
             mime = "video/mp4"
-        elif kind == "photo":
+        else:
             target_dir = "/storage/emulated/0/Pictures/REDX"
             ext = ".jpg"
             mime = "image/jpeg"
-        else:
-            return ""
 
         try:
             os.makedirs(target_dir, exist_ok=True)
@@ -221,7 +215,7 @@ class RedxBridge:
             os.makedirs(target_dir, exist_ok=True)
 
         ts = int(time.time())
-        out_file = os.path.join(target_dir, f"redx_{kind}_{ts}{ext}")
+        out_file = os.path.join(target_dir, f"redx_{mode}_{ts}{ext}")
 
         try:
             with open(src_path, "rb") as rf, open(out_file, "wb") as wf:

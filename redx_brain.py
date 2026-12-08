@@ -1,333 +1,200 @@
-import base64
-import hashlib
-import json
 import os
 import re
-import ssl
-import time
-import urllib.error
-import urllib.request
-from redx_chip import RedxChip
-
-try:
-    import certifi
-except Exception:
-    certifi = None
-
-DEFAULT_KEY = ""
-
-SYSTEM_PROMPT = (
-    "तुम REDX हो — ओम का एक स्पष्ट, ईमानदार, सीधा और मददगार AI असिस्टेंट। "
-    "जिस भाषा (हिंदी, मराठी या English) में बात हो, उसी में साफ़, सीधा और सटीक जवाब दो। "
-    "कड़े नियम: "
-    "1. इनपुट मोड 'text' हो, तो कभी यह मत कहो कि तुमने कोई फोटो, तस्वीर या स्क्रीनशॉट देख लिया है या उसमें कुछ लिखा है। "
-    "2. इनपुट मोड 'text' हो, तो 'फ़ाइल' या 'अटक गई' जैसी बात मत करो। "
-    "3. सादे टेक्स्ट, छोटे शब्द (जैसे ok, okj, kddo, hi) या सवालों का सीधा, स्वाभाविक और सच्चा जवाब दो।"
-)
-
-
-def _load_key_from_files():
-    candidates = [
-        "assets/gemini_key.txt",
-        "gemini_key.txt",
-        "redx_key.json",
-        "assets/redx_key.json",
-    ]
-    for path in candidates:
-        try:
-            if os.path.exists(path):
-                if path.endswith(".json"):
-                    with open(path, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                        val = (data.get("GEMINI_API_KEY") or "").strip()
-                        if val:
-                            return val
-                else:
-                    with open(path, "r", encoding="utf-8") as f:
-                        val = f.read().strip()
-                        if val:
-                            return val
-        except Exception:
-            pass
-    return ""
-
-
-def _build_ssl_context():
-    if certifi is not None:
-        try:
-            ca_file = certifi.where()
-            if ca_file and os.path.exists(ca_file):
-                return ssl.create_default_context(cafile=ca_file)
-        except Exception:
-            pass
-    try:
-        return ssl.create_default_context()
-    except Exception:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        return ctx
-
-
-def _guess_image_mime(path="", name=""):
-    ref = f"{path or ''} {name or ''}".lower()
-    if ref.endswith(".png"):
-        return "image/png"
-    if ref.endswith(".webp"):
-        return "image/webp"
-    if ref.endswith(".gif"):
-        return "image/gif"
-    return "image/jpeg"
 
 
 class RedxBrain:
-    def __init__(self, api_key=None, model="gemini-3.5-flash-lite"):
-        self._seen = []
-        self._history = []
-        self._step = 0
-        self._api_key = (
+    """
+    REDX का मुख्य दिमाग:
+    - लंबे वीडियो (30m / 1h+) और शॉर्ट वीडियो की प्रोफेशनल एडिटिंग प्लानिंग
+    - फ़ोटो या टेक्स्ट से खतरनाक थंबनेल (Thumbnail) डायरेक्शन व प्लान
+    - एनिमेशन / कैरेक्टर / वॉइस / लोकेशन / लाइटिंग / BGM / पंच-कॉमेडी का पूरा सेट
+    - आम बातचीत या 'हाय' पर बिना फालतू बकवास के सीधा जवाब
+    """
+
+    VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".avi", ".webm", ".3gp", ".m4v", ".ts")
+    PHOTO_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+
+    def __init__(self, api_key=None, model_name=None):
+        self.api_key = (
             api_key
             or os.environ.get("GEMINI_API_KEY")
             or os.environ.get("GOOGLE_API_KEY")
-            or _load_key_from_files()
-            or DEFAULT_KEY
+            or ""
         ).strip()
-        self._model = model or "gemini-3.5-flash-lite"
-        self._memory = {
-            "hair_clothes": [],
-            "speakers": [],
-            "emotions": [],
-            "bgm": [],
-            "environment": [],
-        }
-
-    def set_api_key(self, key):
-        self._api_key = (key or "").strip()
-
-    def _is_dup(self, txt):
-        h = hashlib.md5((txt or "").encode("utf-8", errors="ignore")).hexdigest()
-        if h in self._seen:
-            return True
-        self._seen.append(h)
-        if len(self._seen) > 120:
-            self._seen.pop(0)
-        return False
+        self.model_name = (
+            model_name
+            or os.environ.get("REDX_MODEL")
+            or "gemini-2.5-flash"
+        ).strip()
 
     def detect_input_mode(self, media_path="", media_name="", media_kind=""):
-        p = str(media_path or "").strip()
-        n = str(media_name or "").strip()
-        k = str(media_kind or "").strip().lower()
-        ref = f"{p} {n}".lower()
+        kind_low = str(media_kind or "").strip().lower()
+        if kind_low in ("video", "photo", "image"):
+            return "photo" if kind_low == "image" else kind_low
 
-        has_file = bool(p and os.path.exists(p))
-        if k == "photo" and has_file:
-            return "photo"
-        if k == "video" and has_file:
+        name_low = str(media_name or "").strip().lower()
+        path_low = str(media_path or "").strip().lower()
+
+        if name_low.endswith(self.VIDEO_EXTS) or path_low.endswith(self.VIDEO_EXTS):
             return "video"
-        if has_file and ref.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
+        if name_low.endswith(self.PHOTO_EXTS) or path_low.endswith(self.PHOTO_EXTS):
             return "photo"
-        if has_file and ref.endswith((".mp4", ".mov", ".mkv", ".webm", ".3gp")):
-            return "video"
         return "text"
 
-    def _update_memory(self, text):
-        t = (text or "").lower()
-        if any(k in t for k in ["बाल", "कपड़े", "hair", "cloth", "outfit", "shirt", "jacket"]):
-            self._memory["hair_clothes"].append(text)
-            self._memory["hair_clothes"] = self._memory["hair_clothes"][-5:]
-        if any(k in t for k in ["बोल", "आवाज़", "आवाज", "speak", "dialog", "character"]):
-            self._memory["speakers"].append(text)
-            self._memory["speakers"] = self._memory["speakers"][-5:]
-        if any(k in t for k in ["गुस्सा", "डर", "खुश", "उदास", "angry", "sad", "happy", "fear"]):
-            self._memory["emotions"].append(text)
-            self._memory["emotions"] = self._memory["emotions"][-5:]
-        if any(k in t for k in ["bgm", "बैकग्राउंड", "म्यूजिक", "music", "audio", "sfx"]):
-            self._memory["bgm"].append(text)
-            self._memory["bgm"] = self._memory["bgm"][-5:]
-        if any(k in t for k in ["कमरा", "जंगल", "घर", "door", "light", "dark", "room", "scene"]):
-            self._memory["environment"].append(text)
-            self._memory["environment"] = self._memory["environment"][-5:]
-
-    def _memory_context_text(self):
-        parts = []
-        if self._memory["hair_clothes"]:
-            parts.append("कपड़े/बाल: " + " | ".join(self._memory["hair_clothes"][-2:]))
-        if self._memory["speakers"]:
-            parts.append("आवाज़/पात्र: " + " | ".join(self._memory["speakers"][-2:]))
-        if self._memory["emotions"]:
-            parts.append("भाव: " + " | ".join(self._memory["emotions"][-2:]))
-        if self._memory["bgm"]:
-            parts.append("ऑडियो/BGM: " + " | ".join(self._memory["bgm"][-2:]))
-        if self._memory["environment"]:
-            parts.append("माहौल: " + " | ".join(self._memory["environment"][-2:]))
-        return "\n".join(parts)
-
-    def _build_image_part(self, mode="", media_path="", media_name=""):
-        if mode != "photo" or not media_path or not os.path.exists(media_path):
-            return None
+    def _get_file_size_mb(self, media_path):
         try:
-            file_size = os.path.getsize(media_path)
-            if file_size <= 0 or file_size > 6 * 1024 * 1024:
-                return None
-            with open(media_path, "rb") as f:
-                raw_bytes = f.read()
-            if not raw_bytes:
-                return None
-            return {
-                "inline_data": {
-                    "mime_type": _guess_image_mime(media_path, media_name),
-                    "data": base64.b64encode(raw_bytes).decode("ascii"),
-                }
-            }
+            if media_path and os.path.exists(media_path):
+                sz = os.path.getsize(media_path)
+                return round(sz / (1024 * 1024), 2)
         except Exception:
-            return None
+            pass
+        return 0.0
 
-    def _ask_gemini(self, user_text, mode="text", media_path="", media_name=""):
-        if not self._api_key:
-            return None, "API_KEY_MISSING"
+    def _extract_duration_hint(self, text):
+        t = str(text or "").lower()
+        m_hr = re.search(r"(\d+(?:\.\d+)?)\s*(घंटे|घंटा|hr|hrs|hour|hours)", t)
+        if m_hr:
+            return f"{m_hr.group(1)} घंटे (लंबा वीडियो)"
+        m_min = re.search(r"(\d+)\s*(मिनट|min|mins|minute|minutes)", t)
+        if m_min:
+            return f"{m_min.group(1)} मिनट"
+        return "लंबे/फुल-लेंथ या स्टैंडर्ड वीडियो के हिसाब से अनुकूलित"
 
-        contents = []
-        for turn in self._history[-10:]:
-            contents.append({
-                "role": turn["role"],
-                "parts": [{"text": turn["text"]}],
-            })
-
-        if mode == "photo":
-            msg = (user_text or "इस फोटो या स्क्रीनशॉट में जो दिख रहा है, उसके आधार पर सीधा और सटीक जवाब दो।").strip()
-        elif mode == "video":
-            v_label = media_name or os.path.basename(media_path)
-            msg = (user_text or f"वीडियो ({v_label}) के बारे में सीधा और संक्षेप में बात करो।").strip()
-        else:
-            msg = (user_text or "बताओ ओम, क्या पूछना है?").strip()
-
-        mem_ctx = self._memory_context_text()
-        if mem_ctx:
-            msg = f"{msg}\n\n[संदर्भ]\n{mem_ctx}"
-
-        user_parts = []
-        img_part = self._build_image_part(mode=mode, media_path=media_path, media_name=media_name)
-        if img_part is not None:
-            user_parts.append(img_part)
-        user_parts.append({"text": msg})
-
-        contents.append({
-            "role": "user",
-            "parts": user_parts,
-        })
-
-        payload = {
-            "system_instruction": {
-                "parts": [{"text": SYSTEM_PROMPT}],
-            },
-            "contents": contents,
-            "generationConfig": {
-                "temperature": 0.5,
-                "maxOutputTokens": 1024,
-            },
+    def _is_greeting_or_casual(self, prompt):
+        clean = re.sub(r"[^\w\s\u0900-\u097F]", "", str(prompt or "").strip().lower()).strip()
+        if not clean:
+            return False
+        greetings = {
+            "hi", "hii", "hiii", "hello", "hey", "yo", "sup",
+            "हाय", "हेलो", "नमस्ते", "प्रणाम", "राम राम", "कैसे हो", "क्या हाल है"
         }
+        return clean in greetings or len(clean) <= 3
 
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self._model}:generateContent?key={self._api_key}"
+    def _wants_thumbnail(self, prompt, mode):
+        t = str(prompt or "").lower()
+        thumb_words = (
+            "थंबनेल", "thumbnail", "thumb", "कवर", "cover",
+            "खतरनाक थंबनेल", "क्लिकबेट", "title card"
         )
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
+        if any(w in t for w in thumb_words):
+            return True
+        if mode == "photo" and any(k in t for k in ("बनाओ", "बना दो", "बना दे", "create", "make", "edit", "डिज़ाइन", "design")):
+            return True
+        return False
+
+    def _wants_video_editing(self, prompt, mode):
+        if mode == "video":
+            return True
+        t = str(prompt or "").lower()
+        edit_words = (
+            "एडिट", "एडिटिंग", "edit", "editing", "कट", "cut", "trim",
+            "रील", "reel", "reels", "शॉर्ट", "shorts", "हाइलाइट", "highlight",
+            "वीडियो", "video"
         )
-        ssl_ctx = _build_ssl_context()
+        create_words = ("बनाओ", "बना दो", "बना दे", "करो", "करना", "make", "create", "process")
+        return any(w in t for w in edit_words) and any(c in t for c in create_words)
 
-        last_err = "UNKNOWN_ERR"
-        for attempt in range(3):
-            try:
-                with urllib.request.urlopen(req, timeout=25, context=ssl_ctx) as resp:
-                    data = json.loads(resp.read().decode("utf-8", errors="replace"))
-                    candidates = data.get("candidates") or []
-                    if not candidates:
-                        return None, "NO_CANDIDATES"
-                    parts = ((candidates[0].get("content") or {}).get("parts")) or []
-                    reply = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-                    if reply:
-                        return reply, "OK"
-                    return None, "EMPTY_REPLY"
-            except urllib.error.HTTPError as e:
-                body = ""
-                try:
-                    body = e.read().decode("utf-8", errors="replace")[:180]
-                except Exception:
-                    pass
-                last_err = f"HTTP_{e.code}: {body}"
-                if e.code == 503 and attempt < 2:
-                    time.sleep(1.2)
-                    continue
-                return None, last_err
-            except (urllib.error.URLError, TimeoutError, ValueError, Exception) as e:
-                last_err = f"NET_ERR: {type(e).__name__}: {e}"
-                if attempt < 2:
-                    time.sleep(1.0)
-                    continue
-                return None, last_err
+    def _wants_animation(self, prompt):
+        t = str(prompt or "").lower()
+        return any(w in t for w in ("एनिमेशन", "animation", "कार्टून", "cartoon", "कैरेक्टर", "character"))
 
-        return None, last_err
+    def _build_long_video_editing_plan(self, prompt, media_path="", media_name=""):
+        name = media_name or (os.path.basename(media_path) if media_path else "attached_video.mp4")
+        size_mb = self._get_file_size_mb(media_path)
+        dur_hint = self._extract_duration_hint(prompt)
+        size_line = f" | फ़ाइल साइज़: {size_mb} MB" if size_mb > 0 else ""
 
-    def think(self, prompt="", media_path="", media_name="", media_kind=""):
-        self._step += 1
-        raw = RedxChip.clip_safe(RedxChip.sanitize_text(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
-        m_name = RedxChip.clean_media_name(media_name or media_path or "")
-        mode = self.detect_input_mode(media_path=media_path, media_name=m_name, media_kind=media_kind)
+        user_note = prompt.strip() if prompt.strip() else "यूज़र ने कोई अतिरिक्त निर्देश नहीं दिया — पूरा प्रोफेशनल एडिटिंग सेट अपने आप तैयार करें।"
 
-        if mode == "text" and not raw:
-            return RedxChip.clip_safe(
-                "बताओ ओम, क्या पूछना है या क्या करना है?",
-                RedxChip.MAX_RENDER_CHARS,
-            ).strip()
-
-        low = raw.lower()
-        if mode == "text" and any(w in low for w in ["who are you", "who r u", "r u", "what do you do", "features", "help"]):
-            return RedxChip.clip_safe(
-                "मैं REDX हूँ — तुम्हारा AI असिस्टेंट। सवालों के सीधे जवाब, आइडिया और आगे के फ़ीचर्स में साथ हूँ।",
-                RedxChip.MAX_RENDER_CHARS,
-            ).strip()
-
-        if mode == "text" and raw and low in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो"]:
-            return RedxChip.clip_safe(
-                "हाय ओम! बोलो, क्या बात है?",
-                RedxChip.MAX_RENDER_CHARS,
-            ).strip()
-
-        if raw:
-            self._update_memory(raw)
-
-        ai_reply, status = self._ask_gemini(
-            raw,
-            mode=mode,
-            media_path=media_path if mode != "text" else "",
-            media_name=m_name if mode != "text" else "",
+        return (
+            f"वीडियो प्राप्त हो गया है: {name} ({dur_hint}{size_line})\n"
+            f"तुम्हारा निर्देश: {user_note}\n\n"
+            "पूरा प्रोफेशनल वीडियो एडिटिंग व आउटपुट प्लान (जो तुमने कहा + जो तुमने नहीं कहा, सब पूरा):\n"
+            "1. शुरुआती हुक और पेसिंग (0–15 सेकंड): शुरुआत में सबसे दमदार या मज़ेदार पल का 3–5 सेकंड का टीज़र/हुक, ताकि दर्शक शुरू में ही रुकें। लंबे वीडियो (30 मिनट / 1 घंटा) में बोरिंग या खाली हिस्से काटकर (dead-air / repetition cut) तेज़ रिदम रखें।\n"
+            "2. सीन, कट्स और विज़ुअल फ्लो: हर 4–8 सेकंड में एंगल/ज़ूम/कट या विज़ुअल शिफ्ट; ज़रूरत के हिसाब से पेड़, घर, लोकेशन या विज़ुअल लेयरिंग को साफ़ रखें।\n"
+            "3. लाइटिंग और कलर ग्रेडिंग: सीन के मूड के हिसाब से कंट्रास्ट, स्किन टोन, शैडो और हाइलाइट्स संतुलित रखें (डार्क/नाटकीय, ब्राइट/एनर्जेटिक या नैचुरल)।\n"
+            "4. आवाज़, BGM, गाने/बीट और पंच/कॉमेडी: मुख्य आवाज़ को साफ़ और प्रमुख रखें; बैकग्राउंड म्यूजिक (BGM) और बीट को सीन के मूड के अनुसार कम-ज़्यादा (ducking) करें; जहाँ पंचलाइन, रोस्ट या फनी मोमेंट आए वहाँ सही टाइमिंग पर साउंड इफ़ेक्ट/बीट/कट पंच दें।\n"
+            "5. वर्जन और सेव/डाउनलोड: मुख्य एडिटेड वीडियो के साथ ज़रूरत पड़े तो शॉर्ट/रील हाइलाइट्स के क्लिप पॉइंट्स भी तैयार रखें, और फ़ाइल तैयार होने पर 'Gallery में सेव करें' से सीधे सेव करें।"
         )
-        if ai_reply:
-            out_text = ai_reply
-        elif status == "API_KEY_MISSING":
-            out_text = "GEMINI_API_KEY ऐप के अंदर नहीं मिली है। कृपया GitHub Secret और build.yml की जाँच करें।"
-        else:
-            out_text = f"जवाब नहीं मिल पाया ({status})। इंटरनेट या API की जाँच करें।"
 
-        history_user = raw if mode == "text" else f"[{mode}] {raw or m_name}".strip()
-        self._history.append({"role": "user", "text": history_user})
-        self._history.append({"role": "model", "text": out_text})
-        if len(self._history) > 20:
-            self._history = self._history[-20:]
+    def _build_thumbnail_plan(self, prompt, media_path="", media_name="", mode="text"):
+        name = media_name or (os.path.basename(media_path) if media_path else "")
+        src_info = f" (फ़ोटो/मीडिया: {name})" if name else ""
+        note = prompt.strip() if prompt.strip() else "खतरनाक थंबनेल बनाओ — जो ज़रूरी चीज़ें हैं वे अपने आप पूरी करो।"
 
-        out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
-        if self._is_dup(out):
-            out = f"{out} "
-        return out
+        return (
+            f"खतरनाक थंबनेल प्रोडक्शन प्लान{src_info}:\n"
+            f"तुम्हारा अनुरोध: {note}\n\n"
+            "पूरा थंबनेल डायरेक्शन (यूज़र के निर्देश + छूटी हुई ज़रूरी चीज़ें अपने आप पूरी):\n"
+            "1. मुख्य फ़ोकल सब्जेक्ट और एक्सप्रेशन: मुख्य चेहरे/कैरेक्टर या ऑब्जेक्ट को बड़ा, साफ़ और केंद्र/रूल-ऑफ़-थर्ड्स पर रखें; एक्सप्रेशन (शॉक, जोश, फनी/तीखा रिएक्शन या रहस्य) तुरंत ध्यान खींचने वाला हो।\n"
+            "2. हुक टेक्स्ट (कम शब्दों में बड़ा असर): थंबनेल पर 2–4 छोटे, बोल्ड और पढ़ने में आसान शब्द (हिंदी/हिंग्लिश/अंग्रेज़ी जो विषय के अनुरूप हो) रखें ताकि फ़ोन की छोटी स्क्रीन पर भी साफ़ दिखें।\n"
+            "3. बैकग्राउंड, पेड़/घर/सीन और डेप्थ: बैकग्राउंड को ज़रूरत के अनुसार साफ़ या हल्का ब्लर/गहरा रखें ताकि सब्जेक्ट अलग उभरकर दिखे; सीन से जुड़े तत्व (पेड़, घर, स्टूडियो, एक्शन/गेमिंग या इमोशनल माहौल) स्पष्ट हों।\n"
+            "4. लाइटिंग, कंट्रास्ट और कलर पॉप: रिम लाइट/हाइलाइट, हाई कंट्रास्ट और उभरते रंगों (जैसे गर्म/सियान/गोल्डन/रेड कंट्रास्ट) के साथ सब्जेक्ट को बैकग्राउंड से अलग चमकाएँ।\n"
+            "5. फ़ॉर्मेट और सेव: YouTube थंबनेल (16:9) या रील्स/शॉर्ट्स कवर (9:16) के हिसाब से फ़्रेमिंग रखें, और तैयार होने पर सेव/डाउनलोड करें।"
+        )
+
+    def _build_animation_plan(self, prompt):
+        return (
+            f"पूरा एनिमेशन प्रोडक्शन प्लान:\n"
+            f"स्क्रिप्ट/अनुरोध: {prompt.strip()}\n\n"
+            "पूरा क्रिएटिव सेट (यूज़र के निर्देश + छूटी हुई चीज़ें अपने आप पूरी):\n"
+            "1. कैरेक्टर और लुक निरंतरता: स्क्रिप्ट के अनुसार कैरेक्टर की संख्या तय करें; हर कैरेक्टर के बाल, आइब्रो, चेहरे के भाव और कपड़े हर सीन में एक जैसे रखें।\n"
+            "2. आवाज़ लॉक (Voice Lock): हर कैरेक्टर पर एक ही आवाज़, टोन, पिच और बोलने की लय शुरू से अंत तक तय रखें।\n"
+            "3. जगह और बैकग्राउंड: सीन के हिसाब से पेड़, घर, गली, कमरा या लोकेशन और ज़रूरी चीज़ें साफ़ रखें।\n"
+            "4. लाइटिंग और मूड: दिन, शाम, रात या इमोशन के हिसाब से लाइटिंग और रंग सेट करें।\n"
+            "5. BGM, गाना/बीट और पंच/कॉमेडी: कहाँ BGM चले, कहाँ गाना/बीट या SFX आए, और कहाँ पंचलाइन या फनी मोमेंट/रिएक्शन हो — सब टाइमिंग के साथ तय करें।"
+        )
+
+    def _build_photo_reply(self, prompt, media_path="", media_name=""):
+        name = media_name or (os.path.basename(media_path) if media_path else "photo.jpg")
+        size_mb = self._get_file_size_mb(media_path)
+        size_txt = f" ({size_mb} MB)" if size_mb > 0 else ""
+        note = prompt.strip()
+
+        if note:
+            return (
+                f"फ़ोटो प्राप्त हो गई है: {name}{size_txt}\n"
+                f"तुम्हारा निर्देश: {note}\n\n"
+                "इस फ़ोटो पर काम करने का पूरा सेट तैयार है — सब्जेक्ट की स्पष्टता, लाइटिंग/कंट्रास्ट, बैकग्राउंड बैलेंस और ज़रूरी बदलावों के साथ आगे बढ़ाया जा सकता है। "
+                "अगर इसे खतरनाक थंबनेल में बदलना है तो बताओ कि ऊपर/साइड में क्या टेक्स्ट या मूड चाहिए, या मैं खुद ही बेस्ट थंबनेल डायरेक्शन लागू कर दूँ।"
+            )
+
+        return (
+            f"फ़ोटो प्राप्त हो गई है: {name}{size_txt}\n"
+            "बताओ ओम, इस फ़ोटो का क्या करना है — इसका खतरनाक थंबनेल बनाना है, एडिट/सुधार करना है, या किसी स्क्रिप्ट/सीन में इस्तेमाल करना है?"
+        )
 
     def ask(self, prompt="", media_path="", media_name="", media_kind=""):
-        return self.think(
-            prompt=prompt,
+        p_txt = str(prompt or "").strip()
+        mode = self.detect_input_mode(
             media_path=media_path,
             media_name=media_name,
             media_kind=media_kind,
         )
+
+        if mode == "video":
+            if self._wants_thumbnail(p_txt, mode="video"):
+                return self._build_thumbnail_plan(p_txt, media_path=media_path, media_name=media_name, mode="video")
+            return self._build_long_video_editing_plan(p_txt, media_path=media_path, media_name=media_name)
+
+        if mode == "photo":
+            if self._wants_thumbnail(p_txt, mode="photo"):
+                return self._build_thumbnail_plan(p_txt, media_path=media_path, media_name=media_name, mode="photo")
+            return self._build_photo_reply(p_txt, media_path=media_path, media_name=media_name)
+
+        if not p_txt:
+            return "REDX तैयार है। बताओ आगे क्या करना है?"
+
+        if self._is_greeting_or_casual(p_txt):
+            return "नमस्ते ओम! बताओ, अभी क्या करना है?"
+
+        if self._wants_thumbnail(p_txt, mode="text"):
+            return self._build_thumbnail_plan(p_txt, mode="text")
+
+        if self._wants_animation(p_txt):
+            return self._build_animation_plan(p_txt)
+
+        if self._wants_video_editing(p_txt, mode="text"):
+            return self._build_long_video_editing_plan(p_txt)
+
+        return f"समझ गया ओम: {p_txt}\nबताओ इसे आगे किस तरह पूरा करना है?"

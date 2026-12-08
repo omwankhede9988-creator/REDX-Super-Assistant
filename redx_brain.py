@@ -16,10 +16,11 @@ except Exception:
 DEFAULT_KEY = ""
 
 SYSTEM_PROMPT = (
-    "तुम REDX हो — ओम का एक तेज़, स्पष्ट, बेबाक और मददगार क्रिएटिव डायरेक्टर व AI दिमाग। "
+    "तुम REDX हो — ओम का एक तेज़, स्पष्ट, बेबाक और प्रोफेशनल क्रिएटिव डायरेक्टर व AI दिमाग। "
     "उपयोगकर्ता से हिंदी, मराठी या English में जैसी भाषा में बात हो, उसी में सीधा, दमदार, मज़ेदार और व्यावहारिक जवाब दो। "
     "यदि यूज़र YouTube वीडियो, वॉइस डबिंग, वीडियो एडिटिंग, थंबनेल या एनिमेशन स्क्रिप्ट/सीन मांगे, तो बिना फालतू सवाल पूछे सीधा कामकाजी डायरेक्शन दो — "
-    "जिसमें कैरेक्टर (बाल, आइब्रो, चेहरे के भाव, कपड़े), वॉइस लॉक, लोकेशन/माहौल, लाइटिंग, BGM/बीट और पंच/कॉमेडी स्पष्ट हों।"
+    "जिसमें कैरेक्टर (बाल, आइब्रो, चेहरे के भाव, कपड़े), वॉइस लॉक, लोकेशन/माहौल, लाइटिंग, BGM/बीट और पंच/कॉमेडी स्पष्ट हों। "
+    "जवाब को स्वाभाविक, साफ और बोलने (TTS) के लिए आसान वाक्यों में रखो ताकि पूरा जवाब बिना रुके पढ़ा जा सके।"
 )
 
 FALLBACK_MODELS = [
@@ -72,12 +73,33 @@ def _build_ssl_context():
         return ctx
 
 
+def _is_connection_abort(err):
+    msg = str(err or "").lower()
+    errno_val = getattr(err, "errno", None)
+    win_err = getattr(err, "winerror", None)
+    return (
+        isinstance(err, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError))
+        or errno_val in (103, 104, 110, 113, 32)
+        or win_err in (10053, 10054)
+        or "103" in msg
+        or "connection abort" in msg
+        or "software caused connection abort" in msg
+        or "broken pipe" in msg
+        or "connection reset" in msg
+        or "network is unreachable" in msg
+        or "timed out" in msg
+    )
+
+
 class RedxBrain:
     def __init__(self, api_key=None, model="gemini-2.5-flash"):
         self._seen = []
         self._history = []
         self._step = 0
         self._last_status = ""
+        self._pending_alert = ""
+        self._is_foreground = True
+        self._last_reply = ""
         self._api_key = (
             api_key
             or os.environ.get("GEMINI_API_KEY")
@@ -97,21 +119,45 @@ class RedxBrain:
     def set_api_key(self, key):
         self._api_key = (key or "").strip()
 
-    def notify_status(self, stage="start", detail="", media_name=""):
-        """नोटिफिकेशन/स्टेटस मैसेज तैयार करता है ताकि हर स्टेप का अपडेट मिले।"""
+    def set_app_foreground(self, is_foreground):
+        """ऐप अंदर (True) है या बाहर/बैकग्राउंड (False) में है, यह अपडेट करता है।"""
+        self._is_foreground = bool(is_foreground)
+        if self._is_foreground:
+            self._pending_alert = ""
+
+    def is_app_foreground(self):
+        return self._is_foreground
+
+    def consume_pending_alert(self):
+        """बाहर रहते हुए बना अलर्ट लेकर क्लियर करता है ताकि नोटिफिकेशन एक ही बार दिखे।"""
+        alert = self._pending_alert
+        self._pending_alert = ""
+        return alert
+
+    def get_last_reply(self):
+        return self._last_reply
+
+    def notify_status(self, stage="start", detail="", media_name="", force_background_alert=False):
+        """स्टेटस तैयार करता है; ऐप बाहर होने पर नोटिफिकेशन अलर्ट भी क्यू करता है।"""
         media_tag = f" ({media_name})" if media_name else ""
         if stage == "start":
-            msg = f"REDX अलर्ट: काम शुरू हो गया है{media_tag}... {detail}".strip()
+            msg = f"REDX काम शुरू: {detail or 'प्रोसेस शुरू हुआ'}{media_tag}".strip()
         elif stage == "processing":
-            msg = f"REDX प्रोसेस: {detail or 'मीडिया/एडिटिंग/सीन तैयार किया जा रहा है'}...{media_tag}".strip()
+            msg = f"REDX जारी: {detail or 'मीडिया/एडिटिंग/सीन तैयार हो रहा है'}{media_tag}".strip()
         elif stage == "done":
-            msg = f"REDX पूरा हुआ: {detail or 'काम सफलतापूर्वक पूरा हो गया'}!{media_tag}".strip()
+            msg = f"REDX तैयार: {detail or 'काम पूरा हो गया है, ऐप खोलें'}!{media_tag}".strip()
         elif stage == "error":
-            msg = f"REDX सूचना: {detail or 'प्रोसेस में रुकावट आई है'}{media_tag}".strip()
+            msg = f"REDX अलर्ट: {detail or 'कनेक्शन में अस्थायी रुकावट आई'}{media_tag}".strip()
         else:
             msg = f"REDX अपडेट: {detail}{media_tag}".strip()
 
-        self._last_status = RedxChip.clip_safe(RedxChip.sanitize_text(msg), RedxChip.MAX_RENDER_CHARS).strip()
+        clean_msg = RedxChip.clip_safe(RedxChip.sanitize_text(msg), RedxChip.MAX_RENDER_CHARS).strip()
+        self._last_status = clean_msg
+
+        should_alert = (not self._is_foreground) or bool(force_background_alert)
+        if should_alert and stage in ("done", "error"):
+            self._pending_alert = clean_msg
+
         return self._last_status
 
     def get_last_status(self):
@@ -180,10 +226,14 @@ class RedxBrain:
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Connection": "close",
+                "User-Agent": "REDX-Assistant/1.0",
+            },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=35, context=ssl_ctx) as resp:
+        with urllib.request.urlopen(req, timeout=45, context=ssl_ctx) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         candidates = data.get("candidates") or []
         if not candidates:
@@ -224,8 +274,8 @@ class RedxBrain:
             },
             "contents": contents,
             "generationConfig": {
-                "temperature": 0.6,
-                "maxOutputTokens": 1024,
+                "temperature": 0.65,
+                "maxOutputTokens": 1536,
             },
         }
 
@@ -234,7 +284,7 @@ class RedxBrain:
 
         last_err = "UNKNOWN_ERR"
         for m_name in models_to_try:
-            for attempt in range(2):
+            for attempt in range(4):
                 try:
                     reply, status = self._post_generate_content(m_name, payload, ssl_ctx)
                     if reply:
@@ -249,15 +299,21 @@ class RedxBrain:
                     except Exception:
                         pass
                     last_err = f"HTTP_{e.code}: {body}"
-                    if e.code in (503, 429) and attempt == 0:
-                        time.sleep(1.5)
+                    if e.code in (503, 429, 500, 502, 504) and attempt < 3:
+                        time.sleep(1.5 * (attempt + 1))
                         continue
-                    if e.code not in (404, 429, 503):
+                    if e.code not in (404, 429, 500, 502, 503, 504):
                         return None, last_err
                     break
-                except (urllib.error.URLError, TimeoutError, ValueError, Exception) as e:
+                except (urllib.error.URLError, TimeoutError, OSError, ValueError, Exception) as e:
+                    if _is_connection_abort(e):
+                        last_err = "CONN_ABORTED"
+                        if attempt < 3:
+                            time.sleep(1.2 * (attempt + 1))
+                            continue
+                        break
                     last_err = f"NET_ERR: {type(e).__name__}: {e}"
-                    if attempt == 0:
+                    if attempt < 3:
                         time.sleep(1.5)
                         continue
                     break
@@ -275,25 +331,31 @@ class RedxBrain:
 
         if not combined:
             self.notify_status("done", "प्रॉम्प्ट का इंतज़ार है")
-            return RedxChip.clip_safe(
+            reply = RedxChip.clip_safe(
                 "बताओ ओम, अभी किस वीडियो, स्क्रिप्ट या आइडिया पर काम करना है?",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
+            self._last_reply = reply
+            return reply
 
         low = combined.lower()
         if any(w in low for w in ["who are you", "who r u", "r u", "what do you do", "features", "help"]):
-            self.notify_status("done", "परिचय भेजा गया")
-            return RedxChip.clip_safe(
+            self.notify_status("done", "परिचय तैयार")
+            reply = RedxChip.clip_safe(
                 "मैं REDX हूँ — तुम्हारा क्रिएटिव असिस्टेंट। वीडियो आइडिया, वॉइस डबिंग, एडिटिंग और एनीमेशन स्क्रिप्ट में मदद करता हूँ।",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
+            self._last_reply = reply
+            return reply
 
         if raw and low in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो"]:
-            self.notify_status("done", "स्वागत संदेश भेजा गया")
-            return RedxChip.clip_safe(
+            self.notify_status("done", "स्वागत संदेश तैयार")
+            reply = RedxChip.clip_safe(
                 "हाय ओम! बोलो, आज किस कंटेंट या वीडियो पर काम शुरू करना है?",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
+            self._last_reply = reply
+            return reply
 
         self._update_memory(combined)
         self.notify_status("processing", "Gemini से जवाब और डायरेक्शन तैयार हो रहा है", m_name)
@@ -305,16 +367,22 @@ class RedxBrain:
         elif status == "API_KEY_MISSING":
             out_text = "GEMINI_API_KEY ऐप के अंदर नहीं मिली। कृपया GitHub Secret और build.yml की जाँच करें।"
             self.notify_status("error", "API Key नहीं मिली", m_name)
+        elif status == "CONN_ABORTED":
+            out_text = "ऐप बैकग्राउंड या नेटवर्क बदलने से कनेक्शन अटक गया था — एक बार फिर भेजें, काम तैयार मिलेगा।"
+            self.notify_status("error", "कनेक्शन अटक गया", m_name)
         else:
             out_text = f"Gemini से जवाब नहीं मिल पाया ({status})। इंटरनेट या API की जाँच करें"
             self.notify_status("error", status, m_name)
 
         self._history.append({"role": "user", "text": combined})
-        self._history.append({"role": "model", "text": out_text})
+        if status != "CONN_ABORTED":
+            self._history.append({"role": "model", "text": out_text})
         if len(self._history) > 20:
             self._history = self._history[-20:]
 
         out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
         if self._is_dup(out):
             out = f"{out} "
+        self._last_reply = out
         return out
+

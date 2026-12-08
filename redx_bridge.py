@@ -121,12 +121,18 @@ class RedxBridge:
         has_new_media = bool(m_path or m_name or (m_kind in ("photo", "video")))
         if has_new_media:
             self.set_media(path=m_path, name=m_name, kind=m_kind)
-            kind_label = "वीडियो" if self.media_kind == "video" else ("फोटो" if self.media_kind == "photo" else "मीडिया")
-            guided_prompt = (
-                p_txt
-                if p_txt
-                else f"यूज़र ने {kind_label} भेजा है। सीधा काम की बात करें और अनावश्यक 'फाइल' शब्द न दोहराएँ।"
-            )
+            if self.media_kind == "video":
+                guided_prompt = (
+                    p_txt
+                    if p_txt
+                    else f"यूज़र ने वीडियो ({self.media_name or 'video'}) अटैच किया है। यह मत कहो कि तुमने वीडियो फ्रेम-बाय-फ्रेम देख लिया है; बस संक्षेप में पूछो कि इस वीडियो के साथ क्या करना है।"
+                )
+            else:
+                guided_prompt = (
+                    p_txt
+                    if p_txt
+                    else "यूज़र ने फोटो/स्क्रीनशॉट भेजा है। दिख रही जानकारी या सीन के आधार पर सीधा काम की बात करें।"
+                )
             reply = self.brain.ask(
                 prompt=guided_prompt,
                 media_path=self.media_path,
@@ -151,9 +157,11 @@ class RedxBridge:
                 "फाइल के साथ उसका कॉन्टेक्स्ट",
                 "फाइल फिर से अटक गई",
                 "लगता है फाइल",
+                "मैंने वीडियो देख लिया",
+                "वीडियो देख लिया है",
             ]
             if any(bp in clean_reply for bp in bad_phrases):
-                clean_reply = "ठीक है ओम, बताओ अब आगे क्या करना है?"
+                clean_reply = "ठीक है ओम, बताओ अब क्या बात करनी है?"
 
         return clean_reply or "REDX तैयार है।"
 

@@ -48,19 +48,49 @@ class RedxBridge:
         except Exception:
             pass
 
+    def _resolve_mode(self, media_path="", media_name="", media_kind=""):
+        kind_low = str(media_kind or "").strip().lower()
+        name_low = str(media_name or "").strip().lower()
+        path_low = str(media_path or "").strip().lower()
+
+        if kind_low in ("video", "photo"):
+            return kind_low
+
+        try:
+            detected = str(
+                self.brain.detect_input_mode(
+                    media_path=media_path,
+                    media_name=media_name,
+                    media_kind=media_kind,
+                )
+                or ""
+            ).strip().lower()
+            if detected in ("video", "photo"):
+                return detected
+        except Exception:
+            pass
+
+        video_exts = (".mp4", ".mov", ".mkv", ".avi", ".webm", ".3gp", ".m4v", ".ts")
+        photo_exts = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+        if name_low.endswith(video_exts) or path_low.endswith(video_exts):
+            return "video"
+        if name_low.endswith(photo_exts) or path_low.endswith(photo_exts):
+            return "photo"
+        return "text"
+
     def set_media(self, path="", name="", kind=""):
         clean_path = str(path or "").strip()
         clean_name = str(name or "").strip()
-        mode = self.brain.detect_input_mode(
+        mode = self._resolve_mode(
             media_path=clean_path,
             media_name=clean_name,
             media_kind=kind,
         )
-        if mode in ("photo", "video") and clean_path and os.path.exists(clean_path):
+        if mode in ("photo", "video") and (clean_path or clean_name):
             self.input_mode = mode
             self.media_kind = mode
             self.media_path = clean_path
-            self.media_name = clean_name or os.path.basename(clean_path)
+            self.media_name = clean_name or (os.path.basename(clean_path) if clean_path else f"{mode}_1")
         else:
             self.clear_media()
 
@@ -72,12 +102,11 @@ class RedxBridge:
 
     def has_saveable_media(self, media_path="", media_kind=""):
         src_path = str(media_path or self.media_path or "").strip()
-        mode = self.brain.detect_input_mode(
-            media_path=src_path,
-            media_name=os.path.basename(src_path) if src_path else self.media_name,
-            media_kind=media_kind or self.media_kind,
-        )
-        return bool(mode in ("photo", "video") and src_path and os.path.exists(src_path) and os.path.getsize(src_path) > 0)
+        if src_path and os.path.exists(src_path) and os.path.getsize(src_path) > 0:
+            return True
+        if self.last_saved_media_path and os.path.exists(self.last_saved_media_path) and os.path.getsize(self.last_saved_media_path) > 0:
+            return True
+        return False
 
     def can_show_download_option(self, media_path="", media_kind=""):
         return self.has_saveable_media(media_path=media_path, media_kind=media_kind)
@@ -150,7 +179,7 @@ class RedxBridge:
         m_name = str(media_name or "").strip()
         m_kind = str(media_kind or "").strip().lower()
 
-        mode = self.brain.detect_input_mode(
+        mode = self._resolve_mode(
             media_path=m_path,
             media_name=m_name,
             media_kind=m_kind,
@@ -158,13 +187,14 @@ class RedxBridge:
 
         if mode in ("photo", "video"):
             self.set_media(path=m_path, name=m_name, kind=mode)
+            label_name = self.media_name or (os.path.basename(self.media_path) if self.media_path else f"{mode}_1")
             reply = self.brain.ask(
                 prompt=p_txt,
                 media_path=self.media_path,
-                media_name=self.media_name,
-                media_kind=self.media_kind,
+                media_name=label_name,
+                media_kind=mode,
             )
-            return str(reply or "").strip() or "REDX तैयार है।"
+            return str(reply or "").strip() or f"{label_name} प्राप्त हो गया है। बताओ इसका क्या करना है?"
 
         self.clear_media()
         reply = self.brain.ask(
@@ -189,8 +219,8 @@ class RedxBridge:
             pass
 
     def download_media_or_script(self, text="", media_path="", media_kind=""):
-        src_path = str(media_path or self.media_path or "").strip()
-        mode = self.brain.detect_input_mode(
+        src_path = str(media_path or self.media_path or self.last_saved_media_path or "").strip()
+        mode = self._resolve_mode(
             media_path=src_path,
             media_name=os.path.basename(src_path) if src_path else self.media_name,
             media_kind=media_kind or self.media_kind,
@@ -225,3 +255,4 @@ class RedxBridge:
             return out_file
         except Exception:
             return ""
+

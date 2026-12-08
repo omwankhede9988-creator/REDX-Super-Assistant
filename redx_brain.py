@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ DEFAULT_KEY = ""
 SYSTEM_PROMPT = (
     "तुम REDX हो — ओम का एक तेज़, स्पष्ट, बेबाक और मददगार क्रिएटिव डायरेक्टर व AI दिमाग। "
     "उपयोगकर्ता से हिंदी, मराठी या English में जैसी भाषा में बात हो, उसी में सीधा, दमदार, मज़ेदार और व्यावहारिक जवाब दो। "
+    "जब कोई फोटो या स्क्रीनशॉट मिले, तो उसमें दिख रहा टेक्स्ट या सीन खुद ध्यान से देखकर सीधे काम की बात करो — यह मत पूछो कि इसमें क्या लिखा है। "
     "यदि यूज़र YouTube वीडियो, वॉइस डबिंग, वीडियो एडिटिंग या एनीमेशन स्क्रिप्ट/सीन मांगे, तो मददगार और क्रिएटिव तरीके से जवाब दो।"
 )
 
@@ -63,6 +65,17 @@ def _build_ssl_context():
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
         return ctx
+
+
+def _guess_image_mime(path="", name=""):
+    ref = f"{path or ''} {name or ''}".lower()
+    if ref.endswith(".png"):
+        return "image/png"
+    if ref.endswith(".webp"):
+        return "image/webp"
+    if ref.endswith(".gif"):
+        return "image/gif"
+    return "image/jpeg"
 
 
 class RedxBrain:
@@ -144,7 +157,27 @@ class RedxBrain:
             parts.append("माहौल: " + " | ".join(self._memory["environment"][-2:]))
         return "\n".join(parts)
 
-    def _ask_gemini(self, user_text, media_name="", media_kind=""):
+    def _build_image_part(self, media_path="", media_name="", media_kind=""):
+        if media_kind != "photo" or not media_path or not os.path.exists(media_path):
+            return None
+        try:
+            file_size = os.path.getsize(media_path)
+            if file_size <= 0 or file_size > 6 * 1024 * 1024:
+                return None
+            with open(media_path, "rb") as f:
+                raw_bytes = f.read()
+            if not raw_bytes:
+                return None
+            return {
+                "inline_data": {
+                    "mime_type": _guess_image_mime(media_path, media_name),
+                    "data": base64.b64encode(raw_bytes).decode("ascii"),
+                }
+            }
+        except Exception:
+            return None
+
+    def _ask_gemini(self, user_text, media_path="", media_name="", media_kind=""):
         if not self._api_key:
             return None, "API_KEY_MISSING"
 
@@ -156,16 +189,24 @@ class RedxBrain:
             })
 
         msg = user_text
-        if media_name:
+        if media_name and media_kind == "photo":
+            msg = (msg or "इस फोटो/स्क्रीनशॉट में दिख रही चीज़ या टेक्स्ट को देखकर सीधे मदद करो।").strip()
+        elif media_name:
             msg = f"[Media: {media_kind or 'file'} - {media_name}]\n{msg}".strip()
 
         mem_ctx = self._memory_context_text()
         if mem_ctx:
             msg = f"{msg}\n\n[संदर्भ]\n{mem_ctx}"
 
+        user_parts = []
+        img_part = self._build_image_part(media_path=media_path, media_name=media_name, media_kind=media_kind)
+        if img_part is not None:
+            user_parts.append(img_part)
+        user_parts.append({"text": msg})
+
         contents.append({
             "role": "user",
-            "parts": [{"text": msg}],
+            "parts": user_parts,
         })
 
         payload = {
@@ -228,7 +269,7 @@ class RedxBrain:
         self._step += 1
         raw = RedxChip.clip_safe(RedxChip.sanitize_text(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
         m_name = RedxChip.clean_media_name(media_name or media_path or "")
-        m_kind = RedxChip.sanitize_text(media_kind or "")
+        m_kind = RedxChip.sanitize_text(media_kind or "").lower()
         combined = "\n".join(x for x in [raw, m_name, m_kind] if x.strip())
 
         if not combined:
@@ -252,7 +293,12 @@ class RedxBrain:
 
         self._update_memory(combined)
 
-        ai_reply, status = self._ask_gemini(raw, m_name, m_kind)
+        ai_reply, status = self._ask_gemini(
+            raw,
+            media_path=media_path,
+            media_name=m_name,
+            media_kind=m_kind,
+        )
         if ai_reply:
             out_text = ai_reply
         elif status == "API_KEY_MISSING":
@@ -277,4 +323,3 @@ class RedxBrain:
             media_name=media_name,
             media_kind=media_kind,
         )
-

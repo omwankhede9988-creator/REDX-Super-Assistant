@@ -38,6 +38,53 @@ Window.clearcolor = (0.042, 0.046, 0.060, 1)
 Window.softinput_mode = "pan"
 
 
+def append_voice_to_input(text_input, spoken_text, separator=" "):
+    spoken = (spoken_text or "").strip()
+    if not spoken or text_input is None:
+        return
+
+    current = (text_input.text or "").strip()
+    if not current:
+        text_input.text = spoken
+    else:
+        text_input.text = f"{current}{separator}{spoken}"
+
+    try:
+        text_input.cursor = (len(text_input.text), 0)
+    except Exception:
+        pass
+
+
+def _is_script_request(text):
+    t = str(text or "").strip()
+    if not t:
+        return False
+    low = t.lower()
+    script_words = [
+        "स्क्रिप्ट", "script", "सीन", "scene", "कहानी", "story",
+        "एनिमेशन", "animation", "वीडियो बना", "video bana", "डायलॉग", "dialogue"
+    ]
+    has_keyword = any(w in t or w in low for w in script_words)
+    return has_keyword or len(t.split()) >= 18
+
+
+def _is_yes_confirmation(text):
+    t = str(text or "").strip().lower()
+    yes_tokens = [
+        "हाँ", "हां", "haan", "ha", "करो", "करूँ", "karo", "karu",
+        "बनाओ", "बनाऊँ", "banao", "banau", "yes", "ok", "okay", "ठीक है", "चलो"
+    ]
+    return any(tok in t for tok in yes_tokens)
+
+
+def _is_no_confirmation(text):
+    t = str(text or "").strip().lower()
+    no_tokens = [
+        "नहीं", "nahi", "nahin", "ना", "मत करो", "मत बनाओ", "no", "cancel", "रुक जाओ"
+    ]
+    return any(tok in t for tok in no_tokens)
+
+
 def _app_dir():
     try:
         app = App.get_running_app()
@@ -726,6 +773,7 @@ class RedxScreen(BoxLayout):
         self._busy = False
         self._thinking_row = None
         self._pending_media = []
+        self._pending_script_prompt = ""
         self._req_media = 9931
         self._req_mic = 9932
         try:
@@ -1062,7 +1110,7 @@ class RedxScreen(BoxLayout):
         self.stop_btn.set_label("Resume")
 
         if not (HAS_ANDROID and autoclass):
-            self._handle_prompt("Voice command")
+            append_voice_to_input(self.txt_input, "Voice command")
             return
         try:
             Intent = autoclass("android.content.Intent")
@@ -1196,7 +1244,7 @@ class RedxScreen(BoxLayout):
                 if res and res.size() > 0:
                     spoken = RedxChip.clip_safe(str(res.get(0) or ""), 2000).strip()
                     if spoken:
-                        Clock.schedule_once(lambda dt, sp=spoken: self._handle_prompt(sp), 0)
+                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0)
         except Exception:
             pass
 
@@ -1233,7 +1281,6 @@ class RedxScreen(BoxLayout):
     def _handle_prompt(self, prompt):
         if self._busy:
             return
-        self._busy = True
         clean = " ".join(RedxChip.clip_safe(prompt, RedxChip.MAX_RENDER_CHARS).split()).strip()
         atts = list(self._pending_media)
         self._pending_media = []
@@ -1259,6 +1306,34 @@ class RedxScreen(BoxLayout):
                 allow_download=False,
             )
 
+        # यदि पिछली स्क्रिप्ट पर कंफर्मेशन का इंतज़ार चल रहा है
+        if self._pending_script_prompt and clean and not atts:
+            if _is_yes_confirmation(clean):
+                saved_script = self._pending_script_prompt
+                self._pending_script_prompt = ""
+                clean = f"इस स्क्रिप्ट के लिए एनिमेशन/वीडियो प्लान तैयार करो: {saved_script}"
+            elif _is_no_confirmation(clean):
+                self._pending_script_prompt = ""
+                self._push_message(
+                    "ठीक है, अभी एनिमेशन वीडियो नहीं बना रहा। कुछ और बदलना या पूछना हो तो बताओ।",
+                    is_user=False,
+                    speak=True,
+                    allow_download=False,
+                )
+                return
+
+        # नई स्क्रिप्ट आने पर सीधे काम शुरू करने के बजाय "करूँ या नहीं?" पूछें
+        if clean and not atts and _is_script_request(clean):
+            self._pending_script_prompt = clean
+            self._push_message(
+                "यह स्क्रिप्ट मिल गई। क्या इसका एनिमेशन वीडियो बनाना है — करूँ या नहीं?",
+                is_user=False,
+                speak=True,
+                allow_download=False,
+            )
+            return
+
+        self._busy = True
         self._show_thinking()
 
         brain_prompt = clean if clean else (f"Attached media: {names_summary}" if names_summary else "")

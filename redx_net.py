@@ -42,7 +42,7 @@ def build_ssl_context(verify=True):
         return ctx
 
 
-def _read_all_socket(sock, timeout=40.0):
+def _read_all_socket(sock, timeout=35.0):
     sock.settimeout(timeout)
     chunks = []
     while True:
@@ -81,10 +81,11 @@ def _decode_http_body(header_block, body_part):
     return body_part.decode("utf-8", errors="replace")
 
 
-def _post_direct_ip(ip, host, path_and_query, body_bytes, timeout=35.0):
-    raw_sock = socket.create_connection((ip, 443), timeout=min(15.0, timeout))
+def _post_direct_ip(ip, host, path_and_query, body_bytes, timeout=30.0):
+    raw_sock = None
     tls_sock = None
     try:
+        raw_sock = socket.create_connection((ip, 443), timeout=min(12.0, timeout))
         tls_ctx = build_ssl_context(verify=False)
         tls_sock = tls_ctx.wrap_socket(raw_sock, server_hostname=host)
         tls_sock.settimeout(timeout)
@@ -95,7 +96,7 @@ def _post_direct_ip(ip, host, path_and_query, body_bytes, timeout=35.0):
             "Content-Type: application/json; charset=utf-8",
             f"Content-Length: {len(body_bytes)}",
             "Connection: close",
-            "User-Agent: REDX-Pro/4.0",
+            "User-Agent: REDX-Pro/5.0",
         ]
         raw_req = ("\r\n".join(req_lines) + "\r\n\r\n").encode("utf-8") + body_bytes
         tls_sock.sendall(raw_req)
@@ -130,39 +131,42 @@ def _post_direct_ip(ip, host, path_and_query, body_bytes, timeout=35.0):
                     pass
 
 
-def post_json_with_retry(url, payload, timeout=40, max_attempts=3, ssl_ctx=None):
-    ctx = ssl_ctx or build_ssl_context(verify=True)
-    body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    parsed = urllib.parse.urlparse(url)
-    host = parsed.hostname or "generativelanguage.googleapis.com"
-    path_and_query = parsed.path + (f"?{parsed.query}" if parsed.query else "")
-    per_try_timeout = max(20.0, min(45.0, float(timeout)))
-    attempts = max(2, min(int(max_attempts), 3))
+def post_json_with_retry(url, payload, timeout=35, max_attempts=3, ssl_ctx=None):
+    try:
+        ctx = ssl_ctx or build_ssl_context(verify=True)
+        body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        parsed = urllib.parse.urlparse(url)
+        host = parsed.hostname or "generativelanguage.googleapis.com"
+        path_and_query = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        per_try_timeout = max(18.0, min(40.0, float(timeout)))
+        attempts = max(2, min(int(max_attempts), 3))
+    except Exception:
+        return None, "SOFT_NET_UNSTABLE"
 
     for attempt in range(attempts):
-        req = urllib.request.Request(
-            url,
-            data=body_bytes,
-            headers={
-                "Content-Type": "application/json; charset=utf-8",
-                "Connection": "close",
-                "User-Agent": "REDX-Pro/4.0",
-            },
-            method="POST",
-        )
         try:
+            req = urllib.request.Request(
+                url,
+                data=body_bytes,
+                headers={
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Connection": "close",
+                    "User-Agent": "REDX-Pro/5.0",
+                },
+                method="POST",
+            )
             with urllib.request.urlopen(req, timeout=per_try_timeout, context=ctx) as resp:
                 raw_text = resp.read().decode("utf-8", errors="replace")
                 if raw_text:
                     return json.loads(raw_text), "OK"
         except urllib.error.HTTPError as e:
-            if e.code in (429, 500, 502, 503, 504) and attempt < attempts - 1:
-                time.sleep(min(3.0, 1.0 * (attempt + 1)))
+            if getattr(e, "code", 0) in (429, 500, 502, 503, 504) and attempt < attempts - 1:
+                time.sleep(min(2.5, 0.9 * (attempt + 1)))
                 continue
             return None, "SOFT_API_BUSY"
         except Exception:
             for ip in KNOWN_GOOGLE_IPS:
-                data, status = _post_direct_ip(
+                data, _ = _post_direct_ip(
                     ip=ip,
                     host=host,
                     path_and_query=path_and_query,
@@ -172,7 +176,7 @@ def post_json_with_retry(url, payload, timeout=40, max_attempts=3, ssl_ctx=None)
                 if data is not None:
                     return data, "OK"
             if attempt < attempts - 1:
-                time.sleep(min(3.0, 1.2 * (attempt + 1)))
+                time.sleep(min(2.5, 1.0 * (attempt + 1)))
                 continue
 
     return None, "SOFT_NET_UNSTABLE"

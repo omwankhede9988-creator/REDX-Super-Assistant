@@ -184,8 +184,6 @@ class RedxChip:
         s = "" if val is None else str(val)
         if not s:
             return ""
-        s = re.sub(r"\]*\]", "", s)
-        # हिंदी और मराठी देवनागरी अक्षरों/मात्राओं को सही रूप में जोड़ने के लिए NFC
         s = unicodedata.normalize("NFC", s)
         s = cls._replace_known_emojis(s)
         s = cls._replace_symbols(s)
@@ -230,7 +228,7 @@ class RedxChip:
 
     @classmethod
     def clip_safe(cls, text, limit=None):
-        lim = limit or cls.MAX_RENDER_CHARS
+        lim = cls.MAX_RENDER_CHARS if limit is None else max(0, int(limit))
         return cls.sanitize_text(text).strip()[:lim]
 
     @classmethod

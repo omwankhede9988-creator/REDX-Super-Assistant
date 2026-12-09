@@ -28,14 +28,15 @@ jobs:
 
       - name: Install system dependencies for Buildozer & media tools
         run: |
+          set -e
           sudo apt-get update
           sudo apt-get install -y \
             git zip unzip openjdk-17-jdk python3-pip autoconf automake libtool libltdl-dev pkg-config \
-            libncurses-dev cmake \
-            libssl-dev ffmpeg fonts-noto-core fonts-roboto
+            libncurses-dev cmake libssl-dev zlib1g-dev ffmpeg fonts-noto-core fonts-roboto
 
       - name: Install Python build packages
         run: |
+          set -e
           python -m pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
 
       - name: Prepare REDX creator asset pack
@@ -64,7 +65,7 @@ jobs:
           HINDI_OK=0
           for url in "${HINDI_URLS[@]}"; do
             echo "Trying Hindi font: $url"
-            if curl -fsSL -o NotoSansDevanagari-Regular.ttf "$url"; then
+            if curl -fsSL --max-time 25 -o NotoSansDevanagari-Regular.ttf "$url"; then
               BYTES=$(wc -c < NotoSansDevanagari-Regular.ttf 2>/dev/null || echo 0)
               if [ "$BYTES" -gt 50000 ]; then
                 echo "Hindi font downloaded: $BYTES bytes"
@@ -99,7 +100,7 @@ jobs:
           EN_OK=0
           for url in "${EN_URLS[@]}"; do
             echo "Trying English/Digits font: $url"
-            if curl -fsSL -o NotoSans-Regular.ttf "$url"; then
+            if curl -fsSL --max-time 25 -o NotoSans-Regular.ttf "$url"; then
               BYTES=$(wc -c < NotoSans-Regular.ttf 2>/dev/null || echo 0)
               if [ "$BYTES" -gt 50000 ]; then
                 echo "English/Digits font downloaded: $BYTES bytes"
@@ -118,7 +119,7 @@ jobs:
             fi
           fi
 
-          if [ "$EN_OK" -eq 1 ] && [ -s NotoSans-Regular.ttf ]; then
+          if [ "$EN_OK" -eq 1 ] && [ -s NotoSansDevanagari-Regular.ttf ]; then
             cp NotoSans-Regular.ttf english.ttf
             cp NotoSans-Regular.ttf assets/NotoSans-Regular.ttf
             cp NotoSans-Regular.ttf assets/english.ttf
@@ -129,7 +130,13 @@ jobs:
       - name: Inject GEMINI_API_KEY into APK assets
         run: |
           mkdir -p assets
-          printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
+          if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
+            printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
+            echo "GEMINI_API_KEY injected into assets/gemini_key.txt"
+          else
+            echo "WARNING: secrets.GEMINI_API_KEY is empty!"
+            : > assets/gemini_key.txt
+          fi
 
       - name: Fix libtool m4 macros before Buildozer run
         run: |
@@ -161,7 +168,8 @@ jobs:
 
       - name: Build Android APK with Buildozer
         run: |
-          buildozer android debug
+          set -e
+          yes | buildozer android debug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

@@ -1,3 +1,4 @@
+import http.client
 import json
 import socket
 import ssl
@@ -72,7 +73,7 @@ def _doh_resolve_ipv4(host, timeout=5.0):
             q = urllib.parse.urlencode({"name": host, "type": "A"})
             req = urllib.request.Request(
                 f"{base_url}?{q}",
-                headers={"Accept": "application/dns-json", "User-Agent": "REDX/2.1"},
+                headers={"Accept": "application/dns-json", "User-Agent": "REDX/2.2"},
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -112,9 +113,52 @@ def resolve_host_ips(host="generativelanguage.googleapis.com", port=443, timeout
     return ips
 
 
+def _post_via_direct_ip(ip, host, path_and_query, body_bytes, timeout, ctx):
+    raw_sock = socket.create_connection((ip, 443), timeout=timeout)
+    try:
+        tls_ctx = ssl.create_default_context()
+        if certifi is not None:
+            try:
+                ca_file = certifi.where()
+                if ca_file:
+                    tls_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    tls_ctx.load_verify_locations(cafile=ca_file)
+            except Exception:
+                pass
+        tls_ctx.check_hostname = False
+        tls_ctx.verify_mode = ssl.CERT_NONE
+        tls_sock = tls_ctx.wrap_socket(raw_sock, server_hostname=host)
+        conn = http.client.HTTPSConnection(host, port=443, timeout=timeout, context=tls_ctx)
+        conn.sock = tls_sock
+        headers = {
+            "Host": host,
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Length": str(len(body_bytes)),
+            "Connection": "close",
+            "User-Agent": "REDX-Online-Client/2.2",
+        }
+        conn.request("POST", path_and_query, body=body_bytes, headers=headers)
+        resp = conn.getresponse()
+        raw_text = resp.read().decode("utf-8", errors="replace")
+        status_code = resp.status
+        conn.close()
+        if 200 <= status_code < 300:
+            return json.loads(raw_text), "OK"
+        return None, f"HTTP_{status_code}: {raw_text[:180]}"
+    except Exception:
+        try:
+            raw_sock.close()
+        except Exception:
+            pass
+        raise
+
+
 def post_json_with_retry(url, payload, timeout=55, max_attempts=4, ssl_ctx=None):
     ctx = ssl_ctx or build_ssl_context()
     body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    parsed = urllib.parse.urlparse(url)
+    host = parsed.hostname or "generativelanguage.googleapis.com"
+    path_and_query = parsed.path + (f"?{parsed.query}" if parsed.query else "")
     last_err = "UNKNOWN_ERR"
 
     for attempt in range(max_attempts):
@@ -124,7 +168,7 @@ def post_json_with_retry(url, payload, timeout=55, max_attempts=4, ssl_ctx=None)
             headers={
                 "Content-Type": "application/json; charset=utf-8",
                 "Connection": "close",
-                "User-Agent": "REDX-Online-Client/2.1",
+                "User-Agent": "REDX-Online-Client/2.2",
             },
             method="POST",
         )
@@ -145,10 +189,26 @@ def post_json_with_retry(url, payload, timeout=55, max_attempts=4, ssl_ctx=None)
             return None, last_err
         except Exception as e:
             short_detail = f"{type(e).__name__}: {e}"[:120]
+            ips = resolve_host_ips(host=host, port=443, timeout=5.0)
+            for ip in ips[:3]:
+                try:
+                    data, ip_status = _post_via_direct_ip(
+                        ip=ip,
+                        host=host,
+                        path_and_query=path_and_query,
+                        body_bytes=body_bytes,
+                        timeout=timeout,
+                        ctx=ctx,
+                    )
+                    if data is not None:
+                        return data, "OK"
+                    last_err = ip_status
+                except Exception as ip_err:
+                    last_err = f"IP_FALLBACK_ERR ({ip}: {type(ip_err).__name__}: {ip_err})"[:140]
+
             if is_retryable_net_error(e):
-                last_err = f"NET_RETRY_EXHAUSTED ({short_detail})"
+                last_err = f"NET_RETRY_EXHAUSTED ({short_detail} | {last_err})"
                 if attempt < max_attempts - 1:
-                    resolve_host_ips(timeout=4.0)
                     time.sleep(min(6.0, 1.5 * (attempt + 1)))
                     continue
                 return None, last_err

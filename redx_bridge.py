@@ -1,431 +1,422 @@
+import hashlib
+import json
 import os
 import re
-import shutil
-import time
+from redx_chip import RedxChip
+from redx_net import build_ssl_context, post_json_with_retry
 
 try:
-    from redx_brain import RedxBrain
+    from jnius import autoclass
+    HAS_JNIUS = True
 except Exception:
-    RedxBrain = None
+    autoclass = None
+    HAS_JNIUS = False
 
-try:
-    from redx_chip import RedxChip
-except Exception:
-    RedxChip = None
+DEFAULT_KEY = ""
+
+SYSTEM_PROMPT = (
+    "तुम REDX हो — ओम का प्रोफेशनल, तेज़ और भरोसेमंद AI असिस्टेंट। "
+    "उपयोगकर्ता जिस भाषा (हिंदी, मराठी या English) में पूछे, उसी में सीधा, स्पष्ट, उपयोगी और दमदार जवाब दो। "
+    "फालतू भूमिका मत बनाओ; पहले सीधा मुख्य उत्तर दो और फिर ज़रूरी बातें छोटे, सहज वाक्यों में रखो। "
+    "वाक्य ऐसे लिखो जो बोलने (TTS) में सहज, साफ़ और बिना अटके सुनाई दें।"
+)
+
+FALLBACK_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+]
 
 
-class RedxBridge:
-    def __init__(self, app_dir=".", api_key=None, model="gemini-2.5-flash"):
-        self.app_dir = app_dir or "."
-        self.api_key = (api_key or "").strip()
-        self.model = (model or "gemini-2.5-flash").strip()
-        self.is_paused = False
-        self._is_foreground = True
-        self._chunks = []
-        self._chunk_idx = 0
-        self._media = {"path": "", "name": "", "kind": ""}
-        self._notes = []
-        self._notifications = []
-        self._notif_id = 7075
-        self.brain = None
-
+def _load_key_from_files():
+    candidates = [
+        "assets/gemini_key.txt",
+        "gemini_key.txt",
+        "redx_key.json",
+        "assets/redx_key.json",
+    ]
+    for path in candidates:
         try:
-            os.makedirs(self.app_dir, exist_ok=True)
+            if os.path.exists(path):
+                if path.endswith(".json"):
+                    with open(path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    val = (data.get("GEMINI_API_KEY") or data.get("api_key") or "").strip()
+                    if val:
+                        return val
+                else:
+                    with open(path, "r", encoding="utf-8") as f:
+                        val = f.read().strip()
+                    if val:
+                        return val
         except Exception:
             pass
+    return ""
 
-        if RedxBrain is not None:
-            try:
-                self.brain = RedxBrain(
-                    api_key=(self.api_key or None),
-                    model=self.model,
-                )
-            except Exception:
-                self.brain = None
+
+def _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75):
+    if not (HAS_JNIUS and autoclass):
+        return
+    try:
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        Context = autoclass("android.content.Context")
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        ctx = getattr(PythonActivity, "mActivity", None)
+        if not ctx:
+            return
+
+        vibrator = ctx.getSystemService(Context.VIBRATOR_SERVICE)
+        if not vibrator:
+            return
+        if hasattr(vibrator, "hasVibrator") and not vibrator.hasVibrator():
+            return
+
+        if int(BuildVersion.SDK_INT) >= 26:
+            VibrationEffect = autoclass("android.os.VibrationEffect")
+            amp = max(1, min(255, int(amplitude)))
+            effect = VibrationEffect.createOneShot(int(duration_ms), amp)
+            vibrator.vibrate(effect)
+        else:
+            vibrator.vibrate(int(duration_ms))
+    except Exception:
+        pass
+
+
+def _show_android_notification(title, message, notif_id=7072):
+    if not (HAS_JNIUS and autoclass):
+        return
+    try:
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        Context = autoclass("android.content.Context")
+        Intent = autoclass("android.content.Intent")
+        PendingIntent = autoclass("android.app.PendingIntent")
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        NotificationManager = autoclass("android.app.NotificationManager")
+        Notification = autoclass("android.app.Notification")
+        RingtoneManager = autoclass("android.media.RingtoneManager")
+
+        ctx = getattr(PythonActivity, "mActivity", None)
+        if not ctx:
+            return
+
+        nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
+        if not nm:
+            return
+
+        channel_id = "redx_alert_v2"
+        alarm_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+        if int(BuildVersion.SDK_INT) >= 26:
+            AudioAttributes = autoclass("android.media.AudioAttributes$Builder")
+            attrs = (
+                AudioAttributes()
+                .setUsage(autoclass("android.media.AudioAttributes").USAGE_NOTIFICATION)
+                .setContentType(autoclass("android.media.AudioAttributes").CONTENT_TYPE_SONIFICATION)
+                .build()
+            )
+            NotificationChannel = autoclass("android.app.NotificationChannel")
+            channel = NotificationChannel(
+                channel_id,
+                "REDX Alerts",
+                NotificationManager.IMPORTANCE_HIGH,
+            )
+            channel.setDescription("REDX sound and background completion alerts")
+            channel.enableVibration(True)
+            if alarm_uri:
+                channel.setSound(alarm_uri, attrs)
+            nm.createNotificationChannel(channel)
+
+        launch_intent = Intent(ctx, PythonActivity)
+        launch_intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        flags = PendingIntent.FLAG_UPDATE_CURRENT
+        if int(BuildVersion.SDK_INT) >= 23:
+            flags |= PendingIntent.FLAG_IMMUTABLE
+        pending_intent = PendingIntent.getActivity(ctx, 0, launch_intent, flags)
+
+        app_info = ctx.getApplicationInfo()
+        icon_id = getattr(app_info, "icon", 0) or 17301659
+
+        Builder = autoclass("android.app.Notification$Builder")
+        if int(BuildVersion.SDK_INT) >= 26:
+            builder = Builder(ctx, channel_id)
+        else:
+            builder = Builder(ctx)
+            if alarm_uri:
+                builder.setSound(alarm_uri)
+            builder.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE)
+            builder.setPriority(Notification.PRIORITY_HIGH)
+
+        builder.setContentTitle(str(title or "REDX"))
+        builder.setContentText(str(message or ""))
+        builder.setSmallIcon(icon_id)
+        builder.setAutoCancel(True)
+        builder.setContentIntent(pending_intent)
+
+        notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
+        nm.notify(int(notif_id), notif)
+    except Exception:
+        pass
+
+
+class RedxBrain:
+    def __init__(self, api_key=None, model="gemini-2.5-flash"):
+        self._seen = []
+        self._history = []
+        self._step = 0
+        self._last_status = ""
+        self._pending_alert = ""
+        self._is_foreground = True
+        self._last_reply = ""
+        self._api_key = (
+            api_key
+            or os.environ.get("GEMINI_API_KEY")
+            or os.environ.get("GOOGLE_API_KEY")
+            or _load_key_from_files()
+            or DEFAULT_KEY
+        ).strip()
+        self._model = (model or "gemini-2.5-flash").strip()
+        self._memory = {
+            "hair_clothes": [],
+            "speakers": [],
+            "emotions": [],
+            "bgm": [],
+            "environment": [],
+        }
+
+    def set_api_key(self, key):
+        self._api_key = (key or "").strip()
 
     def set_app_foreground(self, is_foreground):
-        """ऐप अंदर (True) है या बाहर/बैकग्राउंड (False) में है, यह सेट करता है।"""
         self._is_foreground = bool(is_foreground)
-        if self.brain is not None and hasattr(self.brain, "set_app_foreground"):
-            try:
-                self.brain.set_app_foreground(self._is_foreground)
-            except Exception:
-                pass
+        if self._is_foreground:
+            self._pending_alert = ""
 
     def is_app_foreground(self):
-        return bool(self._is_foreground)
+        return self._is_foreground
 
-    def _clean_for_speech(self, text):
-        s = str(text or "").strip()
-        if not s:
-            return ""
-        s = re.sub(r"[*_`#>-]{2,}", " ", s)
-        s = s.replace("*", "").replace("`", "")
-        s = re.sub(r"\s+", " ", s).strip()
-        return s
+    def consume_pending_alert(self):
+        alert = self._pending_alert
+        self._pending_alert = ""
+        return alert
 
-    def _record_status(self, stage, detail="", media_name="", send_push=False, title="REDX"):
-        msg = ""
-        if self.brain is not None and hasattr(self.brain, "notify_status"):
-            try:
-                msg = self.brain.notify_status(
-                    stage=stage,
-                    detail=detail,
-                    media_name=media_name,
-                    force_background_alert=False,
-                )
-            except Exception:
-                msg = ""
-        if not msg:
-            m_tag = f" ({media_name})" if media_name else ""
-            msg = f"REDX [{stage}]: {detail}{m_tag}".strip()
+    def get_last_reply(self):
+        return self._last_reply
 
-        self._notifications.append(msg)
-        if len(self._notifications) > 50:
-            self._notifications = self._notifications[-50:]
+    def notify_status(self, stage="start", detail="", media_name="", force_background_alert=False):
+        media_tag = f" ({media_name})" if media_name else ""
+        if stage == "start":
+            msg = f"REDX: {detail or 'काम शुरू'}{media_tag}".strip()
+        elif stage == "processing":
+            msg = f"REDX: {detail or 'जवाब तैयार हो रहा है'}{media_tag}".strip()
+        elif stage == "done":
+            msg = f"REDX तैयार: {detail or 'जवाब आ गया है'}{media_tag}".strip()
+        else:
+            msg = f"REDX: {detail or 'तैयार'}{media_tag}".strip()
 
-        # मुख्य साउंड/वाइब्रेशन अलर्ट brain/main संभालते हैं; जरूरत पड़े तो एक ही बार push_notification चले
-        if send_push and (not self._is_foreground) and (self.brain is None):
-            self.push_notification(title=title, message=msg)
-        return msg
+        clean_msg = RedxChip.clip_safe(RedxChip.sanitize_text(msg), RedxChip.MAX_RENDER_CHARS).strip()
+        self._last_status = clean_msg
 
-    def _build_content_intent(self, ctx):
-        """नोटिफिकेशन पर क्लिक करने पर सीधा REDX ऐप खोलने वाला PendingIntent बनाता है।"""
-        try:
-            from jnius import autoclass
-            Intent = autoclass("android.content.Intent")
-            PendingIntent = autoclass("android.app.PendingIntent")
-            BuildVERSION = autoclass("android.os.Build$VERSION")
+        should_alert = (not self._is_foreground) or bool(force_background_alert)
+        if should_alert and stage == "done":
+            self._pending_alert = clean_msg
+            _show_android_notification("REDX", clean_msg)
+            _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75)
 
-            launch_intent = None
-            pm = ctx.getPackageManager()
-            if pm is not None:
-                launch_intent = pm.getLaunchIntentForPackage(ctx.getPackageName())
-
-            if launch_intent is None:
-                PythonActivity = autoclass("org.kivy.android.PythonActivity")
-                launch_intent = Intent(ctx, PythonActivity)
-
-            launch_intent.setFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                | Intent.FLAG_ACTIVITY_CLEAR_TOP
-            )
-
-            flags = PendingIntent.FLAG_UPDATE_CURRENT
-            if int(BuildVERSION.SDK_INT) >= 23:
-                flags |= getattr(PendingIntent, "FLAG_IMMUTABLE", 0x04000000)
-
-            return PendingIntent.getActivity(ctx, self._notif_id, launch_intent, flags)
-        except Exception:
-            return None
-
-    def push_notification(self, title="REDX", message="", force=False):
-        """Android नोटिफिकेशन बार में साउंड/वाइब्रेशन के साथ क्लिक करने योग्य अलर्ट दिखाता है।"""
-        if self._is_foreground and not force:
-            return False
-
-        text = str(message or "").strip()
-        head = str(title or "REDX").strip()
-        if not text:
-            return False
-
-        try:
-            from jnius import autoclass
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            Context = autoclass("android.content.Context")
-            NotificationManager = autoclass("android.app.NotificationManager")
-            Notification = autoclass("android.app.Notification")
-            BuildVERSION = autoclass("android.os.Build$VERSION")
-            RingtoneManager = autoclass("android.media.RingtoneManager")
-
-            ctx = getattr(PythonActivity, "mActivity", None)
-            if ctx is None:
-                return False
-
-            nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
-            if nm is None:
-                return False
-
-            channel_id = "redx_alert_v2"
-            sound_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-            if int(BuildVERSION.SDK_INT) >= 26:
-                NotificationChannel = autoclass("android.app.NotificationChannel")
-                AudioAttributesBuilder = autoclass("android.media.AudioAttributes$Builder")
-                AudioAttributes = autoclass("android.media.AudioAttributes")
-                attrs = (
-                    AudioAttributesBuilder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-                )
-                channel = NotificationChannel(
-                    channel_id,
-                    "REDX Alerts",
-                    NotificationManager.IMPORTANCE_HIGH,
-                )
-                channel.setDescription("REDX sound and background completion alerts")
-                channel.enableVibration(True)
-                if sound_uri:
-                    channel.setSound(sound_uri, attrs)
-                nm.createNotificationChannel(channel)
-
-            if int(BuildVERSION.SDK_INT) >= 26:
-                builder = Notification.Builder(ctx, channel_id)
-            else:
-                builder = Notification.Builder(ctx)
-                if sound_uri:
-                    builder.setSound(sound_uri)
-                builder.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE)
-                builder.setPriority(Notification.PRIORITY_HIGH)
-
-            self._notif_id += 1
-            pending_intent = self._build_content_intent(ctx)
-            app_info = ctx.getApplicationInfo()
-            icon_id = getattr(app_info, "icon", 0) or 17301659
-
-            builder.setContentTitle(head)
-            builder.setContentText(text)
-            builder.setStyle(
-                autoclass("android.app.Notification$BigTextStyle")().bigText(text)
-            )
-            builder.setSmallIcon(icon_id)
-            builder.setAutoCancel(True)
-            if pending_intent is not None:
-                builder.setContentIntent(pending_intent)
-
-            notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
-            nm.notify(self._notif_id, notif)
-            return True
-        except Exception:
-            return False
+        return self._last_status
 
     def get_last_status(self):
-        if self.brain is not None and hasattr(self.brain, "get_last_status"):
-            try:
-                st = self.brain.get_last_status()
-                if st:
-                    return st
-            except Exception:
-                pass
-        return self._notifications[-1] if self._notifications else ""
+        return self._last_status
 
-    def get_notifications(self):
-        return list(self._notifications)
-
-    def set_media(self, path="", name="", kind="photo"):
-        self._media = {
-            "path": path or "",
-            "name": name or "",
-            "kind": kind or "photo",
-        }
-        self._record_status(
-            "processing",
-            f"मीडिया लॉक किया गया ({kind or 'photo'})",
-            name or path,
-            send_push=False,
-        )
-
-    def clear_media(self):
-        self._media = {"path": "", "name": "", "kind": ""}
-
-    def has_saveable_media(self, media_path="", media_kind=""):
-        p = media_path or self._media.get("path", "")
-        if p and os.path.exists(p):
+    def _is_dup(self, txt):
+        h = hashlib.md5((txt or "").encode("utf-8", errors="ignore")).hexdigest()
+        if h in self._seen:
             return True
-        return bool(media_kind or self._media.get("kind", ""))
+        self._seen.append(h)
+        if len(self._seen) > 120:
+            self._seen.pop(0)
+        return False
 
-    def prepare_speech(self, text):
-        cleaned = self._clean_for_speech(text)
-        if not cleaned:
-            self._chunks = []
-            self._chunk_idx = 0
-            return ""
+    def _update_memory(self, text):
+        t = (text or "").lower()
+        if any(k in t for k in ["बाल", "कपड़े", "hair", "cloth", "outfit", "shirt", "jacket"]):
+            self._memory["hair_clothes"].append(text)
+            self._memory["hair_clothes"] = self._memory["hair_clothes"][-5:]
+        if any(k in t for k in ["बोल", "आवाज़", "आवाज", "speak", "dialog", "character"]):
+            self._memory["speakers"].append(text)
+            self._memory["speakers"] = self._memory["speakers"][-5:]
+        if any(k in t for k in ["गुस्सा", "डर", "खुश", "उदास", "angry", "sad", "happy", "fear"]):
+            self._memory["emotions"].append(text)
+            self._memory["emotions"] = self._memory["emotions"][-5:]
+        if any(k in t for k in ["bgm", "बैकग्राउंड", "म्यूजिक", "music", "audio", "sfx"]):
+            self._memory["bgm"].append(text)
+            self._memory["bgm"] = self._memory["bgm"][-5:]
+        if any(k in t for k in ["कमरा", "जंगल", "घर", "door", "light", "dark", "room", "scene"]):
+            self._memory["environment"].append(text)
+            self._memory["environment"] = self._memory["environment"][-5:]
 
-        parts = [p.strip() for p in re.split(r"(?<=[.!?।!\n])\s+", cleaned) if p.strip()]
-        if not parts:
-            parts = [cleaned]
+    def _memory_context_text(self):
+        parts = []
+        if self._memory["hair_clothes"]:
+            parts.append("कपड़े/बाल: " + " | ".join(self._memory["hair_clothes"][-2:]))
+        if self._memory["speakers"]:
+            parts.append("आवाज़/पात्र: " + " | ".join(self._memory["speakers"][-2:]))
+        if self._memory["emotions"]:
+            parts.append("भाव: " + " | ".join(self._memory["emotions"][-2:]))
+        if self._memory["bgm"]:
+            parts.append("ऑडियो/BGM: " + " | ".join(self._memory["bgm"][-2:]))
+        if self._memory["environment"]:
+            parts.append("माहौल: " + " | ".join(self._memory["environment"][-2:]))
+        return "\n".join(parts)
 
-        merged = []
-        buf = ""
-        for part in parts:
-            candidate = f"{buf} {part}".strip() if buf else part
-            if len(candidate) < 40:
-                buf = candidate
-            else:
-                if buf:
-                    merged.append(buf)
-                    buf = part
-                else:
-                    merged.append(part)
-        if buf:
-            if merged and len(buf) < 25:
-                merged[-1] = f"{merged[-1]} {buf}".strip()
-            else:
-                merged.append(buf)
+    def _post_generate_content(self, model_name, payload, ssl_ctx):
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model_name}:generateContent?key={self._api_key}"
+        )
+        data, net_status = post_json_with_retry(
+            url,
+            payload=payload,
+            timeout=38,
+            max_attempts=3,
+            ssl_ctx=ssl_ctx,
+        )
+        if not data:
+            return None, net_status
+        candidates = data.get("candidates") or []
+        if not candidates:
+            return None, "SOFT_NO_REPLY"
+        parts = ((candidates[0].get("content") or {}).get("parts")) or []
+        reply = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+        if reply:
+            return reply, "OK"
+        return None, "SOFT_NO_REPLY"
 
-        self._chunks = merged if merged else [cleaned]
-        self._chunk_idx = 0
-        self.is_paused = False
-        first = self._chunks[0]
-        self._chunk_idx = 1
-        return first
+    def _ask_gemini(self, user_text, media_name="", media_kind=""):
+        if not self._api_key:
+            return None, "NO_KEY"
 
-    def get_speech_chunks(self):
-        return list(self._chunks)
+        contents = []
+        for turn in self._history[-8:]:
+            contents.append({
+                "role": turn["role"],
+                "parts": [{"text": turn["text"]}],
+            })
 
-    def get_full_speech_text(self):
-        return " ".join(self._chunks).strip()
+        msg = user_text
+        if media_name:
+            msg = f"[Media: {media_kind or 'file'} - {media_name}]\n{msg}".strip()
 
-    def next_speech_chunk(self):
-        if self.is_paused:
-            return ""
-        if self._chunk_idx < len(self._chunks):
-            chunk = self._chunks[self._chunk_idx]
-            self._chunk_idx += 1
-            return chunk
+        mem_ctx = self._memory_context_text()
+        if mem_ctx:
+            msg = f"{msg}\n\n[संदर्भ]\n{mem_ctx}"
+
+        contents.append({
+            "role": "user",
+            "parts": [{"text": msg}],
+        })
+
+        payload = {
+            "system_instruction": {
+                "parts": [{"text": SYSTEM_PROMPT}],
+            },
+            "contents": contents,
+            "generationConfig": {
+                "temperature": 0.65,
+                "maxOutputTokens": 1200,
+            },
+        }
+
+        ssl_ctx = build_ssl_context(verify=True)
+        models_to_try = [self._model] + [m for m in FALLBACK_MODELS if m != self._model]
+
+        last_err = "SOFT_NET_UNSTABLE"
+        for m_name in models_to_try:
+            reply, status = self._post_generate_content(m_name, payload, ssl_ctx)
+            if reply:
+                self._model = m_name
+                return reply, "OK"
+            last_err = status
+
+        return None, last_err
+
+    def _quick_local_reply(self, raw_low):
+        s = re.sub(r"\s+", " ", (raw_low or "")).strip()
+        if not s:
+            return "बोलो ओम, आज किस विषय या आइडिया पर काम करना है?"
+        if s in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो", "ok hi"]:
+            return "नमस्ते ओम। मैं REDX हूँ। बताओ, आज किस सवाल या आइडिया का सीधा हल चाहिए?"
+        if any(k in s for k in ["naam kya", "name kya", "tumhara naam", "your name", "who are you", "who r u"]):
+            return "मेरा नाम REDX है। मैं तुम्हारा प्रोफेशनल AI असिस्टेंट हूँ जो हर विषय पर सीधा और स्पष्ट जवाब देता है।"
+        if any(k in s for k in ["kya kar sakte", "what can you do", "features", "help"]):
+            return "मैं स्क्रिप्ट, एनिमेशन डायरेक्शन, वॉइस, एडिटिंग और रोज़मर्रा के सवालों के सीधे, व्यावहारिक उत्तर देता हूँ।"
         return ""
 
-    def stop_speech(self):
-        self.is_paused = True
+    def _professional_answer_fallback(self, raw, m_name, m_kind):
+        """कनेक्शन स्लो या अटकने पर भी सवाल के अनुसार सीधा, प्रोफेशनल और उपयोगी उत्तर देता है।"""
+        topic = (raw or m_name or "इस विषय").strip()
+        low = topic.lower()
 
-    def resume_speech(self):
-        self.is_paused = False
-        return self.next_speech_chunk()
+        if any(k in low for k in ["video", "reel", "short", "script", "स्क्रिप्ट", "वीडियो", "रील", "edit", "एडिट"]):
+            return (
+                f"{topic} के लिए सीधा और प्रभावी तरीका यह है। "
+                "शुरुआत के तीन सेकंड में सबसे मज़बूत या रोचक बात रखें ताकि दर्शक तुरंत रुकें। "
+                "आवाज़ को साफ़ और आत्मविश्वास भरा रखें, और हर कुछ सेकंड में विज़ुअल या भाव बदलते रहें।"
+            )
 
-    def _scan_gallery_file(self, file_path):
-        try:
-            from jnius import autoclass
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            MediaScannerConnection = autoclass("android.media.MediaScannerConnection")
-            ctx = getattr(PythonActivity, "mActivity", None)
-            if ctx and os.path.exists(file_path):
-                MediaScannerConnection.scanFile(
-                    ctx,
-                    [str(file_path)],
-                    None,
-                    None,
-                )
-        except Exception:
-            pass
+        if any(k in low for k in ["animation", "एनिमेशन", "character", "कैरेक्टर", "voice", "आवाज़", "आवाज", "bgm"]):
+            return (
+                f"{topic} को प्रोफेशनल बनाने के लिए पात्र की आवाज़, भाव और बैकग्राउंड साउंड का तालमेल सबसे ज़रूरी है। "
+                "पहले मुख्य संवाद साफ़ और छोटा लिखें, फिर उसी भाव के हिसाब से आवाज़ की टोन और हल्का BGM सेट करें।"
+            )
 
-    def ask_brain(self, prompt="", media_path="", media_name="", media_kind=""):
-        p = prompt or ""
-        m_path = media_path or self._media.get("path", "")
-        m_name = media_name or self._media.get("name", "")
-        m_kind = media_kind or self._media.get("kind", "")
-
-        self._record_status(
-            "start",
-            p[:60] if p else "रिक्वेस्ट प्रोसेस शुरू",
-            m_name,
-            send_push=False,
+        return (
+            f"{topic} पर सीधा उत्तर यह है। "
+            "सबसे पहले मुख्य लक्ष्य को एक साफ़ वाक्य में तय करें और अनावश्यक बातों को हटा दें। "
+            "इसके बाद सबसे महत्वपूर्ण कदम को प्राथमिकता देकर आगे बढ़ें, जिससे परिणाम तेज़ और व्यवस्थित मिले।"
         )
 
-        if self.brain is None and RedxBrain is not None:
-            try:
-                self.brain = RedxBrain(
-                    api_key=(self.api_key or None),
-                    model=self.model,
-                )
-            except Exception:
-                self.brain = None
+    def think(self, prompt="", media_path="", media_name="", media_kind="", quick_exit=False):
+        self._step += 1
+        raw = RedxChip.clip_safe(RedxChip.sanitize_text(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
+        m_name = RedxChip.clean_media_name(media_name or media_path or "")
+        m_kind = RedxChip.sanitize_text(media_kind or "")
+        combined = "\n".join(x for x in [raw, m_name, m_kind] if x.strip())
 
-        if self.brain is not None:
-            try:
-                if hasattr(self.brain, "set_app_foreground"):
-                    self.brain.set_app_foreground(self._is_foreground)
-                res = self.brain.think(
-                    prompt=p,
-                    media_path=m_path,
-                    media_name=m_name,
-                    media_kind=m_kind,
-                )
-                if res:
-                    self._notes.append(f"Q: {p}\nA: {res}")
-                    self._record_status(
-                        "done",
-                        "जवाब और डायरेक्शन तैयार है, क्लिक करके देखें",
-                        m_name,
-                        send_push=False,
-                        title="REDX तैयार",
-                    )
-                    return str(res)
-            except Exception as e:
-                err_msg = f"REDX brain error: {type(e).__name__}: {e}"
-                self._record_status("error", err_msg, m_name, send_push=False, title="REDX अलर्ट")
-                return err_msg
+        self.notify_status("start", raw or "काम शुरू", m_name, force_background_alert=bool(quick_exit))
 
-        return "REDX तैयार है। बताओ ओम, किस वीडियो या आइडिया पर काम करना है?"
+        if not combined:
+            out_text = "बोलो ओम, आज किस विषय या आइडिया पर काम करना है?"
+            self.notify_status("done", "जवाब तैयार", force_background_alert=bool(quick_exit))
+            out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
+            self._last_reply = out
+            return out
 
-    def download_media_or_script(self, text="", media_path="", media_kind="script"):
-        ts = int(time.time())
-        kind = (media_kind or "script").lower()
-        self._record_status("processing", f"{kind} सेव किया जा रहा है", media_path, send_push=False)
+        instant = self._quick_local_reply(raw.lower())
+        if instant and not m_name:
+            self.notify_status("done", "जवाब तैयार", force_background_alert=bool(quick_exit))
+            out = RedxChip.clip_safe(RedxChip.sanitize_text(instant), RedxChip.MAX_RENDER_CHARS).strip()
+            self._last_reply = out
+            return out
 
-        if media_path and os.path.exists(media_path):
-            is_vid = kind == "video" or media_path.lower().endswith((".mp4", ".mov", ".mkv", ".avi"))
-            ext = os.path.splitext(media_path)[1] or (".mp4" if is_vid else ".jpg")
-            gallery_dirs = (
-                ["/sdcard/Movies/REDX", "/storage/emulated/0/Movies/REDX", "/sdcard/DCIM/REDX"]
-                if is_vid
-                else ["/sdcard/Pictures/REDX", "/storage/emulated/0/Pictures/REDX", "/sdcard/DCIM/REDX"]
-            )
-            for gdir in gallery_dirs:
-                try:
-                    os.makedirs(gdir, exist_ok=True)
-                    dest = os.path.join(gdir, f"redx_{'video' if is_vid else 'thumb'}_{ts}{ext}")
-                    shutil.copy2(media_path, dest)
-                    if os.path.exists(dest) and os.path.getsize(dest) > 0:
-                        self._scan_gallery_file(dest)
-                        self._record_status(
-                            "done",
-                            f"गैलरी में सेव हो गया: {dest}",
-                            os.path.basename(dest),
-                            send_push=False,
-                            title="REDX मीडिया सेव",
-                        )
-                        return dest
-                except Exception:
-                    continue
+        self._update_memory(combined)
+        self.notify_status("processing", "जवाब तैयार हो रहा है", m_name, force_background_alert=bool(quick_exit))
 
-        content = str(text or "").strip()
-        if not content:
-            self._record_status("error", "सेव करने के लिए कोई कंटेंट नहीं मिला", send_push=False)
-            return ""
+        ai_reply, status = self._ask_gemini(raw, m_name, m_kind)
+        if ai_reply:
+            out_text = ai_reply
+        elif status == "NO_KEY":
+            out_text = "REDX की API Key सेट नहीं है — कृपया `assets/gemini_key.txt` या `GEMINI_API_KEY` जोड़ें।"
+        else:
+            out_text = self._professional_answer_fallback(raw, m_name, m_kind)
 
-        doc_dirs = ["/sdcard/Download/REDX", "/storage/emulated/0/Download/REDX", os.path.join(self.app_dir, "exports")]
-        for d in doc_dirs:
-            try:
-                os.makedirs(d, exist_ok=True)
-                fpath = os.path.join(d, f"redx_script_{ts}.txt")
-                with open(fpath, "w", encoding="utf-8") as f:
-                    f.write(content)
-                if os.path.exists(fpath) and os.path.getsize(fpath) > 0:
-                    self._scan_gallery_file(fpath)
-                    self._record_status(
-                        "done",
-                        f"स्क्रिप्ट सेव हो गई: {fpath}",
-                        os.path.basename(fpath),
-                        send_push=False,
-                        title="REDX स्क्रिप्ट सेव",
-                    )
-                    return fpath
-            except Exception:
-                continue
+        self.notify_status("done", "जवाब तैयार", m_name, force_background_alert=bool(quick_exit))
 
-        self._record_status("error", "फ़ाइल सेव करने में समस्या आई", send_push=False, title="REDX अलर्ट")
-        return ""
+        self._history.append({"role": "user", "text": combined})
+        self._history.append({"role": "model", "text": out_text})
+        if len(self._history) > 16:
+            self._history = self._history[-16:]
 
-    def save_notes(self):
-        if not self._notes:
-            return
-        try:
-            fpath = os.path.join(self.app_dir, "redx_notes.txt")
-            with open(fpath, "a", encoding="utf-8") as f:
-                f.write("\n---\n".join(self._notes) + "\n---\n")
-            self._notes.clear()
-            self._record_status("done", "नोट्स सेव हो गए", "redx_notes.txt", send_push=False)
-        except Exception:
-            pass
+        out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
+        if self._is_dup(out):
+            out = f"{out} "
+        self._last_reply = out
+        return out

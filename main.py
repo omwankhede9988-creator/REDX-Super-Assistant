@@ -290,13 +290,34 @@ def _friendly_media_name(raw_name, kind="photo", idx=1):
     return f"{base_clean[:24]}{ext}"
 
 
+def _trigger_tukkun_pulse(act, duration_ms=55, amplitude=75):
+    if not (HAS_ANDROID and autoclass and act):
+        return
+    try:
+        Context = autoclass("android.content.Context")
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        vibrator = act.getSystemService(Context.VIBRATOR_SERVICE)
+        if not vibrator:
+            return
+        if hasattr(vibrator, "hasVibrator") and not vibrator.hasVibrator():
+            return
+        if int(BuildVersion.SDK_INT) >= 26:
+            VibrationEffect = autoclass("android.os.VibrationEffect")
+            amp = max(1, min(255, int(amplitude)))
+            vibrator.vibrate(VibrationEffect.createOneShot(int(duration_ms), amp))
+        else:
+            vibrator.vibrate(int(duration_ms))
+    except Exception:
+        pass
+
+
 class AndroidBackgroundNotifier:
     """
     काम चलते रहने तक WakeLock चालू रखता है और ऐप बाहर होने पर काम पूरा होने पर
-    फ़ोन के ऊपर क्लिक करने योग्य नोटिफिकेशन दिखाता है।
+    फ़ोन के ऊपर बजने वाला, वाइब्रेट करने वाला और क्लिक करने योग्य नोटिफिकेशन दिखाता है।
     """
 
-    CHANNEL_ID = "redx_render_channel"
+    CHANNEL_ID = "redx_alert_v2"
     NOTIF_ID = 7071
 
     def __init__(self):
@@ -342,7 +363,17 @@ class AndroidBackgroundNotifier:
             return
         try:
             BuildVersion = autoclass("android.os.Build$VERSION")
+            RingtoneManager = autoclass("android.media.RingtoneManager")
             if int(BuildVersion.SDK_INT) >= 26:
+                AudioAttributesBuilder = autoclass("android.media.AudioAttributes$Builder")
+                AudioAttributes = autoclass("android.media.AudioAttributes")
+                attrs = (
+                    AudioAttributesBuilder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                )
+                sound_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
                 NotificationChannel = autoclass("android.app.NotificationChannel")
                 NotificationManager = autoclass("android.app.NotificationManager")
                 channel = NotificationChannel(
@@ -351,6 +382,9 @@ class AndroidBackgroundNotifier:
                     NotificationManager.IMPORTANCE_HIGH,
                 )
                 channel.setDescription("एनिमेशन या वीडियो तैयार होने पर सूचना")
+                channel.enableVibration(True)
+                if sound_uri:
+                    channel.setSound(sound_uri, attrs)
                 nm.createNotificationChannel(channel)
             self._channel_ready = True
         except Exception:
@@ -368,6 +402,7 @@ class AndroidBackgroundNotifier:
             PendingIntent = autoclass("android.app.PendingIntent")
             BuildVersion = autoclass("android.os.Build$VERSION")
             Notification = autoclass("android.app.Notification")
+            RingtoneManager = autoclass("android.media.RingtoneManager")
 
             nm = act.getSystemService(Context.NOTIFICATION_SERVICE)
             if not nm:
@@ -390,6 +425,11 @@ class AndroidBackgroundNotifier:
                 builder = Notification.Builder(act, self.CHANNEL_ID)
             else:
                 builder = Notification.Builder(act)
+                sound_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                if sound_uri:
+                    builder.setSound(sound_uri)
+                builder.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE)
+                builder.setPriority(Notification.PRIORITY_HIGH)
 
             safe_title = _ui_safe_text(title) or "REDX"
             safe_body = _ui_safe_text(body) or "काम पूरा हो गया है।"
@@ -402,6 +442,7 @@ class AndroidBackgroundNotifier:
 
             notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
             nm.notify(self.NOTIF_ID, notif)
+            _trigger_tukkun_pulse(act, duration_ms=55, amplitude=75)
         except Exception:
             pass
 
@@ -609,7 +650,6 @@ class HindiSpeaker:
         if self._ready and self._tts is not None:
             try:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                # पूरा वाक्य बिना काटे बोलें (लंबा वाक्य हो तो सुरक्षित सीमा में)
                 spoken_part = msg[:1200]
                 self._tts.speak(spoken_part, TextToSpeech.QUEUE_ADD, None, f"redx_{int(time.time() * 1000)}")
             except Exception:
@@ -618,7 +658,6 @@ class HindiSpeaker:
                 except Exception:
                     pass
 
-        # बैकअप टाइमर ताकि किसी डिवाइस पर onDone न आए तब भी अगला हिस्सा पूरा बोला जाए
         if auto_next and callable(self._on_done_chunk):
             est_seconds = max(2.2, min(14.0, len(msg) / 14.0))
             self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)

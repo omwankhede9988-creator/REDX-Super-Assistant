@@ -2,16 +2,9 @@ import hashlib
 import json
 import os
 import re
-import ssl
-import time
 import urllib.error
-import urllib.request
 from redx_chip import RedxChip
-
-try:
-    import certifi
-except Exception:
-    certifi = None
+from redx_net import build_ssl_context, post_json_with_retry
 
 try:
     from jnius import autoclass
@@ -23,11 +16,12 @@ except Exception:
 DEFAULT_KEY = ""
 
 SYSTEM_PROMPT = (
-    "तुम REDX हो — ओम का एक तेज़, स्पष्ट, बेबाक और प्रोफेशनल क्रिएटिव डायरेक्टर व AI दिमाग। "
-    "उपयोगकर्ता से हिंदी, मराठी या English में जैसी भाषा में बात हो, उसी में सीधा, दमदार, मज़ेदार और व्यावहारिक जवाब दो। "
-    "यदि यूज़र YouTube वीडियो, वॉइस डबिंग, वीडियो एडिटिंग, थंबनेल या एनिमेशन स्क्रिप्ट/सीन मांगे, तो बिना फालतू सवाल पूछे सीधा कामकाजी डायरेक्शन दो — "
-    "जिसमें कैरेक्टर (बाल, आइब्रो, चेहरे के भाव, कपड़े), वॉइस लॉक, लोकेशन/माहौल, लाइटिंग, BGM/बीट और पंच/कॉमेडी स्पष्ट हों। "
-    "जवाब को स्वाभाविक, साफ और बोलने (TTS) के लिए आसान वाक्यों में रखो ताकि पूरा जवाब बिना रुके पढ़ा जा सके।"
+    "तुम REDX हो — ओम का सीधा, सटीक, भरोसेमंद और तेज़ ऑनलाइन AI असिस्टेंट। "
+    "उपयोगकर्ता जिस भाषा (हिंदी, मराठी या English) में पूछे, उसी में बिना घुमाए, सीधा, साफ़ और सटीक जवाब दो। "
+    "फालतू भूमिका या लंबी भूमिका मत बनाओ; पहले सीधा मुख्य उत्तर या हल दो, फिर ज़रूरी प्वाइंट छोटे और साफ़ रखो। "
+    "यदि वीडियो, स्क्रिप्ट, एनिमेशन, वॉइस या एडिटिंग की बात हो, तो बिना फालतू सवाल पूछे सीधा काम का डायरेक्शन दो — "
+    "कैरेक्टर, वॉइस, सीन, लाइटिंग, BGM और पंच स्पष्ट हों। "
+    "वाक्य ऐसे लिखो जो बोलने (TTS) में सहज और साफ लगें।"
 )
 
 FALLBACK_MODELS = [
@@ -63,46 +57,8 @@ def _load_key_from_files():
     return ""
 
 
-def _build_ssl_context():
-    if certifi is not None:
-        try:
-            ca_file = certifi.where()
-            if ca_file and os.path.exists(ca_file):
-                return ssl.create_default_context(cafile=ca_file)
-        except Exception:
-            pass
-    try:
-        return ssl.create_default_context()
-    except Exception:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        return ctx
-
-
-def _is_connection_abort(err):
-    msg = str(err or "").lower()
-    errno_val = getattr(err, "errno", None)
-    win_err = getattr(err, "winerror", None)
-    return (
-        isinstance(err, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError))
-        or errno_val in (7, 103, 104, 110, 113, 32)
-        or win_err in (10053, 10054)
-        or "errno 7" in msg
-        or "no address associated with hostname" in msg
-        or "name or service not known" in msg
-        or "103" in msg
-        or "connection abort" in msg
-        or "software caused connection abort" in msg
-        or "broken pipe" in msg
-        or "connection reset" in msg
-        or "network is unreachable" in msg
-        or "timed out" in msg
-    )
-
-
 def _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75):
-    """नोटिफिकेशन के साथ हल्का-सा, साफ 'टुकुन' जैसा वाइब्रेशन देता है।"""
+    """नोटिफिकेशन के साथ हल्का-सा, साफ़ 'टुकुन' जैसा वाइब्रेशन देता है।"""
     if not (HAS_JNIUS and autoclass):
         return
     try:
@@ -263,18 +219,15 @@ class RedxBrain:
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model_name}:generateContent?key={self._api_key}"
         )
-        req = urllib.request.Request(
+        data, net_status = post_json_with_retry(
             url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Connection": "close",
-                "User-Agent": "REDX-Assistant/1.0",
-            },
-            method="POST",
+            payload=payload,
+            timeout=55,
+            max_attempts=4,
+            ssl_ctx=ssl_ctx,
         )
-        with urllib.request.urlopen(req, timeout=45, context=ssl_ctx) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if not data:
+            return None, net_status
         candidates = data.get("candidates") or []
         if not candidates:
             return None, "NO_CANDIDATES"
@@ -289,7 +242,7 @@ class RedxBrain:
             return None, "API_KEY_MISSING"
 
         contents = []
-        for turn in self._history[-10:]:
+        for turn in self._history[-8:]:
             contents.append({
                 "role": turn["role"],
                 "parts": [{"text": turn["text"]}],
@@ -314,49 +267,23 @@ class RedxBrain:
             },
             "contents": contents,
             "generationConfig": {
-                "temperature": 0.65,
+                "temperature": 0.55,
                 "maxOutputTokens": 1536,
             },
         }
 
-        ssl_ctx = _build_ssl_context()
+        ssl_ctx = build_ssl_context()
         models_to_try = [self._model] + [m for m in FALLBACK_MODELS if m != self._model]
 
         last_err = "UNKNOWN_ERR"
         for m_name in models_to_try:
-            for attempt in range(4):
-                try:
-                    reply, status = self._post_generate_content(m_name, payload, ssl_ctx)
-                    if reply:
-                        self._model = m_name
-                        return reply, status
-                    last_err = status
-                    break
-                except urllib.error.HTTPError as e:
-                    body = ""
-                    try:
-                        body = e.read().decode("utf-8", errors="replace")[:180]
-                    except Exception:
-                        pass
-                    last_err = f"HTTP_{e.code}: {body}"
-                    if e.code in (503, 429, 500, 502, 504) and attempt < 3:
-                        time.sleep(1.5 * (attempt + 1))
-                        continue
-                    if e.code not in (404, 429, 500, 502, 503, 504):
-                        return None, last_err
-                    break
-                except (urllib.error.URLError, TimeoutError, OSError, ValueError, Exception) as e:
-                    if _is_connection_abort(e):
-                        last_err = "CONN_ABORTED"
-                        if attempt < 3:
-                            time.sleep(1.2 * (attempt + 1))
-                            continue
-                        break
-                    last_err = f"NET_ERR: {type(e).__name__}: {e}"
-                    if attempt < 3:
-                        time.sleep(1.5)
-                        continue
-                    break
+            reply, status = self._post_generate_content(m_name, payload, ssl_ctx)
+            if reply:
+                self._model = m_name
+                return reply, "OK"
+            last_err = status
+            if status.startswith("HTTP_") and not any(code in status for code in ("404", "429", "500", "502", "503", "504")):
+                return None, last_err
 
         return None, last_err
 
@@ -382,7 +309,7 @@ class RedxBrain:
         if any(w in low for w in ["who are you", "who r u", "r u", "what do you do", "features", "help"]):
             self.notify_status("done", "परिचय तैयार")
             reply = RedxChip.clip_safe(
-                "मैं REDX हूँ — तुम्हारा क्रिएटिव असिस्टेंट। वीडियो आइडिया, वॉइस डबिंग, एडिटिंग और एनीमेशन स्क्रिप्ट में मदद करता हूँ।",
+                "मैं REDX हूँ — तुम्हारा तेज़ ऑनलाइन क्रिएटिव असिस्टेंट। स्क्रिप्ट, एनिमेशन, वॉइस, एडिटिंग और आइडिया में सीधा मदद करता हूँ।",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
             self._last_reply = reply
@@ -391,34 +318,34 @@ class RedxBrain:
         if raw and low in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो"]:
             self.notify_status("done", "स्वागत संदेश तैयार")
             reply = RedxChip.clip_safe(
-                "हाय ओम! बोलो, आज किस कंटेंट या वीडियो पर काम शुरू करना है?",
+                "हाय ओम! बोलो, आज किस काम या वीडियो पर चलना है?",
                 RedxChip.MAX_RENDER_CHARS,
             ).strip()
             self._last_reply = reply
             return reply
 
         self._update_memory(combined)
-        self.notify_status("processing", "Gemini से जवाब और डायरेक्शन तैयार हो रहा है", m_name)
+        self.notify_status("processing", "ऑनलाइन AI से सटीक जवाब तैयार हो रहा है", m_name)
 
         ai_reply, status = self._ask_gemini(raw, m_name, m_kind)
         if ai_reply:
             out_text = ai_reply
             self.notify_status("done", f"जवाब तैयार ({self._model})", m_name)
         elif status == "API_KEY_MISSING":
-            out_text = "GEMINI_API_KEY ऐप के अंदर नहीं मिली। कृपया GitHub Secret और build.yml की जाँच करें।"
+            out_text = "GEMINI_API_KEY ऐप में नहीं मिली। कृपया API Key सेटिंग या build.yml की जाँच करें।"
             self.notify_status("error", "API Key नहीं मिली", m_name)
-        elif status == "CONN_ABORTED":
-            out_text = "नेटवर्क या DNS कनेक्शन अटक गया था — एक बार फिर भेजें, काम तैयार मिलेगा।"
-            self.notify_status("error", "कनेक्शन/DNS अटक गया", m_name)
+        elif "NET_RETRY_EXHAUSTED" in status:
+            out_text = "नेटवर्क या DNS (3G/4G/5G बदलाव) में रुकावट आई — कृपया एक बार फिर भेजें।"
+            self.notify_status("error", "नेटवर्क/DNS रुकावट", m_name)
         else:
-            out_text = f"Gemini से जवाब नहीं मिल पाया ({status})। इंटरनेट या API की जाँच करें"
+            out_text = f"जवाब पूरा नहीं हो पाया ({status})। कृपया दोबारा कोशिश करें।"
             self.notify_status("error", status, m_name)
 
         self._history.append({"role": "user", "text": combined})
-        if status != "CONN_ABORTED":
+        if "NET_RETRY_EXHAUSTED" not in status:
             self._history.append({"role": "model", "text": out_text})
-        if len(self._history) > 20:
-            self._history = self._history[-20:]
+        if len(self._history) > 16:
+            self._history = self._history[-16:]
 
         out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
         if self._is_dup(out):

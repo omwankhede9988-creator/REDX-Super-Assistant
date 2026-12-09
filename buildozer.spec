@@ -16,7 +16,7 @@ source.dir = .
 source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,mp4,ttf,txt,yml,html,css,js
 
 # (list) List of inclusions using pattern matching
-source.include_patterns = assets/*.ttf,*.ttf,assets/gemini_key.txt
+source.include_patterns = assets/*.ttf,*.ttf,assets/gemini_key.txt,redx_assets_pack/**
 
 # (list) Source files to exclude (let empty to not exclude anything)
 source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
@@ -25,7 +25,7 @@ source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
 version = 1.0.0
 
 # (list) Application requirements
-requirements = python3,kivy,pyjnius,pillow,android,certifi
+requirements = python3,kivy,pyjnius,pillow,android,certifi,openssl
 
 # (str) Presplash of the application
 #presplash.filename = %(source.dir)s/data/presplash.png
@@ -41,7 +41,7 @@ orientation = portrait
 fullscreen = 0
 
 # (list) Permissions
-android.permissions = INTERNET,POST_NOTIFICATIONS,RECORD_AUDIO,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO
+android.permissions = INTERNET,POST_NOTIFICATIONS,RECORD_AUDIO,WAKE_LOCK,VIBRATE,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO
 
 # (int) Target Android API, should be as high as possible.
 android.api = 33
@@ -71,4 +71,3 @@ log_level = 2
 
 # (bool) Display warning if buildozer is run as root
 warn_on_root = 1
-

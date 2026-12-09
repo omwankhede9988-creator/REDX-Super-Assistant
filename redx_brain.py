@@ -2,7 +2,6 @@ import hashlib
 import json
 import os
 import re
-import urllib.error
 from redx_chip import RedxChip
 from redx_net import build_ssl_context, post_json_with_retry
 
@@ -86,6 +85,65 @@ def _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75):
         pass
 
 
+def _show_android_notification(title, message, notif_id=7071):
+    """ऐप बाहर होने पर Android सिस्टम नोटिफिकेशन दिखाता है (क्लिक करने पर ऐप खुलता है)।"""
+    if not (HAS_JNIUS and autoclass):
+        return
+    try:
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        Context = autoclass("android.content.Context")
+        Intent = autoclass("android.content.Intent")
+        PendingIntent = autoclass("android.app.PendingIntent")
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        NotificationManager = autoclass("android.app.NotificationManager")
+
+        ctx = getattr(PythonActivity, "mActivity", None)
+        if not ctx:
+            return
+
+        nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
+        if not nm:
+            return
+
+        channel_id = "redx_status_channel"
+        if int(BuildVersion.SDK_INT) >= 26:
+            NotificationChannel = autoclass("android.app.NotificationChannel")
+            channel = NotificationChannel(
+                channel_id,
+                "REDX Alerts",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            )
+            channel.setDescription("REDX background completion and status alerts")
+            nm.createNotificationChannel(channel)
+
+        launch_intent = Intent(ctx, PythonActivity)
+        launch_intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        flags = PendingIntent.FLAG_UPDATE_CURRENT
+        if int(BuildVersion.SDK_INT) >= 23:
+            flags |= PendingIntent.FLAG_IMMUTABLE
+        pending_intent = PendingIntent.getActivity(ctx, 0, launch_intent, flags)
+
+        app_info = ctx.getApplicationInfo()
+        icon_id = getattr(app_info, "icon", 0) or 17301659
+
+        Builder = autoclass("android.app.Notification$Builder")
+        if int(BuildVersion.SDK_INT) >= 26:
+            builder = Builder(ctx, channel_id)
+        else:
+            builder = Builder(ctx)
+
+        builder.setContentTitle(str(title or "REDX"))
+        builder.setContentText(str(message or ""))
+        builder.setSmallIcon(icon_id)
+        builder.setAutoCancel(True)
+        builder.setContentIntent(pending_intent)
+
+        notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
+        nm.notify(int(notif_id), notif)
+    except Exception:
+        pass
+
+
 class RedxBrain:
     def __init__(self, api_key=None, model="gemini-2.5-flash"):
         self._seen = []
@@ -133,7 +191,7 @@ class RedxBrain:
         return self._last_reply
 
     def notify_status(self, stage="start", detail="", media_name="", force_background_alert=False):
-        """स्टेटस तैयार करता है; ऐप बाहर होने पर नोटिफिकेशन अलर्ट और हल्का वाइब्रेशन चलाता है।"""
+        """स्टेटस तैयार करता है; ऐप बाहर होने या जल्दी बंद करने पर नोटिफिकेशन + हल्का वाइब्रेशन चलाता है।"""
         media_tag = f" ({media_name})" if media_name else ""
         if stage == "start":
             msg = f"REDX काम शुरू: {detail or 'प्रोसेस शुरू हुआ'}{media_tag}".strip()
@@ -149,9 +207,11 @@ class RedxBrain:
         clean_msg = RedxChip.clip_safe(RedxChip.sanitize_text(msg), RedxChip.MAX_RENDER_CHARS).strip()
         self._last_status = clean_msg
 
+        # ऐप के अंदर रहने पर बाहर वाला अलर्ट नहीं; बाहर होने या जल्दी निकलने पर अलर्ट आता है
         should_alert = (not self._is_foreground) or bool(force_background_alert)
         if should_alert and stage in ("done", "error"):
             self._pending_alert = clean_msg
+            _show_android_notification("REDX", clean_msg)
             _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75)
 
         return self._last_status
@@ -287,17 +347,17 @@ class RedxBrain:
 
         return None, last_err
 
-    def think(self, prompt="", media_path="", media_name="", media_kind=""):
+    def think(self, prompt="", media_path="", media_name="", media_kind="", quick_exit=False):
         self._step += 1
         raw = RedxChip.clip_safe(RedxChip.sanitize_text(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
         m_name = RedxChip.clean_media_name(media_name or media_path or "")
         m_kind = RedxChip.sanitize_text(media_kind or "")
         combined = "\n".join(x for x in [raw, m_name, m_kind] if x.strip())
 
-        self.notify_status("start", raw or "इनपुट जांचा जा रहा है", m_name)
+        self.notify_status("start", raw or "इनपुट जांचा जा रहा है", m_name, force_background_alert=bool(quick_exit))
 
         if not combined:
-            self.notify_status("done", "प्रॉम्प्ट का इंतज़ार है")
+            self.notify_status("done", "प्रॉम्प्ट का इंतज़ार है", force_background_alert=bool(quick_exit))
             reply = RedxChip.clip_safe(
                 "बताओ ओम, अभी किस वीडियो, स्क्रिप्ट या आइडिया पर काम करना है?",
                 RedxChip.MAX_RENDER_CHARS,
@@ -307,7 +367,7 @@ class RedxBrain:
 
         low = combined.lower()
         if any(w in low for w in ["who are you", "who r u", "r u", "what do you do", "features", "help"]):
-            self.notify_status("done", "परिचय तैयार")
+            self.notify_status("done", "परिचय तैयार", force_background_alert=bool(quick_exit))
             reply = RedxChip.clip_safe(
                 "मैं REDX हूँ — तुम्हारा तेज़ ऑनलाइन क्रिएटिव असिस्टेंट। स्क्रिप्ट, एनिमेशन, वॉइस, एडिटिंग और आइडिया में सीधा मदद करता हूँ।",
                 RedxChip.MAX_RENDER_CHARS,
@@ -316,7 +376,7 @@ class RedxBrain:
             return reply
 
         if raw and low in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो"]:
-            self.notify_status("done", "स्वागत संदेश तैयार")
+            self.notify_status("done", "स्वागत संदेश तैयार", force_background_alert=bool(quick_exit))
             reply = RedxChip.clip_safe(
                 "हाय ओम! बोलो, आज किस काम या वीडियो पर चलना है?",
                 RedxChip.MAX_RENDER_CHARS,
@@ -325,21 +385,21 @@ class RedxBrain:
             return reply
 
         self._update_memory(combined)
-        self.notify_status("processing", "ऑनलाइन AI से सटीक जवाब तैयार हो रहा है", m_name)
+        self.notify_status("processing", "ऑनलाइन AI से सटीक जवाब तैयार हो रहा है", m_name, force_background_alert=bool(quick_exit))
 
         ai_reply, status = self._ask_gemini(raw, m_name, m_kind)
         if ai_reply:
             out_text = ai_reply
-            self.notify_status("done", f"जवाब तैयार ({self._model})", m_name)
+            self.notify_status("done", f"जवाब तैयार ({self._model})", m_name, force_background_alert=bool(quick_exit))
         elif status == "API_KEY_MISSING":
             out_text = "GEMINI_API_KEY ऐप में नहीं मिली। कृपया API Key सेटिंग या build.yml की जाँच करें।"
-            self.notify_status("error", "API Key नहीं मिली", m_name)
+            self.notify_status("error", "API Key नहीं मिली", m_name, force_background_alert=bool(quick_exit))
         elif "NET_RETRY_EXHAUSTED" in status:
-            out_text = "नेटवर्क या DNS (3G/4G/5G बदलाव) में रुकावट आई — कृपया एक बार फिर भेजें।"
-            self.notify_status("error", "नेटवर्क/DNS रुकावट", m_name)
+            out_text = f"नेटवर्क/DNS रुकावट ({status}) — कृपया एक बार फिर भेजें।"
+            self.notify_status("error", f"नेटवर्क/DNS रुकावट ({status})", m_name, force_background_alert=bool(quick_exit))
         else:
             out_text = f"जवाब पूरा नहीं हो पाया ({status})। कृपया दोबारा कोशिश करें।"
-            self.notify_status("error", status, m_name)
+            self.notify_status("error", status, m_name, force_background_alert=bool(quick_exit))
 
         self._history.append({"role": "user", "text": combined})
         if "NET_RETRY_EXHAUSTED" not in status:

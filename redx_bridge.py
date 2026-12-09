@@ -26,7 +26,7 @@ class RedxBridge:
         self._media = {"path": "", "name": "", "kind": ""}
         self._notes = []
         self._notifications = []
-        self._notif_id = 1001
+        self._notif_id = 7075
         self.brain = None
 
         try:
@@ -64,7 +64,7 @@ class RedxBridge:
         s = re.sub(r"\s+", " ", s).strip()
         return s
 
-    def _record_status(self, stage, detail="", media_name="", send_push=True, title="REDX"):
+    def _record_status(self, stage, detail="", media_name="", send_push=False, title="REDX"):
         msg = ""
         if self.brain is not None and hasattr(self.brain, "notify_status"):
             try:
@@ -84,8 +84,8 @@ class RedxBridge:
         if len(self._notifications) > 50:
             self._notifications = self._notifications[-50:]
 
-        # जब यूज़र ऐप के बाहर हो और काम पूरा/अपडेट हो, तभी नोटिफिकेशन बार में अलर्ट भेजो
-        if send_push and (not self._is_foreground):
+        # मुख्य साउंड/वाइब्रेशन अलर्ट brain/main संभालते हैं; जरूरत पड़े तो एक ही बार push_notification चले
+        if send_push and (not self._is_foreground) and (self.brain is None):
             self.push_notification(title=title, message=msg)
         return msg
 
@@ -113,7 +113,7 @@ class RedxBridge:
             )
 
             flags = PendingIntent.FLAG_UPDATE_CURRENT
-            if BuildVERSION.SDK_INT >= 23:
+            if int(BuildVERSION.SDK_INT) >= 23:
                 flags |= getattr(PendingIntent, "FLAG_IMMUTABLE", 0x04000000)
 
             return PendingIntent.getActivity(ctx, self._notif_id, launch_intent, flags)
@@ -121,7 +121,7 @@ class RedxBridge:
             return None
 
     def push_notification(self, title="REDX", message="", force=False):
-        """Android नोटिफिकेशन बार में क्लिक करने योग्य अलर्ट दिखाता है।"""
+        """Android नोटिफिकेशन बार में साउंड/वाइब्रेशन के साथ क्लिक करने योग्य अलर्ट दिखाता है।"""
         if self._is_foreground and not force:
             return False
 
@@ -135,10 +135,9 @@ class RedxBridge:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             Context = autoclass("android.content.Context")
             NotificationManager = autoclass("android.app.NotificationManager")
-            NotificationChannel = autoclass("android.app.NotificationChannel")
-            NotificationBuilder = autoclass("android.app.Notification$Builder")
+            Notification = autoclass("android.app.Notification")
             BuildVERSION = autoclass("android.os.Build$VERSION")
-            R_drawable = autoclass("android.R$drawable")
+            RingtoneManager = autoclass("android.media.RingtoneManager")
 
             ctx = getattr(PythonActivity, "mActivity", None)
             if ctx is None:
@@ -148,34 +147,56 @@ class RedxBridge:
             if nm is None:
                 return False
 
-            channel_id = "redx_live_status"
-            if BuildVERSION.SDK_INT >= 26:
+            channel_id = "redx_alert_v2"
+            sound_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+            if int(BuildVERSION.SDK_INT) >= 26:
+                NotificationChannel = autoclass("android.app.NotificationChannel")
+                AudioAttributesBuilder = autoclass("android.media.AudioAttributes$Builder")
+                AudioAttributes = autoclass("android.media.AudioAttributes")
+                attrs = (
+                    AudioAttributesBuilder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                )
                 channel = NotificationChannel(
                     channel_id,
-                    "REDX Live Updates",
-                    NotificationManager.IMPORTANCE_DEFAULT,
+                    "REDX Alerts",
+                    NotificationManager.IMPORTANCE_HIGH,
                 )
+                channel.setDescription("REDX sound and background completion alerts")
+                channel.enableVibration(True)
+                if sound_uri:
+                    channel.setSound(sound_uri, attrs)
                 nm.createNotificationChannel(channel)
 
-            if BuildVERSION.SDK_INT >= 26:
-                builder = NotificationBuilder(ctx, channel_id)
+            if int(BuildVERSION.SDK_INT) >= 26:
+                builder = Notification.Builder(ctx, channel_id)
             else:
-                builder = NotificationBuilder(ctx)
+                builder = Notification.Builder(ctx)
+                if sound_uri:
+                    builder.setSound(sound_uri)
+                builder.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE)
+                builder.setPriority(Notification.PRIORITY_HIGH)
 
             self._notif_id += 1
             pending_intent = self._build_content_intent(ctx)
+            app_info = ctx.getApplicationInfo()
+            icon_id = getattr(app_info, "icon", 0) or 17301659
 
             builder.setContentTitle(head)
             builder.setContentText(text)
             builder.setStyle(
                 autoclass("android.app.Notification$BigTextStyle")().bigText(text)
             )
-            builder.setSmallIcon(R_drawable.ic_dialog_info)
+            builder.setSmallIcon(icon_id)
             builder.setAutoCancel(True)
             if pending_intent is not None:
                 builder.setContentIntent(pending_intent)
 
-            nm.notify(self._notif_id, builder.build())
+            notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
+            nm.notify(self._notif_id, notif)
             return True
         except Exception:
             return False
@@ -226,7 +247,6 @@ class RedxBridge:
         if not parts:
             parts = [cleaned]
 
-        # बहुत छोटे टुकड़ों को जोड़ें ताकि TTS बीच में अटक-अटक या आधा न बोले
         merged = []
         buf = ""
         for part in parts:
@@ -272,22 +292,21 @@ class RedxBridge:
 
     def resume_speech(self):
         self.is_paused = False
-        if 0 < self._chunk_idx <= len(self._chunks):
-            chunk = self._chunks[self._chunk_idx - 1]
-            return chunk
         return self.next_speech_chunk()
 
     def _scan_gallery_file(self, file_path):
         try:
             from jnius import autoclass
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            Intent = autoclass("android.content.Intent")
-            Uri = autoclass("android.net.Uri")
+            MediaScannerConnection = autoclass("android.media.MediaScannerConnection")
             ctx = getattr(PythonActivity, "mActivity", None)
             if ctx and os.path.exists(file_path):
-                uri = Uri.fromFile(autoclass("java.io.File")(file_path))
-                scan_intent = Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, uri)
-                ctx.sendBroadcast(scan_intent)
+                MediaScannerConnection.scanFile(
+                    ctx,
+                    [str(file_path)],
+                    None,
+                    None,
+                )
         except Exception:
             pass
 
@@ -329,13 +348,13 @@ class RedxBridge:
                         "done",
                         "जवाब और डायरेक्शन तैयार है, क्लिक करके देखें",
                         m_name,
-                        send_push=True,
+                        send_push=False,
                         title="REDX तैयार",
                     )
                     return str(res)
             except Exception as e:
                 err_msg = f"REDX brain error: {type(e).__name__}: {e}"
-                self._record_status("error", err_msg, m_name, send_push=True, title="REDX अलर्ट")
+                self._record_status("error", err_msg, m_name, send_push=False, title="REDX अलर्ट")
                 return err_msg
 
         return "REDX तैयार है। बताओ ओम, किस वीडियो या आइडिया पर काम करना है?"
@@ -364,7 +383,7 @@ class RedxBridge:
                             "done",
                             f"गैलरी में सेव हो गया: {dest}",
                             os.path.basename(dest),
-                            send_push=True,
+                            send_push=False,
                             title="REDX मीडिया सेव",
                         )
                         return dest
@@ -389,14 +408,14 @@ class RedxBridge:
                         "done",
                         f"स्क्रिप्ट सेव हो गई: {fpath}",
                         os.path.basename(fpath),
-                        send_push=True,
+                        send_push=False,
                         title="REDX स्क्रिप्ट सेव",
                     )
                     return fpath
             except Exception:
                 continue
 
-        self._record_status("error", "फ़ाइल सेव करने में समस्या आई", send_push=True, title="REDX अलर्ट")
+        self._record_status("error", "फ़ाइल सेव करने में समस्या आई", send_push=False, title="REDX अलर्ट")
         return ""
 
     def save_notes(self):
@@ -410,4 +429,3 @@ class RedxBridge:
             self._record_status("done", "नोट्स सेव हो गए", "redx_notes.txt", send_push=False)
         except Exception:
             pass
-

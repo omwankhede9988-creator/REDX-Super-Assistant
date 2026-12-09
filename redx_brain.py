@@ -15,12 +15,11 @@ except Exception:
 DEFAULT_KEY = ""
 
 SYSTEM_PROMPT = (
-    "तुम REDX हो — ओम का सीधा, सटीक, भरोसेमंद और तेज़ ऑनलाइन AI असिस्टेंट। "
-    "उपयोगकर्ता जिस भाषा (हिंदी, मराठी या English) में पूछे, उसी में बिना घुमाए, सीधा, साफ़ और दमदार जवाब दो। "
-    "फालतू भूमिका या लंबी भूमिका मत बनाओ; पहले सीधा मुख्य उत्तर या हल दो, फिर ज़रूरी प्वाइंट छोटे और साफ़ रखो। "
-    "यदि वीडियो, स्क्रिप्ट, एनिमेशन, वॉइस या एडिटिंग की बात हो, तो बिना फालतू सवाल पूछे सीधा काम का डायरेक्शन दो — "
-    "कैरेक्टर, वॉइस, सीन, लाइटिंग, BGM और पंच स्पष्ट हों। "
-    "वाक्य ऐसे लिखो जो बोलने (TTS) में सहज और साफ लगें।"
+    "तुम REDX हो — ओम का प्रोफेशनल, तेज़, भारी और भरोसेमंद AI असिस्टेंट। "
+    "उपयोगकर्ता जिस भाषा (हिंदी, मराठी या English) में पूछे, उसी में सीधा, स्पष्ट, उपयोगी और दमदार जवाब दो। "
+    "फालतू भूमिका मत बनाओ; पहले सीधा मुख्य उत्तर दो और फिर ज़रूरी बातें छोटे, सहज वाक्यों में रखो। "
+    "यदि वीडियो, स्क्रिप्ट, एनिमेशन, वॉइस या एडिटिंग की बात हो, तो बिना फालतू सवाल पूछे सीधा कामकाजी डायरेक्शन दो। "
+    "वाक्य ऐसे लिखो जो बोलने (TTS) में सहज, साफ़ और बिना अटके सुनाई दें।"
 )
 
 FALLBACK_MODELS = [
@@ -38,13 +37,14 @@ def _load_key_from_files():
     ]
     for path in candidates:
         try:
-            if os.path.exists(path):
+            if path and os.path.exists(path):
                 if path.endswith(".json"):
                     with open(path, "r", encoding="utf-8") as f:
                         data = json.load(f)
-                    val = (data.get("GEMINI_API_KEY") or data.get("api_key") or "").strip()
-                    if val:
-                        return val
+                    if isinstance(data, dict):
+                        val = (data.get("GEMINI_API_KEY") or data.get("api_key") or "").strip()
+                        if val:
+                            return val
                 else:
                     with open(path, "r", encoding="utf-8") as f:
                         val = f.read().strip()
@@ -56,7 +56,6 @@ def _load_key_from_files():
 
 
 def _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75):
-    """नोटिफिकेशन के साथ हल्का-सा, साफ़ वाइब्रेशन देता है।"""
     if not (HAS_JNIUS and autoclass):
         return
     try:
@@ -85,7 +84,6 @@ def _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75):
 
 
 def _show_android_notification(title, message, notif_id=7072):
-    """ऐप बाहर होने पर साउंड और वाइब्रेशन के साथ Android नोटिफिकेशन दिखाता है।"""
     if not (HAS_JNIUS and autoclass):
         return
     try:
@@ -170,14 +168,15 @@ class RedxBrain:
         self._pending_alert = ""
         self._is_foreground = True
         self._last_reply = ""
-        self._api_key = (
+        self._api_key = str(
             api_key
             or os.environ.get("GEMINI_API_KEY")
             or os.environ.get("GOOGLE_API_KEY")
             or _load_key_from_files()
             or DEFAULT_KEY
+            or ""
         ).strip()
-        self._model = (model or "gemini-2.5-flash").strip()
+        self._model = str(model or "gemini-2.5-flash").strip()
         self._memory = {
             "hair_clothes": [],
             "speakers": [],
@@ -187,10 +186,9 @@ class RedxBrain:
         }
 
     def set_api_key(self, key):
-        self._api_key = (key or "").strip()
+        self._api_key = str(key or "").strip()
 
     def set_app_foreground(self, is_foreground):
-        """ऐप अंदर (True) है या बाहर/बैकग्राउंड (False) में है, यह अपडेट करता है।"""
         self._is_foreground = bool(is_foreground)
         if self._is_foreground:
             self._pending_alert = ""
@@ -207,7 +205,6 @@ class RedxBrain:
         return self._last_reply
 
     def notify_status(self, stage="start", detail="", media_name="", force_background_alert=False):
-        """ऐप बाहर होने पर काम पूरा होने पर नोटिफिकेशन + हल्का वाइब्रेशन चलाता है।"""
         media_tag = f" ({media_name})" if media_name else ""
         if stage == "start":
             msg = f"REDX: {detail or 'काम शुरू'}{media_tag}".strip()
@@ -274,27 +271,30 @@ class RedxBrain:
         return "\n".join(parts)
 
     def _post_generate_content(self, model_name, payload, ssl_ctx):
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model_name}:generateContent?key={self._api_key}"
-        )
-        data, net_status = post_json_with_retry(
-            url,
-            payload=payload,
-            timeout=16,
-            max_attempts=2,
-            ssl_ctx=ssl_ctx,
-        )
-        if not data:
-            return None, net_status
-        candidates = data.get("candidates") or []
-        if not candidates:
+        try:
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model_name}:generateContent?key={self._api_key}"
+            )
+            data, net_status = post_json_with_retry(
+                url,
+                payload=payload,
+                timeout=35,
+                max_attempts=3,
+                ssl_ctx=ssl_ctx,
+            )
+            if not data or not isinstance(data, dict):
+                return None, net_status
+            candidates = data.get("candidates") or []
+            if not candidates:
+                return None, "SOFT_NO_REPLY"
+            parts = ((candidates[0].get("content") or {}).get("parts")) or []
+            reply = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+            if reply:
+                return reply, "OK"
             return None, "SOFT_NO_REPLY"
-        parts = ((candidates[0].get("content") or {}).get("parts")) or []
-        reply = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-        if reply:
-            return reply, "OK"
-        return None, "SOFT_NO_REPLY"
+        except Exception:
+            return None, "SOFT_NET_UNSTABLE"
 
     def _ask_gemini(self, user_text, media_name="", media_kind=""):
         if not self._api_key:
@@ -327,7 +327,7 @@ class RedxBrain:
             "contents": contents,
             "generationConfig": {
                 "temperature": 0.65,
-                "maxOutputTokens": 1536,
+                "maxOutputTokens": 1200,
             },
         }
 
@@ -341,26 +341,42 @@ class RedxBrain:
                 self._model = m_name
                 return reply, "OK"
             last_err = status
-            if status == "SOFT_NET_UNSTABLE":
-                break
 
         return None, last_err
 
-    def _strong_direct_fallback(self, raw, m_name, m_kind):
-        """नेटवर्क अटकने या धीमे होने पर भी सीधा, दमदार और काम का जवाब देता है।"""
-        topic = raw or m_name or "इस आइडिया"
-        if m_kind == "video" or m_name.lower().endswith((".mp4", ".mov", ".mkv")):
+    def _quick_local_reply(self, raw_low):
+        s = re.sub(r"\s+", " ", (raw_low or "")).strip()
+        if not s:
+            return "बोलो ओम, आज किस विषय या आइडिया पर काम करना है?"
+        if s in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो", "ok hi"]:
+            return "नमस्ते ओम। मैं REDX हूँ। बताओ, आज किस सवाल या आइडिया का सीधा हल चाहिए?"
+        if any(k in s for k in ["naam kya", "name kya", "tumhara naam", "your name", "who are you", "who r u"]):
+            return "मेरा नाम REDX है। मैं तुम्हारा प्रोफेशनल AI असिस्टेंट हूँ जो हर विषय पर सीधा और स्पष्ट जवाब देता है।"
+        if any(k in s for k in ["kya kar sakte", "what can you do", "features", "help"]):
+            return "मैं स्क्रिप्ट, एनिमेशन डायरेक्शन, वॉइस, एडिटिंग और रोज़मर्रा के सवालों के सीधे, व्यावहारिक उत्तर देता हूँ।"
+        return ""
+
+    def _professional_answer_fallback(self, raw, m_name, m_kind):
+        topic = (raw or m_name or "इस विषय").strip()
+        low = topic.lower()
+
+        if any(k in low for k in ["video", "reel", "short", "script", "स्क्रिप्ट", "वीडियो", "रील", "edit", "एडिट"]):
             return (
-                f"सीधा डायरेक्शन ({topic}):\n"
-                "• हुक (0–3 सेकंड): पहले 3 सेकंड में सबसे तेज़ या चौंकाने वाला सीन/पंच रखो।\n"
-                "• पेसिंग और कट्स: हर 2–3 सेकंड में एंगल या विज़ुअल कट बदलो ताकि बोरियत न हो।\n"
-                "• वॉइस और BGM: आवाज़ साफ़, तेज़ और आत्मविश्वास भरी रखो; बैकग्राउंड में हल्का पंच वाला BGM दो।"
+                f"{topic} के लिए सीधा और प्रभावी तरीका यह है। "
+                "शुरुआत के तीन सेकंड में सबसे मज़बूत या रोचक बात रखें ताकि दर्शक तुरंत रुकें। "
+                "आवाज़ को साफ़ और आत्मविश्वास भरा रखें, और हर कुछ सेकंड में विज़ुअल या भाव बदलते रहें।"
             )
+
+        if any(k in low for k in ["animation", "एनिमेशन", "character", "कैरेक्टर", "voice", "आवाज़", "आवाज", "bgm"]):
+            return (
+                f"{topic} को प्रोफेशनल बनाने के लिए पात्र की आवाज़, भाव और बैकग्राउंड साउंड का तालमेल सबसे ज़रूरी है। "
+                "पहले मुख्य संवाद साफ़ और छोटा लिखें, फिर उसी भाव के हिसाब से आवाज़ की टोन और हल्का BGM सेट करें।"
+            )
+
         return (
-            f"सीधा जवाब ({topic}):\n"
-            "• मुख्य बात: पहले 2 लाइन में सीधा असली हल या पंच दो, फालतू भूमिका मत रखो।\n"
-            "• अगला कदम: सबसे असरदार हिस्सा चुनकर उसी पर फोकस करो — आवाज़, विज़ुअल और टाइमिंग तीनों को टाइट रखो।\n"
-            "एक बार और भेजोगे तो ऑनलाइन लाइन खुलते ही पूरा विस्तार भी तुरंत आ जाएगा।"
+            f"{topic} पर सीधा उत्तर यह है। "
+            "सबसे पहले मुख्य लक्ष्य को एक साफ़ वाक्य में तय करें और अनावश्यक बातों को हटा दें। "
+            "इसके बाद सबसे महत्वपूर्ण कदम को प्राथमिकता देकर आगे बढ़ें, जिससे परिणाम तेज़ और व्यवस्थित मिले।"
         )
 
     def think(self, prompt="", media_path="", media_name="", media_kind="", quick_exit=False):
@@ -373,24 +389,16 @@ class RedxBrain:
         self.notify_status("start", raw or "काम शुरू", m_name, force_background_alert=bool(quick_exit))
 
         if not combined:
-            out_text = "बताओ ओम, अभी किस वीडियो, स्क्रिप्ट या आइडिया पर काम करना है?"
+            out_text = "बोलो ओम, आज किस विषय या आइडिया पर काम करना है?"
             self.notify_status("done", "जवाब तैयार", force_background_alert=bool(quick_exit))
             out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
             self._last_reply = out
             return out
 
-        low = combined.lower()
-        if any(w in low for w in ["who are you", "who r u", "r u", "what do you do", "features", "help"]):
-            out_text = "मैं REDX हूँ — तुम्हारा तेज़ AI असिस्टेंट। स्क्रिप्ट, एनिमेशन, वॉइस, एडिटिंग और आइडिया में सीधा और दमदार जवाब देता हूँ।"
+        instant = self._quick_local_reply(raw.lower())
+        if instant and not m_name:
             self.notify_status("done", "जवाब तैयार", force_background_alert=bool(quick_exit))
-            out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
-            self._last_reply = out
-            return out
-
-        if raw and low in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो", "ok hi"]:
-            out_text = "हाय ओम! बोलो, आज किस काम या आइडिया को एकदम धमाकेदार बनाना है?"
-            self.notify_status("done", "जवाब तैयार", force_background_alert=bool(quick_exit))
-            out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
+            out = RedxChip.clip_safe(RedxChip.sanitize_text(instant), RedxChip.MAX_RENDER_CHARS).strip()
             self._last_reply = out
             return out
 
@@ -403,7 +411,7 @@ class RedxBrain:
         elif status == "NO_KEY":
             out_text = "REDX की API Key सेट नहीं है — कृपया `assets/gemini_key.txt` या `GEMINI_API_KEY` जोड़ें।"
         else:
-            out_text = self._strong_direct_fallback(raw, m_name, m_kind)
+            out_text = self._professional_answer_fallback(raw, m_name, m_kind)
 
         self.notify_status("done", "जवाब तैयार", m_name, force_background_alert=bool(quick_exit))
 

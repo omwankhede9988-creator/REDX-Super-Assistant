@@ -13,6 +13,13 @@ try:
 except Exception:
     certifi = None
 
+try:
+    from jnius import autoclass
+    HAS_JNIUS = True
+except Exception:
+    autoclass = None
+    HAS_JNIUS = False
+
 DEFAULT_KEY = ""
 
 SYSTEM_PROMPT = (
@@ -79,8 +86,11 @@ def _is_connection_abort(err):
     win_err = getattr(err, "winerror", None)
     return (
         isinstance(err, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError))
-        or errno_val in (103, 104, 110, 113, 32)
+        or errno_val in (7, 103, 104, 110, 113, 32)
         or win_err in (10053, 10054)
+        or "errno 7" in msg
+        or "no address associated with hostname" in msg
+        or "name or service not known" in msg
         or "103" in msg
         or "connection abort" in msg
         or "software caused connection abort" in msg
@@ -89,6 +99,35 @@ def _is_connection_abort(err):
         or "network is unreachable" in msg
         or "timed out" in msg
     )
+
+
+def _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75):
+    """नोटिफिकेशन के साथ हल्का-सा, साफ 'टुकुन' जैसा वाइब्रेशन देता है।"""
+    if not (HAS_JNIUS and autoclass):
+        return
+    try:
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        Context = autoclass("android.content.Context")
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        ctx = getattr(PythonActivity, "mActivity", None)
+        if not ctx:
+            return
+
+        vibrator = ctx.getSystemService(Context.VIBRATOR_SERVICE)
+        if not vibrator:
+            return
+        if hasattr(vibrator, "hasVibrator") and not vibrator.hasVibrator():
+            return
+
+        if int(BuildVersion.SDK_INT) >= 26:
+            VibrationEffect = autoclass("android.os.VibrationEffect")
+            amp = max(1, min(255, int(amplitude)))
+            effect = VibrationEffect.createOneShot(int(duration_ms), amp)
+            vibrator.vibrate(effect)
+        else:
+            vibrator.vibrate(int(duration_ms))
+    except Exception:
+        pass
 
 
 class RedxBrain:
@@ -138,7 +177,7 @@ class RedxBrain:
         return self._last_reply
 
     def notify_status(self, stage="start", detail="", media_name="", force_background_alert=False):
-        """स्टेटस तैयार करता है; ऐप बाहर होने पर नोटिफिकेशन अलर्ट भी क्यू करता है।"""
+        """स्टेटस तैयार करता है; ऐप बाहर होने पर नोटिफिकेशन अलर्ट और हल्का वाइब्रेशन चलाता है।"""
         media_tag = f" ({media_name})" if media_name else ""
         if stage == "start":
             msg = f"REDX काम शुरू: {detail or 'प्रोसेस शुरू हुआ'}{media_tag}".strip()
@@ -157,6 +196,7 @@ class RedxBrain:
         should_alert = (not self._is_foreground) or bool(force_background_alert)
         if should_alert and stage in ("done", "error"):
             self._pending_alert = clean_msg
+            _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75)
 
         return self._last_status
 
@@ -368,8 +408,8 @@ class RedxBrain:
             out_text = "GEMINI_API_KEY ऐप के अंदर नहीं मिली। कृपया GitHub Secret और build.yml की जाँच करें।"
             self.notify_status("error", "API Key नहीं मिली", m_name)
         elif status == "CONN_ABORTED":
-            out_text = "ऐप बैकग्राउंड या नेटवर्क बदलने से कनेक्शन अटक गया था — एक बार फिर भेजें, काम तैयार मिलेगा।"
-            self.notify_status("error", "कनेक्शन अटक गया", m_name)
+            out_text = "नेटवर्क या DNS कनेक्शन अटक गया था — एक बार फिर भेजें, काम तैयार मिलेगा।"
+            self.notify_status("error", "कनेक्शन/DNS अटक गया", m_name)
         else:
             out_text = f"Gemini से जवाब नहीं मिल पाया ({status})। इंटरनेट या API की जाँच करें"
             self.notify_status("error", status, m_name)
@@ -385,4 +425,3 @@ class RedxBrain:
             out = f"{out} "
         self._last_reply = out
         return out
-

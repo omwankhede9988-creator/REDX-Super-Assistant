@@ -3,6 +3,7 @@ import socket
 import ssl
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 try:
@@ -10,12 +11,17 @@ try:
 except Exception:
     certifi = None
 
+DNS_OVER_HTTPS_URLS = [
+    "https://dns.google/resolve",
+    "https://cloudflare-dns.com/dns-query",
+]
+
 
 def build_ssl_context():
     if certifi is not None:
         try:
             ca_file = certifi.where()
-            if ca_file:
+            if ca_file and len(ca_file) > 0:
                 return ssl.create_default_context(cafile=ca_file)
         except Exception:
             pass
@@ -59,16 +65,51 @@ def is_retryable_net_error(err):
     )
 
 
-def can_resolve_host(host="generativelanguage.googleapis.com", port=443, timeout=6.0):
+def _doh_resolve_ipv4(host, timeout=5.0):
+    ips = []
+    for base_url in DNS_OVER_HTTPS_URLS:
+        try:
+            q = urllib.parse.urlencode({"name": host, "type": "A"})
+            req = urllib.request.Request(
+                f"{base_url}?{q}",
+                headers={"Accept": "application/dns-json", "User-Agent": "REDX/2.1"},
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for ans in data.get("Answer") or []:
+                if ans.get("type") == 1 and ans.get("data"):
+                    ip = str(ans["data"]).strip()
+                    if ip and ip not in ips:
+                        ips.append(ip)
+            if ips:
+                return ips
+        except Exception:
+            continue
+    return ips
+
+
+def resolve_host_ips(host="generativelanguage.googleapis.com", port=443, timeout=5.0):
+    ips = []
     prev_timeout = socket.getdefaulttimeout()
     try:
         socket.setdefaulttimeout(timeout)
-        info = socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
-        return bool(info)
-    except Exception:
-        return False
+        for family in (socket.AF_INET, socket.AF_UNSPEC):
+            try:
+                infos = socket.getaddrinfo(host, port, family, socket.SOCK_STREAM)
+                for item in infos:
+                    sockaddr = item[4]
+                    if sockaddr and sockaddr[0]:
+                        ip = sockaddr[0]
+                        if ip not in ips:
+                            ips.append(ip)
+            except Exception:
+                continue
     finally:
         socket.setdefaulttimeout(prev_timeout)
+
+    if not ips:
+        ips = _doh_resolve_ipv4(host, timeout=timeout)
+    return ips
 
 
 def post_json_with_retry(url, payload, timeout=55, max_attempts=4, ssl_ctx=None):
@@ -83,7 +124,7 @@ def post_json_with_retry(url, payload, timeout=55, max_attempts=4, ssl_ctx=None)
             headers={
                 "Content-Type": "application/json; charset=utf-8",
                 "Connection": "close",
-                "User-Agent": "REDX-Online-Client/2.0",
+                "User-Agent": "REDX-Online-Client/2.1",
             },
             method="POST",
         )
@@ -103,19 +144,18 @@ def post_json_with_retry(url, payload, timeout=55, max_attempts=4, ssl_ctx=None)
                 continue
             return None, last_err
         except Exception as e:
+            short_detail = f"{type(e).__name__}: {e}"[:120]
             if is_retryable_net_error(e):
-                last_err = f"NET_RETRY_EXHAUSTED: {type(e).__name__}: {e}"
-                # कमज़ोर 3G/4G या DNS अटकाव में थोड़ा रुककर दोबारा कोशिश
+                last_err = f"NET_RETRY_EXHAUSTED ({short_detail})"
                 if attempt < max_attempts - 1:
-                    can_resolve_host(timeout=5.0)
+                    resolve_host_ips(timeout=4.0)
                     time.sleep(min(6.0, 1.5 * (attempt + 1)))
                     continue
                 return None, last_err
-            last_err = f"NET_ERR: {type(e).__name__}: {e}"
+            last_err = f"NET_ERR ({short_detail})"
             if attempt < max_attempts - 1:
                 time.sleep(1.5)
                 continue
             return None, last_err
 
     return None, last_err
-

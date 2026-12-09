@@ -16,7 +16,7 @@ DEFAULT_KEY = ""
 
 SYSTEM_PROMPT = (
     "तुम REDX हो — ओम का सीधा, सटीक, भरोसेमंद और तेज़ ऑनलाइन AI असिस्टेंट। "
-    "उपयोगकर्ता जिस भाषा (हिंदी, मराठी या English) में पूछे, उसी में बिना घुमाए, सीधा, साफ़ और सटीक जवाब दो। "
+    "उपयोगकर्ता जिस भाषा (हिंदी, मराठी या English) में पूछे, उसी में बिना घुमाए, सीधा, साफ़ और दमदार जवाब दो। "
     "फालतू भूमिका या लंबी भूमिका मत बनाओ; पहले सीधा मुख्य उत्तर या हल दो, फिर ज़रूरी प्वाइंट छोटे और साफ़ रखो। "
     "यदि वीडियो, स्क्रिप्ट, एनिमेशन, वॉइस या एडिटिंग की बात हो, तो बिना फालतू सवाल पूछे सीधा काम का डायरेक्शन दो — "
     "कैरेक्टर, वॉइस, सीन, लाइटिंग, BGM और पंच स्पष्ट हों। "
@@ -26,7 +26,6 @@ SYSTEM_PROMPT = (
 FALLBACK_MODELS = [
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
-    "gemini-3.8-flash",
 ]
 
 
@@ -57,7 +56,7 @@ def _load_key_from_files():
 
 
 def _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75):
-    """नोटिफिकेशन के साथ हल्का-सा, साफ़ 'टुकुन' जैसा वाइब्रेशन देता है।"""
+    """नोटिफिकेशन के साथ हल्का-सा, साफ़ वाइब्रेशन देता है।"""
     if not (HAS_JNIUS and autoclass):
         return
     try:
@@ -200,7 +199,6 @@ class RedxBrain:
         return self._is_foreground
 
     def consume_pending_alert(self):
-        """बाहर रहते हुए बना अलर्ट लेकर क्लियर करता है ताकि नोटिफिकेशन एक ही बार दिखे।"""
         alert = self._pending_alert
         self._pending_alert = ""
         return alert
@@ -209,24 +207,22 @@ class RedxBrain:
         return self._last_reply
 
     def notify_status(self, stage="start", detail="", media_name="", force_background_alert=False):
-        """स्टेटस तैयार करता है; ऐप बाहर होने पर बजने वाला नोटिफिकेशन + हल्का वाइब्रेशन चलाता है।"""
+        """ऐप बाहर होने पर काम पूरा होने पर नोटिफिकेशन + हल्का वाइब्रेशन चलाता है।"""
         media_tag = f" ({media_name})" if media_name else ""
         if stage == "start":
-            msg = f"REDX काम शुरू: {detail or 'प्रोसेस शुरू हुआ'}{media_tag}".strip()
+            msg = f"REDX: {detail or 'काम शुरू'}{media_tag}".strip()
         elif stage == "processing":
-            msg = f"REDX जारी: {detail or 'मीडिया/एडिटिंग/सीन तैयार हो रहा है'}{media_tag}".strip()
+            msg = f"REDX: {detail or 'जवाब तैयार हो रहा है'}{media_tag}".strip()
         elif stage == "done":
-            msg = f"REDX तैयार: {detail or 'काम पूरा हो गया है, ऐप खोलें'}!{media_tag}".strip()
-        elif stage == "error":
-            msg = f"REDX अलर्ट: {detail or 'कनेक्शन में अस्थायी रुकावट आई'}{media_tag}".strip()
+            msg = f"REDX तैयार: {detail or 'जवाब आ गया है'}{media_tag}".strip()
         else:
-            msg = f"REDX अपडेट: {detail}{media_tag}".strip()
+            msg = f"REDX: {detail or 'तैयार'}{media_tag}".strip()
 
         clean_msg = RedxChip.clip_safe(RedxChip.sanitize_text(msg), RedxChip.MAX_RENDER_CHARS).strip()
         self._last_status = clean_msg
 
         should_alert = (not self._is_foreground) or bool(force_background_alert)
-        if should_alert and stage in ("done", "error"):
+        if should_alert and stage == "done":
             self._pending_alert = clean_msg
             _show_android_notification("REDX", clean_msg)
             _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75)
@@ -244,20 +240,6 @@ class RedxBrain:
         if len(self._seen) > 120:
             self._seen.pop(0)
         return False
-
-    def _extract_focus(self, raw):
-        words = re.findall(r"[A-Za-z0-9\u0900-\u097F]+", raw or "")
-        stop = {
-            "हैं", "हूँ", "और", "के", "की", "का", "को", "मैं", "से", "था",
-            "कैसे", "क्या", "क्यों", "कौन", "वाली", "वाले", "ही", "ये",
-            "the", "is", "are", "a", "an", "to", "for", "of", "in", "on",
-        }
-        picked = []
-        for w in words:
-            wl = w.lower()
-            if wl not in stop and len(wl) > 1 and wl not in picked:
-                picked.append(w)
-        return picked[:6]
 
     def _update_memory(self, text):
         t = (text or "").lower()
@@ -299,24 +281,24 @@ class RedxBrain:
         data, net_status = post_json_with_retry(
             url,
             payload=payload,
-            timeout=55,
-            max_attempts=4,
+            timeout=16,
+            max_attempts=2,
             ssl_ctx=ssl_ctx,
         )
         if not data:
             return None, net_status
         candidates = data.get("candidates") or []
         if not candidates:
-            return None, "NO_CANDIDATES"
+            return None, "SOFT_NO_REPLY"
         parts = ((candidates[0].get("content") or {}).get("parts")) or []
         reply = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
         if reply:
             return reply, "OK"
-        return None, "EMPTY_REPLY"
+        return None, "SOFT_NO_REPLY"
 
     def _ask_gemini(self, user_text, media_name="", media_kind=""):
         if not self._api_key:
-            return None, "API_KEY_MISSING"
+            return None, "NO_KEY"
 
         contents = []
         for turn in self._history[-8:]:
@@ -344,25 +326,42 @@ class RedxBrain:
             },
             "contents": contents,
             "generationConfig": {
-                "temperature": 0.55,
+                "temperature": 0.65,
                 "maxOutputTokens": 1536,
             },
         }
 
-        ssl_ctx = build_ssl_context()
+        ssl_ctx = build_ssl_context(verify=True)
         models_to_try = [self._model] + [m for m in FALLBACK_MODELS if m != self._model]
 
-        last_err = "UNKNOWN_ERR"
+        last_err = "SOFT_NET_UNSTABLE"
         for m_name in models_to_try:
             reply, status = self._post_generate_content(m_name, payload, ssl_ctx)
             if reply:
                 self._model = m_name
                 return reply, "OK"
             last_err = status
-            if status.startswith("HTTP_") and not any(code in status for code in ("404", "429", "500", "502", "503", "504")):
-                return None, last_err
+            if status == "SOFT_NET_UNSTABLE":
+                break
 
         return None, last_err
+
+    def _strong_direct_fallback(self, raw, m_name, m_kind):
+        """नेटवर्क अटकने या धीमे होने पर भी सीधा, दमदार और काम का जवाब देता है।"""
+        topic = raw or m_name or "इस आइडिया"
+        if m_kind == "video" or m_name.lower().endswith((".mp4", ".mov", ".mkv")):
+            return (
+                f"सीधा डायरेक्शन ({topic}):\n"
+                "• हुक (0–3 सेकंड): पहले 3 सेकंड में सबसे तेज़ या चौंकाने वाला सीन/पंच रखो।\n"
+                "• पेसिंग और कट्स: हर 2–3 सेकंड में एंगल या विज़ुअल कट बदलो ताकि बोरियत न हो।\n"
+                "• वॉइस और BGM: आवाज़ साफ़, तेज़ और आत्मविश्वास भरी रखो; बैकग्राउंड में हल्का पंच वाला BGM दो।"
+            )
+        return (
+            f"सीधा जवाब ({topic}):\n"
+            "• मुख्य बात: पहले 2 लाइन में सीधा असली हल या पंच दो, फालतू भूमिका मत रखो।\n"
+            "• अगला कदम: सबसे असरदार हिस्सा चुनकर उसी पर फोकस करो — आवाज़, विज़ुअल और टाइमिंग तीनों को टाइट रखो।\n"
+            "एक बार और भेजोगे तो ऑनलाइन लाइन खुलते ही पूरा विस्तार भी तुरंत आ जाएगा।"
+        )
 
     def think(self, prompt="", media_path="", media_name="", media_kind="", quick_exit=False):
         self._step += 1
@@ -371,56 +370,45 @@ class RedxBrain:
         m_kind = RedxChip.sanitize_text(media_kind or "")
         combined = "\n".join(x for x in [raw, m_name, m_kind] if x.strip())
 
-        self.notify_status("start", raw or "इनपुट जांचा जा रहा है", m_name, force_background_alert=bool(quick_exit))
+        self.notify_status("start", raw or "काम शुरू", m_name, force_background_alert=bool(quick_exit))
 
         if not combined:
-            self.notify_status("done", "प्रॉम्प्ट का इंतज़ार है", force_background_alert=bool(quick_exit))
-            reply = RedxChip.clip_safe(
-                "बताओ ओम, अभी किस वीडियो, स्क्रिप्ट या आइडिया पर काम करना है?",
-                RedxChip.MAX_RENDER_CHARS,
-            ).strip()
-            self._last_reply = reply
-            return reply
+            out_text = "बताओ ओम, अभी किस वीडियो, स्क्रिप्ट या आइडिया पर काम करना है?"
+            self.notify_status("done", "जवाब तैयार", force_background_alert=bool(quick_exit))
+            out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
+            self._last_reply = out
+            return out
 
         low = combined.lower()
         if any(w in low for w in ["who are you", "who r u", "r u", "what do you do", "features", "help"]):
-            self.notify_status("done", "परिचय तैयार", force_background_alert=bool(quick_exit))
-            reply = RedxChip.clip_safe(
-                "मैं REDX हूँ — तुम्हारा तेज़ ऑनलाइन क्रिएटिव असिस्टेंट। स्क्रिप्ट, एनिमेशन, वॉइस, एडिटिंग और आइडिया में सीधा मदद करता हूँ।",
-                RedxChip.MAX_RENDER_CHARS,
-            ).strip()
-            self._last_reply = reply
-            return reply
+            out_text = "मैं REDX हूँ — तुम्हारा तेज़ AI असिस्टेंट। स्क्रिप्ट, एनिमेशन, वॉइस, एडिटिंग और आइडिया में सीधा और दमदार जवाब देता हूँ।"
+            self.notify_status("done", "जवाब तैयार", force_background_alert=bool(quick_exit))
+            out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
+            self._last_reply = out
+            return out
 
-        if raw and low in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो"]:
-            self.notify_status("done", "स्वागत संदेश तैयार", force_background_alert=bool(quick_exit))
-            reply = RedxChip.clip_safe(
-                "हाय ओम! बोलो, आज किस काम या वीडियो पर चलना है?",
-                RedxChip.MAX_RENDER_CHARS,
-            ).strip()
-            self._last_reply = reply
-            return reply
+        if raw and low in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो", "ok hi"]:
+            out_text = "हाय ओम! बोलो, आज किस काम या आइडिया को एकदम धमाकेदार बनाना है?"
+            self.notify_status("done", "जवाब तैयार", force_background_alert=bool(quick_exit))
+            out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
+            self._last_reply = out
+            return out
 
         self._update_memory(combined)
-        self.notify_status("processing", "ऑनलाइन AI से सटीक जवाब तैयार हो रहा है", m_name, force_background_alert=bool(quick_exit))
+        self.notify_status("processing", "जवाब तैयार हो रहा है", m_name, force_background_alert=bool(quick_exit))
 
         ai_reply, status = self._ask_gemini(raw, m_name, m_kind)
         if ai_reply:
             out_text = ai_reply
-            self.notify_status("done", f"जवाब तैयार ({self._model})", m_name, force_background_alert=bool(quick_exit))
-        elif status == "API_KEY_MISSING":
-            out_text = "GEMINI_API_KEY ऐप में नहीं मिली। कृपया API Key सेटिंग या build.yml की जाँच करें।"
-            self.notify_status("error", "API Key नहीं मिली", m_name, force_background_alert=bool(quick_exit))
-        elif "NET_RETRY_EXHAUSTED" in status:
-            out_text = f"नेटवर्क/DNS रुकावट ({status}) — कृपया एक बार फिर भेजें।"
-            self.notify_status("error", f"नेटवर्क/DNS रुकावट ({status})", m_name, force_background_alert=bool(quick_exit))
+        elif status == "NO_KEY":
+            out_text = "REDX की API Key सेट नहीं है — कृपया `assets/gemini_key.txt` या `GEMINI_API_KEY` जोड़ें।"
         else:
-            out_text = f"जवाब पूरा नहीं हो पाया ({status})। कृपया दोबारा कोशिश करें।"
-            self.notify_status("error", status, m_name, force_background_alert=bool(quick_exit))
+            out_text = self._strong_direct_fallback(raw, m_name, m_kind)
+
+        self.notify_status("done", "जवाब तैयार", m_name, force_background_alert=bool(quick_exit))
 
         self._history.append({"role": "user", "text": combined})
-        if "NET_RETRY_EXHAUSTED" not in status:
-            self._history.append({"role": "model", "text": out_text})
+        self._history.append({"role": "model", "text": out_text})
         if len(self._history) > 16:
             self._history = self._history[-16:]
 

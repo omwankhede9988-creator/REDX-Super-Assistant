@@ -85,8 +85,8 @@ def _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75):
         pass
 
 
-def _show_android_notification(title, message, notif_id=7071):
-    """ऐप बाहर होने पर Android सिस्टम नोटिफिकेशन दिखाता है (क्लिक करने पर ऐप खुलता है)।"""
+def _show_android_notification(title, message, notif_id=7072):
+    """ऐप बाहर होने पर साउंड और वाइब्रेशन के साथ Android नोटिफिकेशन दिखाता है।"""
     if not (HAS_JNIUS and autoclass):
         return
     try:
@@ -96,6 +96,8 @@ def _show_android_notification(title, message, notif_id=7071):
         PendingIntent = autoclass("android.app.PendingIntent")
         BuildVersion = autoclass("android.os.Build$VERSION")
         NotificationManager = autoclass("android.app.NotificationManager")
+        Notification = autoclass("android.app.Notification")
+        RingtoneManager = autoclass("android.media.RingtoneManager")
 
         ctx = getattr(PythonActivity, "mActivity", None)
         if not ctx:
@@ -105,15 +107,27 @@ def _show_android_notification(title, message, notif_id=7071):
         if not nm:
             return
 
-        channel_id = "redx_status_channel"
+        channel_id = "redx_alert_v2"
+        alarm_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
         if int(BuildVersion.SDK_INT) >= 26:
+            AudioAttributes = autoclass("android.media.AudioAttributes$Builder")
+            attrs = (
+                AudioAttributes()
+                .setUsage(autoclass("android.media.AudioAttributes").USAGE_NOTIFICATION)
+                .setContentType(autoclass("android.media.AudioAttributes").CONTENT_TYPE_SONIFICATION)
+                .build()
+            )
             NotificationChannel = autoclass("android.app.NotificationChannel")
             channel = NotificationChannel(
                 channel_id,
                 "REDX Alerts",
-                NotificationManager.IMPORTANCE_DEFAULT,
+                NotificationManager.IMPORTANCE_HIGH,
             )
-            channel.setDescription("REDX background completion and status alerts")
+            channel.setDescription("REDX sound and background completion alerts")
+            channel.enableVibration(True)
+            if alarm_uri:
+                channel.setSound(alarm_uri, attrs)
             nm.createNotificationChannel(channel)
 
         launch_intent = Intent(ctx, PythonActivity)
@@ -131,6 +145,10 @@ def _show_android_notification(title, message, notif_id=7071):
             builder = Builder(ctx, channel_id)
         else:
             builder = Builder(ctx)
+            if alarm_uri:
+                builder.setSound(alarm_uri)
+            builder.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE)
+            builder.setPriority(Notification.PRIORITY_HIGH)
 
         builder.setContentTitle(str(title or "REDX"))
         builder.setContentText(str(message or ""))
@@ -191,7 +209,7 @@ class RedxBrain:
         return self._last_reply
 
     def notify_status(self, stage="start", detail="", media_name="", force_background_alert=False):
-        """स्टेटस तैयार करता है; ऐप बाहर होने या जल्दी बंद करने पर नोटिफिकेशन + हल्का वाइब्रेशन चलाता है।"""
+        """स्टेटस तैयार करता है; ऐप बाहर होने पर बजने वाला नोटिफिकेशन + हल्का वाइब्रेशन चलाता है।"""
         media_tag = f" ({media_name})" if media_name else ""
         if stage == "start":
             msg = f"REDX काम शुरू: {detail or 'प्रोसेस शुरू हुआ'}{media_tag}".strip()
@@ -207,7 +225,6 @@ class RedxBrain:
         clean_msg = RedxChip.clip_safe(RedxChip.sanitize_text(msg), RedxChip.MAX_RENDER_CHARS).strip()
         self._last_status = clean_msg
 
-        # ऐप के अंदर रहने पर बाहर वाला अलर्ट नहीं; बाहर होने या जल्दी निकलने पर अलर्ट आता है
         should_alert = (not self._is_foreground) or bool(force_background_alert)
         if should_alert and stage in ("done", "error"):
             self._pending_alert = clean_msg

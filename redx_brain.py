@@ -28,14 +28,36 @@ FALLBACK_MODELS = [
 ]
 
 
-def _load_key_from_files():
-    candidates = [
+def _candidate_key_paths():
+    rel_names = [
         "assets/gemini_key.txt",
         "gemini_key.txt",
         "redx_key.json",
         "assets/redx_key.json",
     ]
-    for path in candidates:
+    bases = ["."]
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here and here not in bases:
+            bases.append(here)
+    except Exception:
+        pass
+    for env_key in ("ANDROID_ARGUMENT", "PYTHON_APP_PATH"):
+        val = os.environ.get(env_key, "").strip()
+        if val and val not in bases:
+            bases.append(val)
+
+    paths = []
+    for base in bases:
+        for rel in rel_names:
+            full = os.path.join(base, rel)
+            if full not in paths:
+                paths.append(full)
+    return paths
+
+
+def _load_key_from_files():
+    for path in _candidate_key_paths():
         try:
             if path and os.path.exists(path):
                 if path.endswith(".json"):
@@ -298,6 +320,8 @@ class RedxBrain:
 
     def _ask_gemini(self, user_text, media_name="", media_kind=""):
         if not self._api_key:
+            self._api_key = _load_key_from_files()
+        if not self._api_key:
             return None, "NO_KEY"
 
         contents = []
@@ -348,36 +372,7 @@ class RedxBrain:
         s = re.sub(r"\s+", " ", (raw_low or "")).strip()
         if not s:
             return "बोलो ओम, आज किस विषय या आइडिया पर काम करना है?"
-        if s in ["hi", "hello", "hey", "namaste", "yo", "नमस्ते", "हाय", "हेलो", "ok hi"]:
-            return "नमस्ते ओम। मैं REDX हूँ। बताओ, आज किस सवाल या आइडिया का सीधा हल चाहिए?"
-        if any(k in s for k in ["naam kya", "name kya", "tumhara naam", "your name", "who are you", "who r u"]):
-            return "मेरा नाम REDX है। मैं तुम्हारा प्रोफेशनल AI असिस्टेंट हूँ जो हर विषय पर सीधा और स्पष्ट जवाब देता है।"
-        if any(k in s for k in ["kya kar sakte", "what can you do", "features", "help"]):
-            return "मैं स्क्रिप्ट, एनिमेशन डायरेक्शन, वॉइस, एडिटिंग और रोज़मर्रा के सवालों के सीधे, व्यावहारिक उत्तर देता हूँ।"
         return ""
-
-    def _professional_answer_fallback(self, raw, m_name, m_kind):
-        topic = (raw or m_name or "इस विषय").strip()
-        low = topic.lower()
-
-        if any(k in low for k in ["video", "reel", "short", "script", "स्क्रिप्ट", "वीडियो", "रील", "edit", "एडिट"]):
-            return (
-                f"{topic} के लिए सीधा और प्रभावी तरीका यह है। "
-                "शुरुआत के तीन सेकंड में सबसे मज़बूत या रोचक बात रखें ताकि दर्शक तुरंत रुकें। "
-                "आवाज़ को साफ़ और आत्मविश्वास भरा रखें, और हर कुछ सेकंड में विज़ुअल या भाव बदलते रहें।"
-            )
-
-        if any(k in low for k in ["animation", "एनिमेशन", "character", "कैरेक्टर", "voice", "आवाज़", "आवाज", "bgm"]):
-            return (
-                f"{topic} को प्रोफेशनल बनाने के लिए पात्र की आवाज़, भाव और बैकग्राउंड साउंड का तालमेल सबसे ज़रूरी है। "
-                "पहले मुख्य संवाद साफ़ और छोटा लिखें, फिर उसी भाव के हिसाब से आवाज़ की टोन और हल्का BGM सेट करें।"
-            )
-
-        return (
-            f"{topic} पर सीधा उत्तर यह है। "
-            "सबसे पहले मुख्य लक्ष्य को एक साफ़ वाक्य में तय करें और अनावश्यक बातों को हटा दें। "
-            "इसके बाद सबसे महत्वपूर्ण कदम को प्राथमिकता देकर आगे बढ़ें, जिससे परिणाम तेज़ और व्यवस्थित मिले।"
-        )
 
     def think(self, prompt="", media_path="", media_name="", media_kind="", quick_exit=False):
         self._step += 1
@@ -395,13 +390,6 @@ class RedxBrain:
             self._last_reply = out
             return out
 
-        instant = self._quick_local_reply(raw.lower())
-        if instant and not m_name:
-            self.notify_status("done", "जवाब तैयार", force_background_alert=bool(quick_exit))
-            out = RedxChip.clip_safe(RedxChip.sanitize_text(instant), RedxChip.MAX_RENDER_CHARS).strip()
-            self._last_reply = out
-            return out
-
         self._update_memory(combined)
         self.notify_status("processing", "जवाब तैयार हो रहा है", m_name, force_background_alert=bool(quick_exit))
 
@@ -409,9 +397,11 @@ class RedxBrain:
         if ai_reply:
             out_text = ai_reply
         elif status == "NO_KEY":
-            out_text = "REDX की API Key सेट नहीं है — कृपया `assets/gemini_key.txt` या `GEMINI_API_KEY` जोड़ें।"
+            out_text = "REDX को API Key नहीं मिली (`assets/gemini_key.txt` या `GEMINI_API_KEY` जाँचें)।"
+        elif status == "SOFT_API_BUSY":
+            out_text = "Gemini API से अस्वीकृति या व्यस्त स्थिति मिली — API Key और कोटा जाँचें।"
         else:
-            out_text = self._professional_answer_fallback(raw, m_name, m_kind)
+            out_text = "Gemini से लाइव कनेक्शन पूरा नहीं हो सका — कृपया नेटवर्क जाँचकर दोबारा कोशिश करें।"
 
         self.notify_status("done", "जवाब तैयार", m_name, force_background_alert=bool(quick_exit))
 

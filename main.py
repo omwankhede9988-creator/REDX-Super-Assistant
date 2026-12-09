@@ -41,7 +41,6 @@ Window.softinput_mode = "pan"
 
 
 def append_voice_to_input(text_input, spoken_text, separator=" "):
-    """माइक से बोला गया टेक्स्ट सीधे भेजने के बजाय TextInput ड्राफ़्ट में जोड़ता है।"""
     spoken = (spoken_text or "").strip()
     if not spoken or text_input is None:
         return
@@ -59,11 +58,6 @@ def append_voice_to_input(text_input, spoken_text, separator=" "):
 
 
 def _build_full_animation_direction(raw_text, ratio_tag=""):
-    """
-    जब यूज़र साफ़ तौर पर एनिमेशन बनाने को कहे, तो कैरेक्टर, बाल/आइब्रो/कपड़े,
-    आवाज़ लॉक, बैकग्राउंड (पेड़/घर/माहौल), लाइटिंग, BGM, गाने/बीट और पंच/कॉमेडी
-    का पूरा प्रोडक्शन डायरेक्शन अपने आप साथ जोड़कर भेजता है।
-    """
     ratio_line = f"- Aspect Ratio / Format: {ratio_tag}\n" if ratio_tag else ""
     return (
         "इस स्क्रिप्ट/अनुरोध के लिए पूरा एनिमेशन प्रोडक्शन प्लान और सीन डायरेक्शन तैयार करो। "
@@ -80,11 +74,6 @@ def _build_full_animation_direction(raw_text, ratio_tag=""):
 
 
 def _build_explicit_command_prompt(text):
-    """
-    केवल जब यूज़र साफ़ तौर पर एनिमेशन, थंबनेल, लोगो, बैनर या किसी अनुपात
-    (जैसे 9:16 या 9/5) में कुछ बनाने को कहे, तभी स्पष्ट निर्देश तैयार करता है।
-    बाकी आम बातचीत, "हाय" या सामान्य टाइपिंग को बिना छेड़े सीधे भेजता है।
-    """
     raw = " ".join(str(text or "").split()).strip()
     if not raw:
         return ""
@@ -312,11 +301,6 @@ def _trigger_tukkun_pulse(act, duration_ms=55, amplitude=75):
 
 
 class AndroidBackgroundNotifier:
-    """
-    काम चलते रहने तक WakeLock चालू रखता है और ऐप बाहर होने पर काम पूरा होने पर
-    फ़ोन के ऊपर बजने वाला, वाइब्रेट करने वाला और क्लिक करने योग्य नोटिफिकेशन दिखाता है।
-    """
-
     CHANNEL_ID = "redx_alert_v2"
     NOTIF_ID = 7071
 
@@ -1076,22 +1060,31 @@ class RedxScreen(BoxLayout):
             self._thinking_row = None
 
     def _auto_continue_speech(self):
-        if not self._speaking_active or self.bridge.is_paused:
+        if not self._speaking_active or getattr(self.bridge, "is_paused", False):
             return
-        nxt = self.bridge.next_speech_chunk()
+        try:
+            nxt = self.bridge.next_speech_chunk()
+        except Exception:
+            nxt = ""
         if nxt:
             self.speaker.speak_chunk(nxt, auto_next=True)
         else:
             self._speaking_active = False
 
     def _toggle_stop_resume(self, btn=None):
-        if not self.bridge.is_paused:
+        if not getattr(self.bridge, "is_paused", False):
             self._speaking_active = False
             self.speaker.stop()
-            self.bridge.stop_speech()
+            try:
+                self.bridge.stop_speech()
+            except Exception:
+                pass
             self.stop_btn.set_label("Resume")
         else:
-            nxt = self.bridge.resume_speech()
+            try:
+                nxt = self.bridge.resume_speech()
+            except Exception:
+                nxt = ""
             self.stop_btn.set_label("Stop")
             if nxt:
                 self._speaking_active = True
@@ -1135,11 +1128,14 @@ class RedxScreen(BoxLayout):
         self._push_message(f"APK लिंक कॉपी हो गया है: {link}", is_user=False, speak=False, allow_download=False)
 
     def _download_item(self, text_val, media_path="", media_kind=""):
-        saved_path = self.bridge.download_media_or_script(
-            text=text_val,
-            media_path=media_path,
-            media_kind=media_kind,
-        )
+        try:
+            saved_path = self.bridge.download_media_or_script(
+                text=text_val,
+                media_path=media_path,
+                media_kind=media_kind,
+            )
+        except Exception:
+            saved_path = ""
         if saved_path:
             self._push_message(f"गैलरी में सेव हो गया: {saved_path}", is_user=False, speak=False, allow_download=False)
             if not self._busy:
@@ -1180,18 +1176,24 @@ class RedxScreen(BoxLayout):
         if not self._pending_media:
             self.attach_tray.height = dp(0)
             self.attach_tray.opacity = 0
-            self.bridge.clear_media()
+            try:
+                self.bridge.clear_media()
+            except Exception:
+                pass
             return
         self.attach_tray.opacity = 1
         self.attach_tray.height = dp(70)
         for it in self._pending_media:
             self.attach_list.add_widget(AttachmentChipCard(item=it, on_remove=self._remove_single_attachment))
         first = self._pending_media[0]
-        self.bridge.set_media(
-            path=first.get("path", ""),
-            name=first.get("name", ""),
-            kind=("video" if first.get("kind") == "video" else "photo"),
-        )
+        try:
+            self.bridge.set_media(
+                path=first.get("path", ""),
+                name=first.get("name", ""),
+                kind=("video" if first.get("kind") == "video" else "photo"),
+            )
+        except Exception:
+            pass
 
     def _remove_single_attachment(self, target_item):
         self._pending_media = [x for x in self._pending_media if x is not target_item]
@@ -1353,7 +1355,10 @@ class RedxScreen(BoxLayout):
     def _start_mic(self, btn=None):
         self._speaking_active = False
         self.speaker.stop()
-        self.bridge.stop_speech()
+        try:
+            self.bridge.stop_speech()
+        except Exception:
+            pass
         self.stop_btn.set_label("Resume")
 
         if not (HAS_ANDROID and autoclass):
@@ -1496,7 +1501,10 @@ class RedxScreen(BoxLayout):
             pass
 
     def _is_thumbnail_or_video_output(self, reply_text, media_path="", media_kind=""):
-        if not self.bridge.has_saveable_media(media_path=media_path, media_kind=media_kind):
+        try:
+            if not self.bridge.has_saveable_media(media_path=media_path, media_kind=media_kind):
+                return False
+        except Exception:
             return False
         t = str(reply_text or "").lower()
         created_words = ["बन गया", "बन गई", "तैयार है", "तैयार हो गया", "तैयार हो गई", "बना दिया", "बना दी", "एडिट हो गया", "एडिट हो गई", "generated", "edited", "ready", "saved"]
@@ -1521,7 +1529,10 @@ class RedxScreen(BoxLayout):
         Clock.schedule_once(self._scroll_end, 0.08)
         if not is_user and speak and str(text or "").strip():
             self.stop_btn.set_label("Stop")
-            first_chunk = self.bridge.prepare_speech(text)
+            try:
+                first_chunk = self.bridge.prepare_speech(text)
+            except Exception:
+                first_chunk = ""
             if first_chunk:
                 self._speaking_active = True
                 self.speaker.speak_chunk(first_chunk, auto_next=True)
@@ -1582,7 +1593,10 @@ class RedxScreen(BoxLayout):
         self._busy = False
         can_dl = self._is_thumbnail_or_video_output(reply, media_path=media_path, media_kind=media_kind)
         self._push_message(reply, is_user=False, speak=True, allow_download=can_dl)
-        is_fg = self.bridge.is_app_foreground() if hasattr(self.bridge, "is_app_foreground") else True
+        try:
+            is_fg = self.bridge.is_app_foreground() if hasattr(self.bridge, "is_app_foreground") else True
+        except Exception:
+            is_fg = True
         self.bg_notifier.notify_done(
             title="REDX",
             body="काम पूरा हो गया है, क्लिक करके देखें।" if can_dl else "REDX का जवाब तैयार है, क्लिक करके देखें।",

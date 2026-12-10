@@ -1,3 +1,4 @@
+import json
 import math
 import os
 import re
@@ -11,6 +12,7 @@ from kivy.core.text import LabelBase
 from kivy.core.window import Window
 from kivy.graphics import Color, Line, RoundedRectangle
 from kivy.metrics import dp
+from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.floatlayout import FloatLayout
@@ -313,7 +315,7 @@ def _extract_video_thumbnail(video_path, out_name=""):
             bmp = retriever.getFrameAtTime(0)
         if bmp is not None:
             fos = FileOutputStream(out_path)
-            bmp.compress(CompressFormat.JPEG, 88, fos)
+            bmp.compress(CompressFormat.JPEG, 90, fos)
             fos.flush()
             fos.close()
             if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
@@ -335,6 +337,52 @@ def _extract_video_thumbnail(video_path, out_name=""):
     return ""
 
 
+def _open_video_externally(video_path):
+    if not video_path or not os.path.exists(video_path):
+        return False
+    if not (HAS_ANDROID and autoclass):
+        return False
+    try:
+        Intent = autoclass("android.content.Intent")
+        Uri = autoclass("android.net.Uri")
+        File = autoclass("java.io.File")
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        act = getattr(PythonActivity, "mActivity", None) or getattr(PythonActivity, "mSingleton", None)
+        if not act:
+            return False
+
+        j_file = File(video_path)
+        if int(BuildVersion.SDK_INT) >= 24:
+            FileProvider = autoclass("androidx.core.content.FileProvider")
+            authority = f"{act.getPackageName()}.fileprovider"
+            uri = FileProvider.getUriForFile(act, authority, j_file)
+        else:
+            uri = Uri.fromFile(j_file)
+
+        intent = Intent(Intent.ACTION_VIEW)
+        intent.setDataAndType(uri, "video/*")
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
+        act.startActivity(intent)
+        return True
+    except Exception:
+        try:
+            Intent = autoclass("android.content.Intent")
+            Uri = autoclass("android.net.Uri")
+            File = autoclass("java.io.File")
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            act = getattr(PythonActivity, "mActivity", None) or getattr(PythonActivity, "mSingleton", None)
+            if act:
+                intent = Intent(Intent.ACTION_VIEW)
+                intent.setDataAndType(Uri.fromFile(File(video_path)), "video/*")
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                act.startActivity(intent)
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def _get_android_activity():
     if not (HAS_ANDROID and autoclass):
         return None
@@ -348,8 +396,65 @@ def _get_android_activity():
         return None
 
 
+def _is_network_available(act=None):
+    if not (HAS_ANDROID and autoclass):
+        return True
+    try:
+        activity = act or _get_android_activity()
+        if not activity:
+            return True
+        Context = autoclass("android.content.Context")
+        cm = activity.getSystemService(Context.CONNECTIVITY_SERVICE)
+        if not cm:
+            return True
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        if int(BuildVersion.SDK_INT) >= 23:
+            net = cm.getActiveNetwork()
+            if net is None:
+                return False
+            caps = cm.getNetworkCapabilities(net)
+            return caps is not None
+        info = cm.getActiveNetworkInfo()
+        return bool(info and info.isConnected())
+    except Exception:
+        return True
+
+
+def _is_call_active(act=None):
+    if not (HAS_ANDROID and autoclass):
+        return False
+    try:
+        activity = act or _get_android_activity()
+        if not activity:
+            return False
+        Context = autoclass("android.content.Context")
+        AudioManager = autoclass("android.media.AudioManager")
+        am = activity.getSystemService(Context.AUDIO_SERVICE)
+        if am:
+            mode = int(am.getMode())
+            if mode in (
+                AudioManager.MODE_IN_CALL,
+                AudioManager.MODE_IN_COMMUNICATION,
+                AudioManager.MODE_RINGTONE,
+            ):
+                return True
+        try:
+            tm = activity.getSystemService(Context.TELEPHONY_SERVICE)
+            if tm and hasattr(tm, "getCallState"):
+                state = int(tm.getCallState())
+                if state != 0:
+                    return True
+        except Exception:
+            pass
+    except Exception:
+        pass
+    return False
+
+
 def _trigger_tukkun_pulse(act, duration_ms=65, amplitude=115):
     if not (HAS_ANDROID and autoclass and act):
+        return
+    if _is_call_active(act):
         return
     try:
         Context = autoclass("android.content.Context")
@@ -429,7 +534,7 @@ class AndroidBackgroundNotifier:
                     "REDX काम सूचना",
                     NotificationManager.IMPORTANCE_HIGH,
                 )
-                channel.setDescription("एनिमेशन या वीडियो तैयार होने पर सूचना")
+                channel.setDescription("काम पूरा होने पर सूचना")
                 channel.enableVibration(True)
                 channel.setVibrationPattern([0, 65, 60, 65])
                 if sound_uri:
@@ -439,7 +544,7 @@ class AndroidBackgroundNotifier:
         except Exception:
             pass
 
-    def notify_done(self, title="REDX", body="काम पूरा हो गया है, क्लिक करके देखें।", is_foreground=False):
+    def notify_done(self, title="REDX", body="काम पूरा हो गया है।", is_foreground=False):
         if is_foreground:
             return
         act = self._get_activity()
@@ -696,6 +801,9 @@ class HindiSpeaker:
                 pass
             self._timer = None
 
+        if _is_call_active():
+            return
+
         msg = " ".join(_ui_safe_text(text).split()).strip()
         if not msg:
             return
@@ -785,19 +893,18 @@ class CopyableBubbleLabel(Label):
         return super().on_touch_up(touch)
 
 
-class VideoPreviewBox(FloatLayout):
-    def __init__(self, video_path="", label_text="", height_dp=220, on_more=None, meta=None, **kwargs):
+class TappableVideoCard(ButtonBehavior, FloatLayout):
+    def __init__(self, video_path="", height_dp=220, **kwargs):
         super().__init__(size_hint_y=None, height=dp(height_dp), **kwargs)
+        self._video_path = video_path
         thumb_path = _extract_video_thumbnail(video_path) if video_path else ""
 
-        bg_card = RoundedCard(
-            bg_color=(0.07, 0.08, 0.12, 1),
-            border_color=(0.30, 0.48, 0.78, 0.65),
-            radius=14,
-            size_hint=(1, 1),
-            pos_hint={"x": 0, "y": 0},
-        )
-        self.add_widget(bg_card)
+        with self.canvas.before:
+            Color(0.07, 0.08, 0.12, 1)
+            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
+            Color(0.30, 0.48, 0.78, 0.65)
+            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1))
+        self.bind(pos=self._sync_bg, size=self._sync_bg)
 
         if thumb_path and os.path.exists(thumb_path):
             img = Image(
@@ -810,35 +917,28 @@ class VideoPreviewBox(FloatLayout):
             img.reload()
             self.add_widget(img)
 
-        badge_row = BoxLayout(
-            orientation="horizontal",
-            size_hint=(1, None),
-            height=dp(30),
-            padding=[dp(8), dp(4)],
-            pos_hint={"x": 0, "top": 0.98},
-        )
-        badge = make_label(
-            text=f"VIDEO • {label_text}" if label_text else "VIDEO",
-            font_size=11,
+        play_lbl = Label(
+            text="▶",
+            font_size=dp(38),
             bold=True,
-            color=(0.97, 0.98, 1.0, 1),
-            size_hint_y=None,
-            height=dp(24),
+            color=(1, 1, 1, 0.92),
+            size_hint=(None, None),
+            size=(dp(64), dp(64)),
+            pos_hint={"center_x": 0.5, "center_y": 0.5},
         )
-        badge_row.add_widget(badge)
-        if callable(on_more) and meta is not None:
-            more_b = PillButton(
-                text="•••",
-                width=42,
-                height=26,
-                bg=(0.12, 0.18, 0.28, 0.9),
-                border=(0.45, 0.72, 1.0, 0.8),
-                font_size=12,
-                radius=13,
-            )
-            more_b.bind(on_release=lambda b, m=meta: on_more(m))
-            badge_row.add_widget(more_b)
-        self.add_widget(badge_row)
+        self.add_widget(play_lbl)
+
+    def _sync_bg(self, *args):
+        try:
+            self._bg.pos = self.pos
+            self._bg.size = self.size
+            self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
+        except Exception:
+            pass
+
+    def on_release(self):
+        if self._video_path and os.path.exists(self._video_path):
+            _open_video_externally(self._video_path)
 
 
 class MessageCard(BoxLayout):
@@ -850,7 +950,7 @@ class MessageCard(BoxLayout):
         media_kind="",
         media_name="",
         attachments=None,
-        show_caption=True,
+        show_caption=False,
         allow_download=False,
         on_download=None,
         on_more_media=None,
@@ -888,7 +988,6 @@ class MessageCard(BoxLayout):
         for idx, it in enumerate(items, start=1):
             kind = it.get("kind", "photo")
             p = it.get("path", "")
-            nm = _friendly_media_name(it.get("name", ""), kind=kind, idx=idx)
             if not primary_media_path and p:
                 primary_media_path = p
                 primary_media_kind = kind
@@ -905,27 +1004,8 @@ class MessageCard(BoxLayout):
                 self.add_widget(img)
                 has_visual = True
             elif kind == "video":
-                v_box = VideoPreviewBox(
-                    video_path=p,
-                    label_text=nm,
-                    height_dp=220,
-                    on_more=on_more_media,
-                    meta=it,
-                )
-                self.add_widget(v_box)
-                has_visual = True
-            elif p and os.path.exists(p):
-                med_box = RoundedCard(
-                    bg_color=(0.07, 0.08, 0.12, 1),
-                    border_color=(0.30, 0.45, 0.72, 0.55),
-                    radius=12,
-                    orientation="horizontal",
-                    size_hint_y=None,
-                    height=dp(48),
-                    padding=[dp(10), dp(7)],
-                )
-                med_box.add_widget(make_label(text=nm, font_size=12, bold=True, color=(0.95, 0.96, 1.0, 1), height=dp(24)))
-                self.add_widget(med_box)
+                v_card = TappableVideoCard(video_path=p, height_dp=220)
+                self.add_widget(v_card)
                 has_visual = True
 
         clean = _ui_safe_text(RedxChip.clip_safe(text, RedxChip.MAX_RENDER_CHARS))
@@ -1041,29 +1121,25 @@ class AttachmentChipCard(RoundedCard):
             radius=12,
             orientation="horizontal",
             size_hint=(None, None),
-            size=(dp(156), dp(62)),
+            size=(dp(120), dp(62)),
             padding=[dp(6), dp(5)],
             spacing=dp(6),
             **kwargs,
         )
         kind = item.get("kind", "photo")
         path = item.get("path", "")
-        safe_n = _friendly_media_name(item.get("name", "photo_1.jpg"), kind=kind, idx=1)
         preview_src = path if (kind == "photo" and path and os.path.exists(path)) else (_extract_video_thumbnail(path) if kind == "video" else "")
         if preview_src and os.path.exists(preview_src):
-            img = Image(source=preview_src, size_hint=(None, None), size=(dp(50), dp(50)), allow_stretch=True, keep_ratio=True)
+            img = Image(source=preview_src, size_hint=(None, None), size=(dp(56), dp(50)), allow_stretch=True, keep_ratio=True)
             img.reload()
             self.add_widget(img)
         else:
-            badge = make_label(text="VIDEO", font_size=11, bold=True, color=(0.55, 0.82, 1.0, 1), size_hint_y=None, height=dp(44))
-            badge.size_hint_x = None
-            badge.width = dp(44)
-            self.add_widget(badge)
+            play_lbl = make_label(text="▶", font_size=18, bold=True, color=(0.55, 0.82, 1.0, 1), size_hint_y=None, height=dp(44))
+            play_lbl.size_hint_x = None
+            play_lbl.width = dp(44)
+            self.add_widget(play_lbl)
 
-        lbl = make_label(text=safe_n, font_size=11, color=(0.95, 0.97, 1.0, 1), size_hint_y=None, height=dp(44))
-        lbl.size_hint_x = None
-        lbl.width = dp(64)
-        self.add_widget(lbl)
+        self.add_widget(BoxLayout())
 
         rm_btn = PillButton(
             text="x",
@@ -1100,20 +1176,20 @@ class _FallbackSpeaker:
     def shutdown(self): pass
 
 
-class RedxScreen(BoxLayout):
+class RedxScreen(FloatLayout):
     def __init__(self, **kwargs):
-        super().__init__(
-            orientation="vertical",
-            padding=[dp(10), dp(10), dp(10), dp(14)],
-            spacing=dp(8),
-            **kwargs,
-        )
+        super().__init__(**kwargs)
         self._busy = False
         self._thinking_row = None
         self._pending_media = []
         self._req_media = 9931
         self._req_mic = 9932
         self._speaking_active = False
+        self._retry_timer = None
+        self._queued_job = None
+        self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
+        self._sessions = self._load_sessions()
+        self._active_session_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
         self.bg_notifier = AndroidBackgroundNotifier()
         try:
             self.bridge = RedxBridge(app_dir=_app_dir())
@@ -1125,7 +1201,139 @@ class RedxScreen(BoxLayout):
             self.speaker = _FallbackSpeaker()
         self._build()
         self._bind_system()
-        self._push_message("REDX तैयार है।", is_user=False, speak=False, allow_download=False)
+        self._load_session_into_feed(self._active_session_id)
+
+    def _load_sessions(self):
+        try:
+            if os.path.exists(self._sessions_file):
+                with open(self._sessions_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, list) and data:
+                    return data[:20]
+        except Exception:
+            pass
+        return [{
+            "id": f"chat_{int(time.time())}",
+            "title": "नई चैट",
+            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
+        }]
+
+    def _save_sessions(self):
+        try:
+            with open(self._sessions_file, "w", encoding="utf-8") as f:
+                json.dump(self._sessions[:20], f, ensure_ascii=False)
+        except Exception:
+            pass
+
+    def _get_current_session(self):
+        for s in self._sessions:
+            if s.get("id") == self._active_session_id:
+                return s
+        s = {
+            "id": self._active_session_id,
+            "title": "नई चैट",
+            "messages": [],
+        }
+        self._sessions.insert(0, s)
+        return s
+
+    def _record_session_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=True, allow_download=False):
+        s = self._get_current_session()
+        clean_t = _ui_safe_text(text)
+        if is_user and clean_t:
+            s["title"] = clean_t[:26]
+        s.setdefault("messages", []).append({
+            "text": clean_t,
+            "is_user": bool(is_user),
+            "image_path": image_path or "",
+            "media_kind": media_kind or "",
+            "media_name": media_name or "",
+            "attachments": attachments or [],
+            "show_caption": bool(show_caption),
+            "allow_download": bool(allow_download),
+        })
+        s["messages"] = s["messages"][-80:]
+        self._save_sessions()
+
+    def _load_session_into_feed(self, session_id):
+        self._active_session_id = session_id
+        self.feed.clear_widgets()
+        s = self._get_current_session()
+        msgs = s.get("messages") or [{"text": "REDX तैयार है।", "is_user": False}]
+        for m in msgs:
+            self._push_message(
+                text=m.get("text", ""),
+                is_user=bool(m.get("is_user", False)),
+                image_path=m.get("image_path", ""),
+                media_kind=m.get("media_kind", ""),
+                media_name=m.get("media_name", ""),
+                attachments=m.get("attachments"),
+                show_caption=bool(m.get("show_caption", True)),
+                speak=False,
+                allow_download=bool(m.get("allow_download", False)),
+                persist=False,
+            )
+
+    def _start_new_chat(self):
+        new_id = f"chat_{int(time.time() * 1000)}"
+        self._active_session_id = new_id
+        self._sessions.insert(0, {
+            "id": new_id,
+            "title": "नई चैट",
+            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
+        })
+        self._sessions = self._sessions[:20]
+        self._save_sessions()
+        self._load_session_into_feed(new_id)
+
+    def _open_history_drawer(self, btn=None):
+        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
+        new_b = PillButton(text="+ नई चैट शुरू करें", height=38, bg=(0.14, 0.48, 0.92, 1), border=(0.36, 0.68, 1.0, 0.65), font_size=12, radius=16)
+
+        list_scroll = ScrollView(do_scroll_x=False, bar_width=dp(2))
+        list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
+        list_box.bind(minimum_height=list_box.setter("height"))
+
+        pop = Popup(
+            title="चैट हिस्ट्री",
+            content=box,
+            size_hint=(0.86, 0.72),
+            background_color=(0.08, 0.10, 0.15, 1),
+        )
+
+        def _on_new(b):
+            self._start_new_chat()
+            pop.dismiss()
+
+        new_b.bind(on_release=_on_new)
+        box.add_widget(new_b)
+
+        for s in self._sessions[:15]:
+            sid = s.get("id", "")
+            stitle = s.get("title") or "चैट"
+            item_b = PillButton(
+                text=stitle,
+                height=38,
+                bg=(0.16, 0.24, 0.38, 1) if sid == self._active_session_id else (0.12, 0.14, 0.20, 1),
+                border=(0.35, 0.60, 0.92, 0.55),
+                font_size=12,
+                radius=14,
+            )
+
+            def _select_sess(b, target_id=sid):
+                self._load_session_into_feed(target_id)
+                pop.dismiss()
+
+            item_b.bind(on_release=_select_sess)
+            list_box.add_widget(item_b)
+
+        list_scroll.add_widget(list_box)
+        box.add_widget(list_scroll)
+
+        close_b = PillButton(text="बंद करें", height=36, bg=(0.24, 0.14, 0.18, 1), border=(0.80, 0.40, 0.45, 0.60), font_size=12, radius=16)
+        close_b.bind(on_release=lambda b: pop.dismiss())
+        box.add_widget(close_b)
+        pop.open()
 
     def _bind_system(self):
         try:
@@ -1142,9 +1350,9 @@ class RedxScreen(BoxLayout):
         try:
             k = float(kh or 0)
             if k > dp(35):
-                self.padding = [dp(10), dp(10), dp(10), max(dp(18), k + dp(18))]
+                self.main_col.padding = [dp(10), dp(10), dp(10), max(dp(18), k + dp(18))]
             else:
-                self.padding = [dp(10), dp(10), dp(10), dp(14)]
+                self.main_col.padding = [dp(10), dp(10), dp(10), dp(14)]
             Clock.schedule_once(self._scroll_end, 0.08)
         except Exception:
             pass
@@ -1175,6 +1383,10 @@ class RedxScreen(BoxLayout):
             self._thinking_row = None
 
     def _auto_continue_speech(self):
+        if _is_call_active():
+            self._speaking_active = False
+            self.speaker.stop()
+            return
         if not self._speaking_active or getattr(self.bridge, "is_paused", False):
             return
         try:
@@ -1201,7 +1413,7 @@ class RedxScreen(BoxLayout):
             except Exception:
                 nxt = ""
             self.stop_btn.set_label("Stop")
-            if nxt:
+            if nxt and not _is_call_active():
                 self._speaking_active = True
                 self.speaker.speak_chunk(nxt, auto_next=True)
 
@@ -1257,35 +1469,6 @@ class RedxScreen(BoxLayout):
                 self.bg_notifier.release_work_lock()
         return saved_path
 
-    def _open_media_menu(self, meta):
-        nm = _friendly_media_name(meta.get("name", "video_1.mp4"), kind="video", idx=1)
-        path = meta.get("path", "")
-        kind = meta.get("kind", "video")
-        box = BoxLayout(orientation="vertical", spacing=dp(10), padding=[dp(12), dp(12)])
-        box.add_widget(make_label(text=f"VIDEO: {nm}", font_size=13, bold=True, height=dp(26)))
-
-        copy_b = PillButton(text="Copy Name", height=36, bg=(0.14, 0.25, 0.42, 1), border=(0.35, 0.65, 0.98, 0.60), font_size=12, radius=16)
-        close_b = PillButton(text="Close", height=36, bg=(0.24, 0.14, 0.18, 1), border=(0.80, 0.40, 0.45, 0.60), font_size=12, radius=16)
-
-        pop = Popup(
-            title="Video Menu",
-            content=box,
-            size_hint=(0.78, None),
-            height=dp(175),
-            background_color=(0.08, 0.10, 0.15, 1),
-        )
-        copy_b.bind(on_release=lambda b: (Clipboard.copy(nm), pop.dismiss()))
-        close_b.bind(on_release=lambda b: pop.dismiss())
-
-        box.add_widget(copy_b)
-        if path and os.path.exists(path):
-            save_b = PillButton(text="Gallery में सेव करें", height=36, bg=(0.14, 0.36, 0.28, 1), border=(0.35, 0.80, 0.60, 0.60), font_size=12, radius=16)
-            save_b.bind(on_release=lambda b: (self._download_item(f"VIDEO: {nm}\nPath: {path}", path, kind), pop.dismiss()))
-            box.add_widget(save_b)
-            pop.height = dp(215)
-        box.add_widget(close_b)
-        pop.open()
-
     def _refresh_attach_tray(self):
         self.attach_list.clear_widgets()
         if not self._pending_media:
@@ -1325,7 +1508,27 @@ class RedxScreen(BoxLayout):
         self._refresh_attach_tray()
 
     def _build(self):
+        self.main_col = BoxLayout(
+            orientation="vertical",
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
+            padding=[dp(10), dp(10), dp(10), dp(14)],
+            spacing=dp(8),
+        )
+
         top = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
+
+        menu_btn = PillButton(
+            text="=",
+            width=40,
+            height=34,
+            bg=(0.14, 0.16, 0.22, 1),
+            border=(0.30, 0.38, 0.52, 0.55),
+            font_size=16,
+            radius=17,
+        )
+        menu_btn.bind(on_release=self._open_history_drawer)
+
         title = make_label(text="REDX", font_size=22, bold=True, color=(1, 1, 1, 1), halign="left", size_hint_y=1)
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
 
@@ -1350,17 +1553,19 @@ class RedxScreen(BoxLayout):
             radius=17,
         )
         self.stop_btn.bind(on_release=self._toggle_stop_resume)
+
+        top.add_widget(menu_btn)
         top.add_widget(title)
         top.add_widget(app_btn)
         top.add_widget(self.stop_btn)
-        self.add_widget(top)
+        self.main_col.add_widget(top)
 
         self.attach_tray = ScrollView(do_scroll_x=True, do_scroll_y=False, size_hint_y=None, height=dp(0), bar_width=dp(2))
         self.attach_tray.opacity = 0
         self.attach_list = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(64), spacing=dp(8), padding=[dp(2), dp(2)])
         self.attach_list.bind(minimum_width=self.attach_list.setter("width"))
         self.attach_tray.add_widget(self.attach_list)
-        self.add_widget(self.attach_tray)
+        self.main_col.add_widget(self.attach_tray)
 
         self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
         self.feed = BoxLayout(
@@ -1371,7 +1576,7 @@ class RedxScreen(BoxLayout):
         )
         self.feed.bind(minimum_height=self.feed.setter("height"))
         self.scroll.add_widget(self.feed)
-        self.add_widget(self.scroll)
+        self.main_col.add_widget(self.scroll)
 
         composer = RoundedCard(
             bg_color=(0.09, 0.10, 0.14, 1),
@@ -1439,7 +1644,22 @@ class RedxScreen(BoxLayout):
         composer.add_widget(self.txt_input)
         composer.add_widget(mic_btn)
         composer.add_widget(send_btn)
-        self.add_widget(composer)
+        self.main_col.add_widget(composer)
+
+        self.add_widget(self.main_col)
+
+        self.down_btn = PillButton(
+            text="↓",
+            width=38,
+            height=38,
+            bg=(0.15, 0.20, 0.30, 0.95),
+            border=(0.38, 0.64, 0.98, 0.70),
+            font_size=16,
+            radius=19,
+            pos_hint={"right": 0.96, "y": 0.11},
+        )
+        self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
+        self.add_widget(self.down_btn)
 
     def _pick_media(self, btn=None):
         if not (HAS_ANDROID and autoclass):
@@ -1477,6 +1697,9 @@ class RedxScreen(BoxLayout):
         except Exception:
             pass
         self.stop_btn.set_label("Resume")
+
+        if _is_call_active():
+            return
 
         if not (HAS_ANDROID and autoclass):
             append_voice_to_input(self.txt_input, "Voice command")
@@ -1628,7 +1851,7 @@ class RedxScreen(BoxLayout):
         output_words = ["video", "वीडियो", "animation", "एनिमेशन", "thumbnail", "थंबनेल", "thumb", "photo", "फोटो", "इमेज", "image"]
         return any(k in t for k in output_words) and any(w in t for w in created_words)
 
-    def _push_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=True, speak=True, allow_download=False):
+    def _push_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=True, speak=True, allow_download=False, persist=True):
         card = MessageCard(
             text=text,
             is_user=is_user,
@@ -1639,12 +1862,25 @@ class RedxScreen(BoxLayout):
             show_caption=show_caption,
             allow_download=allow_download,
             on_download=(None if is_user else self._download_item),
-            on_more_media=self._open_media_menu,
+            on_more_media=None,
         )
         row = SideChatRow(card=card, is_user=is_user)
         self.feed.add_widget(row)
         Clock.schedule_once(self._scroll_end, 0.08)
-        if not is_user and speak and str(text or "").strip():
+
+        if persist:
+            self._record_session_message(
+                text=text,
+                is_user=is_user,
+                image_path=image_path,
+                media_kind=media_kind,
+                media_name=media_name,
+                attachments=attachments,
+                show_caption=show_caption,
+                allow_download=allow_download,
+            )
+
+        if not is_user and speak and str(text or "").strip() and not _is_call_active():
             self.stop_btn.set_label("Stop")
             try:
                 first_chunk = self.bridge.prepare_speech(text)
@@ -1654,42 +1890,34 @@ class RedxScreen(BoxLayout):
                 self._speaking_active = True
                 self.speaker.speak_chunk(first_chunk, auto_next=True)
 
-    def _handle_prompt(self, prompt):
-        if self._busy:
+    def _schedule_net_retry(self, job):
+        self._queued_job = job
+        if self._retry_timer is None:
+            self._retry_timer = Clock.schedule_interval(self._poll_net_retry, 2.0)
+
+    def _poll_net_retry(self, dt):
+        if not self._queued_job:
+            if self._retry_timer:
+                self._retry_timer.cancel()
+                self._retry_timer = None
             return
+        if _is_network_available():
+            job = self._queued_job
+            self._queued_job = None
+            if self._retry_timer:
+                self._retry_timer.cancel()
+                self._retry_timer = None
+            self._run_job_thread(job)
+
+    def _run_job_thread(self, job):
         self._busy = True
         self.bg_notifier.acquire_work_lock()
-
-        clean = " ".join(RedxChip.clip_safe(prompt, RedxChip.MAX_RENDER_CHARS).split()).strip()
-        atts = list(self._pending_media)
-        self._pending_media = []
-        self._refresh_attach_tray()
-
-        first_att = atts[0] if atts else {}
-        img = first_att.get("path", "") if first_att.get("kind") == "photo" else ""
-        m_kind = "video" if first_att.get("kind") == "video" else ("photo" if first_att.get("kind") == "photo" else "")
-        m_name = first_att.get("name", "")
-        names_summary = ", ".join(x.get("name", "") for x in atts if x.get("name"))
-        has_valid_photo = any(x.get("kind") == "photo" and x.get("path") and os.path.exists(x.get("path")) for x in atts)
-
-        if clean or atts:
-            self._push_message(
-                clean or ("" if has_valid_photo else names_summary),
-                is_user=True,
-                image_path=img,
-                media_kind=m_kind,
-                media_name=m_name,
-                attachments=atts,
-                show_caption=bool(clean) or not has_valid_photo,
-                speak=False,
-                allow_download=False,
-            )
-
         self._show_thinking()
 
-        formatted_clean = _build_explicit_command_prompt(clean) if clean else ""
-        brain_prompt = formatted_clean if formatted_clean else (f"Attached media: {names_summary}" if names_summary else "")
-        m_path = first_att.get("path", "")
+        brain_prompt = job["brain_prompt"]
+        m_path = job["m_path"]
+        m_name = job["m_name"]
+        m_kind = job["m_kind"]
 
         def _worker():
             try:
@@ -1701,11 +1929,79 @@ class RedxScreen(BoxLayout):
                 )
             except Exception as e:
                 res = f"REDX error: {type(e).__name__}: {e}"
-            Clock.schedule_once(lambda dt, r=res, mp=m_path, mk=m_kind: self._finish_prompt(r, mp, mk), 0)
+            Clock.schedule_once(lambda dt, r=res, mp=m_path, mk=m_kind, jb=job: self._finish_prompt(r, mp, mk, jb), 0)
 
         threading.Thread(target=_worker, daemon=False).start()
 
-    def _finish_prompt(self, reply, media_path="", media_kind=""):
+    def _handle_prompt(self, prompt):
+        if self._busy:
+            return
+
+        clean = " ".join(RedxChip.clip_safe(prompt, RedxChip.MAX_RENDER_CHARS).split()).strip()
+        atts = list(self._pending_media)
+        self._pending_media = []
+        self._refresh_attach_tray()
+
+        first_att = atts[0] if atts else {}
+        img = first_att.get("path", "") if first_att.get("kind") == "photo" else ""
+        m_kind = "video" if first_att.get("kind") == "video" else ("photo" if first_att.get("kind") == "photo" else "")
+        m_name = first_att.get("name", "")
+        names_summary = ", ".join(x.get("name", "") for x in atts if x.get("name"))
+        has_visual = any(x.get("kind") in ("photo", "video") and x.get("path") and os.path.exists(x.get("path")) for x in atts)
+
+        if clean or atts:
+            self._push_message(
+                clean,
+                is_user=True,
+                image_path=img,
+                media_kind=m_kind,
+                media_name=m_name,
+                attachments=atts,
+                show_caption=bool(clean) and not has_visual,
+                speak=False,
+                allow_download=False,
+            )
+
+        formatted_clean = _build_explicit_command_prompt(clean) if clean else ""
+        brain_prompt = formatted_clean if formatted_clean else (f"Attached media: {names_summary}" if names_summary else "")
+        m_path = first_att.get("path", "")
+
+        job = {
+            "brain_prompt": brain_prompt,
+            "m_path": m_path,
+            "m_name": m_name,
+            "m_kind": m_kind,
+            "retries": 0,
+        }
+
+        if not _is_network_available():
+            self._busy = True
+            self.bg_notifier.acquire_work_lock()
+            self._show_thinking()
+            self._schedule_net_retry(job)
+            return
+
+        self._run_job_thread(job)
+
+    def _finish_prompt(self, reply, media_path="", media_kind="", job=None):
+        r_low = str(reply or "").lower()
+        is_transient = (
+            "429" in r_low
+            or "resource_exhausted" in r_low
+            or "timed out" in r_low
+            or "network" in r_low
+            or "connection" in r_low
+        )
+        if job and is_transient and int(job.get("retries", 0)) < 5:
+            job["retries"] = int(job.get("retries", 0)) + 1
+            delay = min(12.0, 2.0 * job["retries"])
+            Clock.schedule_once(lambda dt, jb=job: self._run_job_thread(jb), delay)
+            return
+
+        if job and is_transient and not _is_network_available():
+            self._schedule_net_retry(job)
+            return
+
         self._hide_thinking()
         self._busy = False
         can_dl = self._is_thumbnail_or_video_output(reply, media_path=media_path, media_kind=media_kind)
@@ -1716,7 +2012,7 @@ class RedxScreen(BoxLayout):
             is_fg = True
         self.bg_notifier.notify_done(
             title="REDX",
-            body="काम पूरा हो गया है, क्लिक करके देखें।" if can_dl else "REDX का जवाब तैयार है, क्लिक करके देखें।",
+            body="काम पूरा हो गया है।" if can_dl else "REDX का जवाब तैयार है।",
             is_foreground=is_fg,
         )
         if not can_dl:
@@ -1750,12 +2046,18 @@ class RedxMainApp(App):
                 self._screen.bridge.set_app_foreground(True)
             except Exception:
                 pass
+            if getattr(self._screen, "_queued_job", None) and _is_network_available():
+                Clock.schedule_once(lambda dt: self._screen._poll_net_retry(0), 0.2)
             Clock.schedule_once(self._screen._scroll_end, 0.1)
 
     def on_pause(self):
         if self._screen:
             try:
                 self._screen.bridge.set_app_foreground(False)
+            except Exception:
+                pass
+            try:
+                self._screen._save_sessions()
             except Exception:
                 pass
             try:
@@ -1773,6 +2075,10 @@ class RedxMainApp(App):
         if self._screen:
             try:
                 self._screen.bridge.set_app_foreground(False)
+            except Exception:
+                pass
+            try:
+                self._screen._save_sessions()
             except Exception:
                 pass
             try:

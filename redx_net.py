@@ -33,6 +33,26 @@ def build_ssl_context(verify=True):
         return ctx
 
 
+def _extract_http_error_detail(err_obj):
+    code = getattr(err_obj, "code", 0) or 0
+    reason = ""
+    try:
+        raw_err = err_obj.read().decode("utf-8", errors="replace").strip()
+        if raw_err:
+            parsed = json.loads(raw_err)
+            if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
+                e_info = parsed["error"]
+                reason = (e_info.get("status") or e_info.get("message") or "").strip()
+            else:
+                reason = raw_err[:140]
+    except Exception:
+        pass
+    if not reason:
+        reason = str(getattr(err_obj, "reason", "") or "HTTP Error").strip()
+    reason = " ".join(reason.split())[:120]
+    return f"HTTP_{code}:{reason}"
+
+
 def post_json_with_retry(url, payload, timeout=25, max_attempts=3, ssl_ctx=None):
     try:
         ctx = ssl_ctx or build_ssl_context(verify=True)
@@ -42,6 +62,7 @@ def post_json_with_retry(url, payload, timeout=25, max_attempts=3, ssl_ctx=None)
     except Exception:
         return None, "SOFT_NET_UNSTABLE"
 
+    last_status = "SOFT_NET_UNSTABLE"
     for attempt in range(attempts):
         try:
             req = urllib.request.Request(
@@ -61,13 +82,16 @@ def post_json_with_retry(url, payload, timeout=25, max_attempts=3, ssl_ctx=None)
                 return None, "SOFT_NO_REPLY"
         except urllib.error.HTTPError as e:
             code = getattr(e, "code", 0)
+            last_status = _extract_http_error_detail(e)
             if code in (429, 500, 502, 503, 504) and attempt < attempts - 1:
                 time.sleep(min(2.0, 0.8 * (attempt + 1)))
                 continue
-            return None, "SOFT_API_BUSY"
-        except Exception:
+            return None, last_status
+        except Exception as e:
+            err_txt = " ".join(str(e).split())[:90]
+            last_status = f"NET_ERR:{err_txt}" if err_txt else "SOFT_NET_UNSTABLE"
             if attempt < attempts - 1:
                 time.sleep(min(2.0, 0.8 * (attempt + 1)))
                 continue
 
-    return None, "SOFT_NET_UNSTABLE"
+    return None, last_status

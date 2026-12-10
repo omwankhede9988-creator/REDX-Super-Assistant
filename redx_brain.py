@@ -30,6 +30,27 @@ FALLBACK_MODELS = [
     "gemini-2.0-flash-lite",
 ]
 
+EXCLUDED_MODEL_TOKENS = (
+    "audio",
+    "tts",
+    "live",
+    "image",
+    "imagen",
+    "veo",
+    "embedding",
+    "aqa",
+    "computer-use",
+)
+
+
+def _is_text_chat_model(model_name):
+    name = (model_name or "").strip().lower()
+    if not name or not name.startswith("gemini"):
+        return False
+    if any(tok in name for tok in EXCLUDED_MODEL_TOKENS):
+        return False
+    return True
+
 
 def _candidate_key_paths():
     rel_names = [
@@ -320,13 +341,16 @@ class RedxBrain:
                     continue
                 full_name = str(item.get("name") or "").strip()
                 short_name = full_name.split("/")[-1] if full_name else ""
-                if short_name and "gemini" in short_name and short_name not in found:
+                if _is_text_chat_model(short_name) and short_name not in found:
                     found.append(short_name)
 
             preferred = []
             for pref in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite"):
                 if pref in found and pref not in preferred:
                     preferred.append(pref)
+            for m in found:
+                if ("flash" in m or "pro" in m) and m not in preferred:
+                    preferred.append(m)
             for m in found:
                 if m not in preferred:
                     preferred.append(m)
@@ -415,7 +439,7 @@ class RedxBrain:
 
         models_to_try = []
         for m in discovered + [self._model] + FALLBACK_MODELS:
-            if m and m not in models_to_try:
+            if m and _is_text_chat_model(m) and m not in models_to_try:
                 models_to_try.append(m)
 
         last_err = "SOFT_NET_UNSTABLE"
@@ -433,9 +457,11 @@ class RedxBrain:
             else:
                 last_err = status
 
-            if "HTTP_404" not in str(last_err) and "NOT_FOUND" not in str(last_err):
-                if str(last_err).startswith(("HTTP_400", "HTTP_401", "HTTP_403", "HTTP_429")):
-                    break
+            st_str = str(last_err)
+            if "HTTP_404" in st_str or "NOT_FOUND" in st_str or "modalities" in st_str.lower():
+                continue
+            if st_str.startswith(("HTTP_400", "HTTP_401", "HTTP_403", "HTTP_429")):
+                break
 
         return None, last_err
 
@@ -484,3 +510,4 @@ class RedxBrain:
             out = f"{out} "
         self._last_reply = out
         return out
+

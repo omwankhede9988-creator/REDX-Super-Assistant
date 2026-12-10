@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import re
+import ssl
+import urllib.request
 from redx_chip import RedxChip
 from redx_net import build_ssl_context, post_json_with_retry
 
@@ -25,6 +27,8 @@ SYSTEM_PROMPT = (
 FALLBACK_MODELS = [
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
 ]
 
 
@@ -190,6 +194,7 @@ class RedxBrain:
         self._pending_alert = ""
         self._is_foreground = True
         self._last_reply = ""
+        self._discovered_models = None
         self._api_key = str(
             api_key
             or os.environ.get("GEMINI_API_KEY")
@@ -209,6 +214,7 @@ class RedxBrain:
 
     def set_api_key(self, key):
         self._api_key = str(key or "").strip()
+        self._discovered_models = None
 
     def set_app_foreground(self, is_foreground):
         self._is_foreground = bool(is_foreground)
@@ -292,6 +298,47 @@ class RedxBrain:
             parts.append("माहौल: " + " | ".join(self._memory["environment"][-2:]))
         return "\n".join(parts)
 
+    def _discover_available_models(self, ssl_ctx):
+        if self._discovered_models is not None:
+            return self._discovered_models
+        found = []
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models?key={self._api_key}"
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "REDX-Pro/5.0", "Connection": "close"},
+                method="GET",
+            )
+            with urllib.request.urlopen(req, timeout=20, context=ssl_ctx) as resp:
+                raw_text = resp.read().decode("utf-8", errors="replace")
+                data = json.loads(raw_text) if raw_text else {}
+            models_list = data.get("models") or [] if isinstance(data, dict) else []
+            for item in models_list:
+                if not isinstance(item, dict):
+                    continue
+                methods = item.get("supportedGenerationMethods") or []
+                if "generateContent" not in methods:
+                    continue
+                full_name = str(item.get("name") or "").strip()
+                short_name = full_name.split("/")[-1] if full_name else ""
+                if short_name and "gemini" in short_name and short_name not in found:
+                    found.append(short_name)
+
+            # Preferred flash models first if present
+            preferred = []
+            for pref in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite"):
+                if pref in found and pref not in preferred:
+                    preferred.append(pref)
+            for m in found:
+                if m not in preferred:
+                    preferred.append(m)
+            found = preferred
+        except Exception:
+            found = []
+
+        self._discovered_models = found
+        return found
+
     def _post_generate_content(self, model_name, payload, ssl_ctx):
         try:
             url = (
@@ -356,7 +403,12 @@ class RedxBrain:
         }
 
         ssl_ctx = build_ssl_context(verify=True)
-        models_to_try = [self._model] + [m for m in FALLBACK_MODELS if m != self._model]
+        discovered = self._discover_available_models(ssl_ctx)
+
+        models_to_try = []
+        for m in discovered + [self._model] + FALLBACK_MODELS:
+            if m and m not in models_to_try:
+                models_to_try.append(m)
 
         last_err = "SOFT_NET_UNSTABLE"
         for m_name in models_to_try:
@@ -365,6 +417,10 @@ class RedxBrain:
                 self._model = m_name
                 return reply, "OK"
             last_err = status
+            if "HTTP_404" not in str(status) and "NOT_FOUND" not in str(status):
+                # If key is invalid (400/403) or quota hit (429), stop looping across models
+                if str(status).startswith(("HTTP_400", "HTTP_401", "HTTP_403", "HTTP_429")):
+                    break
 
         return None, last_err
 
@@ -413,3 +469,4 @@ class RedxBrain:
             out = f"{out} "
         self._last_reply = out
         return out
+

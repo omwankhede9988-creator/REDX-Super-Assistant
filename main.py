@@ -465,7 +465,7 @@ def _open_inapp_video_player(video_path):
             player_widget = Image(source=thumb, size_hint=(1, 1), allow_stretch=True, keep_ratio=True)
             _safe_call(player_widget.reload)
         else:
-            player_widget = make_label(text="▶", font_size=36, bold=True, color=(1, 1, 1, 0.95), halign="center", size_hint_y=1)
+            player_widget = make_label(text="Play", font_size=22, bold=True, color=(1, 1, 1, 0.95), halign="center", size_hint_y=1)
 
     box.add_widget(player_widget)
 
@@ -1133,12 +1133,12 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
             self.add_widget(img)
 
         play_lbl = Label(
-            text="▶",
-            font_size=dp(38),
+            text="Play",
+            font_size=dp(18),
             bold=True,
             color=(1, 1, 1, 0.92),
             size_hint=(None, None),
-            size=(dp(64), dp(64)),
+            size=(dp(64), dp(36)),
             pos_hint={"center_x": 0.5, "center_y": 0.5},
         )
         self.add_widget(play_lbl)
@@ -1339,9 +1339,9 @@ class AttachmentChipCard(RoundedCard):
             _safe_call(img.reload)
             self.add_widget(img)
         else:
-            play_lbl = make_label(text="▶", font_size=18, bold=True, color=(0.55, 0.82, 1.0, 1), size_hint_y=None, height=dp(44))
+            play_lbl = make_label(text="Video", font_size=13, bold=True, color=(0.55, 0.82, 1.0, 1), size_hint_y=None, height=dp(44))
             play_lbl.size_hint_x = None
-            play_lbl.width = dp(44)
+            play_lbl.width = dp(48)
             self.add_widget(play_lbl)
 
         self.add_widget(BoxLayout())
@@ -1394,7 +1394,6 @@ class RedxScreen(FloatLayout):
         self._speaking_active = False
         self._retry_timer = None
         self._queued_job = None
-        self._tick_active = False
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
         self._sessions = self._load_sessions()
         self.bg_notifier = AndroidBackgroundNotifier()
@@ -1740,53 +1739,12 @@ class RedxScreen(FloatLayout):
             _safe_call(self.bridge.stop_speech)
             self.stop_btn.set_label("Resume")
         else:
+            _safe_call(setattr, self.bridge, "is_paused", False)
             nxt = _safe_call(self.bridge.resume_speech) or ""
             self.stop_btn.set_label("Stop")
             if nxt and not _is_call_active():
                 self._speaking_active = True
                 self.speaker.speak_chunk(nxt, auto_next=True)
-
-    def _toggle_tick(self, btn=None):
-        self._tick_active = not self._tick_active
-        if self._tick_active:
-            self.tick_btn.set_label("✓")
-            _trigger_tukkun_pulse(_get_android_activity(), duration_ms=55, amplitude=120)
-            if self._pending_media or (self.txt_input.text or "").strip():
-                self._send_text()
-        else:
-            self.tick_btn.set_label("✓")
-
-    def _open_app_download(self, btn=None):
-        link = (APK_DOWNLOAD_URL or os.environ.get("REDX_APK_URL") or "").strip()
-        if not link:
-            self._push_message(
-                "APK लिंक सेट नहीं है।",
-                is_user=False,
-                speak=False,
-                allow_download=False,
-            )
-            return
-
-        if HAS_ANDROID and autoclass:
-            try:
-                Intent = autoclass("android.content.Intent")
-                Uri = autoclass("android.net.Uri")
-                act = _get_android_activity()
-                if act:
-                    if link.startswith(("http://", "https://")):
-                        act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
-                        return
-                    if os.path.exists(link):
-                        intent = Intent(Intent.ACTION_VIEW)
-                        intent.setDataAndType(Uri.fromFile(autoclass("java.io.File")(link)), "application/vnd.android.package-archive")
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        act.startActivity(intent)
-                        return
-            except Exception:
-                pass
-
-        _safe_call(Clipboard.copy, link)
-        self._push_message(f"लिंक कॉपी हुआ: {link}", is_user=False, speak=False, allow_download=False)
 
     def _download_item(self, text_val, media_path="", media_kind=""):
         saved_path = _safe_call(
@@ -1877,28 +1835,6 @@ class RedxScreen(FloatLayout):
         title = make_label(text="REDX", font_size=22, bold=True, color=(1, 1, 1, 1), halign="left", size_hint_y=1)
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
 
-        self.tick_btn = PillButton(
-            text="✓",
-            width=42,
-            height=34,
-            bg=(0.12, 0.36, 0.24, 1),
-            border=(0.30, 0.80, 0.52, 0.65),
-            font_size=15,
-            radius=17,
-        )
-        self.tick_btn.bind(on_release=self._toggle_tick)
-
-        app_btn = PillButton(
-            text="App",
-            width=62,
-            height=34,
-            bg=(0.14, 0.24, 0.38, 1),
-            border=(0.35, 0.65, 0.98, 0.60),
-            font_size=12,
-            radius=17,
-        )
-        app_btn.bind(on_release=self._open_app_download)
-
         self.stop_btn = PillButton(
             text="Stop",
             width=76,
@@ -1912,8 +1848,6 @@ class RedxScreen(FloatLayout):
 
         top.add_widget(menu_btn)
         top.add_widget(title)
-        top.add_widget(self.tick_btn)
-        top.add_widget(app_btn)
         top.add_widget(self.stop_btn)
         self.main_col.add_widget(top)
 
@@ -2006,13 +1940,13 @@ class RedxScreen(FloatLayout):
         self.add_widget(self.main_col)
 
         self.down_btn = PillButton(
-            text="↓",
-            width=38,
-            height=38,
+            text="V",
+            width=36,
+            height=36,
             bg=(0.15, 0.20, 0.30, 0.95),
             border=(0.38, 0.64, 0.98, 0.70),
-            font_size=17,
-            radius=19,
+            font_size=14,
+            radius=18,
             pos_hint={"right": 0.96, "y": 0.11},
         )
         self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
@@ -2042,25 +1976,15 @@ class RedxScreen(FloatLayout):
                     pass
 
             try:
-                MediaStore = autoclass("android.provider.MediaStore")
-                gallery_uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                intent = Intent(Intent.ACTION_PICK, gallery_uri)
-                intent.setType("*/*")
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
-                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
-                _safe_call(intent.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                act.startActivityForResult(intent, self._req_media)
-                return
+                fb = Intent(Intent.ACTION_GET_CONTENT)
+                fb.addCategory(Intent.CATEGORY_OPENABLE)
+                fb.setType("*/*")
+                fb.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
+                fb.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
+                _safe_call(fb.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                act.startActivityForResult(fb, self._req_media)
             except Exception:
                 pass
-
-            fb = Intent(Intent.ACTION_GET_CONTENT)
-            fb.addCategory(Intent.CATEGORY_OPENABLE)
-            fb.setType("*/*")
-            fb.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
-            fb.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
-            _safe_call(fb.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            act.startActivityForResult(fb, self._req_media)
         except Exception:
             pass
 
@@ -2293,6 +2217,7 @@ class RedxScreen(FloatLayout):
             )
 
         if not is_user and speak and str(text or "").strip() and not _is_call_active():
+            _safe_call(setattr, self.bridge, "is_paused", False)
             self.stop_btn.set_label("Stop")
             first_chunk = _safe_call(self.bridge.prepare_speech, text) or ""
             if first_chunk:

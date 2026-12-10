@@ -42,14 +42,19 @@ def _extract_http_error_detail(err_obj):
             parsed = json.loads(raw_err)
             if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
                 e_info = parsed["error"]
-                reason = (e_info.get("status") or e_info.get("message") or "").strip()
+                st = str(e_info.get("status") or "").strip()
+                msg = str(e_info.get("message") or "").strip()
+                if st and msg:
+                    reason = f"{st}: {msg[:80]}"
+                else:
+                    reason = st or msg
             else:
                 reason = raw_err[:140]
     except Exception:
         pass
     if not reason:
         reason = str(getattr(err_obj, "reason", "") or "HTTP Error").strip()
-    reason = " ".join(reason.split())[:120]
+    reason = " ".join(reason.split())[:130]
     return f"HTTP_{code}:{reason}"
 
 

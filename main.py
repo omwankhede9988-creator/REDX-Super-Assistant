@@ -1952,6 +1952,16 @@ class RedxScreen(FloatLayout):
         self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
         self.add_widget(self.down_btn)
 
+    def _start_picker_safely(self, act, intent):
+        if not (act and intent):
+            return False
+        try:
+            _safe_call(intent.addFlags, autoclass("android.content.Intent").FLAG_GRANT_READ_URI_PERMISSION)
+            act.startActivityForResult(intent, self._req_media)
+            return True
+        except Exception:
+            return False
+
     def _pick_media(self, btn=None):
         if not (HAS_ANDROID and autoclass):
             return
@@ -1967,13 +1977,21 @@ class RedxScreen(FloatLayout):
             if int(BuildVersion.SDK_INT) >= 33:
                 try:
                     MediaStore = autoclass("android.provider.MediaStore")
-                    intent = Intent(MediaStore.ACTION_PICK_IMAGES)
-                    intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, max_pick)
-                    _safe_call(intent.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    act.startActivityForResult(intent, self._req_media)
-                    return
+                    pick_intent = Intent(MediaStore.ACTION_PICK_IMAGES)
+                    pick_intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, max_pick)
+                    if self._start_picker_safely(act, pick_intent):
+                        return
                 except Exception:
                     pass
+
+            try:
+                MediaStore = autoclass("android.provider.MediaStore")
+                img_pick = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+                img_pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
+                if self._start_picker_safely(act, img_pick):
+                    return
+            except Exception:
+                pass
 
             try:
                 fb = Intent(Intent.ACTION_GET_CONTENT)
@@ -1981,8 +1999,7 @@ class RedxScreen(FloatLayout):
                 fb.setType("*/*")
                 fb.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
                 fb.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
-                _safe_call(fb.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                act.startActivityForResult(fb, self._req_media)
+                self._start_picker_safely(act, fb)
             except Exception:
                 pass
         except Exception:

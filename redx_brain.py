@@ -2,7 +2,6 @@ import hashlib
 import json
 import os
 import re
-import ssl
 import urllib.request
 from redx_chip import RedxChip
 from redx_net import build_ssl_context, post_json_with_retry
@@ -324,7 +323,6 @@ class RedxBrain:
                 if short_name and "gemini" in short_name and short_name not in found:
                     found.append(short_name)
 
-            # Preferred flash models first if present
             preferred = []
             for pref in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite"):
                 if pref in found and pref not in preferred:
@@ -391,11 +389,21 @@ class RedxBrain:
             "parts": [{"text": msg}],
         })
 
-        payload = {
+        payload_with_sys = {
             "system_instruction": {
                 "parts": [{"text": SYSTEM_PROMPT}],
             },
             "contents": contents,
+            "generationConfig": {
+                "temperature": 0.65,
+                "maxOutputTokens": 1200,
+            },
+        }
+
+        payload_plain = {
+            "contents": [
+                {"role": "user", "parts": [{"text": f"{SYSTEM_PROMPT}\n\n{msg}"}]}
+            ],
             "generationConfig": {
                 "temperature": 0.65,
                 "maxOutputTokens": 1200,
@@ -412,14 +420,21 @@ class RedxBrain:
 
         last_err = "SOFT_NET_UNSTABLE"
         for m_name in models_to_try:
-            reply, status = self._post_generate_content(m_name, payload, ssl_ctx)
+            reply, status = self._post_generate_content(m_name, payload_with_sys, ssl_ctx)
             if reply:
                 self._model = m_name
                 return reply, "OK"
-            last_err = status
-            if "HTTP_404" not in str(status) and "NOT_FOUND" not in str(status):
-                # If key is invalid (400/403) or quota hit (429), stop looping across models
-                if str(status).startswith(("HTTP_400", "HTTP_401", "HTTP_403", "HTTP_429")):
+            if "INVALID_ARGUMENT" in str(status) or "HTTP_400" in str(status):
+                reply2, status2 = self._post_generate_content(m_name, payload_plain, ssl_ctx)
+                if reply2:
+                    self._model = m_name
+                    return reply2, "OK"
+                last_err = status2
+            else:
+                last_err = status
+
+            if "HTTP_404" not in str(last_err) and "NOT_FOUND" not in str(last_err):
+                if str(last_err).startswith(("HTTP_400", "HTTP_401", "HTTP_403", "HTTP_429")):
                     break
 
         return None, last_err
@@ -469,4 +484,3 @@ class RedxBrain:
             out = f"{out} "
         self._last_reply = out
         return out
-

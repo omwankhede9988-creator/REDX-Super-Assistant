@@ -1648,18 +1648,18 @@ class RedxScreen(FloatLayout):
 
         self.add_widget(self.main_col)
 
-        self.down_btn = PillButton(
+        self.center_down_btn = PillButton(
             text="↓",
-            width=38,
-            height=38,
-            bg=(0.15, 0.20, 0.30, 0.95),
-            border=(0.38, 0.64, 0.98, 0.70),
+            width=36,
+            height=36,
+            bg=(0.14, 0.22, 0.34, 0.95),
+            border=(0.35, 0.65, 0.98, 0.65),
             font_size=16,
-            radius=19,
-            pos_hint={"right": 0.96, "y": 0.11},
+            radius=18,
+            pos_hint={"center_x": 0.5, "y": 0.105},
         )
-        self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
-        self.add_widget(self.down_btn)
+        self.center_down_btn.bind(on_release=lambda b: self._scroll_end(0))
+        self.add_widget(self.center_down_btn)
 
     def _pick_media(self, btn=None):
         if not (HAS_ANDROID and autoclass):

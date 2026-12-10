@@ -398,10 +398,8 @@ class RedxBrain:
             out_text = ai_reply
         elif status == "NO_KEY":
             out_text = "REDX को API Key नहीं मिली (`assets/gemini_key.txt` या `GEMINI_API_KEY` जाँचें)।"
-        elif status == "SOFT_API_BUSY":
-            out_text = "Gemini API से अस्वीकृति या व्यस्त स्थिति मिली — API Key और कोटा जाँचें।"
         else:
-            out_text = "Gemini से लाइव कनेक्शन पूरा नहीं हो सका — कृपया नेटवर्क जाँचकर दोबारा कोशिश करें।"
+            out_text = f"Gemini कॉल स्थिति: {status}"
 
         self.notify_status("done", "जवाब तैयार", m_name, force_background_alert=bool(quick_exit))
 

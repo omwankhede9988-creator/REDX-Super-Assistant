@@ -38,6 +38,7 @@ except Exception:
     HAS_ANDROID = False
 
 APK_DOWNLOAD_URL = ""
+JOB_TIMEOUT_SEC = 35.0
 
 Window.clearcolor = (0.042, 0.046, 0.060, 1)
 Window.softinput_mode = "pan"
@@ -1180,6 +1181,8 @@ class RedxScreen(FloatLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._busy = False
+        self._job_gen = 0
+        self._job_timeout_ev = None
         self._thinking_row = None
         self._pending_media = []
         self._req_media = 9931
@@ -1202,6 +1205,29 @@ class RedxScreen(FloatLayout):
         self._build()
         self._bind_system()
         self._load_session_into_feed(self._active_session_id)
+
+    def _clear_job_timeout(self):
+        if self._job_timeout_ev is not None:
+            try:
+                self._job_timeout_ev.cancel()
+            except Exception:
+                pass
+            self._job_timeout_ev = None
+
+    def _force_reset_busy(self, msg="जवाब आने में देर हो रही थी, दोबारा कोशिश करें।"):
+        self._clear_job_timeout()
+        self._queued_job = None
+        if self._retry_timer is not None:
+            try:
+                self._retry_timer.cancel()
+            except Exception:
+                pass
+            self._retry_timer = None
+        self._hide_thinking()
+        self._busy = False
+        self.bg_notifier.release_work_lock()
+        if msg:
+            self._push_message(msg, is_user=False, speak=False, allow_download=False)
 
     def _load_sessions(self):
         try:
@@ -1399,6 +1425,12 @@ class RedxScreen(FloatLayout):
             self._speaking_active = False
 
     def _toggle_stop_resume(self, btn=None):
+        if self._busy:
+            self._job_gen += 1
+            self._force_reset_busy("रोक दिया गया। अब आप नया मैसेज भेज सकते हैं।")
+            self.stop_btn.set_label("Stop")
+            return
+
         if not getattr(self.bridge, "is_paused", False):
             self._speaking_active = False
             self.speaker.stop()
@@ -1648,18 +1680,18 @@ class RedxScreen(FloatLayout):
 
         self.add_widget(self.main_col)
 
-        self.center_down_btn = PillButton(
+        self.down_btn = PillButton(
             text="↓",
-            width=36,
-            height=36,
-            bg=(0.14, 0.22, 0.34, 0.95),
-            border=(0.35, 0.65, 0.98, 0.65),
+            width=38,
+            height=38,
+            bg=(0.15, 0.20, 0.30, 0.95),
+            border=(0.38, 0.64, 0.98, 0.70),
             font_size=16,
-            radius=18,
-            pos_hint={"center_x": 0.5, "y": 0.105},
+            radius=19,
+            pos_hint={"right": 0.96, "y": 0.11},
         )
-        self.center_down_btn.bind(on_release=lambda b: self._scroll_end(0))
-        self.add_widget(self.center_down_btn)
+        self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
+        self.add_widget(self.down_btn)
 
     def _pick_media(self, btn=None):
         if not (HAS_ANDROID and autoclass):
@@ -1910,9 +1942,16 @@ class RedxScreen(FloatLayout):
             self._run_job_thread(job)
 
     def _run_job_thread(self, job):
+        self._job_gen += 1
+        gen = self._job_gen
         self._busy = True
         self.bg_notifier.acquire_work_lock()
         self._show_thinking()
+        self._clear_job_timeout()
+        self._job_timeout_ev = Clock.schedule_once(
+            lambda dt, g=gen: self._force_reset_busy("सर्वर से जवाब आने में टाइमआउट हो गया। कृपया दोबारा भेजें।") if self._job_gen == g and self._busy else None,
+            JOB_TIMEOUT_SEC,
+        )
 
         brain_prompt = job["brain_prompt"]
         m_path = job["m_path"]
@@ -1929,9 +1968,9 @@ class RedxScreen(FloatLayout):
                 )
             except Exception as e:
                 res = f"REDX error: {type(e).__name__}: {e}"
-            Clock.schedule_once(lambda dt, r=res, mp=m_path, mk=m_kind, jb=job: self._finish_prompt(r, mp, mk, jb), 0)
+            Clock.schedule_once(lambda dt, r=res, mp=m_path, mk=m_kind, jb=job, g=gen: self._finish_prompt(r, mp, mk, jb, g), 0)
 
-        threading.Thread(target=_worker, daemon=False).start()
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _handle_prompt(self, prompt):
         if self._busy:
@@ -1983,18 +2022,30 @@ class RedxScreen(FloatLayout):
 
         self._run_job_thread(job)
 
-    def _finish_prompt(self, reply, media_path="", media_kind="", job=None):
+    def _finish_prompt(self, reply, media_path="", media_kind="", job=None, gen=None):
+        if gen is not None and gen != self._job_gen:
+            return
+
         r_low = str(reply or "").lower()
-        is_transient = (
-            "429" in r_low
-            or "resource_exhausted" in r_low
-            or "timed out" in r_low
-            or "network" in r_low
-            or "connection" in r_low
-        )
-        if job and is_transient and int(job.get("retries", 0)) < 5:
+        is_quota = ("429" in r_low) or ("resource_exhausted" in r_low) or ("quota" in r_low)
+        is_transient = ("timed out" in r_low) or ("network" in r_low) or ("connection" in r_low)
+
+        if is_quota:
+            self._clear_job_timeout()
+            self._hide_thinking()
+            self._busy = False
+            self.bg_notifier.release_work_lock()
+            self._push_message(
+                "API कोटा / रेट लिमिट खत्म हो गया है। कृपया अपना प्लान/कोटा चेक करके थोड़ी देर बाद प्रयास करें।",
+                is_user=False,
+                speak=False,
+                allow_download=False,
+            )
+            return
+
+        if job and is_transient and int(job.get("retries", 0)) < 3:
             job["retries"] = int(job.get("retries", 0)) + 1
-            delay = min(12.0, 2.0 * job["retries"])
+            delay = min(8.0, 2.0 * job["retries"])
             Clock.schedule_once(lambda dt, jb=job: self._run_job_thread(jb), delay)
             return
 
@@ -2002,6 +2053,7 @@ class RedxScreen(FloatLayout):
             self._schedule_net_retry(job)
             return
 
+        self._clear_job_timeout()
         self._hide_thinking()
         self._busy = False
         can_dl = self._is_thumbnail_or_video_output(reply, media_path=media_path, media_kind=media_kind)

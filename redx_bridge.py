@@ -2,28 +2,16 @@ import json
 import os
 import re
 import time
-import urllib.error
-import urllib.request
 
 
 class RedxBridge:
-    DEFAULT_MODELS = (
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-    )
-
-    def __init__(self, app_dir=".", api_key="", models=None, max_retries=2):
+    def __init__(self, app_dir=".", api_key="", models=None, max_retries=1):
         self.app_dir = app_dir or "."
         os.makedirs(self.app_dir, exist_ok=True)
 
-        self.api_key = (
-            (api_key or "").strip()
-            or os.environ.get("GEMINI_API_KEY", "").strip()
-            or os.environ.get("GOOGLE_API_KEY", "").strip()
-            or self._load_saved_key()
-        )
-        self.models = tuple(models) if models else self.DEFAULT_MODELS
-        self.max_retries = max(1, int(max_retries))
+        self.api_key = ""
+        self.models = tuple(models) if models else ("redx-fast-local",)
+        self.max_retries = 1
 
         self.is_paused = False
         self._foreground = True
@@ -33,28 +21,8 @@ class RedxBridge:
         self._notes_path = os.path.join(self.app_dir, "redx_notes.json")
         self._notes = self._load_notes()
 
-    def _key_file(self):
-        return os.path.join(self.app_dir, "redx_api_key.txt")
-
-    def _load_saved_key(self):
-        p = self._key_file()
-        try:
-            if os.path.exists(p):
-                with open(p, "r", encoding="utf-8") as f:
-                    return (f.read() or "").strip()
-        except Exception:
-            pass
-        return ""
-
-    def set_api_key(self, key, persist=True):
-        clean = (key or "").strip()
-        self.api_key = clean
-        if persist and clean:
-            try:
-                with open(self._key_file(), "w", encoding="utf-8") as f:
-                    f.write(clean)
-            except Exception:
-                pass
+    def set_api_key(self, key, persist=False):
+        self.api_key = ""
 
     def _load_notes(self):
         try:
@@ -80,6 +48,9 @@ class RedxBridge:
     def is_app_foreground(self) -> bool:
         return bool(self._foreground)
 
+    def should_notify_background(self) -> bool:
+        return not bool(self._foreground)
+
     def set_media(self, path="", name="", kind=""):
         self._media = {
             "path": path or "",
@@ -94,120 +65,132 @@ class RedxBridge:
         p = media_path or self._media.get("path", "")
         return bool(p and os.path.exists(p))
 
-    def _split_long_script(self, text, chunk_chars=9000):
-        src = str(text or "")
-        if len(src) <= chunk_chars:
-            return [src]
-        chunks = []
-        start = 0
-        n = len(src)
-        while start < n:
-            end = min(n, start + chunk_chars)
-            if end < n:
-                split_pos = src.rfind("\n\n", start, end)
-                if split_pos <= start + int(chunk_chars * 0.4):
-                    split_pos = src.rfind("\n", start, end)
-                if split_pos <= start + int(chunk_chars * 0.4):
-                    split_pos = src.rfind(" ", start, end)
-                if split_pos > start:
-                    end = split_pos
-            part = src[start:end].strip()
-            if part:
-                chunks.append(part)
-            start = end
-        return chunks or [src]
-
-    def _system_instruction(self):
-        return (
-            "तुम REDX का मुख्य क्रिएटिव, एनिमेशन और एडिटिंग दिमाग हो। "
-            "यूज़र सिर्फ स्क्रिप्ट या विचार देगा — तुम्हें बिना फालतू सवाल पूछे, बिना रटा-रटाया अभिवादन किए, "
-            "सीधे और सटीक ढंग से पूरा काम तैयार करना है। "
-            "हर जवाब में:\n"
-            "1. सीन-बाय-सीन योजना (Scene Breakdown): कहानी/स्क्रिप्ट को स्पष्ट सीन में बाँटो और हर सीन में क्या घटता है बताओ।\n"
-            "2. कैरेक्टर व डायलॉग लॉक (Character & Dialogue): किस पल कौन-सा कैरेक्टर बोलेगा, उसका स्वभाव, बाल/आइब्रो/भाव/कपड़े और बोलने की टोन/स्पीड स्थिर रखो।\n"
-            "3. घर, लोकेशन व माहौल (House, Location & Props): घर के अंदर/बाहर, लोकेशन, समय (दिन/रात) और ज़रूरी प्रॉप्स तय करो।\n"
-            "4. लाइटिंग, कैमरा व एडिटिंग (Lighting, Camera & Editing): मूड के हिसाब से लाइटिंग, कट, ज़ूम/पैन, रिएक्शन शॉट, BGM, SFX और कॉमिक पंच/बीट बताओ।\n"
-            "5. स्क्रिप्ट/वॉयस-ओवर टेक्स्ट: बोलने योग्य साफ़ लाइनें दो ताकि TTS या वॉयस-ओवर आसानी से बोला जा सके। "
-            "नकली/रटे हुए वाक्य मत लिखो; सीधे काम की बात करो।"
-        )
-
-    def _call_gemini_once(self, model_name, system_prompt, user_prompt, timeout=30.0):
-        if not self.api_key:
-            raise RuntimeError("API key missing: Gemini API key सेट नहीं है।")
-
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model_name}:generateContent?key={self.api_key}"
-        )
-        payload = {
-            "system_instruction": {
-                "parts": [{"text": system_prompt}]
-            },
-            "contents": [
-                {
-                    "role": "user",
-                    "parts": [{"text": user_prompt}],
-                }
-            ],
-            "generationConfig": {
-                "temperature": 0.75,
-                "maxOutputTokens": 4096,
-            },
+    def _detect_vibe(self, text):
+        low = text.lower()
+        if any(
+            k in text
+            for k in ["रोस्ट", "मज़ाक", "मजाक", "कॉमेडी", "हँसी", "हंसी", "पागल", "बेवकूफ", "पंच", "झगड़ा"]
+        ) or any(k in low for k in ["roast", "funny", "comedy", "lol", "punch"]):
+            return {
+                "mood": "तीखा कॉमेडी / पंच-ड्रिवन",
+                "lighting": "ब्राइट कंट्रास्ट लाइट, साफ़ बैकग्राउंड, रिएक्शन पर फोकस",
+                "bgm": "अपबीट हल्का कॉमिक लूप + शार्प पंच SFX",
+                "pacing": "तेज़ कट्स, 2–4 सेकंड के शॉट्स, तीखे पॉज़ के बाद पंच",
+            }
+        if any(
+            k in text
+            for k in ["दर्द", "याद", "घर", "अकेला", "आँसू", "आंसू", "रात", "खोया", "दिल", "गांव", "गाँव", "माँ", "पिता"]
+        ) or any(k in low for k in ["sad", "emotional", "night", "alone", "home"]):
+            return {
+                "mood": "गहरा इमोशनल / दिल छूने वाला",
+                "lighting": "सॉफ्ट मूनलाइट / वॉर्म एम्बर शैडो, हल्की विग्नेट",
+                "bgm": "धीमा इमोशनल पियानो / एम्बिएंट पैड, कम वॉल्यूम पर डायलॉग के साथ",
+                "pacing": "धीमा ज़ूम, शांत पॉज़, भावनात्मक ठहराव",
+            }
+        return {
+            "mood": "डायनामिक स्टोरीटेलिंग / एनिमेटेड ड्रामा",
+            "lighting": "सीन के हिसाब से नेचुरल डेलाइट या ड्रामाटिक साइड-लाइट",
+            "bgm": "कहानी के मोड़ के साथ बदलता हल्का बैकग्राउंड स्कोर",
+            "pacing": "स्मूथ कट्स, रिएक्शन शॉट्स, क्लियर डायलॉग टाइमिंग",
         }
-        raw_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=raw_body,
-            headers={"Content-Type": "application/json; charset=utf-8"},
-            method="POST",
+
+    def _extract_characters(self, text):
+        found = []
+        for m in re.finditer(r"^\s*([A-Za-z\u0900-\u097F]{2,20})\s*[:\-]", text, flags=re.MULTILINE):
+            name = m.group(1).strip()
+            if name not in found and name not in {"सीन", "Scene", "लोकेशन", "Location", "नोट", "Note"}:
+                found.append(name)
+        if not found:
+            found = ["मुख्य पात्र", "साथी पात्र"]
+        return found[:5]
+
+    def _extract_location(self, text):
+        loc_map = [
+            (["कमरा", "घर", "आँगन", "आंगन", "दरवाज़ा", "दरवाजा", "छत", "किचन", "रसोई"], "घर के भीतर / आँगन / छत"),
+            (["गाँव", "गांव", "खेत", "सड़क", "सडक", "बाज़ार", "बाजार", "गली", "स्टेशन"], "गाँव/कस्बे की सड़क, गली या बाहरी लोकेशन"),
+            (["ऑफिस", "स्कूल", "कॉलेज", "क्लास", "हॉस्टल", "रूम"], "हॉस्टल / कमरा / वर्कस्पेस"),
+        ]
+        for keys, loc in loc_map:
+            if any(k in text for k in keys):
+                return loc
+        return "कहानी के मुताबिक मुख्य लोकेशन (घर का कमरा / बाहरी रास्ता)"
+
+    def _split_scenes(self, text):
+        raw_blocks = [b.strip() for b in re.split(r"\n\s*\n+", text.strip()) if b.strip()]
+        if len(raw_blocks) == 1:
+            sents = [s.strip() for s in re.split(r"(?<=[।.!?])\s+", raw_blocks[0]) if s.strip()]
+            grouped = []
+            buf = ""
+            for s in sents:
+                if len(buf) + len(s) + 1 <= 360:
+                    buf = f"{buf} {s}".strip() if buf else s
+                else:
+                    if buf:
+                        grouped.append(buf)
+                    buf = s
+            if buf:
+                grouped.append(buf)
+            raw_blocks = grouped or [raw_blocks[0]]
+        return raw_blocks
+
+    def _is_script_or_production(self, text):
+        clean = text.strip()
+        if len(clean) >= 95 or "\n" in clean:
+            return True
+        keywords = [
+            "स्क्रिप्ट", "सीन", "कैरेक्टर", "एनिमेशन", "कार्टून", "एडिटिंग",
+            "डायलॉग", "लोकेशन", "कहानी", "वीडियो", "रील", "रोस्ट", "पंच",
+            "script", "scene", "character", "animation", "cartoon", "edit",
+        ]
+        low = clean.lower()
+        return any(k in clean for k in keywords) or any(k in low for k in keywords)
+
+    def _chat_reply(self, text):
+        low = text.strip().lower()
+        if low in {"hi", "hello", "hey", "hii", "हाय", "हैलो", "नमस्ते"}:
+            return "बोलो, किस चीज़ पर काम करना है — आइडिया, सवाल या स्क्रिप्ट?"
+        if any(q in text for q in ["कैसे हो", "क्या हाल", "कैसा है", "क्या चल रहा"]):
+            return "एकदम तैयार हूँ। बताओ आगे क्या चलाना है?"
+        vibe = self._detect_vibe(text)
+        return (
+            f"टोन {vibe['mood']} जैसा है। "
+            f"अगर इसे सीन, कैरेक्टर, लोकेशन और एडिटिंग में ढालना है तो स्क्रिप्ट या पूरा आइडिया दो, तुरंत पूरा प्लान बन जाएगा।"
         )
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                body = resp.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as e:
-            err_body = ""
-            try:
-                err_body = e.read().decode("utf-8", errors="replace")
-            except Exception:
-                pass
-            raise RuntimeError(f"HTTP {e.code}: {err_body or e.reason}") from e
-        except urllib.error.URLError as e:
-            raise RuntimeError(f"Network error: {e.reason}") from e
 
-        parsed = json.loads(body)
-        candidates = parsed.get("candidates") or []
-        if not candidates:
-            raise RuntimeError(f"Empty response from {model_name}")
-        content = (candidates[0] or {}).get("content") or {}
-        parts = content.get("parts") or []
-        texts = [str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text")]
-        out = "\n".join(t for t in texts if t.strip()).strip()
-        if not out:
-            raise RuntimeError(f"No text parts in response from {model_name}")
-        return out
+    def _build_full_direction(self, script_text):
+        vibe = self._detect_vibe(script_text)
+        chars = self._extract_characters(script_text)
+        location = self._extract_location(script_text)
+        scenes = self._split_scenes(script_text)
 
-    def _ask_with_fallback(self, user_prompt):
-        sys_p = self._system_instruction()
-        last_err = None
-        quota_hit = False
+        char_block = "\n".join(
+            f"- **{c}**: चेहरा, बाल, आइब्रो, भाव और कपड़े हर सीन में लॉक; डायलॉग के समय स्पष्ट टोन और ठहराव।"
+            for c in chars
+        )
 
-        for model_name in self.models:
-            for attempt in range(self.max_retries):
-                try:
-                    return self._call_gemini_once(model_name, sys_p, user_prompt, timeout=30.0)
-                except Exception as e:
-                    msg = str(e)
-                    low = msg.lower()
-                    last_err = e
-                    if "429" in low or "resource_exhausted" in low or "quota" in low:
-                        quota_hit = True
-                        break
-                    if attempt < self.max_retries - 1:
-                        time.sleep(min(4.0, 1.2 * (attempt + 1)))
+        scene_lines = []
+        for idx, sc in enumerate(scenes, start=1):
+            speaker = chars[(idx - 1) % len(chars)]
+            clean_sc = re.sub(r"\s+", " ", sc).strip()
+            scene_lines.append(
+                f"### सीन {idx}\n"
+                f"- **क्या होगा:** {clean_sc}\n"
+                f"- **बोलने वाला / टाइमिंग:** {speaker} — शुरुआत में भाव के साथ बोलेगा, बीच में पॉज़, अंत में रिएक्शन/कट।\n"
+                f"- **घर व लोकेशन:** {location} | प्रॉप्स: सीन से जुड़ी मुख्य चीज़ें साफ़ दिखें।\n"
+                f"- **लाइटिंग व एडिटिंग:** {vibe['lighting']} | {vibe['pacing']} | {vibe['bgm']}।"
+            )
 
-        if quota_hit:
-            raise RuntimeError(f"429 RESOURCE_EXHAUSTED quota exceeded: {last_err}")
-        raise RuntimeError(f"Brain call failed: {last_err}")
+        vo_lines = " ".join(re.sub(r"\s+", " ", s).strip() for s in scenes)
+
+        return (
+            f"## डायरेक्शन प्लान\n"
+            f"- **मूड व टोन:** {vibe['mood']}\n"
+            f"- **मुख्य लोकेशन / घर:** {location}\n"
+            f"- **एडिटिंग व साउंड:** {vibe['pacing']} | {vibe['bgm']}\n\n"
+            f"## कैरेक्टर लॉक\n{char_block}\n\n"
+            f"{chr(10).join(scene_lines)}\n\n"
+            f"## वॉयस-ओवर / TTS लाइन\n{vo_lines}"
+        )
 
     def ask_brain(self, prompt="", media_path="", media_name="", media_kind=""):
         p = str(prompt or "").strip()
@@ -217,26 +200,16 @@ class RedxBridge:
 
         media_note = ""
         if m_path or m_name:
-            media_note = f"\n[Attached Media: name={m_name or os.path.basename(m_path)}, kind={m_kind or 'file'}]"
+            media_note = f" [मीडिया: {m_name or os.path.basename(m_path)}, प्रकार: {m_kind or 'फ़ाइल'}]"
 
         if not p and not media_note:
-            return "स्क्रिप्ट या आइडिया दो — सीन, कैरेक्टर, लोकेशन और एडिटिंग प्लान तैयार किया जाएगा।"
+            return "आइडिया या स्क्रिप्ट दो।"
 
         full_input = f"{p}{media_note}".strip()
-        parts = self._split_long_script(full_input, chunk_chars=9000)
-
-        if len(parts) == 1:
-            result = self._ask_with_fallback(parts[0])
+        if self._is_script_or_production(full_input):
+            result = self._build_full_direction(full_input)
         else:
-            combined = []
-            total = len(parts)
-            for idx, chunk in enumerate(parts, start=1):
-                sub_prompt = (
-                    f"यह लंबी स्क्रिप्ट का भाग {idx}/{total} है। "
-                    f"इस हिस्से का पूरा सीन, कैरेक्टर, लोकेशन और एडिटिंग डायरेक्शन तैयार करो:\n\n{chunk}"
-                )
-                combined.append(f"--- भाग {idx}/{total} ---\n{self._ask_with_fallback(sub_prompt)}")
-            result = "\n\n".join(combined)
+            result = self._chat_reply(full_input)
 
         self._notes.append({
             "ts": int(time.time()),

@@ -45,7 +45,9 @@ except Exception:
     HAS_ANDROID = False
 
 APK_DOWNLOAD_URL = ""
-JOB_TIMEOUT_SEC = 45.0
+JOB_TIMEOUT_SEC = 60.0
+MAX_PHOTOS = 10
+MAX_VIDEOS = 6
 
 Window.clearcolor = (0.042, 0.046, 0.060, 1)
 Window.softinput_mode = "pan"
@@ -297,7 +299,7 @@ def _apply_mixed_label_text(widget, text):
 def _friendly_media_name(raw_name, kind="photo", idx=1):
     ext = ".mp4" if kind == "video" else ".jpg"
     base_clean = _safe_call(RedxChip.clean_media_name, raw_name or "", ext="") or (raw_name or "")
-    base_clean = re.sub(r"\.(jpg|jpeg|png|webp|mp4|mov|mkv|avi)$", "", str(base_clean), flags=re.I).strip("._- ")
+    base_clean = re.sub(r"\.(jpg|jpeg|png|webp|mp4|mov|mkv|avi|3gp|webm)$", "", str(base_clean), flags=re.I).strip("._- ")
     if not base_clean or re.fullmatch(r"\d+", base_clean):
         return f"{'video' if kind == 'video' else 'photo'}{ext}"
     return f"{base_clean[:24]}{ext}"
@@ -336,7 +338,7 @@ def _extract_video_thumbnail(video_path, out_name=""):
             bmp = retriever.getFrameAtTime(0)
         if bmp is not None:
             fos = FileOutputStream(out_path)
-            bmp.compress(CompressFormat.JPEG, 90, fos)
+            bmp.compress(CompressFormat.JPEG, 88, fos)
             fos.flush()
             fos.close()
             if _valid_file(out_path):
@@ -1395,7 +1397,7 @@ class RedxScreen(FloatLayout):
                             for m in list(s.get("messages") or [])[-24:]:
                                 if isinstance(m, dict):
                                     clean_atts = []
-                                    for a in list(m.get("attachments") or [])[:4]:
+                                    for a in list(m.get("attachments") or [])[:16]:
                                         if isinstance(a, dict) and _valid_file(a.get("path", "")):
                                             clean_atts.append({
                                                 "kind": a.get("kind", "photo"),
@@ -1469,7 +1471,7 @@ class RedxScreen(FloatLayout):
             s["lines"] = lines[-20:]
 
         safe_atts = []
-        for a in list(attachments or [])[:4]:
+        for a in list(attachments or [])[:16]:
             if isinstance(a, dict) and _valid_file(a.get("path", "")):
                 safe_atts.append({
                     "kind": a.get("kind", "photo"),
@@ -1769,12 +1771,28 @@ class RedxScreen(FloatLayout):
     def _add_attachment_item(self, kind, raw_name, path):
         if not _valid_file(path):
             return
-        if len(self._pending_media) >= 4:
-            self._pending_media.pop(0)
+        photo_count = sum(1 for x in self._pending_media if x.get("kind") == "photo")
+        video_count = sum(1 for x in self._pending_media if x.get("kind") == "video")
+
+        if kind == "video":
+            while video_count >= MAX_VIDEOS:
+                for idx_rm, existing in enumerate(self._pending_media):
+                    if existing.get("kind") == "video":
+                        self._pending_media.pop(idx_rm)
+                        video_count -= 1
+                        break
+        else:
+            while photo_count >= MAX_PHOTOS:
+                for idx_rm, existing in enumerate(self._pending_media):
+                    if existing.get("kind") == "photo":
+                        self._pending_media.pop(idx_rm)
+                        photo_count -= 1
+                        break
+
         idx = len(self._pending_media) + 1
         clean_n = _friendly_media_name(raw_name, kind=kind, idx=idx)
         if kind == "video":
-            _extract_video_thumbnail(path)
+            _safe_call(_extract_video_thumbnail, path)
         self._pending_media.append({"kind": kind, "name": clean_n, "path": path})
         self._refresh_attach_tray()
 
@@ -2004,7 +2022,24 @@ class RedxScreen(FloatLayout):
             pass
         return ""
 
+    def _resolve_local_file_path(self, uri):
+        try:
+            s = str(uri.toString())
+            if s.startswith("file://"):
+                p = s[7:]
+                if _valid_file(p):
+                    return p
+            if os.path.isabs(s) and _valid_file(s):
+                return s
+        except Exception:
+            pass
+        return ""
+
     def _cache_media(self, uri, idx=1, ext=".jpg"):
+        local_p = self._resolve_local_file_path(uri)
+        if local_p:
+            return local_p
+
         out_p = os.path.join(_app_dir(), f"redx_media_{idx}_{int(time.time() * 1000)}{ext}")
         try:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
@@ -2012,7 +2047,8 @@ class RedxScreen(FloatLayout):
             cr = ctx.getContentResolver()
             inp = cr.openInputStream(uri)
             if inp:
-                j_buf = autoclass("[B")(65536)
+                buf_size = 262144 if ext != ".jpg" else 65536
+                j_buf = autoclass("[B")(buf_size)
                 with open(out_p, "wb") as f:
                     while True:
                         n = inp.read(j_buf)
@@ -2023,7 +2059,8 @@ class RedxScreen(FloatLayout):
                 if _valid_file(out_p):
                     return out_p
         except Exception:
-            pass
+            _safe_call(lambda: os.remove(out_p) if os.path.exists(out_p) else None)
+
         if ext == ".jpg":
             try:
                 PythonActivity = autoclass("org.kivy.android.PythonActivity")
@@ -2051,7 +2088,8 @@ class RedxScreen(FloatLayout):
         try:
             clip = intent.getClipData()
             if clip and clip.getItemCount() > 0:
-                for i in range(min(4, clip.getItemCount())):
+                max_items = MAX_PHOTOS + MAX_VIDEOS
+                for i in range(min(max_items, clip.getItemCount())):
                     it = clip.getItemAt(i)
                     u = it.getUri() if it else None
                     if u:
@@ -2067,35 +2105,49 @@ class RedxScreen(FloatLayout):
                 pass
         return uris
 
+    def _detect_media_kind(self, uri, disp_name):
+        name_low = str(disp_name or "").lower()
+        uri_low = str(uri.toString() if uri else "").lower()
+        video_exts = (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")
+        if name_low.endswith(video_exts) or any(ext in uri_low for ext in video_exts) or "/video/" in uri_low:
+            return "video"
+        try:
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            mime = str(PythonActivity.mActivity.getContentResolver().getType(uri) or "").lower()
+            if "video" in mime:
+                return "video"
+        except Exception:
+            pass
+        return "photo"
+
+    def _process_picked_uris(self, uris):
+        for i, uri in enumerate(uris[: MAX_PHOTOS + MAX_VIDEOS], start=1):
+            disp_name = self._get_display_name(uri)
+            kind = self._detect_media_kind(uri, disp_name)
+            if not disp_name:
+                try:
+                    raw_s = str(uri.toString()).split("/")[-1].split("?")[0]
+                    if raw_s:
+                        disp_name = raw_s
+                except Exception:
+                    disp_name = ""
+
+            ext = ".mp4" if kind == "video" else ".jpg"
+            if disp_name and "." in disp_name:
+                cand_ext = os.path.splitext(disp_name)[1].lower()
+                if cand_ext in (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v", ".jpg", ".jpeg", ".png", ".webp"):
+                    ext = cand_ext
+
+            path = self._cache_media(uri, idx=i, ext=ext)
+            if _valid_file(path):
+                Clock.schedule_once(lambda dt, k=kind, nm=disp_name, p=path: self._add_attachment_item(k, nm, p), 0)
+
     def _on_result(self, req_code, res_code, intent):
         try:
             if req_code == self._req_media and res_code == -1 and intent:
                 uris = self._extract_uris_from_intent(intent)
-                for i, uri in enumerate(uris[:4], start=1):
-                    s = str(uri.toString())
-                    path = ""
-                    kind = "photo"
-                    disp_name = self._get_display_name(uri)
-                    if s.startswith("file://") and _valid_file(s[7:]):
-                        path = s[7:]
-                        if not disp_name:
-                            disp_name = os.path.basename(path)
-                    try:
-                        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-                        mime = str(PythonActivity.mActivity.getContentResolver().getType(uri) or "").lower()
-                        if "video" in mime or (disp_name and disp_name.lower().endswith((".mp4", ".mov", ".mkv", ".avi"))):
-                            kind = "video"
-                            if not path:
-                                ext = os.path.splitext(disp_name)[1].lower() or ".mp4"
-                                path = self._cache_media(uri, idx=i, ext=ext)
-                        else:
-                            kind = "photo"
-                            if not path:
-                                path = self._cache_media(uri, idx=i, ext=".jpg")
-                    except Exception:
-                        pass
-                    if _valid_file(path):
-                        Clock.schedule_once(lambda dt, k=kind, nm=disp_name, p=path: self._add_attachment_item(k, nm, p), 0)
+                if uris:
+                    threading.Thread(target=self._process_picked_uris, args=(uris,), daemon=True).start()
             elif req_code == self._req_mic and res_code == -1 and intent:
                 RecognizerIntent = autoclass("android.speech.RecognizerIntent")
                 res = intent.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)

@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import urllib.request
 from redx_chip import RedxChip
 from redx_net import build_ssl_context, post_json_with_retry
@@ -27,7 +28,6 @@ FALLBACK_MODELS = [
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
     "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
 ]
 
 EXCLUDED_MODEL_TOKENS = (
@@ -40,6 +40,8 @@ EXCLUDED_MODEL_TOKENS = (
     "embedding",
     "aqa",
     "computer-use",
+    "2.0-flash-lite",
+    "gemini-2.0-flash-lite",
 )
 
 
@@ -101,17 +103,26 @@ def _load_key_from_files():
     return ""
 
 
-def _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75):
+def _get_android_activity():
     if not (HAS_JNIUS and autoclass):
-        return
+        return None
     try:
         PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        ctx = getattr(PythonActivity, "mActivity", None)
+        if ctx:
+            return ctx
+        return getattr(PythonActivity, "mSingleton", None)
+    except Exception:
+        return None
+
+
+def _trigger_soft_tukkun_vibration(duration_ms=65, amplitude=110):
+    ctx = _get_android_activity()
+    if not ctx:
+        return
+    try:
         Context = autoclass("android.content.Context")
         BuildVersion = autoclass("android.os.Build$VERSION")
-        ctx = getattr(PythonActivity, "mActivity", None)
-        if not ctx:
-            return
-
         vibrator = ctx.getSystemService(Context.VIBRATOR_SERVICE)
         if not vibrator:
             return
@@ -130,7 +141,8 @@ def _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75):
 
 
 def _show_android_notification(title, message, notif_id=7072):
-    if not (HAS_JNIUS and autoclass):
+    ctx = _get_android_activity()
+    if not ctx:
         return
     try:
         PythonActivity = autoclass("org.kivy.android.PythonActivity")
@@ -142,23 +154,20 @@ def _show_android_notification(title, message, notif_id=7072):
         Notification = autoclass("android.app.Notification")
         RingtoneManager = autoclass("android.media.RingtoneManager")
 
-        ctx = getattr(PythonActivity, "mActivity", None)
-        if not ctx:
-            return
-
         nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
         if not nm:
             return
 
-        channel_id = "redx_alert_v2"
+        channel_id = "redx_alert_v3"
         alarm_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
         if int(BuildVersion.SDK_INT) >= 26:
             AudioAttributes = autoclass("android.media.AudioAttributes$Builder")
+            AudioAttributesClass = autoclass("android.media.AudioAttributes")
             attrs = (
                 AudioAttributes()
-                .setUsage(autoclass("android.media.AudioAttributes").USAGE_NOTIFICATION)
-                .setContentType(autoclass("android.media.AudioAttributes").CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributesClass.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributesClass.CONTENT_TYPE_SONIFICATION)
                 .build()
             )
             NotificationChannel = autoclass("android.app.NotificationChannel")
@@ -169,6 +178,7 @@ def _show_android_notification(title, message, notif_id=7072):
             )
             channel.setDescription("REDX sound and background completion alerts")
             channel.enableVibration(True)
+            channel.setVibrationPattern([0, 65, 60, 65])
             if alarm_uri:
                 channel.setSound(alarm_uri, attrs)
             nm.createNotificationChannel(channel)
@@ -178,7 +188,7 @@ def _show_android_notification(title, message, notif_id=7072):
         flags = PendingIntent.FLAG_UPDATE_CURRENT
         if int(BuildVersion.SDK_INT) >= 23:
             flags |= PendingIntent.FLAG_IMMUTABLE
-        pending_intent = PendingIntent.getActivity(ctx, 0, launch_intent, flags)
+        pending_intent = PendingIntent.getActivity(ctx, int(notif_id), launch_intent, flags)
 
         app_info = ctx.getApplicationInfo()
         icon_id = getattr(app_info, "icon", 0) or 17301659
@@ -210,6 +220,7 @@ class RedxBrain:
         self._seen = []
         self._history = []
         self._step = 0
+        self._notif_seq = 7072
         self._last_status = ""
         self._pending_alert = ""
         self._is_foreground = True
@@ -224,6 +235,8 @@ class RedxBrain:
             or ""
         ).strip()
         self._model = str(model or "gemini-2.5-flash").strip()
+        if not _is_text_chat_model(self._model):
+            self._model = "gemini-2.5-flash"
         self._memory = {
             "hair_clothes": [],
             "speakers": [],
@@ -269,8 +282,9 @@ class RedxBrain:
         should_alert = (not self._is_foreground) or bool(force_background_alert)
         if should_alert and stage == "done":
             self._pending_alert = clean_msg
-            _show_android_notification("REDX", clean_msg)
-            _trigger_soft_tukkun_vibration(duration_ms=55, amplitude=75)
+            self._notif_seq += 1
+            _show_android_notification("REDX", clean_msg, notif_id=self._notif_seq)
+            _trigger_soft_tukkun_vibration(duration_ms=65, amplitude=110)
 
         return self._last_status
 
@@ -322,43 +336,48 @@ class RedxBrain:
         if self._discovered_models is not None:
             return self._discovered_models
         found = []
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models?key={self._api_key}"
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": "REDX-Pro/5.0", "Connection": "close"},
-                method="GET",
-            )
-            with urllib.request.urlopen(req, timeout=20, context=ssl_ctx) as resp:
-                raw_text = resp.read().decode("utf-8", errors="replace")
-                data = json.loads(raw_text) if raw_text else {}
-            models_list = data.get("models") or [] if isinstance(data, dict) else []
-            for item in models_list:
-                if not isinstance(item, dict):
-                    continue
-                methods = item.get("supportedGenerationMethods") or []
-                if "generateContent" not in methods:
-                    continue
-                full_name = str(item.get("name") or "").strip()
-                short_name = full_name.split("/")[-1] if full_name else ""
-                if _is_text_chat_model(short_name) and short_name not in found:
-                    found.append(short_name)
+        for attempt in range(2):
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models?key={self._api_key}"
+                req = urllib.request.Request(
+                    url,
+                    headers={"User-Agent": "REDX-Pro/5.0", "Connection": "close"},
+                    method="GET",
+                )
+                with urllib.request.urlopen(req, timeout=20, context=ssl_ctx) as resp:
+                    raw_text = resp.read().decode("utf-8", errors="replace")
+                    data = json.loads(raw_text) if raw_text else {}
+                models_list = data.get("models") or [] if isinstance(data, dict) else []
+                for item in models_list:
+                    if not isinstance(item, dict):
+                        continue
+                    methods = item.get("supportedGenerationMethods") or []
+                    if "generateContent" not in methods:
+                        continue
+                    full_name = str(item.get("name") or "").strip()
+                    short_name = full_name.split("/")[-1] if full_name else ""
+                    if _is_text_chat_model(short_name) and short_name not in found:
+                        found.append(short_name)
 
-            preferred = []
-            for pref in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite"):
-                if pref in found and pref not in preferred:
-                    preferred.append(pref)
-            for m in found:
-                if ("flash" in m or "pro" in m) and m not in preferred:
-                    preferred.append(m)
-            for m in found:
-                if m not in preferred:
-                    preferred.append(m)
-            found = preferred
-        except Exception:
-            found = []
+                preferred = []
+                for pref in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
+                    if pref in found and _is_text_chat_model(pref) and pref not in preferred:
+                        preferred.append(pref)
+                for m in found:
+                    if ("flash" in m or "pro" in m) and m not in preferred:
+                        preferred.append(m)
+                for m in found:
+                    if m not in preferred:
+                        preferred.append(m)
+                found = preferred
+                break
+            except Exception:
+                if attempt == 0:
+                    time.sleep(0.8)
+                found = []
 
-        self._discovered_models = found
+        if found:
+            self._discovered_models = found
         return found
 
     def _post_generate_content(self, model_name, payload, ssl_ctx):
@@ -458,7 +477,14 @@ class RedxBrain:
                 last_err = status
 
             st_str = str(last_err)
-            if "HTTP_404" in st_str or "NOT_FOUND" in st_str or "modalities" in st_str.lower():
+            if (
+                "HTTP_404" in st_str
+                or "NOT_FOUND" in st_str
+                or "no longer available" in st_str.lower()
+                or "modalities" in st_str.lower()
+                or "Errno 7" in st_str
+                or "No address associated" in st_str
+            ):
                 continue
             if st_str.startswith(("HTTP_400", "HTTP_401", "HTTP_403", "HTTP_429")):
                 break
@@ -495,6 +521,8 @@ class RedxBrain:
             out_text = ai_reply
         elif status == "NO_KEY":
             out_text = "REDX को API Key नहीं मिली (`assets/gemini_key.txt` या `GEMINI_API_KEY` जाँचें)।"
+        elif "Errno 7" in str(status) or "No address associated" in str(status):
+            out_text = "इंटरनेट DNS अस्थायी रूप से अटका है — कृपया 2 सेकंड बाद दोबारा भेजें।"
         else:
             out_text = f"Gemini कॉल स्थिति: {status}"
 
@@ -510,4 +538,3 @@ class RedxBrain:
             out = f"{out} "
         self._last_reply = out
         return out
-

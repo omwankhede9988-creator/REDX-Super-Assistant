@@ -67,6 +67,19 @@ def _valid_file(path):
         return False
 
 
+def _get_android_activity():
+    if not (HAS_ANDROID and autoclass):
+        return None
+    try:
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        act = getattr(PythonActivity, "mActivity", None)
+        if act:
+            return act
+        return getattr(PythonActivity, "mSingleton", None)
+    except Exception:
+        return None
+
+
 def append_voice_to_input(text_input, spoken_text, separator=" "):
     spoken = (spoken_text or "").strip()
     if not spoken or text_input is None:
@@ -299,7 +312,7 @@ def _apply_mixed_label_text(widget, text):
 def _friendly_media_name(raw_name, kind="photo", idx=1):
     ext = ".mp4" if kind == "video" else ".jpg"
     base_clean = _safe_call(RedxChip.clean_media_name, raw_name or "", ext="") or (raw_name or "")
-    base_clean = re.sub(r"\.(jpg|jpeg|png|webp|mp4|mov|mkv|avi|3gp|webm)$", "", str(base_clean), flags=re.I).strip("._- ")
+    base_clean = re.sub(r"\.(jpg|jpeg|png|webp|mp4|mov|mkv|avi|3gp|webm|m4v)$", "", str(base_clean), flags=re.I).strip("._- ")
     if not base_clean or re.fullmatch(r"\d+", base_clean):
         return f"{'video' if kind == 'video' else 'photo'}{ext}"
     return f"{base_clean[:24]}{ext}"
@@ -362,8 +375,7 @@ def _open_video_externally(video_path):
         Uri = autoclass("android.net.Uri")
         File = autoclass("java.io.File")
         BuildVersion = autoclass("android.os.Build$VERSION")
-        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-        act = getattr(PythonActivity, "mActivity", None) or getattr(PythonActivity, "mSingleton", None)
+        act = _get_android_activity()
         if not act:
             return False
 
@@ -385,8 +397,7 @@ def _open_video_externally(video_path):
             Intent = autoclass("android.content.Intent")
             Uri = autoclass("android.net.Uri")
             File = autoclass("java.io.File")
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            act = getattr(PythonActivity, "mActivity", None) or getattr(PythonActivity, "mSingleton", None)
+            act = _get_android_activity()
             if act:
                 intent = Intent(Intent.ACTION_VIEW)
                 intent.setDataAndType(Uri.fromFile(File(video_path)), "video/*")
@@ -517,19 +528,6 @@ def _open_inapp_video_player(video_path):
 
     box.add_widget(btn_row)
     _safe_call(pop.open)
-
-
-def _get_android_activity():
-    if not (HAS_ANDROID and autoclass):
-        return None
-    try:
-        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-        act = getattr(PythonActivity, "mActivity", None)
-        if act:
-            return act
-        return getattr(PythonActivity, "mSingleton", None)
-    except Exception:
-        return None
 
 
 def _is_network_available(act=None):
@@ -886,6 +884,19 @@ class FloatingDots(BoxLayout):
 
 
 if HAS_ANDROID and autoclass:
+    class _TtsInitListener(PythonJavaClass):
+        __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
+        __javacontext__ = "app"
+
+        def __init__(self, on_ready):
+            super().__init__()
+            self._on_ready = on_ready
+
+        @java_method("(I)V")
+        def onInit(self, status):
+            if callable(self._on_ready):
+                Clock.schedule_once(lambda dt, st=status: self._on_ready(st), 0)
+
     class _TtsUtteranceListener(PythonJavaClass):
         __javainterfaces__ = ["android/speech/tts/UtteranceProgressListener"]
         __javacontext__ = "app"
@@ -908,6 +919,7 @@ if HAS_ANDROID and autoclass:
             if callable(self._callback):
                 Clock.schedule_once(lambda dt: self._callback(), 0)
 else:
+    _TtsInitListener = None
     _TtsUtteranceListener = None
 
 
@@ -915,31 +927,53 @@ class HindiSpeaker:
     def __init__(self, on_done_chunk=None):
         self._tts = None
         self._ready = False
+        self._pending_msg = ""
+        self._pending_auto_next = True
         self._on_done_chunk = on_done_chunk
         self._timer = None
         self._listener = None
+        self._init_listener = None
         self._setup()
+
+    def _on_tts_ready(self, status):
+        try:
+            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+            Locale = autoclass("java.util.Locale")
+            if status == TextToSpeech.SUCCESS and self._tts is not None:
+                res = _safe_call(self._tts.setLanguage, Locale("hi", "IN"))
+                if res in (TextToSpeech.LANG_MISSING_DATA, TextToSpeech.LANG_NOT_SUPPORTED):
+                    _safe_call(self._tts.setLanguage, Locale.getDefault())
+                if _TtsUtteranceListener is not None and callable(self._on_done_chunk):
+                    try:
+                        self._listener = _TtsUtteranceListener(self._on_done_chunk)
+                        self._tts.setOnUtteranceProgressListener(self._listener)
+                    except Exception:
+                        self._listener = None
+                self._ready = True
+                if self._pending_msg:
+                    msg = self._pending_msg
+                    auto_n = self._pending_auto_next
+                    self._pending_msg = ""
+                    self.speak_chunk(msg, auto_next=auto_n)
+            else:
+                self._ready = False
+        except Exception:
+            self._ready = False
 
     def _setup(self):
         if not (HAS_ANDROID and autoclass):
             return
         try:
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            Locale = autoclass("java.util.Locale")
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-            ctx = getattr(PythonActivity, "mActivity", None)
+            ctx = _get_android_activity()
             if not ctx:
                 return
-            tts = TextToSpeech(ctx, None)
-            _safe_call(tts.setLanguage, Locale("hi", "IN"))
-            if _TtsUtteranceListener is not None and callable(self._on_done_chunk):
-                try:
-                    self._listener = _TtsUtteranceListener(self._on_done_chunk)
-                    tts.setOnUtteranceProgressListener(self._listener)
-                except Exception:
-                    self._listener = None
-            self._tts = tts
-            self._ready = True
+            if _TtsInitListener is not None:
+                self._init_listener = _TtsInitListener(self._on_tts_ready)
+                self._tts = TextToSpeech(ctx, self._init_listener)
+            else:
+                self._tts = TextToSpeech(ctx, None)
+                self._ready = True
         except Exception:
             self._tts = None
             self._ready = False
@@ -956,6 +990,17 @@ class HindiSpeaker:
         if not msg:
             return
 
+        if self._tts is None:
+            self._setup()
+
+        if not self._ready and self._tts is not None:
+            self._pending_msg = msg[:1200]
+            self._pending_auto_next = bool(auto_next)
+            if auto_next and callable(self._on_done_chunk):
+                est_seconds = max(2.2, min(14.0, len(msg) / 14.0))
+                self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
+            return
+
         if self._ready and self._tts is not None:
             try:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
@@ -969,6 +1014,7 @@ class HindiSpeaker:
             self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
 
     def stop(self):
+        self._pending_msg = ""
         if self._timer:
             _safe_call(self._timer.cancel)
             self._timer = None
@@ -1348,6 +1394,7 @@ class RedxScreen(FloatLayout):
         self._speaking_active = False
         self._retry_timer = None
         self._queued_job = None
+        self._tick_active = False
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
         self._sessions = self._load_sessions()
         self.bg_notifier = AndroidBackgroundNotifier()
@@ -1699,6 +1746,16 @@ class RedxScreen(FloatLayout):
                 self._speaking_active = True
                 self.speaker.speak_chunk(nxt, auto_next=True)
 
+    def _toggle_tick(self, btn=None):
+        self._tick_active = not self._tick_active
+        if self._tick_active:
+            self.tick_btn.set_label("✓")
+            _trigger_tukkun_pulse(_get_android_activity(), duration_ms=55, amplitude=120)
+            if self._pending_media or (self.txt_input.text or "").strip():
+                self._send_text()
+        else:
+            self.tick_btn.set_label("✓")
+
     def _open_app_download(self, btn=None):
         link = (APK_DOWNLOAD_URL or os.environ.get("REDX_APK_URL") or "").strip()
         if not link:
@@ -1714,8 +1771,7 @@ class RedxScreen(FloatLayout):
             try:
                 Intent = autoclass("android.content.Intent")
                 Uri = autoclass("android.net.Uri")
-                PythonActivity = autoclass("org.kivy.android.PythonActivity")
-                act = getattr(PythonActivity, "mActivity", None)
+                act = _get_android_activity()
                 if act:
                     if link.startswith(("http://", "https://")):
                         act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
@@ -1821,9 +1877,20 @@ class RedxScreen(FloatLayout):
         title = make_label(text="REDX", font_size=22, bold=True, color=(1, 1, 1, 1), halign="left", size_hint_y=1)
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
 
+        self.tick_btn = PillButton(
+            text="✓",
+            width=42,
+            height=34,
+            bg=(0.12, 0.36, 0.24, 1),
+            border=(0.30, 0.80, 0.52, 0.65),
+            font_size=15,
+            radius=17,
+        )
+        self.tick_btn.bind(on_release=self._toggle_tick)
+
         app_btn = PillButton(
             text="App",
-            width=66,
+            width=62,
             height=34,
             bg=(0.14, 0.24, 0.38, 1),
             border=(0.35, 0.65, 0.98, 0.60),
@@ -1834,7 +1901,7 @@ class RedxScreen(FloatLayout):
 
         self.stop_btn = PillButton(
             text="Stop",
-            width=82,
+            width=76,
             height=34,
             bg=(0.68, 0.16, 0.20, 1),
             border=(0.95, 0.35, 0.40, 0.55),
@@ -1845,6 +1912,7 @@ class RedxScreen(FloatLayout):
 
         top.add_widget(menu_btn)
         top.add_widget(title)
+        top.add_widget(self.tick_btn)
         top.add_widget(app_btn)
         top.add_widget(self.stop_btn)
         self.main_col.add_widget(top)
@@ -1943,7 +2011,7 @@ class RedxScreen(FloatLayout):
             height=38,
             bg=(0.15, 0.20, 0.30, 0.95),
             border=(0.38, 0.64, 0.98, 0.70),
-            font_size=16,
+            font_size=17,
             radius=19,
             pos_hint={"right": 0.96, "y": 0.11},
         )
@@ -1955,23 +2023,44 @@ class RedxScreen(FloatLayout):
             return
         try:
             Intent = autoclass("android.content.Intent")
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            act = getattr(PythonActivity, "mActivity", None)
+            BuildVersion = autoclass("android.os.Build$VERSION")
+            act = _get_android_activity()
             if not act:
                 return
-            intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            intent.addCategory(Intent.CATEGORY_OPENABLE)
-            intent.setType("*/*")
-            intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
-            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
-            _safe_call(intent.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+            max_pick = MAX_PHOTOS + MAX_VIDEOS
+
+            if int(BuildVersion.SDK_INT) >= 33:
+                try:
+                    MediaStore = autoclass("android.provider.MediaStore")
+                    intent = Intent(MediaStore.ACTION_PICK_IMAGES)
+                    intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, max_pick)
+                    _safe_call(intent.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    act.startActivityForResult(intent, self._req_media)
+                    return
+                except Exception:
+                    pass
+
             try:
+                MediaStore = autoclass("android.provider.MediaStore")
+                gallery_uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                intent = Intent(Intent.ACTION_PICK, gallery_uri)
+                intent.setType("*/*")
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
+                _safe_call(intent.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 act.startActivityForResult(intent, self._req_media)
+                return
             except Exception:
-                fb = Intent(Intent.ACTION_GET_CONTENT)
-                fb.addCategory(Intent.CATEGORY_OPENABLE)
-                fb.setType("*/*")
-                act.startActivityForResult(fb, self._req_media)
+                pass
+
+            fb = Intent(Intent.ACTION_GET_CONTENT)
+            fb.addCategory(Intent.CATEGORY_OPENABLE)
+            fb.setType("*/*")
+            fb.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
+            fb.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
+            _safe_call(fb.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            act.startActivityForResult(fb, self._req_media)
         except Exception:
             pass
 
@@ -1990,8 +2079,7 @@ class RedxScreen(FloatLayout):
         try:
             Intent = autoclass("android.content.Intent")
             RecognizerIntent = autoclass("android.speech.RecognizerIntent")
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            act = getattr(PythonActivity, "mActivity", None)
+            act = _get_android_activity()
             if not act:
                 return
             intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -2004,9 +2092,11 @@ class RedxScreen(FloatLayout):
 
     def _get_display_name(self, uri):
         try:
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
             OpenableColumns = autoclass("android.provider.OpenableColumns")
-            cr = PythonActivity.mActivity.getContentResolver()
+            act = _get_android_activity()
+            if not act:
+                return ""
+            cr = act.getContentResolver()
             cursor = cr.query(uri, None, None, None, None)
             if cursor:
                 try:
@@ -2042,9 +2132,10 @@ class RedxScreen(FloatLayout):
 
         out_p = os.path.join(_app_dir(), f"redx_media_{idx}_{int(time.time() * 1000)}{ext}")
         try:
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            ctx = PythonActivity.mActivity
-            cr = ctx.getContentResolver()
+            act = _get_android_activity()
+            if not act:
+                return ""
+            cr = act.getContentResolver()
             inp = cr.openInputStream(uri)
             if inp:
                 buf_size = 262144 if ext != ".jpg" else 65536
@@ -2063,11 +2154,13 @@ class RedxScreen(FloatLayout):
 
         if ext == ".jpg":
             try:
-                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                act = _get_android_activity()
+                if not act:
+                    return ""
                 BitmapFactory = autoclass("android.graphics.BitmapFactory")
                 CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
                 FileOutputStream = autoclass("java.io.FileOutputStream")
-                inp2 = PythonActivity.mActivity.getContentResolver().openInputStream(uri)
+                inp2 = act.getContentResolver().openInputStream(uri)
                 if inp2:
                     bmp = BitmapFactory.decodeStream(inp2)
                     _safe_call(inp2.close)
@@ -2109,13 +2202,14 @@ class RedxScreen(FloatLayout):
         name_low = str(disp_name or "").lower()
         uri_low = str(uri.toString() if uri else "").lower()
         video_exts = (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")
-        if name_low.endswith(video_exts) or any(ext in uri_low for ext in video_exts) or "/video/" in uri_low:
+        if name_low.endswith(video_exts) or any(ext in uri_low for ext in video_exts) or "/video/" in uri_low or "video" in uri_low:
             return "video"
         try:
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            mime = str(PythonActivity.mActivity.getContentResolver().getType(uri) or "").lower()
-            if "video" in mime:
-                return "video"
+            act = _get_android_activity()
+            if act:
+                mime = str(act.getContentResolver().getType(uri) or "").lower()
+                if "video" in mime:
+                    return "video"
         except Exception:
             pass
         return "photo"

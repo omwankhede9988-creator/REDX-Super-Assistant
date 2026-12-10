@@ -13,6 +13,7 @@ from kivy.graphics import Color, Line, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
+from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.image import Image
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
@@ -279,7 +280,75 @@ def _friendly_media_name(raw_name, kind="photo", idx=1):
     return f"{base_clean[:24]}{ext}"
 
 
-def _trigger_tukkun_pulse(act, duration_ms=55, amplitude=75):
+_THUMB_CACHE = {}
+
+
+def _extract_video_thumbnail(video_path, out_name=""):
+    if not video_path or not os.path.exists(video_path):
+        return ""
+    if video_path in _THUMB_CACHE and os.path.exists(_THUMB_CACHE[video_path]):
+        return _THUMB_CACHE[video_path]
+    if not (HAS_ANDROID and autoclass):
+        return ""
+
+    out_path = out_name or os.path.join(
+        _app_dir(),
+        f"redx_vthumb_{abs(hash(video_path)) % 100000000}.jpg",
+    )
+    if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+        _THUMB_CACHE[video_path] = out_path
+        return out_path
+
+    retriever = None
+    bmp = None
+    try:
+        MediaMetadataRetriever = autoclass("android.media.MediaMetadataRetriever")
+        CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
+        FileOutputStream = autoclass("java.io.FileOutputStream")
+
+        retriever = MediaMetadataRetriever()
+        retriever.setDataSource(video_path)
+        bmp = retriever.getFrameAtTime(1000000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        if bmp is None:
+            bmp = retriever.getFrameAtTime(0)
+        if bmp is not None:
+            fos = FileOutputStream(out_path)
+            bmp.compress(CompressFormat.JPEG, 88, fos)
+            fos.flush()
+            fos.close()
+            if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+                _THUMB_CACHE[video_path] = out_path
+                return out_path
+    except Exception:
+        pass
+    finally:
+        try:
+            if bmp is not None:
+                bmp.recycle()
+        except Exception:
+            pass
+        try:
+            if retriever is not None:
+                retriever.release()
+        except Exception:
+            pass
+    return ""
+
+
+def _get_android_activity():
+    if not (HAS_ANDROID and autoclass):
+        return None
+    try:
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        act = getattr(PythonActivity, "mActivity", None)
+        if act:
+            return act
+        return getattr(PythonActivity, "mSingleton", None)
+    except Exception:
+        return None
+
+
+def _trigger_tukkun_pulse(act, duration_ms=65, amplitude=115):
     if not (HAS_ANDROID and autoclass and act):
         return
     try:
@@ -301,21 +370,16 @@ def _trigger_tukkun_pulse(act, duration_ms=55, amplitude=75):
 
 
 class AndroidBackgroundNotifier:
-    CHANNEL_ID = "redx_alert_v2"
+    CHANNEL_ID = "redx_alert_v3"
     NOTIF_ID = 7071
 
     def __init__(self):
         self._wake_lock = None
         self._channel_ready = False
+        self._notif_seq = self.NOTIF_ID
 
     def _get_activity(self):
-        if not (HAS_ANDROID and autoclass):
-            return None
-        try:
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            return getattr(PythonActivity, "mActivity", None)
-        except Exception:
-            return None
+        return _get_android_activity()
 
     def acquire_work_lock(self):
         act = self._get_activity()
@@ -367,6 +431,7 @@ class AndroidBackgroundNotifier:
                 )
                 channel.setDescription("एनिमेशन या वीडियो तैयार होने पर सूचना")
                 channel.enableVibration(True)
+                channel.setVibrationPattern([0, 65, 60, 65])
                 if sound_uri:
                     channel.setSound(sound_uri, attrs)
                 nm.createNotificationChannel(channel)
@@ -393,6 +458,9 @@ class AndroidBackgroundNotifier:
                 return
             self._ensure_channel(act, nm)
 
+            self._notif_seq += 1
+            nid = int(self._notif_seq)
+
             open_intent = Intent(act, act.getClass())
             open_intent.setFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK
@@ -402,9 +470,10 @@ class AndroidBackgroundNotifier:
             pi_flags = PendingIntent.FLAG_UPDATE_CURRENT
             if int(BuildVersion.SDK_INT) >= 23:
                 pi_flags |= PendingIntent.FLAG_IMMUTABLE
-            pi = PendingIntent.getActivity(act, self.NOTIF_ID, open_intent, pi_flags)
+            pi = PendingIntent.getActivity(act, nid, open_intent, pi_flags)
 
-            icon_id = act.getApplicationInfo().icon
+            app_info = act.getApplicationInfo()
+            icon_id = getattr(app_info, "icon", 0) or 17301659
             if int(BuildVersion.SDK_INT) >= 26:
                 builder = Notification.Builder(act, self.CHANNEL_ID)
             else:
@@ -425,8 +494,8 @@ class AndroidBackgroundNotifier:
             builder.setAutoCancel(True)
 
             notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
-            nm.notify(self.NOTIF_ID, notif)
-            _trigger_tukkun_pulse(act, duration_ms=55, amplitude=75)
+            nm.notify(nid, notif)
+            _trigger_tukkun_pulse(act, duration_ms=65, amplitude=115)
         except Exception:
             pass
 
@@ -716,6 +785,62 @@ class CopyableBubbleLabel(Label):
         return super().on_touch_up(touch)
 
 
+class VideoPreviewBox(FloatLayout):
+    def __init__(self, video_path="", label_text="", height_dp=220, on_more=None, meta=None, **kwargs):
+        super().__init__(size_hint_y=None, height=dp(height_dp), **kwargs)
+        thumb_path = _extract_video_thumbnail(video_path) if video_path else ""
+
+        bg_card = RoundedCard(
+            bg_color=(0.07, 0.08, 0.12, 1),
+            border_color=(0.30, 0.48, 0.78, 0.65),
+            radius=14,
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
+        )
+        self.add_widget(bg_card)
+
+        if thumb_path and os.path.exists(thumb_path):
+            img = Image(
+                source=thumb_path,
+                size_hint=(1, 1),
+                pos_hint={"x": 0, "y": 0},
+                allow_stretch=True,
+                keep_ratio=True,
+            )
+            img.reload()
+            self.add_widget(img)
+
+        badge_row = BoxLayout(
+            orientation="horizontal",
+            size_hint=(1, None),
+            height=dp(30),
+            padding=[dp(8), dp(4)],
+            pos_hint={"x": 0, "top": 0.98},
+        )
+        badge = make_label(
+            text=f"VIDEO • {label_text}" if label_text else "VIDEO",
+            font_size=11,
+            bold=True,
+            color=(0.97, 0.98, 1.0, 1),
+            size_hint_y=None,
+            height=dp(24),
+        )
+        badge_row.add_widget(badge)
+        if callable(on_more) and meta is not None:
+            more_b = PillButton(
+                text="•••",
+                width=42,
+                height=26,
+                bg=(0.12, 0.18, 0.28, 0.9),
+                border=(0.45, 0.72, 1.0, 0.8),
+                font_size=12,
+                radius=13,
+            )
+            more_b.bind(on_release=lambda b, m=meta: on_more(m))
+            badge_row.add_widget(more_b)
+        self.add_widget(badge_row)
+
+
 class MessageCard(BoxLayout):
     def __init__(
         self,
@@ -780,25 +905,14 @@ class MessageCard(BoxLayout):
                 self.add_widget(img)
                 has_visual = True
             elif kind == "video":
-                med_box = RoundedCard(
-                    bg_color=(0.07, 0.08, 0.12, 1),
-                    border_color=(0.30, 0.45, 0.72, 0.55),
-                    radius=12,
-                    orientation="horizontal",
-                    size_hint_y=None,
-                    height=dp(56),
-                    padding=[dp(10), dp(7)],
-                    spacing=dp(8),
+                v_box = VideoPreviewBox(
+                    video_path=p,
+                    label_text=nm,
+                    height_dp=220,
+                    on_more=on_more_media,
+                    meta=it,
                 )
-                info_col = BoxLayout(orientation="vertical", spacing=dp(2))
-                info_col.add_widget(make_label(text="VIDEO", font_size=10, bold=True, color=(0.55, 0.80, 1.0, 1), height=dp(16)))
-                info_col.add_widget(make_label(text=nm, font_size=12, bold=True, color=(0.95, 0.96, 1.0, 1), height=dp(22)))
-                med_box.add_widget(info_col)
-                if callable(on_more_media):
-                    more_b = PillButton(text="•••", width=44, height=28, bg=(0.14, 0.22, 0.36, 1), border=(0.40, 0.72, 1.0, 0.75), font_size=12, radius=14)
-                    more_b.bind(on_release=lambda b, meta=it: on_more_media(meta))
-                    med_box.add_widget(more_b)
-                self.add_widget(med_box)
+                self.add_widget(v_box)
                 has_visual = True
             elif p and os.path.exists(p):
                 med_box = RoundedCard(
@@ -935,8 +1049,9 @@ class AttachmentChipCard(RoundedCard):
         kind = item.get("kind", "photo")
         path = item.get("path", "")
         safe_n = _friendly_media_name(item.get("name", "photo_1.jpg"), kind=kind, idx=1)
-        if kind == "photo" and path and os.path.exists(path):
-            img = Image(source=path, size_hint=(None, None), size=(dp(50), dp(50)), allow_stretch=True, keep_ratio=True)
+        preview_src = path if (kind == "photo" and path and os.path.exists(path)) else (_extract_video_thumbnail(path) if kind == "video" else "")
+        if preview_src and os.path.exists(preview_src):
+            img = Image(source=preview_src, size_hint=(None, None), size=(dp(50), dp(50)), allow_stretch=True, keep_ratio=True)
             img.reload()
             self.add_widget(img)
         else:
@@ -1196,7 +1311,7 @@ class RedxScreen(BoxLayout):
             pass
 
     def _remove_single_attachment(self, target_item):
-        self._pending_media = [x for x in self._pending_media if x is not target_item]
+        self._pending_media = [x for x in self._pending_media if x is target_item]
         self._refresh_attach_tray()
 
     def _add_attachment_item(self, kind, raw_name, path):
@@ -1204,6 +1319,8 @@ class RedxScreen(BoxLayout):
             self._pending_media.pop(0)
         idx = len(self._pending_media) + 1
         clean_n = _friendly_media_name(raw_name, kind=kind, idx=idx)
+        if kind == "video" and path and os.path.exists(path):
+            _extract_video_thumbnail(path)
         self._pending_media.append({"kind": kind, "name": clean_n, "path": path})
         self._refresh_attach_tray()
 

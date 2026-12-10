@@ -29,10 +29,22 @@ jobs:
       - name: Install system dependencies for Buildozer & media tools
         run: |
           set -e
-          sudo apt-get update
-          sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk python3-pip autoconf automake libtool libltdl-dev pkg-config \
-            libncurses-dev cmake libssl-dev zlib1g-dev ffmpeg fonts-noto-core fonts-roboto
+          sudo apt-get update -y
+          sudo apt-get install -y software-properties-common || true
+          sudo add-apt-repository -y universe || true
+          sudo apt-get update -y
+
+          PKGS=(
+            git zip unzip python3-pip autoconf automake libtool pkg-config
+            libncurses-dev cmake libssl-dev zlib1g-dev ffmpeg
+          )
+          for p in openjdk-17-jdk default-jdk libltdl-dev libltdl7 fonts-noto-hinted fonts-noto fonts-roboto-unhinted; do
+            if apt-cache show "$p" >/dev/null 2>&1; then
+              PKGS+=("$p")
+            fi
+          done
+
+          sudo apt-get install -y "${PKGS[@]}"
 
       - name: Install Python build packages
         run: |
@@ -112,14 +124,14 @@ jobs:
           done
 
           if [ "$EN_OK" -eq 0 ]; then
-            SYS_EN=$(find /usr/share/fonts -iname "*Roboto*Regular*.ttf" -o -iname "*NotoSans-Regular*.ttf" 2>/dev/null | head -n 1)
+            SYS_EN=$(find /usr/share/fonts -iname "*Roboto*Regular*.ttf" -o -iname "*NotoSans-Regular*.ttf" -o -iname "*.ttf" 2>/dev/null | head -n 1)
             if [ -n "$SYS_EN" ]; then
               cp "$SYS_EN" NotoSans-Regular.ttf
               EN_OK=1
             fi
           fi
 
-          if [ "$EN_OK" -eq 1 ] && [ -s NotoSansDevanagari-Regular.ttf ]; then
+          if [ "$EN_OK" -eq 1 ] && [ -s NotoSans-Regular.ttf ]; then
             cp NotoSans-Regular.ttf english.ttf
             cp NotoSans-Regular.ttf assets/NotoSans-Regular.ttf
             cp NotoSans-Regular.ttf assets/english.ttf
@@ -141,6 +153,7 @@ jobs:
       - name: Fix libtool m4 macros before Buildozer run
         run: |
           M4_DIR="/usr/share/aclocal"
+          mkdir -p "$M4_DIR"
           ALT_M4_DIR="$(dirname "$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1)")"
           if [ -n "$ALT_M4_DIR" ] && [ "$ALT_M4_DIR" != "." ]; then
             for f in "$ALT_M4_DIR"/*.m4; do

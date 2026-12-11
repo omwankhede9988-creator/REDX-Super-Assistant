@@ -10,7 +10,7 @@ from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
-from kivy.graphics import Color, Line, RoundedRectangle
+from kivy.graphics import Color, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
@@ -343,16 +343,104 @@ def _extract_video_thumbnail(video_path, out_name=""):
     return ""
 
 
+def _save_file_to_android_gallery(src_path, media_kind="photo"):
+    if not _valid_file(src_path):
+        return ""
+    is_vid = (media_kind == "video") or str(src_path).lower().endswith((".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v"))
+    ext = os.path.splitext(src_path)[1].lower() or (".mp4" if is_vid else ".jpg")
+    base_nm = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(src_path)) or f"redx_out_{int(time.time())}{ext}"
+    if not base_nm.lower().endswith(ext):
+        base_nm = f"{base_nm}{ext}"
+
+    if HAS_ANDROID and autoclass:
+        act = _get_android_activity()
+        if act:
+            try:
+                BuildVersion = autoclass("android.os.Build$VERSION")
+                ContentValues = autoclass("android.content.ContentValues")
+                MediaStore = autoclass("android.provider.MediaStore")
+                Environment = autoclass("android.os.Environment")
+
+                cr = act.getContentResolver()
+                mime = "video/mp4" if is_vid else ("image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg"))
+
+                if int(BuildVersion.SDK_INT) >= 29:
+                    MediaCollection = MediaStore.Video.Media if is_vid else MediaStore.Images.Media
+                    rel_dir = os.path.join(Environment.DIRECTORY_MOVIES if is_vid else Environment.DIRECTORY_PICTURES, "REDX")
+                    cv = ContentValues()
+                    cv.put(MediaStore.MediaColumns.DISPLAY_NAME, base_nm)
+                    cv.put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    cv.put(MediaStore.MediaColumns.RELATIVE_PATH, rel_dir)
+                    cv.put(MediaStore.MediaColumns.IS_PENDING, 1)
+
+                    target_uri = cr.insert(MediaCollection.EXTERNAL_CONTENT_URI, cv)
+                    if target_uri:
+                        out_stream = cr.openOutputStream(target_uri)
+                        if out_stream:
+                            try:
+                                with open(src_path, "rb") as f_in:
+                                    while True:
+                                        chunk = f_in.read(262144)
+                                        if not chunk:
+                                            break
+                                        out_stream.write(chunk)
+                                out_stream.flush()
+                            finally:
+                                _safe_call(out_stream.close)
+                        cv.clear()
+                        cv.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        cr.update(target_uri, cv, None, None)
+                        return str(target_uri.toString())
+                else:
+                    base_pub = Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_MOVIES if is_vid else Environment.DIRECTORY_PICTURES
+                    )
+                    pub_dir = os.path.join(str(base_pub.getAbsolutePath()), "REDX")
+                    os.makedirs(pub_dir, exist_ok=True)
+                    dst_pub = os.path.join(pub_dir, base_nm)
+                    with open(src_path, "rb") as f_in, open(dst_pub, "wb") as f_out:
+                        while True:
+                            chunk = f_in.read(262144)
+                            if not chunk:
+                                break
+                            f_out.write(chunk)
+                    if _valid_file(dst_pub):
+                        try:
+                            MediaScannerConnection = autoclass("android.media.MediaScannerConnection")
+                            MediaScannerConnection.scanFile(act.getApplicationContext(), [dst_pub], [mime], None)
+                        except Exception:
+                            pass
+                        return dst_pub
+            except Exception:
+                pass
+
+    try:
+        out_dir = os.path.join(_app_dir(), "saved_media")
+        os.makedirs(out_dir, exist_ok=True)
+        dst = os.path.join(out_dir, base_nm)
+        with open(src_path, "rb") as src_f, open(dst, "wb") as dst_f:
+            dst_f.write(src_f.read())
+        if _valid_file(dst):
+            return dst
+    except Exception:
+        pass
+    return ""
+
+
 def _open_photo_viewer(photo_path):
     if not _valid_file(photo_path):
         return
 
     box = BoxLayout(orientation="vertical", spacing=dp(6), padding=[dp(6), dp(6)])
+    with box.canvas.before:
+        Color(0.015, 0.018, 0.028, 1)
+        box_bg = Rectangle(pos=box.pos, size=box.size)
+    box.bind(pos=lambda inst, p: setattr(box_bg, "pos", p), size=lambda inst, s: setattr(box_bg, "size", s))
 
     stage = FloatLayout(size_hint=(1, 1))
     with stage.canvas.before:
-        Color(0.03, 0.035, 0.05, 1)
-        stage_bg = RoundedRectangle(pos=stage.pos, size=stage.size, radius=[dp(12)])
+        Color(0.015, 0.018, 0.028, 1)
+        stage_bg = Rectangle(pos=stage.pos, size=stage.size)
     stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
 
     scatter = ScatterLayout(
@@ -382,7 +470,8 @@ def _open_photo_viewer(photo_path):
         separator_height=0,
         content=box,
         size_hint=(0.96, 0.86),
-        background_color=(0.05, 0.06, 0.09, 0.98),
+        background="",
+        background_color=(0.015, 0.018, 0.028, 1),
     )
 
     close_btn = PillButton(
@@ -405,7 +494,7 @@ class TapToggleVideoStage(ButtonBehavior, FloatLayout):
         self._video_widget = video_widget
         self._status_lbl = Label(
             text="",
-            font_size=dp(16),
+            font_size=dp(15),
             bold=True,
             color=(1, 1, 1, 0.92),
             size_hint=(None, None),
@@ -441,11 +530,44 @@ def _open_inapp_video_player(video_path):
     if not _valid_file(video_path):
         return
 
+    # 1. Try native Android video player first to avoid Kivy Video codec/white-screen issues
+    if HAS_ANDROID and autoclass:
+        act = _get_android_activity()
+        if act:
+            try:
+                Intent = autoclass("android.content.Intent")
+                Uri = autoclass("android.net.Uri")
+                BuildVersion = autoclass("android.os.Build$VERSION")
+                File = autoclass("java.io.File")
+
+                intent = Intent(Intent.ACTION_VIEW)
+                if int(BuildVersion.SDK_INT) >= 24:
+                    FileProvider = autoclass("androidx.core.content.FileProvider")
+                    pkg = str(act.getPackageName())
+                    uri = FileProvider.getUriForFile(act, f"{pkg}.fileprovider", File(video_path))
+                    intent.setDataAndType(uri, "video/*")
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                else:
+                    intent.setDataAndType(Uri.fromFile(File(video_path)), "video/*")
+
+                pm = act.getPackageManager()
+                if pm and intent.resolveActivity(pm) is not None:
+                    act.startActivity(intent)
+                    return
+            except Exception:
+                pass
+
+    # 2. Dark matte fallback player if native intent is unavailable
     box = BoxLayout(orientation="vertical", spacing=dp(6), padding=[dp(6), dp(6)])
+    with box.canvas.before:
+        Color(0.015, 0.018, 0.028, 1)
+        box_bg = Rectangle(pos=box.pos, size=box.size)
+    box.bind(pos=lambda inst, p: setattr(box_bg, "pos", p), size=lambda inst, s: setattr(box_bg, "size", s))
+
     stage = FloatLayout(size_hint=(1, 1))
     with stage.canvas.before:
-        Color(0.03, 0.035, 0.05, 1)
-        stage_bg = RoundedRectangle(pos=stage.pos, size=stage.size, radius=[dp(12)])
+        Color(0.015, 0.018, 0.028, 1)
+        stage_bg = Rectangle(pos=stage.pos, size=stage.size)
     stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
 
     video_widget = None
@@ -475,7 +597,8 @@ def _open_inapp_video_player(video_path):
         separator_height=0,
         content=box,
         size_hint=(0.96, 0.86),
-        background_color=(0.05, 0.06, 0.09, 0.98),
+        background="",
+        background_color=(0.015, 0.018, 0.028, 1),
     )
 
     retry_evs = []
@@ -488,8 +611,6 @@ def _open_inapp_video_player(video_path):
     def _ensure_playing(dt=0):
         if video_widget is not None and hasattr(video_widget, "state"):
             try:
-                if getattr(video_widget, "loaded", False) and hasattr(video_widget, "seek"):
-                    pass
                 if video_widget.state != "play":
                     video_widget.state = "play"
             except Exception:
@@ -1238,8 +1359,8 @@ class MessageCard(BoxLayout):
             txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(30), ts[1] + dp(8))), self._recompute_height()))
             self.add_widget(txt_lbl)
 
-        is_incoming_video = (not is_user) and (primary_media_kind == "video") and _valid_file(primary_media_path)
-        can_download = (not is_user) and (allow_download or is_incoming_video) and callable(on_download) and _valid_file(primary_media_path)
+        # Strict rule: Download button ONLY for assistant outputs of created/edited animation, video, or thumbnail
+        can_download = (not is_user) and bool(allow_download) and callable(on_download) and _valid_file(primary_media_path)
         if can_download:
             dl_btn = PillButton(
                 text="Gallery में सेव करें",
@@ -1751,19 +1872,9 @@ class RedxScreen(FloatLayout):
             media_kind=media_kind,
         ) or ""
         if not saved_path and _valid_file(media_path):
-            try:
-                out_dir = os.path.join(_app_dir(), "saved_media")
-                os.makedirs(out_dir, exist_ok=True)
-                base_nm = os.path.basename(media_path) or f"redx_media_{int(time.time())}.mp4"
-                dst = os.path.join(out_dir, base_nm)
-                with open(media_path, "rb") as src_f, open(dst, "wb") as dst_f:
-                    dst_f.write(src_f.read())
-                if _valid_file(dst):
-                    saved_path = dst
-            except Exception:
-                saved_path = ""
+            saved_path = _save_file_to_android_gallery(media_path, media_kind=media_kind)
         if saved_path:
-            self._push_message("सेव हो गया।", is_user=False, speak=False, allow_download=False)
+            self._push_message("गैलरी में सेव हो गया।", is_user=False, speak=False, allow_download=False)
             if not self._busy:
                 self.bg_notifier.release_work_lock()
         return saved_path
@@ -2258,18 +2369,21 @@ class RedxScreen(FloatLayout):
         except Exception as e:
             Clock.schedule_once(lambda dt, err=str(e): self._push_message(f"रिजल्ट एरर: {err}", is_user=False, speak=False, allow_download=False), 0)
 
-    def _is_thumbnail_or_video_output(self, reply_text, media_path="", media_kind=""):
-        if media_kind == "video" and _valid_file(media_path):
-            return True
+    def _is_created_animation_edit_or_thumbnail(self, reply_text, input_media_path="", output_media_path="", media_kind=""):
+        if not output_media_path or not _valid_file(output_media_path):
+            return False
+        if input_media_path and os.path.abspath(output_media_path) == os.path.abspath(input_media_path):
+            return False
         try:
-            if not self.bridge.has_saveable_media(media_path=media_path, media_kind=media_kind):
+            if not self.bridge.has_saveable_media(media_path=output_media_path, media_kind=media_kind):
                 return False
         except Exception:
             return False
+
         t = str(reply_text or "").lower()
-        created_words = ["बन गया", "बन गई", "तैयार है", "तैयार हो गया", "तैयार हो गई", "बना दिया", "बना दी", "एडिट हो गया", "एडिट हो गई", "generated", "edited", "ready", "saved"]
-        output_words = ["video", "वीडियो", "animation", "एनिमेशन", "thumbnail", "थंबनेल", "thumb", "photo", "फोटो", "इमेज", "image"]
-        return any(k in t for k in output_words) and any(w in t for w in created_words)
+        target_words = ["animation", "एनिमेशन", "video", "वीडियो", "thumbnail", "थंबनेल", "thumb"]
+        action_words = ["बन गया", "बन गई", "बना दिया", "बना दी", "एडिट", "edit", "edited", "तैयार", "generated", "rendered"]
+        return any(k in t for k in target_words) and any(w in t for w in action_words)
 
     def _push_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=False, speak=True, allow_download=False, persist=True):
         card = MessageCard(
@@ -2280,7 +2394,7 @@ class RedxScreen(FloatLayout):
             media_name=media_name,
             attachments=attachments,
             show_caption=show_caption,
-            allow_download=allow_download,
+            allow_download=(False if is_user else bool(allow_download)),
             on_download=(None if is_user else self._download_item),
             on_more_media=None,
         )
@@ -2297,7 +2411,7 @@ class RedxScreen(FloatLayout):
                 media_name=media_name,
                 attachments=attachments,
                 show_caption=show_caption,
-                allow_download=allow_download,
+                allow_download=(False if is_user else bool(allow_download)),
             )
 
         if not is_user and speak and str(text or "").strip() and not _is_call_active():
@@ -2415,15 +2529,30 @@ class RedxScreen(FloatLayout):
         self._clear_job_timeout()
         self._hide_thinking()
         self._busy = False
-        can_dl = self._is_thumbnail_or_video_output(reply, media_path=media_path, media_kind=media_kind)
-        out_vid = media_path if (media_kind == "video" and _valid_file(media_path)) else ""
+
+        out_path = ""
+        for attr in ("last_output_path", "output_media_path", "generated_media_path"):
+            cand = getattr(self.bridge, attr, "") if hasattr(self.bridge, attr) else ""
+            if _valid_file(cand) and os.path.abspath(cand) != os.path.abspath(media_path or ""):
+                out_path = cand
+                break
+
+        can_dl = self._is_created_animation_edit_or_thumbnail(
+            reply,
+            input_media_path=media_path,
+            output_media_path=out_path,
+            media_kind=media_kind,
+        )
+        shown_media = out_path if can_dl else ""
+        shown_kind = (media_kind or ("video" if str(shown_media).lower().endswith((".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")) else "photo")) if shown_media else ""
+
         self._push_message(
             reply,
             is_user=False,
-            image_path=out_vid,
-            media_kind=("video" if out_vid else ""),
-            media_name=(os.path.basename(out_vid) if out_vid else ""),
-            show_caption=bool(out_vid),
+            image_path=shown_media,
+            media_kind=shown_kind,
+            media_name=(os.path.basename(shown_media) if shown_media else ""),
+            show_caption=bool(shown_media),
             speak=True,
             allow_download=can_dl,
         )

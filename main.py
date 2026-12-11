@@ -1880,16 +1880,16 @@ class RedxScreen(FloatLayout):
             spacing=dp(6),
         )
 
-        plus_btn = PillButton(
+        self.plus_btn = PillButton(
             text="+",
-            width=38,
+            width=40,
             height=38,
-            bg=(0.14, 0.16, 0.22, 1),
-            border=(0.30, 0.38, 0.52, 0.55),
-            font_size=19,
+            bg=(0.14, 0.24, 0.40, 1),
+            border=(0.35, 0.60, 0.92, 0.75),
+            font_size=20,
             radius=19,
         )
-        plus_btn.bind(on_release=self._pick_media)
+        self.plus_btn.bind(on_release=self._pick_media)
 
         input_font = HINDI_FONT_NAME if HINDI_FONT_NAME != "Roboto" else ENGLISH_FONT_NAME
         input_hint = "यहाँ लिखें..." if input_font == "RedxHindi" else "Type here..."
@@ -1931,7 +1931,7 @@ class RedxScreen(FloatLayout):
         )
         send_btn.bind(on_release=self._send_text)
 
-        composer.add_widget(plus_btn)
+        composer.add_widget(self.plus_btn)
         composer.add_widget(self.txt_input)
         composer.add_widget(mic_btn)
         composer.add_widget(send_btn)
@@ -1954,44 +1954,44 @@ class RedxScreen(FloatLayout):
 
     def _start_picker_safely(self, act, intent):
         if not (act and intent):
-            return False
+            return False, "Activity या Intent उपलब्ध नहीं है।"
         try:
-            _safe_call(intent.addFlags, autoclass("android.content.Intent").FLAG_GRANT_READ_URI_PERMISSION)
+            Intent = autoclass("android.content.Intent")
+            _safe_call(intent.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             act.startActivityForResult(intent, self._req_media)
-            return True
-        except Exception:
-            return False
+            return True, ""
+        except Exception as e:
+            return False, str(e)
 
     def _pick_media(self, btn=None):
         if not (HAS_ANDROID and autoclass):
+            self._push_message("डेस्कटॉप/नॉन-एंड्रॉयड मोड में गैलरी उपलब्ध नहीं है।", is_user=False, speak=False, allow_download=False)
             return
+
+        act = _get_android_activity()
+        if not act:
+            self._push_message("Android Activity नहीं मिल सकी।", is_user=False, speak=False, allow_download=False)
+            return
+
+        errors = []
+        max_pick = MAX_PHOTOS + MAX_VIDEOS
+
         try:
             Intent = autoclass("android.content.Intent")
             BuildVersion = autoclass("android.os.Build$VERSION")
-            act = _get_android_activity()
-            if not act:
-                return
-
-            max_pick = MAX_PHOTOS + MAX_VIDEOS
 
             if int(BuildVersion.SDK_INT) >= 33:
                 try:
                     MediaStore = autoclass("android.provider.MediaStore")
                     pick_intent = Intent(MediaStore.ACTION_PICK_IMAGES)
                     pick_intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, max_pick)
-                    if self._start_picker_safely(act, pick_intent):
+                    ok, err = self._start_picker_safely(act, pick_intent)
+                    if ok:
                         return
-                except Exception:
-                    pass
-
-            try:
-                MediaStore = autoclass("android.provider.MediaStore")
-                img_pick = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-                img_pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
-                if self._start_picker_safely(act, img_pick):
-                    return
-            except Exception:
-                pass
+                    if err:
+                        errors.append(f"PickImages: {err}")
+                except Exception as e:
+                    errors.append(f"PickImagesInit: {e}")
 
             try:
                 fb = Intent(Intent.ACTION_GET_CONTENT)
@@ -1999,11 +1999,30 @@ class RedxScreen(FloatLayout):
                 fb.setType("*/*")
                 fb.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
                 fb.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
-                self._start_picker_safely(act, fb)
-            except Exception:
-                pass
-        except Exception:
-            pass
+                ok, err = self._start_picker_safely(act, fb)
+                if ok:
+                    return
+                if err:
+                    errors.append(f"GetContent: {err}")
+            except Exception as e:
+                errors.append(f"GetContentInit: {e}")
+
+            try:
+                MediaStore = autoclass("android.provider.MediaStore")
+                img_pick = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+                img_pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
+                ok, err = self._start_picker_safely(act, img_pick)
+                if ok:
+                    return
+                if err:
+                    errors.append(f"ActionPick: {err}")
+            except Exception as e:
+                errors.append(f"ActionPickInit: {e}")
+
+            detail = " | ".join(errors[:2]) if errors else "गैलरी intent नहीं खुला।"
+            self._push_message(f"+ पिकर एरर: {detail}", is_user=False, speak=False, allow_download=False)
+        except Exception as e:
+            self._push_message(f"+ बटन एरर: {e}", is_user=False, speak=False, allow_download=False)
 
     def _start_mic(self, btn=None):
         self._speaking_active = False
@@ -2190,8 +2209,8 @@ class RedxScreen(FloatLayout):
                     spoken = (_safe_call(RedxChip.clip_safe, str(res.get(0) or ""), 2000) or "").strip()
                     if spoken:
                         Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0)
-        except Exception:
-            pass
+        except Exception as e:
+            Clock.schedule_once(lambda dt, err=str(e): self._push_message(f"रिजल्ट एरर: {err}", is_user=False, speak=False, allow_download=False), 0)
 
     def _is_thumbnail_or_video_output(self, reply_text, media_path="", media_kind=""):
         try:

@@ -24,13 +24,6 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.utils import escape_markup
 
-try:
-    from kivy.uix.video import Video
-    HAS_KIVY_VIDEO = True
-except Exception:
-    Video = None
-    HAS_KIVY_VIDEO = False
-
 from redx_bridge import RedxBridge
 from redx_chip import RedxChip
 
@@ -513,19 +506,24 @@ def _open_native_video_intent(video_path):
         BuildVersion = autoclass("android.os.Build$VERSION")
         File = autoclass("java.io.File")
 
-        candidates_uri = []
+        uri_list = []
+        saved_uri_str = _save_file_to_android_gallery(video_path, media_kind="video")
+        if saved_uri_str and str(saved_uri_str).startswith("content://"):
+            uri_list.append(Uri.parse(str(saved_uri_str)))
+
         if int(BuildVersion.SDK_INT) >= 24:
             try:
                 FileProvider = autoclass("androidx.core.content.FileProvider")
                 pkg = str(act.getPackageName())
                 fp_uri = FileProvider.getUriForFile(act, f"{pkg}.fileprovider", File(video_path))
                 if fp_uri:
-                    candidates_uri.append(fp_uri)
+                    uri_list.append(fp_uri)
             except Exception:
                 pass
-        candidates_uri.append(Uri.fromFile(File(video_path)))
 
-        for u in candidates_uri:
+        uri_list.append(Uri.fromFile(File(video_path)))
+
+        for u in uri_list:
             for m_type in (mime, "video/*"):
                 try:
                     view_intent = Intent(Intent.ACTION_VIEW)
@@ -534,13 +532,7 @@ def _open_native_video_intent(video_path):
                     act.startActivity(view_intent)
                     return True
                 except Exception:
-                    try:
-                        chooser = Intent.createChooser(view_intent, "वीडियो प्लेयर चुनें")
-                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        act.startActivity(chooser)
-                        return True
-                    except Exception:
-                        pass
+                    pass
     except Exception:
         pass
     return False
@@ -562,19 +554,7 @@ def _open_inapp_video_player(video_path):
         stage_bg = Rectangle(pos=stage.pos, size=stage.size)
     stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
 
-    status_lbl = make_label(
-        text="",
-        font_size=12,
-        bold=False,
-        color=(0.95, 0.78, 0.80, 1),
-        halign="center",
-        size_hint_y=None,
-        height=dp(24),
-        pos_hint={"center_x": 0.5, "y": 0.04},
-    )
-
     thumb_path = _extract_video_thumbnail(video_path)
-    thumb_img = None
     if _valid_file(thumb_path):
         thumb_img = Image(
             source=thumb_path,
@@ -586,26 +566,30 @@ def _open_inapp_video_player(video_path):
         _safe_call(thumb_img.reload)
         stage.add_widget(thumb_img)
 
-    kivy_vid = None
-    if HAS_KIVY_VIDEO and Video is not None:
-        try:
-            kivy_vid = Video(
-                source=video_path,
-                state="stop",
-                options={"eos": "stop"},
-                size_hint=(1, 1),
-                pos_hint={"x": 0, "y": 0},
-                allow_stretch=True,
-                keep_ratio=True,
-                opacity=0,
-            )
-            stage.add_widget(kivy_vid)
-        except Exception:
-            kivy_vid = None
+    status_lbl = make_label(
+        text=os.path.basename(video_path),
+        font_size=12,
+        bold=False,
+        color=(0.95, 0.85, 0.86, 1),
+        halign="center",
+        size_hint_y=None,
+        height=dp(24),
+        pos_hint={"center_x": 0.5, "y": 0.04},
+    )
+
+    def _play_now(btn=None):
+        if _open_native_video_intent(video_path):
+            _apply_mixed_label_text(status_lbl, "वीडियो प्लेयर खुल रहा है...")
+            return
+        saved = _save_file_to_android_gallery(video_path, media_kind="video")
+        if saved:
+            _apply_mixed_label_text(status_lbl, "वीडियो गैलरी में सेव हो गया है, गैलरी से चलाएँ।")
+        else:
+            _apply_mixed_label_text(status_lbl, "वीडियो प्लेयर नहीं खुल सका।")
 
     play_btn = PillButton(
         text="वीडियो प्ले करें",
-        width=164,
+        width=172,
         height=40,
         bg=(0.62, 0.09, 0.15, 1),
         border=(1.0, 0.28, 0.36, 0.85),
@@ -613,47 +597,9 @@ def _open_inapp_video_player(video_path):
         radius=20,
         pos_hint={"center_x": 0.5, "center_y": 0.5},
     )
-
-    ext_btn = PillButton(
-        text="बाहर प्लेयर में खोलें",
-        width=164,
-        height=34,
-        bg=(0.14, 0.16, 0.22, 1),
-        border=(0.85, 0.25, 0.35, 0.70),
-        font_size=11,
-        radius=17,
-        pos_hint={"center_x": 0.5, "y": 0.14},
-    )
-
-    def _play_inapp(btn=None):
-        if kivy_vid is not None:
-            try:
-                if thumb_img is not None:
-                    thumb_img.opacity = 0
-                kivy_vid.opacity = 1
-                kivy_vid.position = 0
-                kivy_vid.state = "play"
-                play_btn.opacity = 0
-                _apply_mixed_label_text(status_lbl, "वीडियो चल रहा है...")
-                return
-            except Exception:
-                pass
-        if _open_native_video_intent(video_path):
-            _apply_mixed_label_text(status_lbl, "बाहरी प्लेयर खुल रहा है...")
-        else:
-            _apply_mixed_label_text(status_lbl, "इस डिवाइस पर वीडियो प्लेयर नहीं मिला।")
-
-    def _play_external(btn=None):
-        if _open_native_video_intent(video_path):
-            _apply_mixed_label_text(status_lbl, "बाहरी प्लेयर खुल रहा है...")
-        else:
-            _apply_mixed_label_text(status_lbl, "बाहरी प्लेयर नहीं खुल सका।")
-
-    play_btn.bind(on_release=_play_inapp)
-    ext_btn.bind(on_release=_play_external)
+    play_btn.bind(on_release=_play_now)
 
     stage.add_widget(play_btn)
-    stage.add_widget(ext_btn)
     stage.add_widget(status_lbl)
     box.add_widget(stage)
 
@@ -666,13 +612,6 @@ def _open_inapp_video_player(video_path):
         background_color=(0.015, 0.018, 0.028, 1),
     )
 
-    def _stop_video_cleanly(*args):
-        if kivy_vid is not None:
-            _safe_call(setattr, kivy_vid, "state", "stop")
-            _safe_call(setattr, kivy_vid, "opacity", 0)
-
-    pop.bind(on_dismiss=_stop_video_cleanly)
-
     close_btn = PillButton(
         text="बंद",
         height=34,
@@ -681,7 +620,7 @@ def _open_inapp_video_player(video_path):
         font_size=12,
         radius=14,
     )
-    close_btn.bind(on_release=lambda b: (_stop_video_cleanly(), _safe_call(pop.dismiss)))
+    close_btn.bind(on_release=lambda b: _safe_call(pop.dismiss))
     box.add_widget(close_btn)
 
     _safe_call(pop.open)

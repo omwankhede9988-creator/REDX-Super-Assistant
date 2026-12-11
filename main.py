@@ -19,6 +19,7 @@ from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.image import Image
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
+from kivy.uix.scatterlayout import ScatterLayout
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.utils import escape_markup
@@ -125,62 +126,8 @@ def append_voice_to_input(text_input, spoken_text, separator=" "):
     _safe_call(setattr, text_input, "cursor", (len(text_input.text), 0))
 
 
-def _build_full_animation_direction(raw_text, ratio_tag=""):
-    ratio_line = f"- Aspect Ratio / Format: {ratio_tag}\n" if ratio_tag else ""
-    return (
-        "इस स्क्रिप्ट/अनुरोध के लिए पूरा एनिमेशन प्रोडक्शन प्लान और सीन डायरेक्शन तैयार करो। "
-        "यूज़र ने जो कहा है उसे प्राथमिकता दो और जो नहीं बोला या भूल गया है उसे अपने हिसाब से पूरा करो "
-        "(बिना फालतू सवाल पूछे सीधे कामकाजी डायरेक्शन दो):\n"
-        f"{ratio_line}"
-        "- Characters & Consistency: कितने कैरेक्टर हैं, हर कैरेक्टर के बाल, आइब्रो, चेहरे के भाव और कपड़े हर सीन में एक जैसे रहें।\n"
-        "- Voice Lock: हर कैरेक्टर पर एक ही आवाज़, टोन, स्पीड और बोलने का अंदाज़ तय व स्थिर रहे।\n"
-        "- Environment & Props: पेड़, घर, जगह, समय और ज़रूरी दृश्य तत्व स्पष्ट हों।\n"
-        "- Lighting & Mood: दृश्य के समय और मूड के हिसाब से लाइटिंग, रंग और कैमरा फ़ील तय हो।\n"
-        "- BGM, Music & Punch/Comedy: कहाँ बैकग्राउंड म्यूजिक (BGM) चलेगा, कहाँ गाना/बीट या साउंड इफ़ेक्ट आएगा, और कहाँ पंचलाइन या फनी रिएक्शन/बीट फिट होगा।\n\n"
-        f"Request:\n{raw_text}"
-    )
-
-
 def _build_explicit_command_prompt(text):
-    raw = " ".join(str(text or "").split()).strip()
-    if not raw:
-        return ""
-
-    low = raw.lower()
-
-    ratio_match = re.search(r"\b(\d{1,2}\s*[:/]\s*\d{1,2})\b", low)
-    ratio_tag = ratio_match.group(1).replace(" ", "") if ratio_match else ""
-
-    has_create_verb = bool(
-        re.search(
-            r"(बनाओ|बनाना|बना दो|बना दे|बना के दो|करो|करना|create|make|generate|design|build)",
-            raw,
-            flags=re.I,
-        )
-    )
-
-    if re.search(r"(एनिमेशन|animation)", raw, flags=re.I) and (
-        has_create_verb
-        or re.search(r"(इसका|इसकी|स्क्रिप्ट|script|स्टोरी|story|कहानी)", raw, flags=re.I)
-    ):
-        return _build_full_animation_direction(raw, ratio_tag=ratio_tag)
-
-    if re.search(r"(थंबनेल|thumbnail|thumb)", raw, flags=re.I) and (has_create_verb or "बना" in raw or "banao" in low):
-        extra = f" (Aspect ratio: {ratio_tag})" if ratio_tag else ""
-        return f"इस अनुरोध के लिए थंबनेल तैयार करो{extra}: {raw}"
-
-    if re.search(r"(लोगो|logo)", raw, flags=re.I) and (has_create_verb or "बना" in raw or "banao" in low):
-        extra = f" (Aspect ratio: {ratio_tag})" if ratio_tag else ""
-        return f"इस अनुरोध के लिए लोगो तैयार करो{extra}: {raw}"
-
-    if re.search(r"(बैनर|banner)", raw, flags=re.I) and (has_create_verb or "बना" in raw or "banao" in low):
-        extra = f" (Aspect ratio: {ratio_tag})" if ratio_tag else ""
-        return f"इस अनुरोध के लिए बैनर तैयार करो{extra}: {raw}"
-
-    if ratio_tag and has_create_verb:
-        return f"इस अनुरोध के अनुसार {ratio_tag} फ़ॉर्मेट में क्रिएटिव आउटपुट तैयार करो: {raw}"
-
-    return raw
+    return " ".join(str(text or "").split()).strip()
 
 
 def _app_dir():
@@ -396,168 +343,159 @@ def _extract_video_thumbnail(video_path, out_name=""):
     return ""
 
 
-def _open_video_externally(video_path):
-    if not _valid_file(video_path):
-        return False
-    if not (HAS_ANDROID and autoclass):
-        return False
-    try:
-        Intent = autoclass("android.content.Intent")
-        Uri = autoclass("android.net.Uri")
-        File = autoclass("java.io.File")
-        BuildVersion = autoclass("android.os.Build$VERSION")
-        act = _get_android_activity()
-        if not act:
-            return False
-
-        j_file = File(video_path)
-        if int(BuildVersion.SDK_INT) >= 24:
-            FileProvider = autoclass("androidx.core.content.FileProvider")
-            authority = f"{act.getPackageName()}.fileprovider"
-            uri = FileProvider.getUriForFile(act, authority, j_file)
-        else:
-            uri = Uri.fromFile(j_file)
-
-        intent = Intent(Intent.ACTION_VIEW)
-        intent.setDataAndType(uri, "video/*")
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
-        act.startActivity(intent)
-        return True
-    except Exception:
-        try:
-            Intent = autoclass("android.content.Intent")
-            Uri = autoclass("android.net.Uri")
-            File = autoclass("java.io.File")
-            act = _get_android_activity()
-            if act:
-                intent = Intent(Intent.ACTION_VIEW)
-                intent.setDataAndType(Uri.fromFile(File(video_path)), "video/*")
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                act.startActivity(intent)
-                return True
-        except Exception:
-            pass
-    return False
-
-
 def _open_photo_viewer(photo_path):
     if not _valid_file(photo_path):
         return
-    box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(8), dp(8)])
+
+    box = BoxLayout(orientation="vertical", spacing=dp(6), padding=[dp(6), dp(6)])
+
+    stage = FloatLayout(size_hint=(1, 1))
+    with stage.canvas.before:
+        Color(0.03, 0.035, 0.05, 1)
+        stage_bg = RoundedRectangle(pos=stage.pos, size=stage.size, radius=[dp(12)])
+    stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
+
+    scatter = ScatterLayout(
+        size_hint=(1, 1),
+        pos_hint={"x": 0, "y": 0},
+        do_rotation=False,
+        do_translation=True,
+        do_scale=True,
+        scale_min=1.0,
+        scale_max=6.0,
+        auto_bring_to_front=False,
+    )
     img = Image(
         source=photo_path,
         size_hint=(1, 1),
+        pos_hint={"x": 0, "y": 0},
         allow_stretch=True,
         keep_ratio=True,
     )
     _safe_call(img.reload)
-    box.add_widget(img)
+    scatter.add_widget(img)
+    stage.add_widget(scatter)
+    box.add_widget(stage)
 
     pop = Popup(
         title="",
         separator_height=0,
         content=box,
-        size_hint=(0.94, 0.82),
+        size_hint=(0.96, 0.86),
         background_color=(0.05, 0.06, 0.09, 0.98),
     )
+
     close_btn = PillButton(
         text="बंद",
-        height=36,
+        height=34,
         bg=(0.35, 0.10, 0.16, 1),
         border=(0.95, 0.25, 0.35, 0.75),
         font_size=12,
-        radius=16,
+        radius=14,
     )
     close_btn.bind(on_release=lambda b: _safe_call(pop.dismiss))
     box.add_widget(close_btn)
+
     _safe_call(pop.open)
+
+
+class TapToggleVideoStage(ButtonBehavior, FloatLayout):
+    def __init__(self, video_widget=None, **kwargs):
+        super().__init__(**kwargs)
+        self._video_widget = video_widget
+        self._status_lbl = Label(
+            text="",
+            font_size=dp(16),
+            bold=True,
+            color=(1, 1, 1, 0.92),
+            size_hint=(None, None),
+            size=(dp(120), dp(36)),
+            pos_hint={"center_x": 0.5, "center_y": 0.5},
+        )
+        self._status_lbl.opacity = 0
+        self.add_widget(self._status_lbl)
+        self._hide_ev = None
+
+    def _flash_status(self, txt):
+        self._status_lbl.text = txt
+        self._status_lbl.opacity = 1
+        if self._hide_ev is not None:
+            _safe_call(self._hide_ev.cancel)
+        self._hide_ev = Clock.schedule_once(lambda dt: setattr(self._status_lbl, "opacity", 0), 0.75)
+
+    def on_release(self):
+        vw = self._video_widget
+        if vw is not None and hasattr(vw, "state"):
+            try:
+                if vw.state == "play":
+                    vw.state = "pause"
+                    self._flash_status("Paused")
+                else:
+                    vw.state = "play"
+                    self._flash_status("Playing")
+            except Exception:
+                pass
 
 
 def _open_inapp_video_player(video_path):
     if not _valid_file(video_path):
         return
-    box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(8), dp(8)])
-    player_widget = None
 
+    box = BoxLayout(orientation="vertical", spacing=dp(6), padding=[dp(6), dp(6)])
+    stage = FloatLayout(size_hint=(1, 1))
+    with stage.canvas.before:
+        Color(0.03, 0.035, 0.05, 1)
+        stage_bg = RoundedRectangle(pos=stage.pos, size=stage.size, radius=[dp(12)])
+    stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
+
+    video_widget = None
     if HAS_KIVY_VIDEO and Video is not None:
         try:
-            player_widget = Video(
+            video_widget = Video(
                 source=video_path,
                 state="play",
-                options={"allow_stretch": True, "keep_ratio": True},
+                options={"eos": "stop", "allow_stretch": True, "keep_ratio": True},
                 size_hint=(1, 1),
+                pos_hint={"x": 0, "y": 0},
             )
+            stage.add_widget(video_widget)
         except Exception:
-            player_widget = None
+            video_widget = None
 
-    if player_widget is None:
-        thumb = _extract_video_thumbnail(video_path)
-        if _valid_file(thumb):
-            player_widget = Image(source=thumb, size_hint=(1, 1), allow_stretch=True, keep_ratio=True)
-            _safe_call(player_widget.reload)
-        else:
-            player_widget = make_label(text="Play", font_size=22, bold=True, color=(1, 1, 1, 0.95), halign="center", size_hint_y=1)
-
-    box.add_widget(player_widget)
-
-    btn_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
-    if HAS_KIVY_VIDEO and hasattr(player_widget, "state"):
-        toggle_b = PillButton(
-            text="Pause / Play",
-            height=36,
-            bg=(0.14, 0.28, 0.48, 1),
-            border=(0.35, 0.65, 0.98, 0.65),
-            font_size=12,
-            radius=16,
-        )
-
-        def _toggle_play(b):
-            try:
-                player_widget.state = "pause" if player_widget.state == "play" else "play"
-            except Exception:
-                pass
-
-        toggle_b.bind(on_release=_toggle_play)
-        btn_row.add_widget(toggle_b)
-
-    ext_b = PillButton(
-        text="Player में खोलें",
-        height=36,
-        bg=(0.14, 0.18, 0.26, 1),
-        border=(0.35, 0.55, 0.85, 0.55),
-        font_size=12,
-        radius=16,
+    tap_overlay = TapToggleVideoStage(
+        video_widget=video_widget,
+        size_hint=(1, 1),
+        pos_hint={"x": 0, "y": 0},
     )
-    ext_b.bind(on_release=lambda b: _open_video_externally(video_path))
-    btn_row.add_widget(ext_b)
+    stage.add_widget(tap_overlay)
+    box.add_widget(stage)
 
     pop = Popup(
         title="",
         separator_height=0,
         content=box,
-        size_hint=(0.94, 0.82),
+        size_hint=(0.96, 0.86),
         background_color=(0.05, 0.06, 0.09, 0.98),
     )
 
-    def _stop_and_close(b=None):
-        if HAS_KIVY_VIDEO and hasattr(player_widget, "state"):
-            _safe_call(setattr, player_widget, "state", "stop")
+    def _stop_video_and_close(b=None):
+        if video_widget is not None and hasattr(video_widget, "state"):
+            _safe_call(setattr, video_widget, "state", "stop")
         _safe_call(pop.dismiss)
 
-    pop.bind(on_dismiss=lambda inst: _safe_call(setattr, player_widget, "state", "stop") if (HAS_KIVY_VIDEO and hasattr(player_widget, "state")) else None)
+    pop.bind(on_dismiss=lambda inst: _stop_video_and_close(None))
 
-    close_b = PillButton(
+    close_btn = PillButton(
         text="बंद",
-        height=36,
+        height=34,
         bg=(0.35, 0.10, 0.16, 1),
         border=(0.95, 0.25, 0.35, 0.75),
         font_size=12,
-        radius=16,
+        radius=14,
     )
-    close_b.bind(on_release=_stop_and_close)
-    btn_row.add_widget(close_b)
+    close_btn.bind(on_release=_stop_video_and_close)
+    box.add_widget(close_btn)
 
-    box.add_widget(btn_row)
     _safe_call(pop.open)
 
 
@@ -2138,7 +2076,6 @@ class RedxScreen(FloatLayout):
         cr = act.getContentResolver()
         buf_size = 524288 if ext not in (".jpg", ".jpeg", ".png", ".webp") else 65536
 
-        # 1) Standard ContentResolver openInputStream
         try:
             inp = cr.openInputStream(uri)
             if inp and self._write_java_stream_to_file(inp, out_p, buf_size=buf_size):
@@ -2146,7 +2083,6 @@ class RedxScreen(FloatLayout):
         except Exception:
             pass
 
-        # 2) Fallback: openFileDescriptor -> AutoCloseInputStream
         try:
             pfd = cr.openFileDescriptor(uri, "r")
             if pfd:
@@ -2160,7 +2096,6 @@ class RedxScreen(FloatLayout):
         except Exception:
             pass
 
-        # 3) Photo bitmap fallback if image
         if ext in (".jpg", ".jpeg", ".png", ".webp"):
             try:
                 BitmapFactory = autoclass("android.graphics.BitmapFactory")

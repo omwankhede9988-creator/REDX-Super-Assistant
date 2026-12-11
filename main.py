@@ -57,6 +57,7 @@ JOB_TIMEOUT_SEC = 60.0
 MAX_PHOTOS = 10
 MAX_VIDEOS = 6
 
+# Dark matte interface with crisp contrast
 Window.clearcolor = (0.042, 0.046, 0.060, 1)
 Window.softinput_mode = "pan"
 
@@ -462,8 +463,8 @@ def _open_photo_viewer(photo_path):
     close_btn = PillButton(
         text="बंद",
         height=36,
-        bg=(0.24, 0.14, 0.18, 1),
-        border=(0.80, 0.40, 0.45, 0.60),
+        bg=(0.35, 0.10, 0.16, 1),
+        border=(0.95, 0.25, 0.35, 0.75),
         font_size=12,
         radius=16,
     )
@@ -548,8 +549,8 @@ def _open_inapp_video_player(video_path):
     close_b = PillButton(
         text="बंद",
         height=36,
-        bg=(0.24, 0.14, 0.18, 1),
-        border=(0.80, 0.40, 0.45, 0.60),
+        bg=(0.35, 0.10, 0.16, 1),
+        border=(0.95, 0.25, 0.35, 0.75),
         font_size=12,
         radius=16,
     )
@@ -879,7 +880,7 @@ class FloatingDots(BoxLayout):
                 text="•",
                 font_size=dp(25),
                 bold=True,
-                color=(1.0, 1.0, 1.0, 0.95),
+                color=(1.0, 0.25, 0.35, 0.95),
                 size_hint=(1, 1),
                 halign="center",
                 valign="middle",
@@ -899,7 +900,7 @@ class FloatingDots(BoxLayout):
                 lift = max(0.0, wave) * dp(6.0)
                 alpha = 0.35 + 0.65 * max(0.0, wave)
                 slot.padding = [0, dp(2) + lift, 0, max(0.0, dp(2) - lift * 0.5)]
-                dot.color = (1.0, 1.0, 1.0, alpha)
+                dot.color = (1.0, 0.25, 0.35, alpha)
         except Exception:
             pass
 
@@ -1061,7 +1062,7 @@ class HindiSpeaker:
 
 
 class RoundedCard(BoxLayout):
-    def __init__(self, bg_color=(0.09, 0.10, 0.14, 1), border_color=(0.24, 0.30, 0.42, 0.45), radius=18, **kwargs):
+    def __init__(self, bg_color=(0.08, 0.09, 0.13, 1), border_color=(0.28, 0.36, 0.50, 0.50), radius=18, **kwargs):
         super().__init__(**kwargs)
         self._radius = dp(radius)
         with self.canvas.before:
@@ -1108,9 +1109,9 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
         self._photo_path = photo_path
 
         with self.canvas.before:
-            Color(0.07, 0.08, 0.12, 1)
+            Color(0.06, 0.07, 0.10, 1)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
-            Color(0.30, 0.48, 0.78, 0.65)
+            Color(0.85, 0.22, 0.30, 0.55)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1))
         self.bind(pos=self._sync_bg, size=self._sync_bg)
 
@@ -1145,9 +1146,9 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
         thumb_path = _extract_video_thumbnail(video_path) if _valid_file(video_path) else ""
 
         with self.canvas.before:
-            Color(0.07, 0.08, 0.12, 1)
+            Color(0.06, 0.07, 0.10, 1)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
-            Color(0.30, 0.48, 0.78, 0.65)
+            Color(0.85, 0.22, 0.30, 0.60)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1))
         self.bind(pos=self._sync_bg, size=self._sync_bg)
 
@@ -1166,7 +1167,7 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
             text="Play",
             font_size=dp(18),
             bold=True,
-            color=(1, 1, 1, 0.92),
+            color=(1, 1, 1, 0.95),
             size_hint=(None, None),
             size=(dp(64), dp(36)),
             pos_hint={"center_x": 0.5, "center_y": 0.5},
@@ -1212,9 +1213,9 @@ class MessageCard(BoxLayout):
 
         if is_user:
             with self.canvas.before:
-                Color(0.14, 0.25, 0.45, 1)
+                Color(0.12, 0.22, 0.40, 1)
                 self._u_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(18)])
-                Color(0.32, 0.52, 0.85, 0.55)
+                Color(0.35, 0.56, 0.90, 0.55)
                 self._u_bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=dp(1))
             self.bind(pos=self._sync_user_bg, size=self._sync_user_bg)
 
@@ -1259,7 +1260,7 @@ class MessageCard(BoxLayout):
                 "markup": use_markup,
                 "copy_text": clean,
                 "font_size": dp(15.5),
-                "color": (0.97, 0.98, 1.0, 1) if is_user else (0.94, 0.95, 0.98, 1),
+                "color": (0.98, 0.99, 1.0, 1) if is_user else (0.94, 0.95, 0.98, 1),
                 "halign": "left",
                 "valign": "top",
                 "size_hint_y": None,
@@ -1351,8 +1352,8 @@ class SideChatRow(BoxLayout):
 class AttachmentChipCard(RoundedCard):
     def __init__(self, item, on_remove, **kwargs):
         super().__init__(
-            bg_color=(0.08, 0.12, 0.19, 1),
-            border_color=(0.30, 0.54, 0.88, 0.65),
+            bg_color=(0.08, 0.11, 0.18, 1),
+            border_color=(0.85, 0.22, 0.30, 0.65),
             radius=12,
             orientation="horizontal",
             size_hint=(None, None),
@@ -1369,7 +1370,7 @@ class AttachmentChipCard(RoundedCard):
             _safe_call(img.reload)
             self.add_widget(img)
         else:
-            play_lbl = make_label(text="Video", font_size=13, bold=True, color=(0.55, 0.82, 1.0, 1), size_hint_y=None, height=dp(44))
+            play_lbl = make_label(text="Play", font_size=13, bold=True, color=(1.0, 0.30, 0.38, 1), size_hint_y=None, height=dp(44))
             play_lbl.size_hint_x = None
             play_lbl.width = dp(48)
             self.add_widget(play_lbl)
@@ -1380,8 +1381,8 @@ class AttachmentChipCard(RoundedCard):
             text="x",
             width=26,
             height=26,
-            bg=(0.60, 0.15, 0.20, 1),
-            border=(0.95, 0.40, 0.45, 0.70),
+            bg=(0.65, 0.10, 0.16, 1),
+            border=(1.0, 0.35, 0.42, 0.80),
             font_size=12,
             radius=13,
         )
@@ -1619,7 +1620,7 @@ class RedxScreen(FloatLayout):
 
     def _open_history_drawer(self, btn=None):
         box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
-        new_b = PillButton(text="+ नई चैट", height=38, bg=(0.14, 0.48, 0.92, 1), border=(0.36, 0.68, 1.0, 0.65), font_size=12, radius=16)
+        new_b = PillButton(text="+ नई चैट", height=38, bg=(0.55, 0.11, 0.17, 1), border=(1.0, 0.30, 0.38, 0.75), font_size=12, radius=16)
 
         list_scroll = ScrollView(do_scroll_x=False, bar_width=dp(2))
         list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
@@ -1629,7 +1630,7 @@ class RedxScreen(FloatLayout):
             title="सेव बातचीत",
             content=box,
             size_hint=(0.88, 0.76),
-            background_color=(0.08, 0.10, 0.15, 1),
+            background_color=(0.06, 0.07, 0.10, 1),
         )
 
         def _refresh_list():
@@ -1643,8 +1644,8 @@ class RedxScreen(FloatLayout):
                 item_b = PillButton(
                     text=stitle,
                     height=36,
-                    bg=(0.16, 0.24, 0.38, 1) if sid == self._active_session_id else (0.12, 0.14, 0.20, 1),
-                    border=(0.35, 0.60, 0.92, 0.55),
+                    bg=(0.24, 0.10, 0.15, 1) if sid == self._active_session_id else (0.10, 0.12, 0.17, 1),
+                    border=(0.88, 0.24, 0.32, 0.60),
                     font_size=12,
                     radius=14,
                 )
@@ -1659,8 +1660,8 @@ class RedxScreen(FloatLayout):
                     text="हटाएँ",
                     width=56,
                     height=36,
-                    bg=(0.45, 0.14, 0.18, 1),
-                    border=(0.85, 0.35, 0.40, 0.60),
+                    bg=(0.45, 0.12, 0.16, 1),
+                    border=(0.90, 0.30, 0.38, 0.65),
                     font_size=11,
                     radius=14,
                 )
@@ -1679,8 +1680,8 @@ class RedxScreen(FloatLayout):
                     ln_btn = PillButton(
                         text=f"↳ {ln}",
                         height=30,
-                        bg=(0.09, 0.11, 0.16, 1),
-                        border=(0.24, 0.34, 0.50, 0.40),
+                        bg=(0.08, 0.09, 0.13, 1),
+                        border=(0.28, 0.34, 0.46, 0.45),
                         font_size=11,
                         radius=12,
                     )
@@ -1706,7 +1707,7 @@ class RedxScreen(FloatLayout):
         list_scroll.add_widget(list_box)
         box.add_widget(list_scroll)
 
-        close_b = PillButton(text="बंद", height=36, bg=(0.24, 0.14, 0.18, 1), border=(0.80, 0.40, 0.45, 0.60), font_size=12, radius=16)
+        close_b = PillButton(text="बंद", height=36, bg=(0.35, 0.10, 0.16, 1), border=(0.95, 0.25, 0.35, 0.75), font_size=12, radius=16)
         close_b.bind(on_release=lambda b: _safe_call(pop.dismiss))
         box.add_widget(close_b)
         _safe_call(pop.open)
@@ -1855,22 +1856,22 @@ class RedxScreen(FloatLayout):
             text="=",
             width=40,
             height=34,
-            bg=(0.14, 0.16, 0.22, 1),
-            border=(0.30, 0.38, 0.52, 0.55),
+            bg=(0.11, 0.12, 0.16, 1),
+            border=(0.85, 0.22, 0.30, 0.60),
             font_size=16,
             radius=17,
         )
         menu_btn.bind(on_release=self._open_history_drawer)
 
-        title = make_label(text="REDX", font_size=22, bold=True, color=(1, 1, 1, 1), halign="left", size_hint_y=1)
+        title = make_label(text="REDX", font_size=22, bold=True, color=(1.0, 0.96, 0.96, 1), halign="left", size_hint_y=1)
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
 
         self.stop_btn = PillButton(
             text="Stop",
             width=76,
             height=34,
-            bg=(0.68, 0.16, 0.20, 1),
-            border=(0.95, 0.35, 0.40, 0.55),
+            bg=(0.62, 0.09, 0.15, 1),
+            border=(1.0, 0.28, 0.36, 0.75),
             font_size=12,
             radius=17,
         )
@@ -1900,8 +1901,8 @@ class RedxScreen(FloatLayout):
         self.main_col.add_widget(self.scroll)
 
         composer = RoundedCard(
-            bg_color=(0.09, 0.10, 0.14, 1),
-            border_color=(0.28, 0.38, 0.56, 0.55),
+            bg_color=(0.08, 0.09, 0.13, 1),
+            border_color=(0.85, 0.22, 0.30, 0.55),
             radius=24,
             orientation="horizontal",
             size_hint_y=None,
@@ -1914,8 +1915,8 @@ class RedxScreen(FloatLayout):
             text="+",
             width=40,
             height=38,
-            bg=(0.14, 0.24, 0.40, 1),
-            border=(0.35, 0.60, 0.92, 0.75),
+            bg=(0.24, 0.09, 0.14, 1),
+            border=(1.0, 0.28, 0.36, 0.80),
             font_size=20,
             radius=19,
         )
@@ -1928,9 +1929,9 @@ class RedxScreen(FloatLayout):
             "multiline": True,
             "allow_copy": True,
             "background_color": (0, 0, 0, 0),
-            "foreground_color": (0.97, 0.98, 1.0, 1),
+            "foreground_color": (0.98, 0.99, 1.0, 1),
             "hint_text_color": (0.58, 0.62, 0.72, 1),
-            "cursor_color": (0.30, 0.72, 1.0, 1),
+            "cursor_color": (1.0, 0.28, 0.36, 1),
             "font_size": dp(15),
             "padding": [dp(6), dp(9)],
         }
@@ -1943,8 +1944,8 @@ class RedxScreen(FloatLayout):
             text="Mic",
             width=48,
             height=38,
-            bg=(0.14, 0.16, 0.22, 1),
-            border=(0.30, 0.38, 0.52, 0.55),
+            bg=(0.11, 0.12, 0.17, 1),
+            border=(0.35, 0.42, 0.56, 0.55),
             font_size=12,
             radius=19,
         )
@@ -1954,8 +1955,8 @@ class RedxScreen(FloatLayout):
             text="Send",
             width=60,
             height=38,
-            bg=(0.14, 0.48, 0.92, 1),
-            border=(0.36, 0.68, 1.0, 0.65),
+            bg=(0.62, 0.09, 0.15, 1),
+            border=(1.0, 0.28, 0.36, 0.75),
             font_size=12,
             radius=19,
         )
@@ -1973,8 +1974,8 @@ class RedxScreen(FloatLayout):
             text="V",
             width=36,
             height=36,
-            bg=(0.15, 0.20, 0.30, 0.95),
-            border=(0.38, 0.64, 0.98, 0.70),
+            bg=(0.12, 0.13, 0.18, 0.95),
+            border=(0.90, 0.25, 0.34, 0.75),
             font_size=14,
             radius=18,
             pos_hint={"right": 0.96, "y": 0.11},
@@ -1996,6 +1997,7 @@ class RedxScreen(FloatLayout):
 
         try:
             Intent = autoclass("android.content.Intent")
+            JString = autoclass("java.lang.String")
             MediaStoreImages = autoclass("android.provider.MediaStore$Images$Media")
 
             pick_intent = Intent(Intent.ACTION_PICK)
@@ -2011,12 +2013,13 @@ class RedxScreen(FloatLayout):
             fallback_intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
             fallback_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
+            chooser_title = JString("फ़ोटो या वीडियो चुनें")
             pm = act.getPackageManager()
             if pm and pick_intent.resolveActivity(pm) is not None:
-                chooser = Intent.createChooser(pick_intent, "फ़ोटो या वीडियो चुनें")
+                chooser = Intent.createChooser(pick_intent, chooser_title)
                 act.startActivityForResult(chooser, self._req_media)
             else:
-                chooser = Intent.createChooser(fallback_intent, "फ़ोटो या वीडियो चुनें")
+                chooser = Intent.createChooser(fallback_intent, chooser_title)
                 act.startActivityForResult(chooser, self._req_media)
         except Exception as e:
             self._push_message(f"गैलरी खोलने में समस्या: {e}", is_user=False, speak=False, allow_download=False)

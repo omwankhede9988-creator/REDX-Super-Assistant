@@ -10,7 +10,7 @@ from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
-from kivy.graphics import Color, Line, Rectangle, RoundedRectangle
+from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
@@ -530,17 +530,14 @@ def _open_native_video_intent(video_path):
                 try:
                     view_intent = Intent(Intent.ACTION_VIEW)
                     view_intent.setDataAndType(u, m_type)
-                    view_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    chooser = Intent.createChooser(view_intent, "वीडियो प्लेयर चुनें")
-                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    act.startActivity(chooser)
+                    view_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
+                    act.startActivity(view_intent)
                     return True
                 except Exception:
                     try:
-                        view_intent2 = Intent(Intent.ACTION_VIEW)
-                        view_intent2.setDataAndType(u, m_type)
-                        view_intent2.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
-                        act.startActivity(view_intent2)
+                        chooser = Intent.createChooser(view_intent, "वीडियो प्लेयर चुनें")
+                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        act.startActivity(chooser)
                         return True
                     except Exception:
                         pass
@@ -551,10 +548,6 @@ def _open_native_video_intent(video_path):
 
 def _open_inapp_video_player(video_path):
     if not _valid_file(video_path):
-        return
-
-    # Direct launch on tap if native chooser succeeds
-    if _open_native_video_intent(video_path):
         return
 
     box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
@@ -577,8 +570,21 @@ def _open_inapp_video_player(video_path):
         halign="center",
         size_hint_y=None,
         height=dp(24),
-        pos_hint={"center_x": 0.5, "y": 0.06},
+        pos_hint={"center_x": 0.5, "y": 0.04},
     )
+
+    thumb_path = _extract_video_thumbnail(video_path)
+    thumb_img = None
+    if _valid_file(thumb_path):
+        thumb_img = Image(
+            source=thumb_path,
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
+            allow_stretch=True,
+            keep_ratio=True,
+        )
+        _safe_call(thumb_img.reload)
+        stage.add_widget(thumb_img)
 
     kivy_vid = None
     if HAS_KIVY_VIDEO and Video is not None:
@@ -591,40 +597,11 @@ def _open_inapp_video_player(video_path):
                 pos_hint={"x": 0, "y": 0},
                 allow_stretch=True,
                 keep_ratio=True,
+                opacity=0,
             )
             stage.add_widget(kivy_vid)
         except Exception:
             kivy_vid = None
-
-    thumb_path = _extract_video_thumbnail(video_path)
-    thumb_img = None
-    if kivy_vid is None and _valid_file(thumb_path):
-        thumb_img = Image(
-            source=thumb_path,
-            size_hint=(1, 1),
-            pos_hint={"x": 0, "y": 0},
-            allow_stretch=True,
-            keep_ratio=True,
-        )
-        _safe_call(thumb_img.reload)
-        stage.add_widget(thumb_img)
-
-    def _trigger_play(btn=None):
-        if _open_native_video_intent(video_path):
-            _apply_mixed_label_text(status_lbl, "बाहरी प्लेयर खुल रहा है...")
-            return
-        if kivy_vid is not None:
-            try:
-                kivy_vid.state = "play"
-                _apply_mixed_label_text(status_lbl, "वीडियो चल रहा है...")
-                return
-            except Exception:
-                pass
-        saved = _save_file_to_android_gallery(video_path, media_kind="video")
-        if saved:
-            _apply_mixed_label_text(status_lbl, "वीडियो गैलरी में सेव हो गया है, गैलरी से चलाएँ।")
-        else:
-            _apply_mixed_label_text(status_lbl, "इस फ़ाइल के लिए कोई वीडियो प्लेयर नहीं मिला।")
 
     play_btn = PillButton(
         text="वीडियो प्ले करें",
@@ -636,8 +613,47 @@ def _open_inapp_video_player(video_path):
         radius=20,
         pos_hint={"center_x": 0.5, "center_y": 0.5},
     )
-    play_btn.bind(on_release=_trigger_play)
+
+    ext_btn = PillButton(
+        text="बाहर प्लेयर में खोलें",
+        width=164,
+        height=34,
+        bg=(0.14, 0.16, 0.22, 1),
+        border=(0.85, 0.25, 0.35, 0.70),
+        font_size=11,
+        radius=17,
+        pos_hint={"center_x": 0.5, "y": 0.14},
+    )
+
+    def _play_inapp(btn=None):
+        if kivy_vid is not None:
+            try:
+                if thumb_img is not None:
+                    thumb_img.opacity = 0
+                kivy_vid.opacity = 1
+                kivy_vid.position = 0
+                kivy_vid.state = "play"
+                play_btn.opacity = 0
+                _apply_mixed_label_text(status_lbl, "वीडियो चल रहा है...")
+                return
+            except Exception:
+                pass
+        if _open_native_video_intent(video_path):
+            _apply_mixed_label_text(status_lbl, "बाहरी प्लेयर खुल रहा है...")
+        else:
+            _apply_mixed_label_text(status_lbl, "इस डिवाइस पर वीडियो प्लेयर नहीं मिला।")
+
+    def _play_external(btn=None):
+        if _open_native_video_intent(video_path):
+            _apply_mixed_label_text(status_lbl, "बाहरी प्लेयर खुल रहा है...")
+        else:
+            _apply_mixed_label_text(status_lbl, "बाहरी प्लेयर नहीं खुल सका।")
+
+    play_btn.bind(on_release=_play_inapp)
+    ext_btn.bind(on_release=_play_external)
+
     stage.add_widget(play_btn)
+    stage.add_widget(ext_btn)
     stage.add_widget(status_lbl)
     box.add_widget(stage)
 
@@ -650,12 +666,12 @@ def _open_inapp_video_player(video_path):
         background_color=(0.015, 0.018, 0.028, 1),
     )
 
-    def _on_close(b=None):
+    def _stop_video_cleanly(*args):
         if kivy_vid is not None:
             _safe_call(setattr, kivy_vid, "state", "stop")
-        _safe_call(pop.dismiss)
+            _safe_call(setattr, kivy_vid, "opacity", 0)
 
-    pop.bind(on_dismiss=lambda inst: _safe_call(setattr, kivy_vid, "state", "stop") if kivy_vid is not None else None)
+    pop.bind(on_dismiss=_stop_video_cleanly)
 
     close_btn = PillButton(
         text="बंद",
@@ -665,7 +681,7 @@ def _open_inapp_video_player(video_path):
         font_size=12,
         radius=14,
     )
-    close_btn.bind(on_release=_on_close)
+    close_btn.bind(on_release=lambda b: (_stop_video_cleanly(), _safe_call(pop.dismiss)))
     box.add_widget(close_btn)
 
     _safe_call(pop.open)
@@ -974,36 +990,34 @@ class FloatingDots(FloatLayout):
             **kwargs,
         )
         self._phase = 0.0
-        self._dots = []
-        x_positions = [0.20, 0.50, 0.80]
-        for cx in x_positions:
-            lbl = Label(
-                text="•",
-                font_size=dp(26),
-                bold=True,
-                color=(1.0, 0.25, 0.35, 1.0),
-                size_hint=(None, None),
-                size=(dp(24), dp(28)),
-                halign="center",
-                valign="middle",
-                pos_hint={"center_x": cx, "center_y": 0.5},
-            )
-            self._dots.append(lbl)
-            self.add_widget(lbl)
+        self._dot_items = []
+        with self.canvas:
+            for _ in range(3):
+                col = Color(1.0, 0.24, 0.34, 1.0)
+                ell = Ellipse(pos=self.pos, size=(dp(10), dp(10)))
+                self._dot_items.append((col, ell))
 
-        self._ev = Clock.schedule_interval(self._tick, 0.035)
+        self.bind(pos=self._update_dots, size=self._update_dots)
+        self._ev = Clock.schedule_interval(self._tick, 0.03)
+
+    def _update_dots(self, *args):
+        self._tick(0)
 
     def _tick(self, dt):
         try:
             self._phase += 0.24
-            x_positions = [0.20, 0.50, 0.80]
-            for idx, (dot, cx) in enumerate(zip(self._dots, x_positions)):
-                wave = math.sin(self._phase - idx * 0.90)
+            base_x = self.x + dp(16)
+            spacing = dp(24)
+            base_y = self.y + dp(12)
+            for idx, (col, ell) in enumerate(self._dot_items):
+                wave = math.sin(self._phase - idx * 0.95)
                 norm = max(0.0, wave)
-                cy = 0.36 + norm * 0.34
-                dot.pos_hint = {"center_x": cx, "center_y": cy}
-                dot.font_size = dp(24 + norm * 6)
-                dot.color = (1.0, 0.20 + 0.35 * norm, 0.30 + 0.35 * norm, 0.40 + 0.60 * norm)
+                r = dp(9 + norm * 4)
+                x = base_x + idx * spacing + (dp(10) - r) * 0.5
+                y = base_y + norm * dp(8)
+                ell.pos = (x, y)
+                ell.size = (r, r)
+                col.rgba = (1.0, 0.22 + 0.35 * norm, 0.32 + 0.35 * norm, 0.38 + 0.62 * norm)
         except Exception:
             pass
 

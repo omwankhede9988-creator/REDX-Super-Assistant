@@ -1997,10 +1997,11 @@ class RedxScreen(FloatLayout):
 
         try:
             Intent = autoclass("android.content.Intent")
-            MediaStoreImages = autoclass("android.provider.MediaStore$Images$Media")
+            MediaStoreFiles = autoclass("android.provider.MediaStore$Files")
 
+            content_uri = MediaStoreFiles.getContentUri("external")
             pick_intent = Intent(Intent.ACTION_PICK)
-            pick_intent.setDataAndType(MediaStoreImages.EXTERNAL_CONTENT_URI, "*/*")
+            pick_intent.setDataAndType(content_uri, "*/*")
             pick_intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
             pick_intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
             pick_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

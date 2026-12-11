@@ -2067,6 +2067,12 @@ class RedxScreen(FloatLayout):
                     _safe_call(cursor.close)
         except Exception:
             pass
+        try:
+            last_seg = uri.getLastPathSegment()
+            if last_seg:
+                return str(last_seg)
+        except Exception:
+            pass
         return ""
 
     def _resolve_local_file_path(self, uri):
@@ -2080,7 +2086,44 @@ class RedxScreen(FloatLayout):
                 return s
         except Exception:
             pass
+
+        if HAS_ANDROID and autoclass:
+            try:
+                act = _get_android_activity()
+                if act:
+                    cr = act.getContentResolver()
+                    cursor = cr.query(uri, ["_data"], None, None, None)
+                    if cursor:
+                        try:
+                            if cursor.moveToFirst():
+                                idx = cursor.getColumnIndex("_data")
+                                if idx >= 0:
+                                    raw_p = cursor.getString(idx)
+                                    if raw_p and _valid_file(str(raw_p)):
+                                        return str(raw_p)
+                        finally:
+                            _safe_call(cursor.close)
+            except Exception:
+                pass
         return ""
+
+    def _write_java_stream_to_file(self, j_stream, out_p, buf_size=262144):
+        if not j_stream:
+            return False
+        try:
+            j_buf = autoclass("[B")(buf_size)
+            with open(out_p, "wb") as f:
+                while True:
+                    n = j_stream.read(j_buf)
+                    if n is None or n <= 0:
+                        break
+                    f.write(bytes(j_buf[:n]))
+            return _valid_file(out_p)
+        except Exception:
+            _safe_call(lambda: os.remove(out_p) if os.path.exists(out_p) else None)
+            return False
+        finally:
+            _safe_call(j_stream.close)
 
     def _cache_media(self, uri, idx=1, ext=".jpg"):
         local_p = self._resolve_local_file_path(uri)
@@ -2088,36 +2131,42 @@ class RedxScreen(FloatLayout):
             return local_p
 
         out_p = os.path.join(_app_dir(), f"redx_media_{idx}_{int(time.time() * 1000)}{ext}")
-        try:
-            act = _get_android_activity()
-            if not act:
-                return ""
-            cr = act.getContentResolver()
-            inp = cr.openInputStream(uri)
-            if inp:
-                buf_size = 262144 if ext != ".jpg" else 65536
-                j_buf = autoclass("[B")(buf_size)
-                with open(out_p, "wb") as f:
-                    while True:
-                        n = inp.read(j_buf)
-                        if n is None or n <= 0:
-                            break
-                        f.write(bytes(j_buf[:n]))
-                _safe_call(inp.close)
-                if _valid_file(out_p):
-                    return out_p
-        except Exception:
-            _safe_call(lambda: os.remove(out_p) if os.path.exists(out_p) else None)
+        act = _get_android_activity()
+        if not act:
+            return ""
 
-        if ext == ".jpg":
+        cr = act.getContentResolver()
+        buf_size = 524288 if ext not in (".jpg", ".jpeg", ".png", ".webp") else 65536
+
+        # 1) Standard ContentResolver openInputStream
+        try:
+            inp = cr.openInputStream(uri)
+            if inp and self._write_java_stream_to_file(inp, out_p, buf_size=buf_size):
+                return out_p
+        except Exception:
+            pass
+
+        # 2) Fallback: openFileDescriptor -> AutoCloseInputStream
+        try:
+            pfd = cr.openFileDescriptor(uri, "r")
+            if pfd:
+                try:
+                    AutoCloseInputStream = autoclass("android.os.ParcelFileDescriptor$AutoCloseInputStream")
+                    fis = AutoCloseInputStream(pfd)
+                    if self._write_java_stream_to_file(fis, out_p, buf_size=buf_size):
+                        return out_p
+                finally:
+                    _safe_call(pfd.close)
+        except Exception:
+            pass
+
+        # 3) Photo bitmap fallback if image
+        if ext in (".jpg", ".jpeg", ".png", ".webp"):
             try:
-                act = _get_android_activity()
-                if not act:
-                    return ""
                 BitmapFactory = autoclass("android.graphics.BitmapFactory")
                 CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
                 FileOutputStream = autoclass("java.io.FileOutputStream")
-                inp2 = act.getContentResolver().openInputStream(uri)
+                inp2 = cr.openInputStream(uri)
                 if inp2:
                     bmp = BitmapFactory.decodeStream(inp2)
                     _safe_call(inp2.close)
@@ -2131,6 +2180,7 @@ class RedxScreen(FloatLayout):
                             return out_p
             except Exception:
                 pass
+
         return ""
 
     def _extract_uris_from_intent(self, intent):
@@ -2159,7 +2209,13 @@ class RedxScreen(FloatLayout):
         name_low = str(disp_name or "").lower()
         uri_low = str(uri.toString() if uri else "").lower()
         video_exts = (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")
-        if name_low.endswith(video_exts) or any(ext in uri_low for ext in video_exts) or "/video/" in uri_low or "video" in uri_low:
+        if (
+            name_low.endswith(video_exts)
+            or any(ext in name_low for ext in video_exts)
+            or any(ext in uri_low for ext in video_exts)
+            or "/video/" in uri_low
+            or "video" in uri_low
+        ):
             return "video"
         try:
             act = _get_android_activity()

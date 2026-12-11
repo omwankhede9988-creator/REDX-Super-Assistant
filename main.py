@@ -103,6 +103,7 @@ def _request_media_permissions_safe():
                 "android.permission.READ_MEDIA_IMAGES",
                 "android.permission.READ_MEDIA_VIDEO",
                 "android.permission.READ_EXTERNAL_STORAGE",
+                "android.permission.POST_NOTIFICATIONS",
             ]
         request_permissions(perms)
     except Exception:
@@ -1981,78 +1982,44 @@ class RedxScreen(FloatLayout):
         self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
         self.add_widget(self.down_btn)
 
-    def _start_picker_safely(self, act, intent):
-        if not (act and intent):
-            return False, "Activity या Intent उपलब्ध नहीं है।"
-        try:
-            Intent = autoclass("android.content.Intent")
-            _safe_call(intent.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            act.startActivityForResult(intent, self._req_media)
-            return True, ""
-        except Exception as e:
-            return False, str(e)
-
     def _pick_media(self, btn=None):
         _request_media_permissions_safe()
 
         if not (HAS_ANDROID and autoclass):
-            self._push_message("डेस्कटॉप/नॉन-एंड्रॉयड मोड में गैलरी उपलब्ध नहीं है।", is_user=False, speak=False, allow_download=False)
+            self._push_message("डेस्कटॉप मोड में गैलरी नहीं खुलती।", is_user=False, speak=False, allow_download=False)
             return
 
         act = _get_android_activity()
         if not act:
-            self._push_message("Android Activity नहीं मिल सकी।", is_user=False, speak=False, allow_download=False)
+            self._push_message("Android Activity नहीं मिली।", is_user=False, speak=False, allow_download=False)
             return
-
-        errors = []
-        max_pick = MAX_PHOTOS + MAX_VIDEOS
 
         try:
             Intent = autoclass("android.content.Intent")
-            BuildVersion = autoclass("android.os.Build$VERSION")
+            MediaStoreImages = autoclass("android.provider.MediaStore$Images$Media")
 
-            if int(BuildVersion.SDK_INT) >= 33:
-                try:
-                    MediaStore = autoclass("android.provider.MediaStore")
-                    pick_intent = Intent(MediaStore.ACTION_PICK_IMAGES)
-                    pick_intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, int(max_pick))
-                    ok, err = self._start_picker_safely(act, pick_intent)
-                    if ok:
-                        return
-                    if err:
-                        errors.append(f"PickImages: {err}")
-                except Exception as e:
-                    errors.append(f"PickImagesInit: {e}")
+            pick_intent = Intent(Intent.ACTION_PICK)
+            pick_intent.setDataAndType(MediaStoreImages.EXTERNAL_CONTENT_URI, "*/*")
+            pick_intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
+            pick_intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
+            pick_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
-            try:
-                fb = Intent(Intent.ACTION_GET_CONTENT)
-                fb.addCategory(Intent.CATEGORY_OPENABLE)
-                fb.setType("*/*")
-                fb.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
-                ok, err = self._start_picker_safely(act, fb)
-                if ok:
-                    return
-                if err:
-                    errors.append(f"GetContent: {err}")
-            except Exception as e:
-                errors.append(f"GetContentInit: {e}")
+            fallback_intent = Intent(Intent.ACTION_GET_CONTENT)
+            fallback_intent.addCategory(Intent.CATEGORY_OPENABLE)
+            fallback_intent.setType("*/*")
+            fallback_intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
+            fallback_intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
+            fallback_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
-            try:
-                MediaStore = autoclass("android.provider.MediaStore")
-                img_pick = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-                img_pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
-                ok, err = self._start_picker_safely(act, img_pick)
-                if ok:
-                    return
-                if err:
-                    errors.append(f"ActionPick: {err}")
-            except Exception as e:
-                errors.append(f"ActionPickInit: {e}")
-
-            detail = " | ".join(errors[:2]) if errors else "गैलरी intent नहीं खुला।"
-            self._push_message(f"+ पिकर एरर: {detail}", is_user=False, speak=False, allow_download=False)
+            pm = act.getPackageManager()
+            if pm and pick_intent.resolveActivity(pm) is not None:
+                chooser = Intent.createChooser(pick_intent, "फ़ोटो या वीडियो चुनें")
+                act.startActivityForResult(chooser, self._req_media)
+            else:
+                chooser = Intent.createChooser(fallback_intent, "फ़ोटो या वीडियो चुनें")
+                act.startActivityForResult(chooser, self._req_media)
         except Exception as e:
-            self._push_message(f"+ बटन एरर: {e}", is_user=False, speak=False, allow_download=False)
+            self._push_message(f"गैलरी खोलने में समस्या: {e}", is_user=False, speak=False, allow_download=False)
 
     def _start_mic(self, btn=None):
         self._speaking_active = False
@@ -2205,6 +2172,7 @@ class RedxScreen(FloatLayout):
         return "photo"
 
     def _process_picked_uris(self, uris):
+        added = 0
         for i, uri in enumerate(uris[: MAX_PHOTOS + MAX_VIDEOS], start=1):
             disp_name = self._get_display_name(uri)
             kind = self._detect_media_kind(uri, disp_name)
@@ -2224,7 +2192,19 @@ class RedxScreen(FloatLayout):
 
             path = self._cache_media(uri, idx=i, ext=ext)
             if _valid_file(path):
+                added += 1
                 Clock.schedule_once(lambda dt, k=kind, nm=disp_name, p=path: self._add_attachment_item(k, nm, p), 0)
+
+        if added > 0:
+            Clock.schedule_once(
+                lambda dt, cnt=added: self._push_message(f"{cnt} फ़ाइल जुड़ गई है।", is_user=False, speak=False, allow_download=False),
+                0,
+            )
+        else:
+            Clock.schedule_once(
+                lambda dt: self._push_message("चुनी गई फ़ाइल पढ़ी नहीं जा सकी।", is_user=False, speak=False, allow_download=False),
+                0,
+            )
 
     def _on_result(self, req_code, res_code, intent):
         try:
@@ -2232,6 +2212,11 @@ class RedxScreen(FloatLayout):
                 uris = self._extract_uris_from_intent(intent)
                 if uris:
                     threading.Thread(target=self._process_picked_uris, args=(uris,), daemon=True).start()
+                else:
+                    Clock.schedule_once(
+                        lambda dt: self._push_message("कोई फ़ोटो या वीडियो नहीं मिला।", is_user=False, speak=False, allow_download=False),
+                        0,
+                    )
             elif req_code == self._req_mic and res_code == -1 and intent:
                 RecognizerIntent = autoclass("android.speech.RecognizerIntent")
                 res = intent.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)

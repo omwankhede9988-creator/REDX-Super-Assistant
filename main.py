@@ -289,50 +289,8 @@ def _friendly_media_name(raw_name, kind="photo", idx=1):
     return f"{base_clean[:24]}{ext}"
 
 
-_THUMB_CACHE = {}
-
-
 def _extract_video_thumbnail(video_path, out_name=""):
-    if not _valid_file(video_path):
-        return ""
-    if video_path in _THUMB_CACHE and _valid_file(_THUMB_CACHE[video_path]):
-        return _THUMB_CACHE[video_path]
-    if not (HAS_ANDROID and autoclass):
-        return ""
-
-    out_path = out_name or os.path.join(
-        _app_dir(),
-        f"redx_vthumb_{abs(hash(video_path)) % 100000000}.jpg",
-    )
-    if _valid_file(out_path):
-        _THUMB_CACHE[video_path] = out_path
-        return out_path
-
-    retriever = None
-    bmp = None
-    try:
-        MediaMetadataRetriever = autoclass("android.media.MediaMetadataRetriever")
-        CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
-        FileOutputStream = autoclass("java.io.FileOutputStream")
-
-        retriever = MediaMetadataRetriever()
-        retriever.setDataSource(video_path)
-        bmp = retriever.getFrameAtTime(1000000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-        if bmp is None:
-            bmp = retriever.getFrameAtTime(0)
-        if bmp is not None:
-            fos = FileOutputStream(out_path)
-            bmp.compress(CompressFormat.JPEG, 88, fos)
-            fos.flush()
-            fos.close()
-            if _valid_file(out_path):
-                _THUMB_CACHE[video_path] = out_path
-                return out_path
-    except Exception:
-        pass
-    finally:
-        _safe_call(lambda: bmp.recycle() if bmp is not None else None)
-        _safe_call(lambda: retriever.release() if retriever is not None else None)
+    # Native MediaMetadataRetriever disabled to prevent Android native crashes on video open
     return ""
 
 
@@ -542,63 +500,63 @@ def _open_inapp_video_player(video_path):
     if not _valid_file(video_path):
         return
 
-    box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
+    box = BoxLayout(orientation="vertical", spacing=dp(10), padding=[dp(14), dp(14)])
     with box.canvas.before:
-        Color(0.015, 0.018, 0.028, 1)
+        Color(0.025, 0.030, 0.044, 1)
         box_bg = Rectangle(pos=box.pos, size=box.size)
     box.bind(pos=lambda inst, p: setattr(box_bg, "pos", p), size=lambda inst, s: setattr(box_bg, "size", s))
 
     stage = FloatLayout(size_hint=(1, 1))
     with stage.canvas.before:
-        Color(0.015, 0.018, 0.028, 1)
+        Color(0.04, 0.045, 0.065, 1)
         stage_bg = Rectangle(pos=stage.pos, size=stage.size)
     stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
 
-    thumb_path = _extract_video_thumbnail(video_path)
-    if _valid_file(thumb_path):
-        thumb_img = Image(
-            source=thumb_path,
-            size_hint=(1, 1),
-            pos_hint={"x": 0, "y": 0},
-            allow_stretch=True,
-            keep_ratio=True,
-        )
-        _safe_call(thumb_img.reload)
-        stage.add_widget(thumb_img)
-
-    status_lbl = make_label(
+    title_lbl = make_label(
         text=os.path.basename(video_path),
-        font_size=12,
-        bold=False,
-        color=(0.95, 0.85, 0.86, 1),
+        font_size=14,
+        bold=True,
+        color=(0.98, 0.98, 1.0, 1),
         halign="center",
         size_hint_y=None,
-        height=dp(24),
-        pos_hint={"center_x": 0.5, "y": 0.04},
+        height=dp(30),
+        pos_hint={"center_x": 0.5, "center_y": 0.66},
+    )
+
+    status_lbl = make_label(
+        text="वीडियो खोलने के लिए नीचे दबाएँ",
+        font_size=12,
+        bold=False,
+        color=(0.88, 0.80, 0.82, 1),
+        halign="center",
+        size_hint_y=None,
+        height=dp(26),
+        pos_hint={"center_x": 0.5, "center_y": 0.34},
     )
 
     def _play_now(btn=None):
         if _open_native_video_intent(video_path):
-            _apply_mixed_label_text(status_lbl, "वीडियो प्लेयर खुल रहा है...")
+            _apply_mixed_label_text(status_lbl, "प्लेयर / गैलरी खुल रही है...")
             return
         saved = _save_file_to_android_gallery(video_path, media_kind="video")
         if saved:
-            _apply_mixed_label_text(status_lbl, "वीडियो गैलरी में सेव हो गया है, गैलरी से चलाएँ।")
+            _apply_mixed_label_text(status_lbl, "गैलरी में सेव हो गया है, गैलरी से चलाएँ।")
         else:
             _apply_mixed_label_text(status_lbl, "वीडियो प्लेयर नहीं खुल सका।")
 
     play_btn = PillButton(
         text="वीडियो प्ले करें",
-        width=172,
-        height=40,
+        width=184,
+        height=42,
         bg=(0.62, 0.09, 0.15, 1),
         border=(1.0, 0.28, 0.36, 0.85),
         font_size=13,
-        radius=20,
+        radius=21,
         pos_hint={"center_x": 0.5, "center_y": 0.5},
     )
     play_btn.bind(on_release=_play_now)
 
+    stage.add_widget(title_lbl)
     stage.add_widget(play_btn)
     stage.add_widget(status_lbl)
     box.add_widget(stage)
@@ -607,18 +565,18 @@ def _open_inapp_video_player(video_path):
         title="",
         separator_height=0,
         content=box,
-        size_hint=(0.96, 0.86),
+        size_hint=(0.94, 0.72),
         background="",
-        background_color=(0.015, 0.018, 0.028, 1),
+        background_color=(0.025, 0.030, 0.044, 1),
     )
 
     close_btn = PillButton(
         text="बंद",
-        height=34,
+        height=36,
         bg=(0.35, 0.10, 0.16, 1),
         border=(0.95, 0.25, 0.35, 0.75),
         font_size=12,
-        radius=14,
+        radius=16,
     )
     close_btn.bind(on_release=lambda b: _safe_call(pop.dismiss))
     box.add_widget(close_btn)
@@ -1196,39 +1154,37 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
 
 
 class TappableVideoCard(ButtonBehavior, FloatLayout):
-    def __init__(self, video_path="", height_dp=220, **kwargs):
+    def __init__(self, video_path="", height_dp=140, **kwargs):
         super().__init__(size_hint_y=None, height=dp(height_dp), **kwargs)
         self._video_path = video_path
-        thumb_path = _extract_video_thumbnail(video_path) if _valid_file(video_path) else ""
 
         with self.canvas.before:
-            Color(0.06, 0.07, 0.10, 1)
+            Color(0.07, 0.08, 0.12, 1)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
-            Color(0.85, 0.22, 0.30, 0.60)
+            Color(0.85, 0.22, 0.30, 0.65)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1))
         self.bind(pos=self._sync_bg, size=self._sync_bg)
 
-        if _valid_file(thumb_path):
-            img = Image(
-                source=thumb_path,
-                size_hint=(1, 1),
-                pos_hint={"x": 0, "y": 0},
-                allow_stretch=True,
-                keep_ratio=True,
-            )
-            _safe_call(img.reload)
-            self.add_widget(img)
-
         play_lbl = Label(
-            text="Play",
-            font_size=dp(18),
+            text="Play Video",
+            font_size=dp(17),
             bold=True,
-            color=(1, 1, 1, 0.95),
+            color=(1, 0.95, 0.96, 1),
             size_hint=(None, None),
-            size=(dp(64), dp(36)),
-            pos_hint={"center_x": 0.5, "center_y": 0.5},
+            size=(dp(140), dp(36)),
+            pos_hint={"center_x": 0.5, "center_y": 0.56},
+        )
+        name_lbl = make_label(
+            text=os.path.basename(video_path) if video_path else "Video",
+            font_size=11,
+            color=(0.78, 0.80, 0.88, 1),
+            halign="center",
+            size_hint_y=None,
+            height=dp(20),
+            pos_hint={"center_x": 0.5, "center_y": 0.26},
         )
         self.add_widget(play_lbl)
+        self.add_widget(name_lbl)
 
     def _sync_bg(self, *args):
         try:
@@ -1299,7 +1255,7 @@ class MessageCard(BoxLayout):
                 self.add_widget(p_card)
                 has_visual = True
             elif kind == "video" and _valid_file(p):
-                v_card = TappableVideoCard(video_path=p, height_dp=220)
+                v_card = TappableVideoCard(video_path=p, height_dp=140)
                 self.add_widget(v_card)
                 has_visual = True
 
@@ -1420,15 +1376,14 @@ class AttachmentChipCard(RoundedCard):
         )
         kind = item.get("kind", "photo")
         path = item.get("path", "")
-        preview_src = path if (kind == "photo" and _valid_file(path)) else (_extract_video_thumbnail(path) if kind == "video" else "")
-        if _valid_file(preview_src):
-            img = Image(source=preview_src, size_hint=(None, None), size=(dp(56), dp(50)), allow_stretch=True, keep_ratio=True)
+        if kind == "photo" and _valid_file(path):
+            img = Image(source=path, size_hint=(None, None), size=(dp(56), dp(50)), allow_stretch=True, keep_ratio=True)
             _safe_call(img.reload)
             self.add_widget(img)
         else:
-            play_lbl = make_label(text="Play", font_size=13, bold=True, color=(1.0, 0.30, 0.38, 1), size_hint_y=None, height=dp(44))
+            play_lbl = make_label(text="Video", font_size=12, bold=True, color=(1.0, 0.30, 0.38, 1), size_hint_y=None, height=dp(44))
             play_lbl.size_hint_x = None
-            play_lbl.width = dp(48)
+            play_lbl.width = dp(52)
             self.add_widget(play_lbl)
 
         self.add_widget(BoxLayout())
@@ -1855,13 +1810,12 @@ class RedxScreen(FloatLayout):
         first = self._pending_media[0]
         f_kind = "video" if first.get("kind") == "video" else "photo"
         f_path = first.get("path", "")
-        f_thumb = _extract_video_thumbnail(f_path) if (f_kind == "video" and _valid_file(f_path)) else ""
         try:
             self.bridge.set_media(
                 path=f_path,
                 name=first.get("name", ""),
                 kind=f_kind,
-                thumb_path=f_thumb,
+                thumb_path="",
                 attachments=list(self._pending_media),
             )
         except TypeError:
@@ -1912,8 +1866,7 @@ class RedxScreen(FloatLayout):
 
         idx = len(self._pending_media) + 1
         clean_n = _friendly_media_name(raw_name, kind=kind, idx=idx)
-        thumb_p = _extract_video_thumbnail(path) if kind == "video" else ""
-        self._pending_media.append({"kind": kind, "name": clean_n, "path": path, "thumb_path": thumb_p})
+        self._pending_media.append({"kind": kind, "name": clean_n, "path": path, "thumb_path": ""})
         self._refresh_attach_tray()
 
     def _build(self):
@@ -2485,7 +2438,7 @@ class RedxScreen(FloatLayout):
         m_kind = "video" if first_att.get("kind") == "video" else ("photo" if first_att.get("kind") == "photo" else "")
         m_name = first_att.get("name", "")
         m_path = first_att.get("path", "")
-        m_thumb = first_att.get("thumb_path", "") or (_extract_video_thumbnail(m_path) if m_kind == "video" and _valid_file(m_path) else "")
+        m_thumb = ""
         has_visual = any(x.get("kind") in ("photo", "video") and _valid_file(x.get("path", "")) for x in atts)
 
         if clean or atts:

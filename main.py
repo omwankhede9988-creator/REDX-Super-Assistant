@@ -478,7 +478,33 @@ def _open_inapp_video_player(video_path):
         background_color=(0.05, 0.06, 0.09, 0.98),
     )
 
+    retry_evs = []
+
+    def _cancel_retries():
+        while retry_evs:
+            ev = retry_evs.pop()
+            _safe_call(ev.cancel)
+
+    def _ensure_playing(dt=0):
+        if video_widget is not None and hasattr(video_widget, "state"):
+            try:
+                if getattr(video_widget, "loaded", False) and hasattr(video_widget, "seek"):
+                    pass
+                if video_widget.state != "play":
+                    video_widget.state = "play"
+            except Exception:
+                pass
+
+    def _on_pop_open(inst):
+        _cancel_retries()
+        _ensure_playing(0)
+        retry_evs.append(Clock.schedule_once(_ensure_playing, 0.15))
+        retry_evs.append(Clock.schedule_once(_ensure_playing, 0.45))
+
+    pop.bind(on_open=_on_pop_open)
+
     def _stop_video_and_close(b=None):
+        _cancel_retries()
         if video_widget is not None and hasattr(video_widget, "state"):
             _safe_call(setattr, video_widget, "state", "stop")
         _safe_call(pop.dismiss)
@@ -497,6 +523,7 @@ def _open_inapp_video_player(video_path):
     box.add_widget(close_btn)
 
     _safe_call(pop.open)
+    _ensure_playing(0)
 
 
 def _is_network_available(act=None):
@@ -1211,7 +1238,8 @@ class MessageCard(BoxLayout):
             txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(30), ts[1] + dp(8))), self._recompute_height()))
             self.add_widget(txt_lbl)
 
-        can_download = (not is_user) and allow_download and callable(on_download) and _valid_file(primary_media_path)
+        is_incoming_video = (not is_user) and (primary_media_kind == "video") and _valid_file(primary_media_path)
+        can_download = (not is_user) and (allow_download or is_incoming_video) and callable(on_download) and _valid_file(primary_media_path)
         if can_download:
             dl_btn = PillButton(
                 text="Gallery में सेव करें",
@@ -1722,6 +1750,18 @@ class RedxScreen(FloatLayout):
             media_path=media_path,
             media_kind=media_kind,
         ) or ""
+        if not saved_path and _valid_file(media_path):
+            try:
+                out_dir = os.path.join(_app_dir(), "saved_media")
+                os.makedirs(out_dir, exist_ok=True)
+                base_nm = os.path.basename(media_path) or f"redx_media_{int(time.time())}.mp4"
+                dst = os.path.join(out_dir, base_nm)
+                with open(media_path, "rb") as src_f, open(dst, "wb") as dst_f:
+                    dst_f.write(src_f.read())
+                if _valid_file(dst):
+                    saved_path = dst
+            except Exception:
+                saved_path = ""
         if saved_path:
             self._push_message("सेव हो गया।", is_user=False, speak=False, allow_download=False)
             if not self._busy:
@@ -2219,6 +2259,8 @@ class RedxScreen(FloatLayout):
             Clock.schedule_once(lambda dt, err=str(e): self._push_message(f"रिजल्ट एरर: {err}", is_user=False, speak=False, allow_download=False), 0)
 
     def _is_thumbnail_or_video_output(self, reply_text, media_path="", media_kind=""):
+        if media_kind == "video" and _valid_file(media_path):
+            return True
         try:
             if not self.bridge.has_saveable_media(media_path=media_path, media_kind=media_kind):
                 return False
@@ -2374,7 +2416,17 @@ class RedxScreen(FloatLayout):
         self._hide_thinking()
         self._busy = False
         can_dl = self._is_thumbnail_or_video_output(reply, media_path=media_path, media_kind=media_kind)
-        self._push_message(reply, is_user=False, speak=True, allow_download=can_dl)
+        out_vid = media_path if (media_kind == "video" and _valid_file(media_path)) else ""
+        self._push_message(
+            reply,
+            is_user=False,
+            image_path=out_vid,
+            media_kind=("video" if out_vid else ""),
+            media_name=(os.path.basename(out_vid) if out_vid else ""),
+            show_caption=bool(out_vid),
+            speak=True,
+            allow_download=can_dl,
+        )
         try:
             is_fg = self.bridge.is_app_foreground() if hasattr(self.bridge, "is_app_foreground") else True
         except Exception:

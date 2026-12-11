@@ -494,31 +494,56 @@ def _open_native_video_intent(video_path):
     act = _get_android_activity()
     if not act:
         return False
+
+    ext = os.path.splitext(video_path)[1].lower()
+    mime_map = {
+        ".mp4": "video/mp4",
+        ".mov": "video/quicktime",
+        ".mkv": "video/x-matroska",
+        ".avi": "video/x-msvideo",
+        ".3gp": "video/3gpp",
+        ".webm": "video/webm",
+        ".m4v": "video/mp4",
+    }
+    mime = mime_map.get(ext, "video/*")
+
     try:
         Intent = autoclass("android.content.Intent")
         Uri = autoclass("android.net.Uri")
         BuildVersion = autoclass("android.os.Build$VERSION")
         File = autoclass("java.io.File")
 
-        intent = Intent(Intent.ACTION_VIEW)
-        uri = None
+        candidates_uri = []
         if int(BuildVersion.SDK_INT) >= 24:
             try:
                 FileProvider = autoclass("androidx.core.content.FileProvider")
                 pkg = str(act.getPackageName())
-                uri = FileProvider.getUriForFile(act, f"{pkg}.fileprovider", File(video_path))
+                fp_uri = FileProvider.getUriForFile(act, f"{pkg}.fileprovider", File(video_path))
+                if fp_uri:
+                    candidates_uri.append(fp_uri)
             except Exception:
-                uri = None
-        if uri is None:
-            uri = Uri.fromFile(File(video_path))
+                pass
+        candidates_uri.append(Uri.fromFile(File(video_path)))
 
-        intent.setDataAndType(uri, "video/*")
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
-
-        pm = act.getPackageManager()
-        if pm and intent.resolveActivity(pm) is not None:
-            act.startActivity(intent)
-            return True
+        for u in candidates_uri:
+            for m_type in (mime, "video/*"):
+                try:
+                    view_intent = Intent(Intent.ACTION_VIEW)
+                    view_intent.setDataAndType(u, m_type)
+                    view_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    chooser = Intent.createChooser(view_intent, "वीडियो प्लेयर चुनें")
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    act.startActivity(chooser)
+                    return True
+                except Exception:
+                    try:
+                        view_intent2 = Intent(Intent.ACTION_VIEW)
+                        view_intent2.setDataAndType(u, m_type)
+                        view_intent2.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
+                        act.startActivity(view_intent2)
+                        return True
+                    except Exception:
+                        pass
     except Exception:
         pass
     return False
@@ -528,11 +553,10 @@ def _open_inapp_video_player(video_path):
     if not _valid_file(video_path):
         return
 
-    # 1. Open directly in native Android video player so Kivy Video white-box bug never appears
+    # Direct launch on tap if native chooser succeeds
     if _open_native_video_intent(video_path):
         return
 
-    # 2. Pure dark matte fallback modal with thumbnail + external play button
     box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
     with box.canvas.before:
         Color(0.015, 0.018, 0.028, 1)
@@ -545,21 +569,66 @@ def _open_inapp_video_player(video_path):
         stage_bg = Rectangle(pos=stage.pos, size=stage.size)
     stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
 
+    status_lbl = make_label(
+        text="",
+        font_size=12,
+        bold=False,
+        color=(0.95, 0.78, 0.80, 1),
+        halign="center",
+        size_hint_y=None,
+        height=dp(24),
+        pos_hint={"center_x": 0.5, "y": 0.06},
+    )
+
+    kivy_vid = None
+    if HAS_KIVY_VIDEO and Video is not None:
+        try:
+            kivy_vid = Video(
+                source=video_path,
+                state="stop",
+                options={"eos": "stop"},
+                size_hint=(1, 1),
+                pos_hint={"x": 0, "y": 0},
+                allow_stretch=True,
+                keep_ratio=True,
+            )
+            stage.add_widget(kivy_vid)
+        except Exception:
+            kivy_vid = None
+
     thumb_path = _extract_video_thumbnail(video_path)
-    if _valid_file(thumb_path):
-        img = Image(
+    thumb_img = None
+    if kivy_vid is None and _valid_file(thumb_path):
+        thumb_img = Image(
             source=thumb_path,
             size_hint=(1, 1),
             pos_hint={"x": 0, "y": 0},
             allow_stretch=True,
             keep_ratio=True,
         )
-        _safe_call(img.reload)
-        stage.add_widget(img)
+        _safe_call(thumb_img.reload)
+        stage.add_widget(thumb_img)
+
+    def _trigger_play(btn=None):
+        if _open_native_video_intent(video_path):
+            _apply_mixed_label_text(status_lbl, "बाहरी प्लेयर खुल रहा है...")
+            return
+        if kivy_vid is not None:
+            try:
+                kivy_vid.state = "play"
+                _apply_mixed_label_text(status_lbl, "वीडियो चल रहा है...")
+                return
+            except Exception:
+                pass
+        saved = _save_file_to_android_gallery(video_path, media_kind="video")
+        if saved:
+            _apply_mixed_label_text(status_lbl, "वीडियो गैलरी में सेव हो गया है, गैलरी से चलाएँ।")
+        else:
+            _apply_mixed_label_text(status_lbl, "इस फ़ाइल के लिए कोई वीडियो प्लेयर नहीं मिला।")
 
     play_btn = PillButton(
         text="वीडियो प्ले करें",
-        width=150,
+        width=164,
         height=40,
         bg=(0.62, 0.09, 0.15, 1),
         border=(1.0, 0.28, 0.36, 0.85),
@@ -567,8 +636,9 @@ def _open_inapp_video_player(video_path):
         radius=20,
         pos_hint={"center_x": 0.5, "center_y": 0.5},
     )
-    play_btn.bind(on_release=lambda b: _open_native_video_intent(video_path))
+    play_btn.bind(on_release=_trigger_play)
     stage.add_widget(play_btn)
+    stage.add_widget(status_lbl)
     box.add_widget(stage)
 
     pop = Popup(
@@ -580,6 +650,13 @@ def _open_inapp_video_player(video_path):
         background_color=(0.015, 0.018, 0.028, 1),
     )
 
+    def _on_close(b=None):
+        if kivy_vid is not None:
+            _safe_call(setattr, kivy_vid, "state", "stop")
+        _safe_call(pop.dismiss)
+
+    pop.bind(on_dismiss=lambda inst: _safe_call(setattr, kivy_vid, "state", "stop") if kivy_vid is not None else None)
+
     close_btn = PillButton(
         text="बंद",
         height=34,
@@ -588,7 +665,7 @@ def _open_inapp_video_player(video_path):
         font_size=12,
         radius=14,
     )
-    close_btn.bind(on_release=lambda b: _safe_call(pop.dismiss))
+    close_btn.bind(on_release=_on_close)
     box.add_widget(close_btn)
 
     _safe_call(pop.open)
@@ -889,51 +966,44 @@ class PillButton(Button):
             pass
 
 
-class FloatingDots(BoxLayout):
+class FloatingDots(FloatLayout):
     def __init__(self, **kwargs):
         super().__init__(
-            orientation="horizontal",
             size_hint=(None, None),
-            size=(dp(84), dp(34)),
-            spacing=dp(6),
-            padding=[dp(4), dp(2)],
+            size=(dp(96), dp(36)),
             **kwargs,
         )
         self._phase = 0.0
         self._dots = []
-        self._slots = []
-        for _ in range(3):
-            slot = BoxLayout(
-                orientation="vertical",
-                size_hint=(None, None),
-                size=(dp(20), dp(30)),
-                padding=[0, dp(2), 0, dp(2)],
-            )
+        x_positions = [0.20, 0.50, 0.80]
+        for cx in x_positions:
             lbl = Label(
                 text="•",
-                font_size=dp(25),
+                font_size=dp(26),
                 bold=True,
-                color=(1.0, 0.25, 0.35, 0.95),
-                size_hint=(1, 1),
+                color=(1.0, 0.25, 0.35, 1.0),
+                size_hint=(None, None),
+                size=(dp(24), dp(28)),
                 halign="center",
                 valign="middle",
+                pos_hint={"center_x": cx, "center_y": 0.5},
             )
-            slot.add_widget(lbl)
-            self._slots.append(slot)
             self._dots.append(lbl)
-            self.add_widget(slot)
+            self.add_widget(lbl)
 
-        self._ev = Clock.schedule_interval(self._tick, 0.04)
+        self._ev = Clock.schedule_interval(self._tick, 0.035)
 
     def _tick(self, dt):
         try:
-            self._phase += 0.22
-            for idx, (slot, dot) in enumerate(zip(self._slots, self._dots)):
-                wave = math.sin(self._phase - idx * 0.85)
-                lift = max(0.0, wave) * dp(6.0)
-                alpha = 0.35 + 0.65 * max(0.0, wave)
-                slot.padding = [0, dp(2) + lift, 0, max(0.0, dp(2) - lift * 0.5)]
-                dot.color = (1.0, 0.25, 0.35, alpha)
+            self._phase += 0.24
+            x_positions = [0.20, 0.50, 0.80]
+            for idx, (dot, cx) in enumerate(zip(self._dots, x_positions)):
+                wave = math.sin(self._phase - idx * 0.90)
+                norm = max(0.0, wave)
+                cy = 0.36 + norm * 0.34
+                dot.pos_hint = {"center_x": cx, "center_y": cy}
+                dot.font_size = dp(24 + norm * 6)
+                dot.color = (1.0, 0.20 + 0.35 * norm, 0.30 + 0.35 * norm, 0.40 + 0.60 * norm)
         except Exception:
             pass
 

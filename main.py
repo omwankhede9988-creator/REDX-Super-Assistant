@@ -44,6 +44,14 @@ except Exception:
     android_activity = None
     HAS_ANDROID = False
 
+try:
+    from android.permissions import request_permissions, Permission
+    HAS_ANDROID_PERMS = True
+except Exception:
+    request_permissions = None
+    Permission = None
+    HAS_ANDROID_PERMS = False
+
 APK_DOWNLOAD_URL = ""
 JOB_TIMEOUT_SEC = 60.0
 MAX_PHOTOS = 10
@@ -78,6 +86,27 @@ def _get_android_activity():
         return getattr(PythonActivity, "mSingleton", None)
     except Exception:
         return None
+
+
+def _request_media_permissions_safe():
+    if not (HAS_ANDROID and HAS_ANDROID_PERMS and callable(request_permissions)):
+        return
+    try:
+        perms = []
+        if Permission is not None:
+            for attr in ("READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_EXTERNAL_STORAGE", "POST_NOTIFICATIONS"):
+                p = getattr(Permission, attr, None)
+                if p:
+                    perms.append(p)
+        if not perms:
+            perms = [
+                "android.permission.READ_MEDIA_IMAGES",
+                "android.permission.READ_MEDIA_VIDEO",
+                "android.permission.READ_EXTERNAL_STORAGE",
+            ]
+        request_permissions(perms)
+    except Exception:
+        pass
 
 
 def append_voice_to_input(text_input, spoken_text, separator=" "):
@@ -1964,6 +1993,8 @@ class RedxScreen(FloatLayout):
             return False, str(e)
 
     def _pick_media(self, btn=None):
+        _request_media_permissions_safe()
+
         if not (HAS_ANDROID and autoclass):
             self._push_message("डेस्कटॉप/नॉन-एंड्रॉयड मोड में गैलरी उपलब्ध नहीं है।", is_user=False, speak=False, allow_download=False)
             return
@@ -1984,7 +2015,7 @@ class RedxScreen(FloatLayout):
                 try:
                     MediaStore = autoclass("android.provider.MediaStore")
                     pick_intent = Intent(MediaStore.ACTION_PICK_IMAGES)
-                    pick_intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, max_pick)
+                    pick_intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, int(max_pick))
                     ok, err = self._start_picker_safely(act, pick_intent)
                     if ok:
                         return
@@ -1997,7 +2028,6 @@ class RedxScreen(FloatLayout):
                 fb = Intent(Intent.ACTION_GET_CONTENT)
                 fb.addCategory(Intent.CATEGORY_OPENABLE)
                 fb.setType("*/*")
-                fb.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
                 fb.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
                 ok, err = self._start_picker_safely(act, fb)
                 if ok:

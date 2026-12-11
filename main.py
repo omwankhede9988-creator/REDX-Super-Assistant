@@ -1997,7 +1997,6 @@ class RedxScreen(FloatLayout):
 
         try:
             Intent = autoclass("android.content.Intent")
-            JString = autoclass("java.lang.String")
             MediaStoreImages = autoclass("android.provider.MediaStore$Images$Media")
 
             pick_intent = Intent(Intent.ACTION_PICK)
@@ -2013,14 +2012,11 @@ class RedxScreen(FloatLayout):
             fallback_intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
             fallback_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
-            chooser_title = JString("फ़ोटो या वीडियो चुनें")
             pm = act.getPackageManager()
             if pm and pick_intent.resolveActivity(pm) is not None:
-                chooser = Intent.createChooser(pick_intent, chooser_title)
-                act.startActivityForResult(chooser, self._req_media)
+                act.startActivityForResult(pick_intent, self._req_media)
             else:
-                chooser = Intent.createChooser(fallback_intent, chooser_title)
-                act.startActivityForResult(chooser, self._req_media)
+                act.startActivityForResult(fallback_intent, self._req_media)
         except Exception as e:
             self._push_message(f"गैलरी खोलने में समस्या: {e}", is_user=False, speak=False, allow_download=False)
 

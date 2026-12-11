@@ -488,77 +488,52 @@ def _open_photo_viewer(photo_path):
     _safe_call(pop.open)
 
 
-class TapToggleVideoStage(ButtonBehavior, FloatLayout):
-    def __init__(self, video_widget=None, **kwargs):
-        super().__init__(**kwargs)
-        self._video_widget = video_widget
-        self._status_lbl = Label(
-            text="",
-            font_size=dp(15),
-            bold=True,
-            color=(1, 1, 1, 0.92),
-            size_hint=(None, None),
-            size=(dp(120), dp(36)),
-            pos_hint={"center_x": 0.5, "center_y": 0.5},
-        )
-        self._status_lbl.opacity = 0
-        self.add_widget(self._status_lbl)
-        self._hide_ev = None
+def _open_native_video_intent(video_path):
+    if not (_valid_file(video_path) and HAS_ANDROID and autoclass):
+        return False
+    act = _get_android_activity()
+    if not act:
+        return False
+    try:
+        Intent = autoclass("android.content.Intent")
+        Uri = autoclass("android.net.Uri")
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        File = autoclass("java.io.File")
 
-    def _flash_status(self, txt):
-        self._status_lbl.text = txt
-        self._status_lbl.opacity = 1
-        if self._hide_ev is not None:
-            _safe_call(self._hide_ev.cancel)
-        self._hide_ev = Clock.schedule_once(lambda dt: setattr(self._status_lbl, "opacity", 0), 0.75)
-
-    def on_release(self):
-        vw = self._video_widget
-        if vw is not None and hasattr(vw, "state"):
+        intent = Intent(Intent.ACTION_VIEW)
+        uri = None
+        if int(BuildVersion.SDK_INT) >= 24:
             try:
-                if vw.state == "play":
-                    vw.state = "pause"
-                    self._flash_status("Paused")
-                else:
-                    vw.state = "play"
-                    self._flash_status("Playing")
+                FileProvider = autoclass("androidx.core.content.FileProvider")
+                pkg = str(act.getPackageName())
+                uri = FileProvider.getUriForFile(act, f"{pkg}.fileprovider", File(video_path))
             except Exception:
-                pass
+                uri = None
+        if uri is None:
+            uri = Uri.fromFile(File(video_path))
+
+        intent.setDataAndType(uri, "video/*")
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        pm = act.getPackageManager()
+        if pm and intent.resolveActivity(pm) is not None:
+            act.startActivity(intent)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _open_inapp_video_player(video_path):
     if not _valid_file(video_path):
         return
 
-    # 1. Try native Android video player first to avoid Kivy Video codec/white-screen issues
-    if HAS_ANDROID and autoclass:
-        act = _get_android_activity()
-        if act:
-            try:
-                Intent = autoclass("android.content.Intent")
-                Uri = autoclass("android.net.Uri")
-                BuildVersion = autoclass("android.os.Build$VERSION")
-                File = autoclass("java.io.File")
+    # 1. Open directly in native Android video player so Kivy Video white-box bug never appears
+    if _open_native_video_intent(video_path):
+        return
 
-                intent = Intent(Intent.ACTION_VIEW)
-                if int(BuildVersion.SDK_INT) >= 24:
-                    FileProvider = autoclass("androidx.core.content.FileProvider")
-                    pkg = str(act.getPackageName())
-                    uri = FileProvider.getUriForFile(act, f"{pkg}.fileprovider", File(video_path))
-                    intent.setDataAndType(uri, "video/*")
-                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                else:
-                    intent.setDataAndType(Uri.fromFile(File(video_path)), "video/*")
-
-                pm = act.getPackageManager()
-                if pm and intent.resolveActivity(pm) is not None:
-                    act.startActivity(intent)
-                    return
-            except Exception:
-                pass
-
-    # 2. Dark matte fallback player if native intent is unavailable
-    box = BoxLayout(orientation="vertical", spacing=dp(6), padding=[dp(6), dp(6)])
+    # 2. Pure dark matte fallback modal with thumbnail + external play button
+    box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
     with box.canvas.before:
         Color(0.015, 0.018, 0.028, 1)
         box_bg = Rectangle(pos=box.pos, size=box.size)
@@ -570,26 +545,30 @@ def _open_inapp_video_player(video_path):
         stage_bg = Rectangle(pos=stage.pos, size=stage.size)
     stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
 
-    video_widget = None
-    if HAS_KIVY_VIDEO and Video is not None:
-        try:
-            video_widget = Video(
-                source=video_path,
-                state="play",
-                options={"eos": "stop", "allow_stretch": True, "keep_ratio": True},
-                size_hint=(1, 1),
-                pos_hint={"x": 0, "y": 0},
-            )
-            stage.add_widget(video_widget)
-        except Exception:
-            video_widget = None
+    thumb_path = _extract_video_thumbnail(video_path)
+    if _valid_file(thumb_path):
+        img = Image(
+            source=thumb_path,
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
+            allow_stretch=True,
+            keep_ratio=True,
+        )
+        _safe_call(img.reload)
+        stage.add_widget(img)
 
-    tap_overlay = TapToggleVideoStage(
-        video_widget=video_widget,
-        size_hint=(1, 1),
-        pos_hint={"x": 0, "y": 0},
+    play_btn = PillButton(
+        text="वीडियो प्ले करें",
+        width=150,
+        height=40,
+        bg=(0.62, 0.09, 0.15, 1),
+        border=(1.0, 0.28, 0.36, 0.85),
+        font_size=13,
+        radius=20,
+        pos_hint={"center_x": 0.5, "center_y": 0.5},
     )
-    stage.add_widget(tap_overlay)
+    play_btn.bind(on_release=lambda b: _open_native_video_intent(video_path))
+    stage.add_widget(play_btn)
     box.add_widget(stage)
 
     pop = Popup(
@@ -601,37 +580,6 @@ def _open_inapp_video_player(video_path):
         background_color=(0.015, 0.018, 0.028, 1),
     )
 
-    retry_evs = []
-
-    def _cancel_retries():
-        while retry_evs:
-            ev = retry_evs.pop()
-            _safe_call(ev.cancel)
-
-    def _ensure_playing(dt=0):
-        if video_widget is not None and hasattr(video_widget, "state"):
-            try:
-                if video_widget.state != "play":
-                    video_widget.state = "play"
-            except Exception:
-                pass
-
-    def _on_pop_open(inst):
-        _cancel_retries()
-        _ensure_playing(0)
-        retry_evs.append(Clock.schedule_once(_ensure_playing, 0.15))
-        retry_evs.append(Clock.schedule_once(_ensure_playing, 0.45))
-
-    pop.bind(on_open=_on_pop_open)
-
-    def _stop_video_and_close(b=None):
-        _cancel_retries()
-        if video_widget is not None and hasattr(video_widget, "state"):
-            _safe_call(setattr, video_widget, "state", "stop")
-        _safe_call(pop.dismiss)
-
-    pop.bind(on_dismiss=lambda inst: _stop_video_and_close(None))
-
     close_btn = PillButton(
         text="बंद",
         height=34,
@@ -640,11 +588,10 @@ def _open_inapp_video_player(video_path):
         font_size=12,
         radius=14,
     )
-    close_btn.bind(on_release=_stop_video_and_close)
+    close_btn.bind(on_release=lambda b: _safe_call(pop.dismiss))
     box.add_widget(close_btn)
 
     _safe_call(pop.open)
-    _ensure_playing(0)
 
 
 def _is_network_available(act=None):
@@ -1359,7 +1306,6 @@ class MessageCard(BoxLayout):
             txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(30), ts[1] + dp(8))), self._recompute_height()))
             self.add_widget(txt_lbl)
 
-        # Strict rule: Download button ONLY for assistant outputs of created/edited animation, video, or thumbnail
         can_download = (not is_user) and bool(allow_download) and callable(on_download) and _valid_file(primary_media_path)
         if can_download:
             dl_btn = PillButton(

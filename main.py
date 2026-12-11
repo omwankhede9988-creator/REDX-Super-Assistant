@@ -1825,24 +1825,42 @@ class RedxScreen(FloatLayout):
                 self.bg_notifier.release_work_lock()
         return saved_path
 
+    def _sync_bridge_media(self):
+        if not self._pending_media:
+            _safe_call(self.bridge.clear_media)
+            return
+        first = self._pending_media[0]
+        f_kind = "video" if first.get("kind") == "video" else "photo"
+        f_path = first.get("path", "")
+        f_thumb = _extract_video_thumbnail(f_path) if (f_kind == "video" and _valid_file(f_path)) else ""
+        try:
+            self.bridge.set_media(
+                path=f_path,
+                name=first.get("name", ""),
+                kind=f_kind,
+                thumb_path=f_thumb,
+                attachments=list(self._pending_media),
+            )
+        except TypeError:
+            _safe_call(
+                self.bridge.set_media,
+                path=f_path,
+                name=first.get("name", ""),
+                kind=f_kind,
+            )
+
     def _refresh_attach_tray(self):
         self.attach_list.clear_widgets()
         if not self._pending_media:
             self.attach_tray.height = dp(0)
             self.attach_tray.opacity = 0
-            _safe_call(self.bridge.clear_media)
+            self._sync_bridge_media()
             return
         self.attach_tray.opacity = 1
         self.attach_tray.height = dp(70)
         for it in self._pending_media:
             self.attach_list.add_widget(AttachmentChipCard(item=it, on_remove=self._remove_single_attachment))
-        first = self._pending_media[0]
-        _safe_call(
-            self.bridge.set_media,
-            path=first.get("path", ""),
-            name=first.get("name", ""),
-            kind=("video" if first.get("kind") == "video" else "photo"),
-        )
+        self._sync_bridge_media()
 
     def _remove_single_attachment(self, target_item):
         self._pending_media = [x for x in self._pending_media if x is target_item]
@@ -1871,9 +1889,8 @@ class RedxScreen(FloatLayout):
 
         idx = len(self._pending_media) + 1
         clean_n = _friendly_media_name(raw_name, kind=kind, idx=idx)
-        if kind == "video":
-            _safe_call(_extract_video_thumbnail, path)
-        self._pending_media.append({"kind": kind, "name": clean_n, "path": path})
+        thumb_p = _extract_video_thumbnail(path) if kind == "video" else ""
+        self._pending_media.append({"kind": kind, "name": clean_n, "path": path, "thumb_path": thumb_p})
         self._refresh_attach_tray()
 
     def _build(self):
@@ -2403,15 +2420,27 @@ class RedxScreen(FloatLayout):
         m_path = job["m_path"]
         m_name = job["m_name"]
         m_kind = job["m_kind"]
+        m_thumb = job.get("m_thumb", "")
+        m_atts = job.get("attachments", [])
 
         def _worker():
             try:
-                res = self.bridge.ask_brain(
-                    prompt=brain_prompt,
-                    media_path=m_path,
-                    media_name=m_name,
-                    media_kind=m_kind,
-                )
+                try:
+                    res = self.bridge.ask_brain(
+                        prompt=brain_prompt,
+                        media_path=m_path,
+                        media_name=m_name,
+                        media_kind=m_kind,
+                        thumb_path=m_thumb,
+                        attachments=m_atts,
+                    )
+                except TypeError:
+                    res = self.bridge.ask_brain(
+                        prompt=brain_prompt,
+                        media_path=m_path,
+                        media_name=m_name,
+                        media_kind=m_kind,
+                    )
             except Exception:
                 res = "दोबारा भेजें।"
             Clock.schedule_once(lambda dt, r=res, mp=m_path, mk=m_kind, jb=job, g=gen: self._finish_prompt(r, mp, mk, jb, g), 0)
@@ -2432,6 +2461,8 @@ class RedxScreen(FloatLayout):
         img = first_att.get("path", "") if first_att.get("kind") == "photo" else ""
         m_kind = "video" if first_att.get("kind") == "video" else ("photo" if first_att.get("kind") == "photo" else "")
         m_name = first_att.get("name", "")
+        m_path = first_att.get("path", "")
+        m_thumb = first_att.get("thumb_path", "") or (_extract_video_thumbnail(m_path) if m_kind == "video" and _valid_file(m_path) else "")
         has_visual = any(x.get("kind") in ("photo", "video") and _valid_file(x.get("path", "")) for x in atts)
 
         if clean or atts:
@@ -2449,13 +2480,14 @@ class RedxScreen(FloatLayout):
 
         formatted_clean = _build_explicit_command_prompt(clean) if clean else ""
         brain_prompt = formatted_clean if formatted_clean else ("मीडिया" if has_visual else "")
-        m_path = first_att.get("path", "")
 
         job = {
             "brain_prompt": brain_prompt,
             "m_path": m_path,
             "m_name": m_name,
             "m_kind": m_kind,
+            "m_thumb": m_thumb,
+            "attachments": atts,
             "retries": 0,
         }
 

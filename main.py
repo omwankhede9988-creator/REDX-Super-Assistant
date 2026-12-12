@@ -46,12 +46,10 @@ except Exception:
     Permission = None
     HAS_ANDROID_PERMS = False
 
-APK_DOWNLOAD_URL = ""
 JOB_TIMEOUT_SEC = 180.0
 MAX_PHOTOS = 10
 MAX_VIDEOS = 6
 
-# Dark matte interface with crisp contrast
 Window.clearcolor = (0.042, 0.046, 0.060, 1)
 Window.softinput_mode = "pan"
 
@@ -61,11 +59,6 @@ def _safe_call(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except Exception:
         return None
-
-
-def _is_content_uri(val):
-    s = str(val or "").strip().lower()
-    return s.startswith("content://") or s.startswith("file://")
 
 
 def _valid_file(path):
@@ -184,18 +177,14 @@ def _log_crash(tag="REDX", exc=None):
         if not tb or tb.strip() == "NoneType: None":
             tb = str(exc or "Unknown error")
         entry = f"\n=== [{tag}] {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n{tb}\n"
-        dirs = []
         for d in (_app_dir(), os.getcwd(), "."):
-            if d and d not in dirs:
-                dirs.append(d)
-        for d in dirs:
-            try:
-                os.makedirs(d, exist_ok=True)
-                p = os.path.join(d, "redx_crash.log")
-                with open(p, "a", encoding="utf-8") as f:
-                    f.write(entry)
-            except Exception:
-                pass
+            if d:
+                try:
+                    os.makedirs(d, exist_ok=True)
+                    with open(os.path.join(d, "redx_crash.log"), "a", encoding="utf-8") as f:
+                        f.write(entry)
+                except Exception:
+                    pass
     except Exception:
         pass
 
@@ -370,6 +359,58 @@ def _format_bytes_human(num_bytes):
         return ""
 
 
+def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
+    """Copy content:// or file:// media to app cache so photo/video cards and viewers can render reliably."""
+    ref_s = str(media_ref or "").strip()
+    if not ref_s:
+        return "", 0
+    if ref_s.startswith("file://"):
+        ref_s = ref_s[7:]
+
+    if os.path.isfile(ref_s) and os.path.getsize(ref_s) > 0:
+        return ref_s, os.path.getsize(ref_s)
+
+    if not ref_s.startswith("content://"):
+        return ref_s, 0
+
+    try:
+        cache_dir = os.path.join(_app_dir(), "media_cache")
+        os.makedirs(cache_dir, exist_ok=True)
+        k = "video" if str(kind or "").lower() == "video" else "photo"
+        ext = ".mp4" if k == "video" else ".jpg"
+        safe_base = re.sub(r"[^A-Za-z0-9._-]", "_", str(display_name or k))[:24] or k
+        if not safe_base.lower().endswith(ext):
+            safe_base = f"{safe_base}{ext}"
+        out_path = os.path.join(cache_dir, f"{int(time.time() * 1000)}_{safe_base}")
+
+        if HAS_ANDROID and autoclass:
+            act = _get_android_activity()
+            if act:
+                Uri = autoclass("android.net.Uri")
+                cr = act.getContentResolver()
+                u_obj = Uri.parse(ref_s)
+                in_stream = cr.openInputStream(u_obj)
+                if in_stream:
+                    try:
+                        with open(out_path, "wb") as f_out:
+                            while True:
+                                chunk = in_stream.read(524288)
+                                if not chunk:
+                                    break
+                                if isinstance(chunk, (bytes, bytearray)):
+                                    f_out.write(chunk)
+                                else:
+                                    f_out.write(bytes(chunk))
+                    finally:
+                        _safe_call(in_stream.close)
+                    if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                        return out_path, os.path.getsize(out_path)
+    except Exception as e:
+        _log_crash("MATERIALIZE_MEDIA", e)
+
+    return ref_s, 0
+
+
 def _save_file_to_android_gallery(src_path, media_kind="photo"):
     if not _valid_file(src_path) or str(src_path).startswith("content://"):
         return ""
@@ -460,9 +501,12 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
 
 
 def _open_photo_viewer(photo_path):
-    if not _valid_local_image(photo_path):
+    if not _valid_file(photo_path):
         return
-    real_p = photo_path[7:] if str(photo_path).startswith("file://") else photo_path
+    resolved_p, _ = _materialize_media_to_cache(photo_path, kind="photo")
+    if not _valid_local_image(resolved_p):
+        return
+    real_p = resolved_p[7:] if str(resolved_p).startswith("file://") else resolved_p
 
     box = BoxLayout(orientation="vertical", spacing=dp(6), padding=[dp(6), dp(6)])
     with box.canvas.before:
@@ -1203,7 +1247,7 @@ class CopyableBubbleLabel(Label):
 
 
 class TappablePhotoCard(ButtonBehavior, FloatLayout):
-    def __init__(self, photo_path="", display_name="", size_label="", height_dp=136, **kwargs):
+    def __init__(self, photo_path="", display_name="", size_label="", height_dp=144, **kwargs):
         super().__init__(size_hint_y=None, height=dp(height_dp), **kwargs)
         self._photo_path = photo_path
 
@@ -1233,7 +1277,7 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
 
         if not has_img:
             p_lbl = make_label(
-                text="फ़ोटो जुड़ी है (देखने के लिए दबाएँ)",
+                text="फ़ोटो (अंदर देखने के लिए दबाएँ)",
                 font_size=14,
                 bold=True,
                 color=(0.52, 0.84, 1.0, 1),
@@ -1265,7 +1309,7 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
             pass
 
     def on_release(self):
-        if _valid_local_image(self._photo_path):
+        if _valid_file(self._photo_path):
             _safe_call(_open_photo_viewer, self._photo_path)
 
 
@@ -1284,7 +1328,7 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
         self.bind(pos=self._sync_bg, size=self._sync_bg)
 
         play_lbl = make_label(
-            text="वीडियो फ़ाइल जुड़ी है (खोलने के लिए दबाएँ)",
+            text="वीडियो (खोलने के लिए दबाएँ)",
             font_size=14,
             bold=True,
             color=(1, 0.95, 0.96, 1),
@@ -1377,7 +1421,7 @@ class MessageCard(BoxLayout):
                 primary_media_kind = kind
 
             if kind == "photo" and _valid_file(p):
-                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=136)
+                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=144)
                 self.add_widget(p_card)
                 has_visual = True
             elif kind == "video" and _valid_file(p):
@@ -2012,12 +2056,16 @@ class RedxScreen(FloatLayout):
 
         idx = len(self._pending_media) + 1
         clean_n = _friendly_media_name(raw_name, kind=norm_kind, idx=idx)
+        mat_path, mat_size = _materialize_media_to_cache(path, kind=norm_kind, display_name=clean_n)
+        final_path = mat_path if _valid_file(mat_path) else path
+        final_size = mat_size or int(size_bytes or 0)
+
         self._pending_media.append({
             "kind": norm_kind,
             "name": clean_n,
-            "path": path,
-            "size_bytes": int(size_bytes or 0),
-            "size_label": _format_bytes_human(size_bytes),
+            "path": final_path,
+            "size_bytes": final_size,
+            "size_label": _format_bytes_human(final_size),
             "thumb_path": "",
         })
         self._refresh_attach_tray()
@@ -2509,7 +2557,7 @@ class RedxScreen(FloatLayout):
                     media_kind=m_kind,
                     media_name=m_name,
                     attachments=atts,
-                    show_caption=bool(clean) and not has_visual,
+                    show_caption=bool(clean),
                     speak=False,
                     allow_download=False,
                 )

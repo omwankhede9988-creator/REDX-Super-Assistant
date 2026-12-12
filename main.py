@@ -384,7 +384,7 @@ def _format_bytes_human(num_bytes):
 
 
 def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
-    """Copy full photo/video file into app cache so bridge/script modules get complete file access."""
+    """Copy full photo/video file into app cache so bridge/script/animation modules get full access."""
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return "", 0
@@ -1889,10 +1889,11 @@ class RedxScreen(FloatLayout):
         return saved_path
 
     def _sync_bridge_media(self):
-        if not self._pending_media:
+        atts_copy = list(self._pending_media)
+        if not atts_copy:
             _safe_call(self.bridge.clear_media)
             return
-        first = self._pending_media[0]
+        first = atts_copy[0]
         f_kind = "video" if first.get("kind") == "video" else "photo"
         f_path = first.get("path", "")
         try:
@@ -1901,7 +1902,7 @@ class RedxScreen(FloatLayout):
                 name=first.get("name", ""),
                 kind=f_kind,
                 thumb_path="",
-                attachments=list(self._pending_media),
+                attachments=atts_copy,
             )
         except TypeError:
             _safe_call(

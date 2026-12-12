@@ -178,6 +178,28 @@ def _app_dir():
         return "."
 
 
+def _log_crash(tag="REDX", exc=None):
+    try:
+        tb = traceback.format_exc() if exc is None else "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        if not tb or tb.strip() == "NoneType: None":
+            tb = str(exc or "Unknown error")
+        entry = f"\n=== [{tag}] {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n{tb}\n"
+        dirs = []
+        for d in (_app_dir(), os.getcwd(), "."):
+            if d and d not in dirs:
+                dirs.append(d)
+        for d in dirs:
+            try:
+                os.makedirs(d, exist_ok=True)
+                p = os.path.join(d, "redx_crash.log")
+                with open(p, "a", encoding="utf-8") as f:
+                    f.write(entry)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 def _find_first_font(candidates):
     for p in candidates:
         try:
@@ -416,8 +438,8 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
                         except Exception:
                             pass
                         return dst_pub
-            except Exception:
-                pass
+            except Exception as e:
+                _log_crash("GALLERY_SAVE", e)
 
     try:
         out_dir = os.path.join(_app_dir(), "saved_media")
@@ -431,8 +453,8 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
                 dst_f.write(chunk)
         if _valid_file(dst):
             return dst
-    except Exception:
-        pass
+    except Exception as e:
+        _log_crash("LOCAL_SAVE", e)
     return ""
 
 
@@ -1549,11 +1571,13 @@ class RedxScreen(FloatLayout):
         self.bg_notifier = AndroidBackgroundNotifier()
         try:
             self.bridge = RedxBridge(app_dir=_app_dir())
-        except Exception:
+        except Exception as e:
+            _log_crash("BRIDGE_INIT", e)
             self.bridge = _FallbackBridge()
         try:
             self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech)
-        except Exception:
+        except Exception as e:
+            _log_crash("SPEAKER_INIT", e)
             self.speaker = _FallbackSpeaker()
         self._build()
         self._bind_system()
@@ -1621,8 +1645,8 @@ class RedxScreen(FloatLayout):
                             })
                     if valid:
                         return valid
-        except Exception:
-            pass
+        except Exception as e:
+            _log_crash("LOAD_SESSIONS", e)
         return [{
             "id": f"chat_{int(time.time())}",
             "title": "नई चैट",
@@ -1644,8 +1668,8 @@ class RedxScreen(FloatLayout):
             with open(tmp_file, "w", encoding="utf-8") as f:
                 json.dump(trimmed, f, ensure_ascii=False)
             os.replace(tmp_file, self._sessions_file)
-        except Exception:
-            pass
+        except Exception as e:
+            _log_crash("SAVE_SESSIONS", e)
 
     def _get_current_session(self):
         for s in self._sessions:
@@ -2166,6 +2190,7 @@ class RedxScreen(FloatLayout):
                 get_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 act.startActivityForResult(get_intent, self._req_media)
             except Exception as e:
+                _log_crash("PICK_MEDIA", e)
                 self._push_message(f"गैलरी खोलने में समस्या: {e}", is_user=False, speak=False, allow_download=False)
 
     def _start_mic(self, btn=None):
@@ -2191,8 +2216,8 @@ class RedxScreen(FloatLayout):
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
             intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX...")
             act.startActivityForResult(intent, self._req_mic)
-        except Exception:
-            pass
+        except Exception as e:
+            _log_crash("START_MIC", e)
 
     def _safe_uri_to_str(self, uri):
         if uri is None:
@@ -2257,7 +2282,8 @@ class RedxScreen(FloatLayout):
                 added += 1
             if added == 0:
                 self._push_message("चुनी गई फ़ाइल नहीं जुड़ सकी।", is_user=False, speak=False, allow_download=False)
-        except Exception:
+        except Exception as e:
+            _log_crash("PROCESS_URIS", e)
             self._push_message("मीडिया जुड़ गया है।", is_user=False, speak=False, allow_download=False)
 
     def _on_result(self, *args):
@@ -2292,8 +2318,8 @@ class RedxScreen(FloatLayout):
                     spoken = (_safe_call(RedxChip.clip_safe, str(res.get(0) or ""), 2000) or "").strip()
                     if spoken:
                         Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.05)
-        except Exception:
-            pass
+        except Exception as e:
+            _log_crash("ON_RESULT", e)
 
     def _is_created_animation_edit_or_thumbnail(self, reply_text, input_media_path="", output_media_path="", media_kind=""):
         if not output_media_path or str(output_media_path).startswith("content://") or not _valid_file(output_media_path):
@@ -2312,25 +2338,9 @@ class RedxScreen(FloatLayout):
         return any(k in t for k in target_words) and any(w in t for w in action_words)
 
     def _push_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=False, speak=True, allow_download=False, persist=True):
-        safe_dl = False if is_user else bool(allow_download)
-        card = MessageCard(
-            text=text,
-            is_user=is_user,
-            image_path=image_path,
-            media_kind=media_kind,
-            media_name=media_name,
-            attachments=attachments,
-            show_caption=show_caption,
-            allow_download=safe_dl,
-            on_download=(self._download_item if safe_dl else None),
-            on_more_media=None,
-        )
-        row = SideChatRow(card=card, is_user=is_user)
-        self.feed.add_widget(row)
-        Clock.schedule_once(self._scroll_end, 0.08)
-
-        if persist:
-            self._record_session_message(
+        try:
+            safe_dl = False if is_user else bool(allow_download)
+            card = MessageCard(
                 text=text,
                 is_user=is_user,
                 image_path=image_path,
@@ -2339,15 +2349,34 @@ class RedxScreen(FloatLayout):
                 attachments=attachments,
                 show_caption=show_caption,
                 allow_download=safe_dl,
+                on_download=(self._download_item if safe_dl else None),
+                on_more_media=None,
             )
+            row = SideChatRow(card=card, is_user=is_user)
+            self.feed.add_widget(row)
+            Clock.schedule_once(self._scroll_end, 0.08)
 
-        if not is_user and speak and str(text or "").strip() and not _is_call_active():
-            _safe_call(setattr, self.bridge, "is_paused", False)
-            self.stop_btn.set_label("Stop")
-            first_chunk = _safe_call(self.bridge.prepare_speech, text) or ""
-            if first_chunk:
-                self._speaking_active = True
-                self.speaker.speak_chunk(first_chunk, auto_next=True)
+            if persist:
+                self._record_session_message(
+                    text=text,
+                    is_user=is_user,
+                    image_path=image_path,
+                    media_kind=media_kind,
+                    media_name=media_name,
+                    attachments=attachments,
+                    show_caption=show_caption,
+                    allow_download=safe_dl,
+                )
+
+            if not is_user and speak and str(text or "").strip() and not _is_call_active():
+                _safe_call(setattr, self.bridge, "is_paused", False)
+                self.stop_btn.set_label("Stop")
+                first_chunk = _safe_call(self.bridge.prepare_speech, text) or ""
+                if first_chunk:
+                    self._speaking_active = True
+                    self.speaker.speak_chunk(first_chunk, auto_next=True)
+        except Exception as e:
+            _log_crash("PUSH_MESSAGE", e)
 
     def _schedule_net_retry(self, job):
         self._queued_job = job
@@ -2369,187 +2398,202 @@ class RedxScreen(FloatLayout):
             self._run_job_thread(job)
 
     def _run_job_thread(self, job):
-        self._job_gen += 1
-        gen = self._job_gen
-        self._busy = True
-        _safe_call(self.bg_notifier.acquire_work_lock)
-        _safe_call(self._show_thinking)
-        self._clear_job_timeout()
-        self._job_timeout_ev = Clock.schedule_once(
-            lambda dt, g=gen: self._force_reset_busy("दोबारा भेजें।") if self._job_gen == g and self._busy else None,
-            JOB_TIMEOUT_SEC,
-        )
-
-        brain_prompt = str(job.get("brain_prompt") or "")
-        m_path = str(job.get("m_path") or "")
-        m_name = str(job.get("m_name") or "")
-        m_kind = str(job.get("m_kind") or "")
-        m_thumb = str(job.get("m_thumb") or "")
-        m_atts = list(job.get("attachments") or [])
-
-        def _worker():
-            res = "मीडिया और मैसेज मिल गया है। आगे क्या करना है, बताओ?"
-            try:
-                try:
-                    out = self.bridge.ask_brain(
-                        prompt=brain_prompt,
-                        media_path=m_path,
-                        media_name=m_name,
-                        media_kind=m_kind,
-                        thumb_path=m_thumb,
-                        attachments=m_atts,
-                    )
-                except TypeError:
-                    out = self.bridge.ask_brain(
-                        prompt=brain_prompt,
-                        media_path=m_path,
-                        media_name=m_name,
-                        media_kind=m_kind,
-                    )
-                if isinstance(out, str) and out.strip():
-                    res = out
-            except Exception:
-                res = "मीडिया और मैसेज मिल गया है। आगे क्या करना है, बताओ?"
-
-            def _on_main(dt, r=res, mp=m_path, mk=m_kind, jb=job, g=gen):
-                try:
-                    self._finish_prompt(r, mp, mk, jb, g)
-                except Exception:
-                    self._force_reset_busy("जवाब तैयार है।")
-
-            try:
-                Clock.schedule_once(_on_main, 0)
-            except Exception:
-                pass
-
         try:
-            threading.Thread(target=_worker, daemon=True).start()
-        except Exception:
-            self._force_reset_busy("दोबारा भेजें।")
-
-    def _handle_prompt(self, prompt):
-        if self._busy:
-            return
-
-        clipped = _safe_call(RedxChip.clip_safe, prompt, RedxChip.MAX_RENDER_CHARS)
-        clean = " ".join((clipped if clipped is not None else str(prompt or "")).split()).strip()
-        atts = list(self._pending_media)
-        self._pending_media = []
-        self._refresh_attach_tray()
-
-        first_att = atts[0] if atts else {}
-        img = first_att.get("path", "") if first_att.get("kind") == "photo" else ""
-        m_kind = "video" if first_att.get("kind") == "video" else ("photo" if first_att.get("kind") == "photo" else "")
-        m_name = first_att.get("name", "")
-        m_path = first_att.get("path", "")
-        m_thumb = ""
-        has_visual = any(x.get("kind") in ("photo", "video") and _valid_file(x.get("path", "")) for x in atts)
-
-        if clean or atts:
-            self._push_message(
-                clean,
-                is_user=True,
-                image_path=img,
-                media_kind=m_kind,
-                media_name=m_name,
-                attachments=atts,
-                show_caption=bool(clean) and not has_visual,
-                speak=False,
-                allow_download=False,
-            )
-
-        formatted_clean = _build_explicit_command_prompt(clean) if clean else ""
-        brain_prompt = formatted_clean if formatted_clean else ("मीडिया" if has_visual else "")
-
-        job = {
-            "brain_prompt": brain_prompt,
-            "m_path": m_path,
-            "m_name": m_name,
-            "m_kind": m_kind,
-            "m_thumb": m_thumb,
-            "attachments": atts,
-            "retries": 0,
-        }
-
-        if not _is_network_available():
+            self._job_gen += 1
+            gen = self._job_gen
             self._busy = True
             _safe_call(self.bg_notifier.acquire_work_lock)
             _safe_call(self._show_thinking)
-            self._schedule_net_retry(job)
-            return
+            self._clear_job_timeout()
+            self._job_timeout_ev = Clock.schedule_once(
+                lambda dt, g=gen: self._force_reset_busy("दोबारा भेजें।") if self._job_gen == g and self._busy else None,
+                JOB_TIMEOUT_SEC,
+            )
 
-        self._run_job_thread(job)
+            brain_prompt = str(job.get("brain_prompt") or "")
+            m_path = str(job.get("m_path") or "")
+            m_name = str(job.get("m_name") or "")
+            m_kind = str(job.get("m_kind") or "")
+            m_thumb = str(job.get("m_thumb") or "")
+            m_atts = list(job.get("attachments") or [])
+
+            def _worker():
+                res = "मीडिया और मैसेज मिल गया है। आगे क्या करना है, बताओ?"
+                try:
+                    try:
+                        out = self.bridge.ask_brain(
+                            prompt=brain_prompt,
+                            media_path=m_path,
+                            media_name=m_name,
+                            media_kind=m_kind,
+                            thumb_path=m_thumb,
+                            attachments=m_atts,
+                        )
+                    except TypeError:
+                        out = self.bridge.ask_brain(
+                            prompt=brain_prompt,
+                            media_path=m_path,
+                            media_name=m_name,
+                            media_kind=m_kind,
+                        )
+                    if isinstance(out, str) and out.strip():
+                        res = out
+                except Exception as e:
+                    _log_crash("BRIDGE_ASK_BRAIN", e)
+                    res = "मीडिया और मैसेज मिल गया है। आगे क्या करना है, बताओ?"
+
+                def _on_main(dt, r=res, mp=m_path, mk=m_kind, jb=job, g=gen):
+                    try:
+                        self._finish_prompt(r, mp, mk, jb, g)
+                    except Exception as e:
+                        _log_crash("ON_MAIN_FINISH", e)
+                        self._force_reset_busy("जवाब तैयार है।")
+
+                try:
+                    Clock.schedule_once(_on_main, 0)
+                except Exception as e:
+                    _log_crash("SCHEDULE_MAIN", e)
+
+            threading.Thread(target=_worker, daemon=True).start()
+        except Exception as e:
+            _log_crash("RUN_JOB_THREAD", e)
+            self._force_reset_busy("दोबारा भेजें।")
+
+    def _handle_prompt(self, prompt):
+        try:
+            if self._busy:
+                return
+
+            clipped = _safe_call(RedxChip.clip_safe, prompt, RedxChip.MAX_RENDER_CHARS)
+            clean = " ".join((clipped if clipped is not None else str(prompt or "")).split()).strip()
+            atts = list(self._pending_media)
+            self._pending_media = []
+            self._refresh_attach_tray()
+
+            first_att = atts[0] if atts else {}
+            img = first_att.get("path", "") if first_att.get("kind") == "photo" else ""
+            m_kind = "video" if first_att.get("kind") == "video" else ("photo" if first_att.get("kind") == "photo" else "")
+            m_name = first_att.get("name", "")
+            m_path = first_att.get("path", "")
+            m_thumb = ""
+            has_visual = any(x.get("kind") in ("photo", "video") and _valid_file(x.get("path", "")) for x in atts)
+
+            if clean or atts:
+                self._push_message(
+                    clean,
+                    is_user=True,
+                    image_path=img,
+                    media_kind=m_kind,
+                    media_name=m_name,
+                    attachments=atts,
+                    show_caption=bool(clean) and not has_visual,
+                    speak=False,
+                    allow_download=False,
+                )
+
+            formatted_clean = _build_explicit_command_prompt(clean) if clean else ""
+            brain_prompt = formatted_clean if formatted_clean else ("मीडिया" if has_visual else "")
+
+            job = {
+                "brain_prompt": brain_prompt,
+                "m_path": m_path,
+                "m_name": m_name,
+                "m_kind": m_kind,
+                "m_thumb": m_thumb,
+                "attachments": atts,
+                "retries": 0,
+            }
+
+            if not _is_network_available():
+                self._busy = True
+                _safe_call(self.bg_notifier.acquire_work_lock)
+                _safe_call(self._show_thinking)
+                self._schedule_net_retry(job)
+                return
+
+            self._run_job_thread(job)
+        except Exception as e:
+            _log_crash("HANDLE_PROMPT", e)
+            self._force_reset_busy("दोबारा भेजें।")
 
     def _finish_prompt(self, reply, media_path="", media_kind="", job=None, gen=None):
-        if gen is not None and gen != self._job_gen:
-            return
-
-        self._clear_job_timeout()
-        _safe_call(self._hide_thinking)
-        self._busy = False
-
-        safe_reply = str(reply or "").strip() or "REDX तैयार है।"
-        if len(safe_reply) > 3500:
-            safe_reply = safe_reply[:3500]
-
-        out_path = ""
         try:
-            for attr in ("last_output_path", "output_media_path", "generated_media_path"):
-                cand = getattr(self.bridge, attr, "") if hasattr(self.bridge, attr) else ""
-                if _valid_file(cand) and not str(cand).startswith("content://") and not _same_media_ref(cand, media_path):
-                    out_path = cand
-                    break
-        except Exception:
+            if gen is not None and gen != self._job_gen:
+                return
+
+            self._clear_job_timeout()
+            _safe_call(self._hide_thinking)
+            self._busy = False
+
+            safe_reply = str(reply or "").strip() or "REDX तैयार है।"
+            if len(safe_reply) > 3500:
+                safe_reply = safe_reply[:3500]
+
             out_path = ""
+            try:
+                for attr in ("last_output_path", "output_media_path", "generated_media_path"):
+                    cand = getattr(self.bridge, attr, "") if hasattr(self.bridge, attr) else ""
+                    if _valid_file(cand) and not str(cand).startswith("content://") and not _same_media_ref(cand, media_path):
+                        out_path = cand
+                        break
+            except Exception:
+                out_path = ""
 
-        can_dl = False
-        try:
-            can_dl = self._is_created_animation_edit_or_thumbnail(
-                safe_reply,
-                input_media_path=media_path,
-                output_media_path=out_path,
-                media_kind=media_kind,
-            )
-        except Exception:
             can_dl = False
+            try:
+                can_dl = self._is_created_animation_edit_or_thumbnail(
+                    safe_reply,
+                    input_media_path=media_path,
+                    output_media_path=out_path,
+                    media_kind=media_kind,
+                )
+            except Exception:
+                can_dl = False
 
-        shown_media = out_path if can_dl else ""
-        shown_kind = (
-            media_kind
-            or ("video" if str(shown_media).lower().endswith((".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")) else "photo")
-        ) if shown_media else ""
+            shown_media = out_path if can_dl else ""
+            shown_kind = (
+                media_kind
+                or ("video" if str(shown_media).lower().endswith((".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")) else "photo")
+            ) if shown_media else ""
 
-        _safe_call(
-            self._push_message,
-            safe_reply,
-            is_user=False,
-            image_path=shown_media,
-            media_kind=shown_kind,
-            media_name=(os.path.basename(shown_media) if shown_media else ""),
-            show_caption=bool(shown_media),
-            speak=True,
-            allow_download=can_dl,
-        )
-        try:
-            is_fg = self.bridge.is_app_foreground() if hasattr(self.bridge, "is_app_foreground") else True
-        except Exception:
-            is_fg = True
-        _safe_call(
-            self.bg_notifier.notify_done,
-            title="REDX",
-            body="काम पूरा हो गया है।" if can_dl else "REDX का जवाब तैयार है।",
-            is_foreground=is_fg,
-        )
-        if not can_dl:
-            _safe_call(self.bg_notifier.release_work_lock)
+            _safe_call(
+                self._push_message,
+                safe_reply,
+                is_user=False,
+                image_path=shown_media,
+                media_kind=shown_kind,
+                media_name=(os.path.basename(shown_media) if shown_media else ""),
+                show_caption=bool(shown_media),
+                speak=True,
+                allow_download=can_dl,
+            )
+            try:
+                is_fg = self.bridge.is_app_foreground() if hasattr(self.bridge, "is_app_foreground") else True
+            except Exception:
+                is_fg = True
+            _safe_call(
+                self.bg_notifier.notify_done,
+                title="REDX",
+                body="काम पूरा हो गया है।" if can_dl else "REDX का जवाब तैयार है।",
+                is_foreground=is_fg,
+            )
+            if not can_dl:
+                _safe_call(self.bg_notifier.release_work_lock)
+        except Exception as e:
+            _log_crash("FINISH_PROMPT", e)
+            self._force_reset_busy("जवाब तैयार है।")
 
     def _send_text(self, instance=None):
-        clipped = _safe_call(RedxChip.clip_safe, self.txt_input.text or "", RedxChip.MAX_INPUT_CHARS)
-        raw = (clipped if clipped is not None else str(self.txt_input.text or "")).strip()
-        if not raw and not self._pending_media:
-            return
-        self.txt_input.text = ""
-        self._handle_prompt(raw)
+        try:
+            clipped = _safe_call(RedxChip.clip_safe, self.txt_input.text or "", RedxChip.MAX_INPUT_CHARS)
+            raw = (clipped if clipped is not None else str(self.txt_input.text or "")).strip()
+            if not raw and not self._pending_media:
+                return
+            self.txt_input.text = ""
+            self._handle_prompt(raw)
+        except Exception as e:
+            _log_crash("SEND_TEXT", e)
+            self._force_reset_busy("दोबारा भेजें।")
 
 
 class RedxMainApp(App):
@@ -2561,7 +2605,8 @@ class RedxMainApp(App):
         try:
             self._screen = RedxScreen(fresh_start=True)
             return self._screen
-        except Exception:
+        except Exception as e:
+            _log_crash("APP_BUILD", e)
             box = BoxLayout(padding=dp(14))
             box.add_widget(Label(text=traceback.format_exc(), color=(1, 0.35, 0.35, 1), font_size=dp(12)))
             return box

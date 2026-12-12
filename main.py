@@ -344,14 +344,15 @@ def _apply_mixed_label_text(widget, text):
 
 
 def _friendly_media_name(raw_name, kind="photo", idx=1):
-    ext = ".mp4" if kind == "video" else ".jpg"
-    raw_s = str(raw_name or "")
+    k = "video" if str(kind or "").lower() == "video" else "photo"
+    ext = ".mp4" if k == "video" else ".jpg"
+    raw_s = str(raw_name or "").strip()
     if raw_s.startswith("content://"):
         raw_s = raw_s.split("/")[-1].split("?")[0]
     base_clean = _safe_call(RedxChip.clean_media_name, raw_s, ext="") or raw_s
     base_clean = re.sub(r"\.(jpg|jpeg|png|webp|mp4|mov|mkv|avi|3gp|webm|m4v)$", "", str(base_clean), flags=re.I).strip("._- ")
     if not base_clean or re.fullmatch(r"\d+", base_clean):
-        return f"{'video' if kind == 'video' else 'photo'}{ext}"
+        return f"{k}{ext}"
     return f"{base_clean[:28]}{ext}"
 
 
@@ -596,7 +597,7 @@ def _open_inapp_video_player(video_ref, display_name="", size_label=""):
         stage_bg = Rectangle(pos=stage.pos, size=stage.size)
     stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
 
-    shown_title = display_name or (os.path.basename(str(video_ref).split("?")[0]) or "वीडियो")
+    shown_title = display_name or (os.path.basename(str(video_ref).split("?")[0]) or "वीडियो फ़ाइल")
     if size_label:
         shown_title = f"{shown_title} ({size_label})"
 
@@ -612,7 +613,7 @@ def _open_inapp_video_player(video_ref, display_name="", size_label=""):
     )
 
     status_lbl = make_label(
-        text="वीडियो प्लेयर खोलने के लिए दबाएँ",
+        text="वीडियो फ़ाइल खोलने के लिए दबाएँ",
         font_size=12,
         bold=False,
         color=(0.88, 0.80, 0.82, 1),
@@ -1232,8 +1233,8 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
 
         if not has_img:
             p_lbl = make_label(
-                text="फ़ोटो साफ़ जुड़ी है",
-                font_size=15,
+                text="फ़ोटो जुड़ी है (देखने के लिए दबाएँ)",
+                font_size=14,
                 bold=True,
                 color=(0.52, 0.84, 1.0, 1),
                 halign="center",
@@ -1283,8 +1284,8 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
         self.bind(pos=self._sync_bg, size=self._sync_bg)
 
         play_lbl = make_label(
-            text="वीडियो साफ़ जुड़ा है",
-            font_size=15,
+            text="वीडियो फ़ाइल जुड़ी है (खोलने के लिए दबाएँ)",
+            font_size=14,
             bold=True,
             color=(1, 0.95, 0.96, 1),
             halign="center",
@@ -1366,7 +1367,7 @@ class MessageCard(BoxLayout):
         has_visual = False
 
         for it in items:
-            kind = it.get("kind", "photo")
+            kind = "video" if it.get("kind") == "video" else "photo"
             p = it.get("path", "")
             nm = it.get("name", "")
             sz_lbl = it.get("size_label", "")
@@ -1505,7 +1506,7 @@ class AttachmentChipCard(RoundedCard):
             spacing=dp(4),
             **kwargs,
         )
-        kind = item.get("kind", "photo")
+        kind = "video" if item.get("kind") == "video" else "photo"
         sz_lbl = item.get("size_label", "")
         nm = item.get("name", "")
         prefix = "Photo" if kind == "photo" else "Video"
@@ -1619,20 +1620,22 @@ class RedxScreen(FloatLayout):
                                     clean_atts = []
                                     for a in list(m.get("attachments") or [])[:16]:
                                         if isinstance(a, dict) and _valid_file(a.get("path", "")):
+                                            ak = "video" if a.get("kind") == "video" else "photo"
                                             clean_atts.append({
-                                                "kind": a.get("kind", "photo"),
-                                                "name": _friendly_media_name(a.get("name", ""), a.get("kind", "photo")),
+                                                "kind": ak,
+                                                "name": _friendly_media_name(a.get("name", ""), ak),
                                                 "path": a.get("path", ""),
                                                 "size_label": str(a.get("size_label", "") or ""),
                                                 "thumb_path": "",
                                             })
                                     ip = m.get("image_path", "") if _valid_file(m.get("image_path", "")) else ""
+                                    mk = "video" if m.get("media_kind") == "video" else ("photo" if m.get("media_kind") == "photo" else "")
                                     msgs.append({
                                         "text": _ui_safe_text(m.get("text", ""))[:320],
                                         "is_user": bool(m.get("is_user", False)),
                                         "image_path": ip,
-                                        "media_kind": m.get("media_kind", ""),
-                                        "media_name": _friendly_media_name(m.get("media_name", ""), m.get("media_kind", "photo")),
+                                        "media_kind": mk,
+                                        "media_name": _friendly_media_name(m.get("media_name", ""), mk or "photo"),
                                         "attachments": clean_atts,
                                         "show_caption": bool(m.get("show_caption", False)),
                                         "allow_download": bool(m.get("allow_download", False)),
@@ -1697,20 +1700,22 @@ class RedxScreen(FloatLayout):
         safe_atts = []
         for a in list(attachments or [])[:16]:
             if isinstance(a, dict) and _valid_file(a.get("path", "")):
+                ak = "video" if a.get("kind") == "video" else "photo"
                 safe_atts.append({
-                    "kind": a.get("kind", "photo"),
-                    "name": _friendly_media_name(a.get("name", ""), a.get("kind", "photo")),
+                    "kind": ak,
+                    "name": _friendly_media_name(a.get("name", ""), ak),
                     "path": a.get("path", ""),
                     "size_label": str(a.get("size_label", "") or ""),
                     "thumb_path": "",
                 })
 
+        mk = "video" if media_kind == "video" else ("photo" if media_kind == "photo" else "")
         s.setdefault("messages", []).append({
             "text": clean_t,
             "is_user": bool(is_user),
             "image_path": image_path if _valid_file(image_path) else "",
-            "media_kind": media_kind or "",
-            "media_name": _friendly_media_name(media_name, media_kind or "photo"),
+            "media_kind": mk,
+            "media_name": _friendly_media_name(media_name, mk or "photo"),
             "attachments": safe_atts,
             "show_caption": bool(show_caption),
             "allow_download": bool(allow_download),
@@ -1986,10 +1991,11 @@ class RedxScreen(FloatLayout):
     def _add_attachment_item(self, kind, raw_name, path, size_bytes=0):
         if not _valid_file(path):
             return
+        norm_kind = "video" if str(kind or "").lower() == "video" else "photo"
         photo_count = sum(1 for x in self._pending_media if x.get("kind") == "photo")
         video_count = sum(1 for x in self._pending_media if x.get("kind") == "video")
 
-        if kind == "video":
+        if norm_kind == "video":
             while video_count >= MAX_VIDEOS:
                 for idx_rm, existing in enumerate(self._pending_media):
                     if existing.get("kind") == "video":
@@ -2005,9 +2011,9 @@ class RedxScreen(FloatLayout):
                         break
 
         idx = len(self._pending_media) + 1
-        clean_n = _friendly_media_name(raw_name, kind=kind, idx=idx)
+        clean_n = _friendly_media_name(raw_name, kind=norm_kind, idx=idx)
         self._pending_media.append({
-            "kind": kind,
+            "kind": norm_kind,
             "name": clean_n,
             "path": path,
             "size_bytes": int(size_bytes or 0),
@@ -2262,21 +2268,38 @@ class RedxScreen(FloatLayout):
                 pass
         return uris
 
-    def _process_picked_uris_deferred(self, uri_strs, kind_hint="photo", dt=0):
+    def _detect_picked_kind(self, uri_str, intent=None):
+        low_s = str(uri_str or "").lower()
+        if any(ext in low_s for ext in (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")) or "/video/" in low_s or "video%3a" in low_s:
+            return "video"
+        if any(ext in low_s for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")) or "/image/" in low_s or "image%3a" in low_s:
+            return "photo"
+
+        if HAS_ANDROID and autoclass and str(uri_str).startswith("content://"):
+            act = _get_android_activity()
+            if act:
+                try:
+                    Uri = autoclass("android.net.Uri")
+                    u_obj = Uri.parse(str(uri_str))
+                    mime = act.getContentResolver().getType(u_obj)
+                    if mime:
+                        m_low = str(mime).lower()
+                        if m_low.startswith("video/"):
+                            return "video"
+                        if m_low.startswith("image/"):
+                            return "photo"
+                except Exception:
+                    pass
+        return "photo"
+
+    def _process_picked_uris_deferred(self, uri_strs, intent=None, dt=0):
         try:
             added = 0
-            for idx_u, u_str in enumerate(uri_strs[: MAX_PHOTOS + MAX_VIDEOS], start=1):
+            for u_str in uri_strs[: MAX_PHOTOS + MAX_VIDEOS]:
                 s_val = str(u_str or "").strip()
                 if not _valid_file(s_val):
                     continue
-                low_s = s_val.lower()
-                is_vid = (
-                    kind_hint == "video"
-                    or any(ext in low_s for ext in (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v"))
-                    or "/video/" in low_s
-                    or "video%3a" in low_s
-                )
-                kind = "video" if is_vid else "photo"
+                kind = self._detect_picked_kind(s_val, intent=intent)
                 raw_nm = s_val.split("/")[-1].split("?")[0]
                 self._add_attachment_item(kind, raw_nm, s_val, size_bytes=0)
                 added += 1
@@ -2305,7 +2328,7 @@ class RedxScreen(FloatLayout):
                     if us:
                         uri_strs.append(us)
                 if uri_strs:
-                    Clock.schedule_once(lambda dt, lst=uri_strs: self._process_picked_uris_deferred(lst), 0.05)
+                    Clock.schedule_once(lambda dt, lst=uri_strs, it=intent: self._process_picked_uris_deferred(lst, it), 0.05)
                 else:
                     Clock.schedule_once(
                         lambda dt: self._push_message("कोई फ़ोटो या वीडियो नहीं मिला।", is_user=False, speak=False, allow_download=False),
@@ -2418,7 +2441,7 @@ class RedxScreen(FloatLayout):
             m_atts = list(job.get("attachments") or [])
 
             def _worker():
-                res = "मीडिया और मैसेज मिल गया है। आगे क्या करना है, बताओ?"
+                res = "इनपुट मिल गया है। आगे क्या करना है?"
                 try:
                     try:
                         out = self.bridge.ask_brain(
@@ -2440,7 +2463,7 @@ class RedxScreen(FloatLayout):
                         res = out
                 except Exception as e:
                     _log_crash("BRIDGE_ASK_BRAIN", e)
-                    res = "मीडिया और मैसेज मिल गया है। आगे क्या करना है, बताओ?"
+                    res = "इनपुट मिल गया है। आगे क्या करना है?"
 
                 def _on_main(dt, r=res, mp=m_path, mk=m_kind, jb=job, g=gen):
                     try:

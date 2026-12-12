@@ -1,5 +1,6 @@
 import hashlib
 import json
+import mimetypes
 import os
 import re
 import time
@@ -34,7 +35,6 @@ EXCLUDED_MODEL_TOKENS = (
     "audio",
     "tts",
     "live",
-    "image",
     "imagen",
     "veo",
     "embedding",
@@ -100,6 +100,51 @@ def _load_key_from_files():
                         return val
         except Exception:
             pass
+    return ""
+
+
+def _guess_mime_type(file_path, media_kind=""):
+    p = str(file_path or "").strip()
+    if p.startswith("file://"):
+        p = p[7:]
+    ext = os.path.splitext(p)[1].lower()
+    video_mimes = {
+        ".mp4": "video/mp4",
+        ".mov": "video/quicktime",
+        ".mkv": "video/x-matroska",
+        ".avi": "video/x-msvideo",
+        ".3gp": "video/3gpp",
+        ".webm": "video/webm",
+        ".m4v": "video/x-m4v",
+    }
+    photo_mimes = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+        ".bmp": "image/bmp",
+    }
+    if ext in video_mimes:
+        return video_mimes[ext]
+    if ext in photo_mimes:
+        return photo_mimes[ext]
+    guessed, _ = mimetypes.guess_type(p)
+    if guessed:
+        return guessed
+    if str(media_kind or "").lower() == "video":
+        return "video/mp4"
+    return "image/jpeg"
+
+
+def _resolve_local_file_path(path):
+    p = str(path or "").strip()
+    if not p or p.startswith("content://"):
+        return ""
+    if p.startswith("file://"):
+        p = p[7:]
+    if os.path.isfile(p) and os.path.getsize(p) > 0:
+        return p
     return ""
 
 
@@ -283,8 +328,9 @@ class RedxBrain:
         if should_alert and stage == "done":
             self._pending_alert = clean_msg
             self._notif_seq += 1
-            _show_android_notification("REDX", clean_msg, notif_id=self._notif_seq)
-            _trigger_soft_tukkun_vibration(duration_ms=65, amplitude=110)
+            if not self._is_foreground:
+                _show_android_notification("REDX", clean_msg, notif_id=self._notif_seq)
+                _trigger_soft_tukkun_vibration(duration_ms=65, amplitude=110)
 
         return self._last_status
 
@@ -380,6 +426,98 @@ class RedxBrain:
             self._discovered_models = found
         return found
 
+    def _upload_file_to_gemini(self, local_path, mime_type, ssl_ctx):
+        """Uploads full video/photo file via Gemini File API and returns file_uri when ACTIVE."""
+        try:
+            file_size = os.path.getsize(local_path)
+            if file_size <= 0:
+                return ""
+            start_url = f"https://generativelanguage.googleapis.com/upload/v1beta/files?key={self._api_key}"
+            init_headers = {
+                "X-Goog-Upload-Protocol": "resumable",
+                "X-Goog-Upload-Command": "start",
+                "X-Goog-Upload-Header-Content-Length": str(file_size),
+                "X-Goog-Upload-Header-Content-Type": mime_type,
+                "Content-Type": "application/json",
+                "User-Agent": "REDX-Pro/5.0",
+                "Connection": "close",
+            }
+            meta_bytes = json.dumps({"file": {"display_name": os.path.basename(local_path)[:60]}}).encode("utf-8")
+            init_req = urllib.request.Request(start_url, data=meta_bytes, headers=init_headers, method="POST")
+            upload_url = ""
+            with urllib.request.urlopen(init_req, timeout=25, context=ssl_ctx) as resp:
+                upload_url = resp.headers.get("X-Goog-Upload-URL") or resp.headers.get("x-goog-upload-url") or ""
+            if not upload_url:
+                return ""
+
+            with open(local_path, "rb") as f:
+                raw_bytes = f.read()
+
+            up_headers = {
+                "X-Goog-Upload-Command": "upload, finalize",
+                "X-Goog-Upload-Offset": "0",
+                "Content-Type": mime_type,
+                "User-Agent": "REDX-Pro/5.0",
+                "Connection": "close",
+            }
+            up_req = urllib.request.Request(upload_url, data=raw_bytes, headers=up_headers, method="POST")
+            with urllib.request.urlopen(up_req, timeout=90, context=ssl_ctx) as up_resp:
+                up_data = json.loads(up_resp.read().decode("utf-8", errors="replace") or "{}")
+
+            file_obj = up_data.get("file") if isinstance(up_data, dict) else {}
+            file_uri = str((file_obj or {}).get("uri") or "").strip()
+            file_name = str((file_obj or {}).get("name") or "").strip()
+            state = str((file_obj or {}).get("state") or "").upper()
+
+            if file_name and state == "PROCESSING":
+                status_url = f"https://generativelanguage.googleapis.com/v1beta/{file_name}?key={self._api_key}"
+                for _ in range(15):
+                    time.sleep(1.5)
+                    st_req = urllib.request.Request(status_url, headers={"User-Agent": "REDX-Pro/5.0", "Connection": "close"}, method="GET")
+                    with urllib.request.urlopen(st_req, timeout=20, context=ssl_ctx) as st_resp:
+                        st_data = json.loads(st_resp.read().decode("utf-8", errors="replace") or "{}")
+                    state = str(st_data.get("state") or "").upper()
+                    file_uri = str(st_data.get("uri") or file_uri).strip()
+                    if state != "PROCESSING":
+                        break
+
+            if file_uri and state in ("", "ACTIVE"):
+                return file_uri
+        except Exception:
+            pass
+        return ""
+
+    def _build_media_parts(self, media_path="", media_name="", media_kind="", attachments=None, ssl_ctx=None):
+        media_parts = []
+        candidates = []
+
+        if isinstance(attachments, (list, tuple)):
+            for a in attachments[:6]:
+                if isinstance(a, dict):
+                    candidates.append((
+                        str(a.get("path") or "").strip(),
+                        str(a.get("name") or "").strip(),
+                        str(a.get("kind") or media_kind or "").strip(),
+                    ))
+
+        if not candidates and (media_path or media_name):
+            candidates.append((str(media_path or "").strip(), str(media_name or "").strip(), str(media_kind or "").strip()))
+
+        for p_raw, _nm, k_raw in candidates:
+            local_p = _resolve_local_file_path(p_raw)
+            if not local_p:
+                continue
+            mime = _guess_mime_type(local_p, k_raw)
+            file_uri = self._upload_file_to_gemini(local_p, mime, ssl_ctx)
+            if file_uri:
+                media_parts.append({
+                    "file_data": {
+                        "mime_type": mime,
+                        "file_uri": file_uri,
+                    }
+                })
+        return media_parts
+
     def _post_generate_content(self, model_name, payload, ssl_ctx):
         try:
             url = (
@@ -389,7 +527,7 @@ class RedxBrain:
             data, net_status = post_json_with_retry(
                 url,
                 payload=payload,
-                timeout=35,
+                timeout=60,
                 max_attempts=3,
                 ssl_ctx=ssl_ctx,
             )
@@ -406,11 +544,20 @@ class RedxBrain:
         except Exception:
             return None, "SOFT_NET_UNSTABLE"
 
-    def _ask_gemini(self, user_text, media_name="", media_kind=""):
+    def _ask_gemini(self, user_text, media_path="", media_name="", media_kind="", attachments=None):
         if not self._api_key:
             self._api_key = _load_key_from_files()
         if not self._api_key:
             return None, "NO_KEY"
+
+        ssl_ctx = build_ssl_context(verify=True)
+        media_parts = self._build_media_parts(
+            media_path=media_path,
+            media_name=media_name,
+            media_kind=media_kind,
+            attachments=attachments,
+            ssl_ctx=ssl_ctx,
+        )
 
         contents = []
         for turn in self._history[-8:]:
@@ -427,9 +574,15 @@ class RedxBrain:
         if mem_ctx:
             msg = f"{msg}\n\n[संदर्भ]\n{mem_ctx}"
 
+        current_parts = list(media_parts)
+        if msg:
+            current_parts.append({"text": msg})
+        if not current_parts:
+            current_parts.append({"text": "बोलो, क्या करना है?"})
+
         contents.append({
             "role": "user",
-            "parts": [{"text": msg}],
+            "parts": current_parts,
         })
 
         payload_with_sys = {
@@ -443,9 +596,11 @@ class RedxBrain:
             },
         }
 
+        plain_parts = list(media_parts)
+        plain_parts.append({"text": f"{SYSTEM_PROMPT}\n\n{msg}"})
         payload_plain = {
             "contents": [
-                {"role": "user", "parts": [{"text": f"{SYSTEM_PROMPT}\n\n{msg}"}]}
+                {"role": "user", "parts": plain_parts}
             ],
             "generationConfig": {
                 "temperature": 0.65,
@@ -453,7 +608,6 @@ class RedxBrain:
             },
         }
 
-        ssl_ctx = build_ssl_context(verify=True)
         discovered = self._discover_available_models(ssl_ctx)
 
         models_to_try = []
@@ -497,7 +651,7 @@ class RedxBrain:
             return "बोलो ओम, आज किस विषय या आइडिया पर काम करना है?"
         return ""
 
-    def think(self, prompt="", media_path="", media_name="", media_kind="", quick_exit=False):
+    def think(self, prompt="", media_path="", media_name="", media_kind="", quick_exit=False, attachments=None):
         self._step += 1
         raw = RedxChip.clip_safe(RedxChip.sanitize_text(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
         m_name = RedxChip.clean_media_name(media_name or media_path or "")
@@ -506,7 +660,7 @@ class RedxBrain:
 
         self.notify_status("start", raw or "काम शुरू", m_name, force_background_alert=bool(quick_exit))
 
-        if not combined:
+        if not combined and not attachments:
             out_text = "बोलो ओम, आज किस विषय या आइडिया पर काम करना है?"
             self.notify_status("done", "जवाब तैयार", force_background_alert=bool(quick_exit))
             out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
@@ -516,7 +670,13 @@ class RedxBrain:
         self._update_memory(combined)
         self.notify_status("processing", "जवाब तैयार हो रहा है", m_name, force_background_alert=bool(quick_exit))
 
-        ai_reply, status = self._ask_gemini(raw, m_name, m_kind)
+        ai_reply, status = self._ask_gemini(
+            raw,
+            media_path=media_path,
+            media_name=m_name,
+            media_kind=m_kind,
+            attachments=attachments,
+        )
         if ai_reply:
             out_text = ai_reply
         elif status == "NO_KEY":
@@ -528,7 +688,7 @@ class RedxBrain:
 
         self.notify_status("done", "जवाब तैयार", m_name, force_background_alert=bool(quick_exit))
 
-        self._history.append({"role": "user", "text": combined})
+        self._history.append({"role": "user", "text": combined or m_name})
         self._history.append({"role": "model", "text": out_text})
         if len(self._history) > 16:
             self._history = self._history[-16:]

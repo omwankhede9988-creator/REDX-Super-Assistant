@@ -7,7 +7,10 @@ import time
 class RedxBridge:
     def __init__(self, app_dir=".", api_key="", models=None, max_retries=1):
         self.app_dir = app_dir or "."
-        os.makedirs(self.app_dir, exist_ok=True)
+        try:
+            os.makedirs(self.app_dir, exist_ok=True)
+        except Exception:
+            pass
 
         self.api_key = ""
         self.models = tuple(models) if models else ("redx-fast-local",)
@@ -15,7 +18,7 @@ class RedxBridge:
 
         self.is_paused = False
         self._foreground = True
-        self._media = {"path": "", "name": "", "kind": ""}
+        self._media = {"path": "", "name": "", "kind": "", "attachments": []}
         self._speech_chunks = []
         self._speech_idx = 0
         self._notes_path = os.path.join(self.app_dir, "redx_notes.json")
@@ -51,21 +54,34 @@ class RedxBridge:
     def should_notify_background(self) -> bool:
         return not bool(self._foreground)
 
-    def set_media(self, path="", name="", kind=""):
-        self._media = {
-            "path": path or "",
-            "name": name or "",
-            "kind": kind or "",
-        }
+    def set_media(self, path="", name="", kind="", thumb_path="", attachments=None):
+        try:
+            atts = list(attachments) if isinstance(attachments, (list, tuple)) else []
+            self._media = {
+                "path": str(path or ""),
+                "name": str(name or ""),
+                "kind": str(kind or ""),
+                "attachments": atts[:16],
+            }
+        except Exception:
+            self._media = {"path": "", "name": "", "kind": "", "attachments": []}
 
     def clear_media(self):
-        self._media = {"path": "", "name": "", "kind": ""}
+        self._media = {"path": "", "name": "", "kind": "", "attachments": []}
 
     def has_saveable_media(self, media_path="", media_kind=""):
-        p = media_path or self._media.get("path", "")
-        return bool(p and os.path.exists(p))
+        try:
+            p = str(media_path or self._media.get("path", "") or "").strip()
+            if not p or p.startswith("content://"):
+                return False
+            if p.startswith("file://"):
+                p = p[7:]
+            return bool(p and os.path.isfile(p))
+        except Exception:
+            return False
 
     def _detect_vibe(self, text):
+        text = str(text or "")
         low = text.lower()
         if any(
             k in text
@@ -96,15 +112,19 @@ class RedxBridge:
 
     def _extract_characters(self, text):
         found = []
-        for m in re.finditer(r"^\s*([A-Za-z\u0900-\u097F]{2,20})\s*[:\-]", text, flags=re.MULTILINE):
-            name = m.group(1).strip()
-            if name not in found and name not in {"सीन", "Scene", "लोकेशन", "Location", "नोट", "Note"}:
-                found.append(name)
+        try:
+            for m in re.finditer(r"^\s*([A-Za-z\u0900-\u097F]{2,20})\s*[:\-]", str(text or ""), flags=re.MULTILINE):
+                name = m.group(1).strip()
+                if name not in found and name not in {"सीन", "Scene", "लोकेशन", "Location", "नोट", "Note"}:
+                    found.append(name)
+        except Exception:
+            pass
         if not found:
             found = ["मुख्य पात्र", "साथी पात्र"]
         return found[:5]
 
     def _extract_location(self, text):
+        text = str(text or "")
         loc_map = [
             (["कमरा", "घर", "आँगन", "आंगन", "दरवाज़ा", "दरवाजा", "छत", "किचन", "रसोई"], "घर के भीतर / आँगन / छत"),
             (["गाँव", "गांव", "खेत", "सड़क", "सडक", "बाज़ार", "बाजार", "गली", "स्टेशन"], "गाँव/कस्बे की सड़क, गली या बाहरी लोकेशन"),
@@ -116,7 +136,10 @@ class RedxBridge:
         return "कहानी के मुताबिक मुख्य लोकेशन (घर का कमरा / बाहरी रास्ता)"
 
     def _split_scenes(self, text):
-        raw_blocks = [b.strip() for b in re.split(r"\n\s*\n+", text.strip()) if b.strip()]
+        text = str(text or "").strip()
+        if not text:
+            return ["मुख्य सीन"]
+        raw_blocks = [b.strip() for b in re.split(r"\n\s*\n+", text) if b.strip()]
         if len(raw_blocks) == 1:
             sents = [s.strip() for s in re.split(r"(?<=[।.!?])\s+", raw_blocks[0]) if s.strip()]
             grouped = []
@@ -131,10 +154,10 @@ class RedxBridge:
             if buf:
                 grouped.append(buf)
             raw_blocks = grouped or [raw_blocks[0]]
-        return raw_blocks
+        return raw_blocks[:12]
 
     def _is_script_or_production(self, text):
-        clean = text.strip()
+        clean = str(text or "").strip()
         if len(clean) >= 95 or "\n" in clean:
             return True
         keywords = [
@@ -146,6 +169,7 @@ class RedxBridge:
         return any(k in clean for k in keywords) or any(k in low for k in keywords)
 
     def _chat_reply(self, text):
+        text = str(text or "")
         low = text.strip().lower()
         if low in {"hi", "hello", "hey", "hii", "हाय", "हैलो", "नमस्ते"}:
             return "बोलो, किस चीज़ पर काम करना है — आइडिया, सवाल या स्क्रिप्ट?"
@@ -192,61 +216,83 @@ class RedxBridge:
             f"## वॉयस-ओवर / TTS लाइन\n{vo_lines}"
         )
 
-    def ask_brain(self, prompt="", media_path="", media_name="", media_kind=""):
-        p = str(prompt or "").strip()
-        m_path = media_path or self._media.get("path", "")
-        m_name = media_name or self._media.get("name", "")
-        m_kind = media_kind or self._media.get("kind", "")
+    def ask_brain(self, prompt="", media_path="", media_name="", media_kind="", thumb_path="", attachments=None):
+        try:
+            p = str(prompt or "").strip()
+            m_path = str(media_path or self._media.get("path", "") or "").strip()
+            m_name = str(media_name or self._media.get("name", "") or "").strip()
+            m_kind = str(media_kind or self._media.get("kind", "") or "").strip()
+            atts = list(attachments) if isinstance(attachments, (list, tuple)) else list(self._media.get("attachments") or [])
 
-        media_note = ""
-        if m_path or m_name:
-            media_note = f" [मीडिया: {m_name or os.path.basename(m_path)}, प्रकार: {m_kind or 'फ़ाइल'}]"
+            media_note = ""
+            if atts:
+                names = []
+                for a in atts[:8]:
+                    if isinstance(a, dict):
+                        nm = str(a.get("name") or a.get("kind") or "media").strip()
+                        if nm:
+                            names.append(nm)
+                if names:
+                    media_note = f" [मीडिया: {', '.join(names)}]"
+            if not media_note and (m_path or m_name):
+                fallback_nm = m_name or (m_path.split("/")[-1].split("?")[0] if m_path else "फ़ाइल")
+                media_note = f" [मीडिया: {fallback_nm}, प्रकार: {m_kind or 'फ़ाइल'}]"
 
-        if not p and not media_note:
-            return "आइडिया या स्क्रिप्ट दो।"
+            if not p and not media_note:
+                return "आइडिया या स्क्रिप्ट दो।"
 
-        full_input = f"{p}{media_note}".strip()
-        if self._is_script_or_production(full_input):
-            result = self._build_full_direction(full_input)
-        else:
-            result = self._chat_reply(full_input)
+            full_input = f"{p}{media_note}".strip()
+            if self._is_script_or_production(full_input):
+                result = self._build_full_direction(full_input)
+            else:
+                result = self._chat_reply(full_input)
 
-        self._notes.append({
-            "ts": int(time.time()),
-            "prompt_preview": p[:180],
-            "reply_preview": result[:400],
-        })
-        self.save_notes()
-        return result
+            try:
+                self._notes.append({
+                    "ts": int(time.time()),
+                    "prompt_preview": p[:180],
+                    "reply_preview": result[:400],
+                })
+                self.save_notes()
+            except Exception:
+                pass
+            return result
+        except Exception:
+            return "मीडिया और मैसेज मिल गया है। आगे क्या करना है, बताओ?"
 
     def prepare_speech(self, text):
-        self.is_paused = False
-        clean = re.sub(r"[*_`#]+", " ", str(text or ""))
-        clean = re.sub(r"\s+", " ", clean).strip()
-        if not clean:
+        try:
+            self.is_paused = False
+            clean = re.sub(r"[*_`#]+", " ", str(text or ""))
+            clean = re.sub(r"\s+", " ", clean).strip()
+            if not clean:
+                self._speech_chunks = []
+                self._speech_idx = 0
+                return ""
+
+            sentences = re.split(r"(?<=[।.!?])\s+", clean)
+            chunks = []
+            buf = ""
+            for s in sentences:
+                s = s.strip()
+                if not s:
+                    continue
+                if len(buf) + len(s) + 1 <= 260:
+                    buf = f"{buf} {s}".strip() if buf else s
+                else:
+                    if buf:
+                        chunks.append(buf)
+                    buf = s
+            if buf:
+                chunks.append(buf)
+
+            self._speech_chunks = chunks or [clean[:260]]
+            self._speech_idx = 1
+            return self._speech_chunks[0]
+        except Exception:
             self._speech_chunks = []
             self._speech_idx = 0
             return ""
-
-        sentences = re.split(r"(?<=[।.!?])\s+", clean)
-        chunks = []
-        buf = ""
-        for s in sentences:
-            s = s.strip()
-            if not s:
-                continue
-            if len(buf) + len(s) + 1 <= 260:
-                buf = f"{buf} {s}".strip() if buf else s
-            else:
-                if buf:
-                    chunks.append(buf)
-                buf = s
-        if buf:
-            chunks.append(buf)
-
-        self._speech_chunks = chunks or [clean[:260]]
-        self._speech_idx = 1
-        return self._speech_chunks[0]
 
     def next_speech_chunk(self):
         if self.is_paused:
@@ -267,28 +313,30 @@ class RedxBridge:
         return ""
 
     def download_media_or_script(self, text="", media_path="", media_kind=""):
-        src_media = media_path or self._media.get("path", "")
-        if src_media and os.path.exists(src_media):
-            out_dir = os.path.join(self.app_dir, "exports")
-            os.makedirs(out_dir, exist_ok=True)
-            base = os.path.basename(src_media)
-            dst = os.path.join(out_dir, f"{int(time.time())}_{base}")
-            try:
-                with open(src_media, "rb") as rf, open(dst, "wb") as wf:
-                    wf.write(rf.read())
-                return dst
-            except Exception:
-                return src_media
+        try:
+            src_media = str(media_path or self._media.get("path", "") or "").strip()
+            if src_media and not src_media.startswith("content://") and os.path.exists(src_media):
+                out_dir = os.path.join(self.app_dir, "exports")
+                os.makedirs(out_dir, exist_ok=True)
+                base = os.path.basename(src_media)
+                dst = os.path.join(out_dir, f"{int(time.time())}_{base}")
+                try:
+                    with open(src_media, "rb") as rf, open(dst, "wb") as wf:
+                        wf.write(rf.read())
+                    return dst
+                except Exception:
+                    return src_media
 
-        if text:
-            out_dir = os.path.join(self.app_dir, "exports")
-            os.makedirs(out_dir, exist_ok=True)
-            dst = os.path.join(out_dir, f"redx_plan_{int(time.time())}.txt")
-            try:
-                with open(dst, "w", encoding="utf-8") as f:
-                    f.write(str(text))
-                return dst
-            except Exception:
-                return ""
+            if text:
+                out_dir = os.path.join(self.app_dir, "exports")
+                os.makedirs(out_dir, exist_ok=True)
+                dst = os.path.join(out_dir, f"redx_plan_{int(time.time())}.txt")
+                try:
+                    with open(dst, "w", encoding="utf-8") as f:
+                        f.write(str(text))
+                    return dst
+                except Exception:
+                    return ""
+        except Exception:
+            pass
         return ""
-

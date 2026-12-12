@@ -5,6 +5,8 @@ import time
 
 
 class RedxBridge:
+    VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v", ".ts", ".flv")
+
     def __init__(self, app_dir=".", api_key="", models=None, max_retries=1):
         self.app_dir = app_dir or "."
         try:
@@ -54,14 +56,46 @@ class RedxBridge:
     def should_notify_background(self) -> bool:
         return not bool(self._foreground)
 
+    def _looks_like_video(self, path="", name="", kind=""):
+        k = str(kind or "").strip().lower()
+        if k in ("video", "vid", "animation"):
+            return True
+        combined = f"{str(path or '').lower()} {str(name or '').lower()}"
+        if any(ext in combined for ext in self.VIDEO_EXTS):
+            return True
+        if "/video/" in combined or "video%3a" in combined or "video/" in combined:
+            return True
+        return False
+
     def set_media(self, path="", name="", kind="", thumb_path="", attachments=None):
         try:
             atts = list(attachments) if isinstance(attachments, (list, tuple)) else []
+            norm_atts = []
+            has_vid_att = False
+            for a in atts[:16]:
+                if isinstance(a, dict):
+                    ap = str(a.get("path") or "")
+                    an = str(a.get("name") or "")
+                    ak = "video" if self._looks_like_video(ap, an, a.get("kind", "")) else str(a.get("kind") or "photo")
+                    if ak == "video":
+                        has_vid_att = True
+                    norm_atts.append({
+                        "kind": ak,
+                        "name": an,
+                        "path": ap,
+                        "size_label": str(a.get("size_label") or ""),
+                    })
+
+            resolved_kind = (
+                "video"
+                if (self._looks_like_video(path, name, kind) or has_vid_att)
+                else str(kind or ("photo" if (path or name) else ""))
+            )
             self._media = {
                 "path": str(path or ""),
                 "name": str(name or ""),
-                "kind": str(kind or ""),
-                "attachments": atts[:16],
+                "kind": resolved_kind,
+                "attachments": norm_atts,
             }
         except Exception:
             self._media = {"path": "", "name": "", "kind": "", "attachments": []}
@@ -156,7 +190,9 @@ class RedxBridge:
             raw_blocks = grouped or [raw_blocks[0]]
         return raw_blocks[:12]
 
-    def _is_script_or_production(self, text):
+    def _is_script_or_production(self, text, has_video=False):
+        if has_video:
+            return True
         clean = str(text or "").strip()
         if len(clean) >= 95 or "\n" in clean:
             return True
@@ -181,11 +217,12 @@ class RedxBridge:
             f"अगर इसे सीन, कैरेक्टर, लोकेशन और एडिटिंग में ढालना है तो स्क्रिप्ट या पूरा आइडिया दो, तुरंत पूरा प्लान बन जाएगा।"
         )
 
-    def _build_full_direction(self, script_text):
+    def _build_full_direction(self, script_text, video_names=None):
         vibe = self._detect_vibe(script_text)
         chars = self._extract_characters(script_text)
         location = self._extract_location(script_text)
         scenes = self._split_scenes(script_text)
+        v_list = list(video_names or [])
 
         char_block = "\n".join(
             f"- **{c}**: चेहरा, बाल, आइब्रो, भाव और कपड़े हर सीन में लॉक; डायलॉग के समय स्पष्ट टोन और ठहराव।"
@@ -196,18 +233,25 @@ class RedxBridge:
         for idx, sc in enumerate(scenes, start=1):
             speaker = chars[(idx - 1) % len(chars)]
             clean_sc = re.sub(r"\s+", " ", sc).strip()
+            vid_tag = f" | वीडियो क्लिप: {v_list[(idx - 1) % len(v_list)]}" if v_list else ""
             scene_lines.append(
                 f"### सीन {idx}\n"
-                f"- **क्या होगा:** {clean_sc}\n"
+                f"- **क्या होगा:** {clean_sc}{vid_tag}\n"
                 f"- **बोलने वाला / टाइमिंग:** {speaker} — शुरुआत में भाव के साथ बोलेगा, बीच में पॉज़, अंत में रिएक्शन/कट।\n"
                 f"- **घर व लोकेशन:** {location} | प्रॉप्स: सीन से जुड़ी मुख्य चीज़ें साफ़ दिखें।\n"
                 f"- **लाइटिंग व एडिटिंग:** {vibe['lighting']} | {vibe['pacing']} | {vibe['bgm']}।"
             )
 
         vo_lines = " ".join(re.sub(r"\s+", " ", s).strip() for s in scenes)
+        media_status = (
+            f"वीडियो इनपुट लॉक ({', '.join(v_list)}) — एडिटिंग और एनिमेशन के लिए तैयार"
+            if v_list
+            else "स्क्रिप्ट / सीन डायरेक्शन मोड"
+        )
 
         return (
             f"## डायरेक्शन प्लान\n"
+            f"- **मीडिया स्टेटस:** {media_status}\n"
             f"- **मूड व टोन:** {vibe['mood']}\n"
             f"- **मुख्य लोकेशन / घर:** {location}\n"
             f"- **एडिटिंग व साउंड:** {vibe['pacing']} | {vibe['bgm']}\n\n"
@@ -224,32 +268,52 @@ class RedxBridge:
             m_kind = str(media_kind or self._media.get("kind", "") or "").strip()
             atts = list(attachments) if isinstance(attachments, (list, tuple)) else list(self._media.get("attachments") or [])
 
-            media_note = ""
-            if atts:
-                names = []
-                for a in atts[:8]:
-                    if isinstance(a, dict):
-                        nm = str(a.get("name") or a.get("kind") or "media").strip()
-                        if nm:
-                            names.append(nm)
-                if names:
-                    media_note = f" [मीडिया: {', '.join(names)}]"
-            if not media_note and (m_path or m_name):
-                fallback_nm = m_name or (m_path.split("/")[-1].split("?")[0] if m_path else "फ़ाइल")
-                media_note = f" [मीडिया: {fallback_nm}, प्रकार: {m_kind or 'फ़ाइल'}]"
+            video_names = []
+            all_media_labels = []
+
+            for a in atts[:8]:
+                if isinstance(a, dict):
+                    ap = str(a.get("path") or "").strip()
+                    an = str(a.get("name") or "").strip()
+                    ak = a.get("kind") or ""
+                    clean_nm = an or (ap.split("/")[-1].split("?")[0] if ap else "वीडियो")
+                    if self._looks_like_video(ap, clean_nm, ak):
+                        video_names.append(clean_nm)
+                        all_media_labels.append(f"वीडियो: {clean_nm}")
+                    elif ap or an:
+                        all_media_labels.append(clean_nm)
+
+            if not all_media_labels and (m_path or m_name):
+                fallback_nm = m_name or (m_path.split("/")[-1].split("?")[0] if m_path else "वीडियो")
+                if self._looks_like_video(m_path, fallback_nm, m_kind):
+                    video_names.append(fallback_nm)
+                    all_media_labels.append(f"वीडियो: {fallback_nm}")
+                else:
+                    all_media_labels.append(fallback_nm)
+
+            has_video = bool(video_names)
+            media_note = f" [मीडिया: {', '.join(all_media_labels)}]" if all_media_labels else ""
 
             if not p and not media_note:
-                return "आइडिया या स्क्रिप्ट दो।"
+                return "आइडिया, वीडियो या स्क्रिप्ट दो।"
 
-            full_input = f"{p}{media_note}".strip()
-            if self._is_script_or_production(full_input):
-                result = self._build_full_direction(full_input)
+            base_work_text = p if p else (
+                f"इस वीडियो ({', '.join(video_names)}) के लिए एनिमेशन, सीन-बाय-सीन कट और एडिटिंग प्लान बनाओ।"
+                if has_video
+                else "इस मीडिया के लिए सीन और एडिटिंग प्लान बनाओ।"
+            )
+
+            full_input = f"{base_work_text}{media_note}".strip()
+            if self._is_script_or_production(full_input, has_video=has_video):
+                result = self._build_full_direction(base_work_text, video_names=video_names)
             else:
                 result = self._chat_reply(full_input)
 
             try:
                 self._notes.append({
                     "ts": int(time.time()),
+                    "media_type": "video" if has_video else "text_or_other",
+                    "videos": video_names[:8],
                     "prompt_preview": p[:180],
                     "reply_preview": result[:400],
                 })
@@ -258,7 +322,7 @@ class RedxBridge:
                 pass
             return result
         except Exception:
-            return "मीडिया और मैसेज मिल गया है। आगे क्या करना है, बताओ?"
+            return "वीडियो और मैसेज मिल गया है। एडिटिंग या एनिमेशन में आगे क्या करना है, बताओ?"
 
     def prepare_speech(self, text):
         try:

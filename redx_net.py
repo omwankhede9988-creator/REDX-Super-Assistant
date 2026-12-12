@@ -62,7 +62,7 @@ def post_json_with_retry(url, payload, timeout=25, max_attempts=3, ssl_ctx=None)
     try:
         ctx = ssl_ctx or build_ssl_context(verify=True)
         body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        per_try_timeout = max(12.0, min(35.0, float(timeout)))
+        per_try_timeout = max(12.0, min(60.0, float(timeout)))
         attempts = max(1, min(int(max_attempts), 3))
     except Exception:
         return None, "SOFT_NET_UNSTABLE"

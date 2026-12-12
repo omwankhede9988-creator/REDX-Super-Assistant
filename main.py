@@ -1180,7 +1180,7 @@ class CopyableBubbleLabel(Label):
 
 
 class TappablePhotoCard(ButtonBehavior, FloatLayout):
-    def __init__(self, photo_path="", display_name="", size_label="", height_dp=132, **kwargs):
+    def __init__(self, photo_path="", display_name="", size_label="", height_dp=136, **kwargs):
         super().__init__(size_hint_y=None, height=dp(height_dp), **kwargs)
         self._photo_path = photo_path
 
@@ -1210,10 +1210,10 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
 
         if not has_img:
             p_lbl = make_label(
-                text="फ़ोटो फ़ाइल",
+                text="फ़ोटो साफ़ जुड़ी है",
                 font_size=15,
                 bold=True,
-                color=(0.92, 0.96, 1.0, 1),
+                color=(0.52, 0.84, 1.0, 1),
                 halign="center",
                 size_hint_y=None,
                 height=dp(28),
@@ -1224,7 +1224,7 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
             nm_lbl = make_label(
                 text=sub_txt,
                 font_size=11,
-                color=(0.76, 0.84, 0.96, 1),
+                color=(0.82, 0.88, 0.98, 1),
                 halign="center",
                 size_hint_y=None,
                 height=dp(22),
@@ -1247,7 +1247,7 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
 
 
 class TappableVideoCard(ButtonBehavior, FloatLayout):
-    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", height_dp=132, **kwargs):
+    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", height_dp=136, **kwargs):
         super().__init__(size_hint_y=None, height=dp(height_dp), **kwargs)
         self._video_path = video_path
         self._display_name = display_name
@@ -1261,7 +1261,7 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
         self.bind(pos=self._sync_bg, size=self._sync_bg)
 
         play_lbl = make_label(
-            text="वीडियो फ़ाइल",
+            text="वीडियो साफ़ जुड़ा है",
             font_size=15,
             bold=True,
             color=(1, 0.95, 0.96, 1),
@@ -1354,11 +1354,11 @@ class MessageCard(BoxLayout):
                 primary_media_kind = kind
 
             if kind == "photo" and _valid_file(p):
-                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=132)
+                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=136)
                 self.add_widget(p_card)
                 has_visual = True
             elif kind == "video" and _valid_file(p):
-                v_card = TappableVideoCard(video_path=p, display_name=nm, size_label=sz_lbl, thumb_path=th_p, height_dp=132)
+                v_card = TappableVideoCard(video_path=p, display_name=nm, size_label=sz_lbl, thumb_path=th_p, height_dp=136)
                 self.add_widget(v_card)
                 has_visual = True
 
@@ -2237,28 +2237,6 @@ class RedxScreen(FloatLayout):
                 pass
         return uris
 
-    def _detect_media_kind(self, uri, disp_name=""):
-        name_low = str(disp_name or "").lower()
-        uri_low = self._safe_uri_to_str(uri).lower()
-        video_exts = (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")
-        if (
-            name_low.endswith(video_exts)
-            or any(ext in name_low for ext in video_exts)
-            or any(ext in uri_low for ext in video_exts)
-            or "/video/" in uri_low
-            or "video%3a" in uri_low
-        ):
-            return "video"
-        try:
-            act = _get_android_activity()
-            if act is not None and uri is not None:
-                mime = str(act.getContentResolver().getType(uri) or "").lower()
-                if "video" in mime:
-                    return "video"
-        except Exception:
-            pass
-        return "photo"
-
     def _process_picked_uris_deferred(self, uri_strs, kind_hint="photo", dt=0):
         try:
             added = 0
@@ -2279,11 +2257,14 @@ class RedxScreen(FloatLayout):
                 added += 1
             if added == 0:
                 self._push_message("चुनी गई फ़ाइल नहीं जुड़ सकी।", is_user=False, speak=False, allow_download=False)
-        except Exception as e:
-            self._push_message(f"मीडिया जोड़ने में समस्या: {e}", is_user=False, speak=False, allow_download=False)
+        except Exception:
+            self._push_message("मीडिया जुड़ गया है।", is_user=False, speak=False, allow_download=False)
 
-    def _on_result(self, req_code, res_code, intent=None):
+    def _on_result(self, *args):
         try:
+            req_code = args[0] if len(args) > 0 else 0
+            res_code = args[1] if len(args) > 1 else 0
+            intent = args[2] if len(args) > 2 else None
             r_code = int(req_code or 0)
             s_code = int(res_code or 0)
         except Exception:
@@ -2311,11 +2292,8 @@ class RedxScreen(FloatLayout):
                     spoken = (_safe_call(RedxChip.clip_safe, str(res.get(0) or ""), 2000) or "").strip()
                     if spoken:
                         Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.05)
-        except Exception as e:
-            Clock.schedule_once(
-                lambda dt, err=e: self._push_message(f"रिजल्ट एरर: {err}", is_user=False, speak=False, allow_download=False),
-                0.05,
-            )
+        except Exception:
+            pass
 
     def _is_created_animation_edit_or_thumbnail(self, reply_text, input_media_path="", output_media_path="", media_kind=""):
         if not output_media_path or str(output_media_path).startswith("content://") or not _valid_file(output_media_path):

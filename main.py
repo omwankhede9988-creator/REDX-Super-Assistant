@@ -1327,7 +1327,7 @@ class MessageCard(BoxLayout):
         if not clean and not has_visual:
             clean = "REDX"
 
-        if clean and (show_caption or not has_visual):
+        if clean:
             lines_est = max(1, sum(max(1, math.ceil(len(ln) / 26.0)) for ln in clean.split("\n")))
             box_h = max(dp(30), dp(24) * lines_est + dp(14))
             use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)

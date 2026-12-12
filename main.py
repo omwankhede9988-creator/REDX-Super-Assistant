@@ -90,7 +90,12 @@ def _valid_local_image(path):
             return False
         if p.startswith("file://"):
             p = p[7:]
-        return bool(os.path.isfile(p) and os.path.getsize(p) > 0)
+        if not (os.path.isfile(p) and os.path.getsize(p) > 0):
+            return False
+        ext = os.path.splitext(p)[1].lower()
+        if ext and ext not in (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"):
+            return False
+        return True
     except Exception:
         return False
 
@@ -379,7 +384,7 @@ def _format_bytes_human(num_bytes):
 
 
 def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
-    """Copy content:// or file:// photo/video into app cache so full file access is available."""
+    """Copy full photo/video file into app cache so bridge/script modules get complete file access."""
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return "", 0
@@ -563,6 +568,7 @@ def _open_photo_viewer(photo_path):
     )
     img = Image(
         source=real_p,
+        color=(1, 1, 1, 1),
         size_hint=(1, 1),
         pos_hint={"x": 0, "y": 0},
         allow_stretch=True,
@@ -1151,14 +1157,16 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
                 real_p = self._photo_path[7:] if str(self._photo_path).startswith("file://") else self._photo_path
                 img = Image(
                     source=real_p,
+                    color=(1, 1, 1, 1),
                     size_hint=(1, 1),
                     pos_hint={"x": 0, "y": 0},
                     allow_stretch=True,
                     keep_ratio=True,
                 )
                 _safe_call(img.reload)
-                self.add_widget(img)
-                has_img = True
+                if getattr(img, "texture", None) is not None:
+                    self.add_widget(img)
+                    has_img = True
             except Exception:
                 has_img = False
 
@@ -1247,7 +1255,6 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
             pass
 
     def on_release(self):
-        # Video playback intentionally omitted per requirement; card remains visible in chat.
         return
 
 
@@ -1277,7 +1284,7 @@ class MessageCard(BoxLayout):
 
         if is_user:
             with self.canvas.before:
-                Color(0.12, 0.22, 0.40, 1)
+                Color(0.10, 0.16, 0.28, 1)
                 self._u_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(18)])
                 Color(0.35, 0.56, 0.90, 0.55)
                 self._u_bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=dp(1))
@@ -1556,6 +1563,7 @@ class RedxScreen(FloatLayout):
                                                 "kind": ak,
                                                 "name": _friendly_media_name(a.get("name", ""), ak),
                                                 "path": a.get("path", ""),
+                                                "size_bytes": int(a.get("size_bytes", 0) or 0),
                                                 "size_label": str(a.get("size_label", "") or ""),
                                                 "thumb_path": "",
                                             })
@@ -1636,6 +1644,7 @@ class RedxScreen(FloatLayout):
                     "kind": ak,
                     "name": _friendly_media_name(a.get("name", ""), ak),
                     "path": a.get("path", ""),
+                    "size_bytes": int(a.get("size_bytes", 0) or 0),
                     "size_label": str(a.get("size_label", "") or ""),
                     "thumb_path": "",
                 })

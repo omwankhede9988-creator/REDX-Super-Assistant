@@ -221,10 +221,11 @@ class RedxChip:
         base = str(raw_name or "").strip().split("/")[-1].split("\\")[-1]
         if ext and base.lower().endswith(ext.lower()):
             base = base[: -len(ext)]
-        alnum = re.sub(r"[^A-Za-z0-9_-]+", "", base)
-        if not alnum:
-            alnum = str(int(time.time()))
-        return f"{alnum}{ext}" if ext else alnum
+        clean_base = cls.sanitize_text(base)
+        allowed = re.sub(r"[^A-Za-z0-9\u0900-\u097F _-]+", "", clean_base).strip("._- ")
+        if not allowed:
+            allowed = str(int(time.time()))
+        return f"{allowed}{ext}" if ext else allowed
 
     @classmethod
     def clip_safe(cls, text, limit=None):

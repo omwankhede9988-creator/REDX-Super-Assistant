@@ -34,9 +34,13 @@ try:
 except Exception:
     autoclass = None
     PythonJavaClass = object
-    java_method = lambda *a, **kw: (lambda f: f)
     android_activity = None
     HAS_ANDROID = False
+
+    def java_method(*args, **kwargs):
+        def _decorator(func):
+            return func
+        return _decorator
 
 try:
     from android.permissions import request_permissions, Permission
@@ -117,6 +121,17 @@ def _get_android_activity():
         if act:
             return act
         return getattr(PythonActivity, "mSingleton", None)
+    except Exception:
+        return None
+
+
+def _make_java_byte_array(size=16384):
+    if not (HAS_ANDROID and autoclass):
+        return None
+    try:
+        Array = autoclass("java.lang.reflect.Array")
+        Byte = autoclass("java.lang.Byte")
+        return Array.newInstance(Byte.TYPE, int(size))
     except Exception:
         return None
 
@@ -395,16 +410,23 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
                 u_obj = Uri.parse(ref_s)
                 in_stream = cr.openInputStream(u_obj)
                 if in_stream:
+                    j_buf = _make_java_byte_array(16384)
                     try:
                         FileOutputStream = autoclass("java.io.FileOutputStream")
                         fos = FileOutputStream(out_path)
                         try:
-                            buf = bytearray(16384)
-                            while True:
-                                n_read = in_stream.read(buf)
-                                if n_read is None or int(n_read) <= 0:
-                                    break
-                                fos.write(buf, 0, int(n_read))
+                            if j_buf is not None:
+                                while True:
+                                    n_read = in_stream.read(j_buf)
+                                    if n_read is None or int(n_read) <= 0:
+                                        break
+                                    fos.write(j_buf, 0, int(n_read))
+                            else:
+                                while True:
+                                    b_val = in_stream.read()
+                                    if b_val is None or int(b_val) < 0:
+                                        break
+                                    fos.write(int(b_val))
                             fos.flush()
                         finally:
                             _safe_call(fos.close)

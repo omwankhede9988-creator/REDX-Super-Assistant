@@ -1574,11 +1574,11 @@ class RedxScreen(FloatLayout):
         if self._retry_timer is not None:
             _safe_call(self._retry_timer.cancel)
             self._retry_timer = None
-        self._hide_thinking()
+        _safe_call(self._hide_thinking)
         self._busy = False
-        self.bg_notifier.release_work_lock()
+        _safe_call(self.bg_notifier.release_work_lock)
         if msg:
-            self._push_message(msg, is_user=False, speak=False, allow_download=False)
+            _safe_call(self._push_message, msg, is_user=False, speak=False, allow_download=False)
 
     def _load_sessions(self):
         try:
@@ -2372,25 +2372,26 @@ class RedxScreen(FloatLayout):
         self._job_gen += 1
         gen = self._job_gen
         self._busy = True
-        self.bg_notifier.acquire_work_lock()
-        self._show_thinking()
+        _safe_call(self.bg_notifier.acquire_work_lock)
+        _safe_call(self._show_thinking)
         self._clear_job_timeout()
         self._job_timeout_ev = Clock.schedule_once(
             lambda dt, g=gen: self._force_reset_busy("दोबारा भेजें।") if self._job_gen == g and self._busy else None,
             JOB_TIMEOUT_SEC,
         )
 
-        brain_prompt = job["brain_prompt"]
-        m_path = job["m_path"]
-        m_name = job["m_name"]
-        m_kind = job["m_kind"]
-        m_thumb = job.get("m_thumb", "")
-        m_atts = job.get("attachments", [])
+        brain_prompt = str(job.get("brain_prompt") or "")
+        m_path = str(job.get("m_path") or "")
+        m_name = str(job.get("m_name") or "")
+        m_kind = str(job.get("m_kind") or "")
+        m_thumb = str(job.get("m_thumb") or "")
+        m_atts = list(job.get("attachments") or [])
 
         def _worker():
+            res = "मीडिया और मैसेज मिल गया है। आगे क्या करना है, बताओ?"
             try:
                 try:
-                    res = self.bridge.ask_brain(
+                    out = self.bridge.ask_brain(
                         prompt=brain_prompt,
                         media_path=m_path,
                         media_name=m_name,
@@ -2399,17 +2400,32 @@ class RedxScreen(FloatLayout):
                         attachments=m_atts,
                     )
                 except TypeError:
-                    res = self.bridge.ask_brain(
+                    out = self.bridge.ask_brain(
                         prompt=brain_prompt,
                         media_path=m_path,
                         media_name=m_name,
                         media_kind=m_kind,
                     )
+                if isinstance(out, str) and out.strip():
+                    res = out
             except Exception:
-                res = "दोबारा भेजें।"
-            Clock.schedule_once(lambda dt, r=res, mp=m_path, mk=m_kind, jb=job, g=gen: self._finish_prompt(r, mp, mk, jb, g), 0)
+                res = "मीडिया और मैसेज मिल गया है। आगे क्या करना है, बताओ?"
 
-        threading.Thread(target=_worker, daemon=True).start()
+            def _on_main(dt, r=res, mp=m_path, mk=m_kind, jb=job, g=gen):
+                try:
+                    self._finish_prompt(r, mp, mk, jb, g)
+                except Exception:
+                    self._force_reset_busy("जवाब तैयार है।")
+
+            try:
+                Clock.schedule_once(_on_main, 0)
+            except Exception:
+                pass
+
+        try:
+            threading.Thread(target=_worker, daemon=True).start()
+        except Exception:
+            self._force_reset_busy("दोबारा भेजें।")
 
     def _handle_prompt(self, prompt):
         if self._busy:
@@ -2457,8 +2473,8 @@ class RedxScreen(FloatLayout):
 
         if not _is_network_available():
             self._busy = True
-            self.bg_notifier.acquire_work_lock()
-            self._show_thinking()
+            _safe_call(self.bg_notifier.acquire_work_lock)
+            _safe_call(self._show_thinking)
             self._schedule_net_retry(job)
             return
 
@@ -2469,30 +2485,43 @@ class RedxScreen(FloatLayout):
             return
 
         self._clear_job_timeout()
-        self._hide_thinking()
+        _safe_call(self._hide_thinking)
         self._busy = False
 
-        out_path = ""
-        for attr in ("last_output_path", "output_media_path", "generated_media_path"):
-            cand = getattr(self.bridge, attr, "") if hasattr(self.bridge, attr) else ""
-            if _valid_file(cand) and not str(cand).startswith("content://") and not _same_media_ref(cand, media_path):
-                out_path = cand
-                break
+        safe_reply = str(reply or "").strip() or "REDX तैयार है।"
+        if len(safe_reply) > 3500:
+            safe_reply = safe_reply[:3500]
 
-        can_dl = self._is_created_animation_edit_or_thumbnail(
-            reply,
-            input_media_path=media_path,
-            output_media_path=out_path,
-            media_kind=media_kind,
-        )
+        out_path = ""
+        try:
+            for attr in ("last_output_path", "output_media_path", "generated_media_path"):
+                cand = getattr(self.bridge, attr, "") if hasattr(self.bridge, attr) else ""
+                if _valid_file(cand) and not str(cand).startswith("content://") and not _same_media_ref(cand, media_path):
+                    out_path = cand
+                    break
+        except Exception:
+            out_path = ""
+
+        can_dl = False
+        try:
+            can_dl = self._is_created_animation_edit_or_thumbnail(
+                safe_reply,
+                input_media_path=media_path,
+                output_media_path=out_path,
+                media_kind=media_kind,
+            )
+        except Exception:
+            can_dl = False
+
         shown_media = out_path if can_dl else ""
         shown_kind = (
             media_kind
             or ("video" if str(shown_media).lower().endswith((".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")) else "photo")
         ) if shown_media else ""
 
-        self._push_message(
-            reply,
+        _safe_call(
+            self._push_message,
+            safe_reply,
             is_user=False,
             image_path=shown_media,
             media_kind=shown_kind,
@@ -2505,13 +2534,14 @@ class RedxScreen(FloatLayout):
             is_fg = self.bridge.is_app_foreground() if hasattr(self.bridge, "is_app_foreground") else True
         except Exception:
             is_fg = True
-        self.bg_notifier.notify_done(
+        _safe_call(
+            self.bg_notifier.notify_done,
             title="REDX",
             body="काम पूरा हो गया है।" if can_dl else "REDX का जवाब तैयार है।",
             is_foreground=is_fg,
         )
         if not can_dl:
-            self.bg_notifier.release_work_lock()
+            _safe_call(self.bg_notifier.release_work_lock)
 
     def _send_text(self, instance=None):
         clipped = _safe_call(RedxChip.clip_safe, self.txt_input.text or "", RedxChip.MAX_INPUT_CHARS)

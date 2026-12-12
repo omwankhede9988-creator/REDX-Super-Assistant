@@ -61,6 +61,10 @@ def _safe_call(fn, *args, **kwargs):
         return None
 
 
+def _has_media_ref(path):
+    return bool(str(path or "").strip())
+
+
 def _valid_file(path):
     try:
         p = str(path or "").strip()
@@ -360,7 +364,7 @@ def _format_bytes_human(num_bytes):
 
 
 def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
-    """Copy content:// or file:// media to app cache so photo/video cards and viewers can render reliably."""
+    """Copy content:// or file:// photo/video into app cache so full file access is available."""
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return "", 0
@@ -392,19 +396,24 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
                 in_stream = cr.openInputStream(u_obj)
                 if in_stream:
                     try:
-                        with open(out_path, "wb") as f_out:
+                        FileOutputStream = autoclass("java.io.FileOutputStream")
+                        fos = FileOutputStream(out_path)
+                        try:
+                            buf = bytearray(16384)
                             while True:
-                                chunk = in_stream.read(524288)
-                                if not chunk:
+                                n_read = in_stream.read(buf)
+                                if n_read is None or int(n_read) <= 0:
                                     break
-                                if isinstance(chunk, (bytes, bytearray)):
-                                    f_out.write(chunk)
-                                else:
-                                    f_out.write(bytes(chunk))
+                                fos.write(buf, 0, int(n_read))
+                            fos.flush()
+                        finally:
+                            _safe_call(fos.close)
                     finally:
                         _safe_call(in_stream.close)
                     if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
                         return out_path, os.path.getsize(out_path)
+                    if os.path.exists(out_path):
+                        _safe_call(os.remove, out_path)
     except Exception as e:
         _log_crash("MATERIALIZE_MEDIA", e)
 
@@ -501,10 +510,11 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
 
 
 def _open_photo_viewer(photo_path):
-    if not _valid_file(photo_path):
+    if not _has_media_ref(photo_path):
         return
     resolved_p, _ = _materialize_media_to_cache(photo_path, kind="photo")
     if not _valid_local_image(resolved_p):
+        _open_native_video_intent(photo_path)
         return
     real_p = resolved_p[7:] if str(resolved_p).startswith("file://") else resolved_p
 
@@ -527,7 +537,7 @@ def _open_photo_viewer(photo_path):
         do_translation=True,
         do_scale=True,
         scale_min=1.0,
-        scale_max=6.0,
+        scale_max=8.0,
         auto_bring_to_front=False,
     )
     img = Image(
@@ -546,7 +556,7 @@ def _open_photo_viewer(photo_path):
         title="",
         separator_height=0,
         content=box,
-        size_hint=(0.96, 0.86),
+        size_hint=(0.96, 0.88),
         background="",
         background_color=(0.015, 0.018, 0.028, 1),
     )
@@ -566,7 +576,7 @@ def _open_photo_viewer(photo_path):
 
 
 def _open_native_video_intent(video_ref):
-    if not (_valid_file(video_ref) and HAS_ANDROID and autoclass):
+    if not (_has_media_ref(video_ref) and HAS_ANDROID and autoclass):
         return False
     act = _get_android_activity()
     if not act:
@@ -623,94 +633,9 @@ def _open_native_video_intent(video_ref):
 
 
 def _open_inapp_video_player(video_ref, display_name="", size_label=""):
-    if not _valid_file(video_ref):
+    if not _has_media_ref(video_ref):
         return
-
-    if _open_native_video_intent(video_ref):
-        return
-
-    box = BoxLayout(orientation="vertical", spacing=dp(10), padding=[dp(14), dp(14)])
-    with box.canvas.before:
-        Color(0.025, 0.030, 0.044, 1)
-        box_bg = Rectangle(pos=box.pos, size=box.size)
-    box.bind(pos=lambda inst, p: setattr(box_bg, "pos", p), size=lambda inst, s: setattr(box_bg, "size", s))
-
-    stage = FloatLayout(size_hint=(1, 1))
-    with stage.canvas.before:
-        Color(0.04, 0.045, 0.065, 1)
-        stage_bg = Rectangle(pos=stage.pos, size=stage.size)
-    stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
-
-    shown_title = display_name or (os.path.basename(str(video_ref).split("?")[0]) or "वीडियो फ़ाइल")
-    if size_label:
-        shown_title = f"{shown_title} ({size_label})"
-
-    title_lbl = make_label(
-        text=shown_title,
-        font_size=14,
-        bold=True,
-        color=(0.98, 0.98, 1.0, 1),
-        halign="center",
-        size_hint_y=None,
-        height=dp(32),
-        pos_hint={"center_x": 0.5, "center_y": 0.66},
-    )
-
-    status_lbl = make_label(
-        text="वीडियो फ़ाइल खोलने के लिए दबाएँ",
-        font_size=12,
-        bold=False,
-        color=(0.88, 0.80, 0.82, 1),
-        halign="center",
-        size_hint_y=None,
-        height=dp(26),
-        pos_hint={"center_x": 0.5, "center_y": 0.34},
-    )
-
-    def _play_now(btn=None):
-        if _open_native_video_intent(video_ref):
-            _apply_mixed_label_text(status_lbl, "प्लेयर खुल रहा है...")
-        else:
-            _apply_mixed_label_text(status_lbl, "डिवाइस पर वीडियो प्लेयर नहीं मिला।")
-
-    play_btn = PillButton(
-        text="वीडियो प्ले करें",
-        width=184,
-        height=42,
-        bg=(0.62, 0.09, 0.15, 1),
-        border=(1.0, 0.28, 0.36, 0.85),
-        font_size=13,
-        radius=21,
-        pos_hint={"center_x": 0.5, "center_y": 0.5},
-    )
-    play_btn.bind(on_release=_play_now)
-
-    stage.add_widget(title_lbl)
-    stage.add_widget(play_btn)
-    stage.add_widget(status_lbl)
-    box.add_widget(stage)
-
-    pop = Popup(
-        title="",
-        separator_height=0,
-        content=box,
-        size_hint=(0.94, 0.72),
-        background="",
-        background_color=(0.025, 0.030, 0.044, 1),
-    )
-
-    close_btn = PillButton(
-        text="बंद",
-        height=36,
-        bg=(0.35, 0.10, 0.16, 1),
-        border=(0.95, 0.25, 0.35, 0.75),
-        font_size=12,
-        radius=16,
-    )
-    close_btn.bind(on_release=lambda b: _safe_call(pop.dismiss))
-    box.add_widget(close_btn)
-
-    _safe_call(pop.open)
+    _open_native_video_intent(video_ref)
 
 
 def _is_network_available(act=None):
@@ -1247,7 +1172,7 @@ class CopyableBubbleLabel(Label):
 
 
 class TappablePhotoCard(ButtonBehavior, FloatLayout):
-    def __init__(self, photo_path="", display_name="", size_label="", height_dp=144, **kwargs):
+    def __init__(self, photo_path="", display_name="", size_label="", height_dp=156, **kwargs):
         super().__init__(size_hint_y=None, height=dp(height_dp), **kwargs)
         self._photo_path = photo_path
 
@@ -1258,10 +1183,14 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1))
         self.bind(pos=self._sync_bg, size=self._sync_bg)
 
+        resolved_p, _ = _materialize_media_to_cache(photo_path, kind="photo", display_name=display_name)
+        if _has_media_ref(resolved_p):
+            self._photo_path = resolved_p
+
         has_img = False
-        if _valid_local_image(photo_path):
+        if _valid_local_image(self._photo_path):
             try:
-                real_p = photo_path[7:] if str(photo_path).startswith("file://") else photo_path
+                real_p = self._photo_path[7:] if str(self._photo_path).startswith("file://") else self._photo_path
                 img = Image(
                     source=real_p,
                     size_hint=(1, 1),
@@ -1277,7 +1206,7 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
 
         if not has_img:
             p_lbl = make_label(
-                text="फ़ोटो (अंदर देखने के लिए दबाएँ)",
+                text="फ़ोटो (खोलने के लिए दबाएँ)",
                 font_size=14,
                 bold=True,
                 color=(0.52, 0.84, 1.0, 1),
@@ -1286,7 +1215,7 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
                 height=dp(28),
                 pos_hint={"center_x": 0.5, "center_y": 0.62},
             )
-            base_nm = display_name or (os.path.basename(str(photo_path).split("?")[0]) if photo_path else "photo.jpg")
+            base_nm = display_name or (os.path.basename(str(self._photo_path).split("?")[0]) if self._photo_path else "photo.jpg")
             sub_txt = f"{base_nm} ({size_label})" if size_label else base_nm
             nm_lbl = make_label(
                 text=sub_txt,
@@ -1309,7 +1238,7 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
             pass
 
     def on_release(self):
-        if _valid_file(self._photo_path):
+        if _has_media_ref(self._photo_path):
             _safe_call(_open_photo_viewer, self._photo_path)
 
 
@@ -1328,7 +1257,7 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
         self.bind(pos=self._sync_bg, size=self._sync_bg)
 
         play_lbl = make_label(
-            text="वीडियो (खोलने के लिए दबाएँ)",
+            text="वीडियो",
             font_size=14,
             bold=True,
             color=(1, 0.95, 0.96, 1),
@@ -1360,7 +1289,7 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
             pass
 
     def on_release(self):
-        if _valid_file(self._video_path):
+        if _has_media_ref(self._video_path):
             _safe_call(_open_inapp_video_player, self._video_path, display_name=self._display_name, size_label=self._size_label)
 
 
@@ -1412,19 +1341,19 @@ class MessageCard(BoxLayout):
 
         for it in items:
             kind = "video" if it.get("kind") == "video" else "photo"
-            p = it.get("path", "")
-            nm = it.get("name", "")
-            sz_lbl = it.get("size_label", "")
-            th_p = it.get("thumb_path", "")
+            p = str(it.get("path") or "").strip()
+            nm = str(it.get("name") or "").strip()
+            sz_lbl = str(it.get("size_label") or "").strip()
+            th_p = str(it.get("thumb_path") or "").strip()
             if not primary_media_path and p:
                 primary_media_path = p
                 primary_media_kind = kind
 
-            if kind == "photo" and _valid_file(p):
-                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=144)
+            if kind == "photo" and (p or nm):
+                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=156)
                 self.add_widget(p_card)
                 has_visual = True
-            elif kind == "video" and _valid_file(p):
+            elif kind == "video" and (p or nm):
                 v_card = TappableVideoCard(video_path=p, display_name=nm, size_label=sz_lbl, thumb_path=th_p, height_dp=136)
                 self.add_widget(v_card)
                 has_visual = True
@@ -1526,8 +1455,8 @@ class SideChatRow(BoxLayout):
             **kwargs,
         )
         if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.16))
-            card.size_hint_x = 0.84
+            self.add_widget(BoxLayout(size_hint_x=0.14))
+            card.size_hint_x = 0.86
             self.add_widget(card)
         else:
             card.size_hint_x = 0.96
@@ -1663,7 +1592,7 @@ class RedxScreen(FloatLayout):
                                 if isinstance(m, dict):
                                     clean_atts = []
                                     for a in list(m.get("attachments") or [])[:16]:
-                                        if isinstance(a, dict) and _valid_file(a.get("path", "")):
+                                        if isinstance(a, dict) and _has_media_ref(a.get("path", "")):
                                             ak = "video" if a.get("kind") == "video" else "photo"
                                             clean_atts.append({
                                                 "kind": ak,
@@ -1672,7 +1601,7 @@ class RedxScreen(FloatLayout):
                                                 "size_label": str(a.get("size_label", "") or ""),
                                                 "thumb_path": "",
                                             })
-                                    ip = m.get("image_path", "") if _valid_file(m.get("image_path", "")) else ""
+                                    ip = m.get("image_path", "") if _has_media_ref(m.get("image_path", "")) else ""
                                     mk = "video" if m.get("media_kind") == "video" else ("photo" if m.get("media_kind") == "photo" else "")
                                     msgs.append({
                                         "text": _ui_safe_text(m.get("text", ""))[:320],
@@ -1743,7 +1672,7 @@ class RedxScreen(FloatLayout):
 
         safe_atts = []
         for a in list(attachments or [])[:16]:
-            if isinstance(a, dict) and _valid_file(a.get("path", "")):
+            if isinstance(a, dict) and _has_media_ref(a.get("path", "")):
                 ak = "video" if a.get("kind") == "video" else "photo"
                 safe_atts.append({
                     "kind": ak,
@@ -1757,7 +1686,7 @@ class RedxScreen(FloatLayout):
         s.setdefault("messages", []).append({
             "text": clean_t,
             "is_user": bool(is_user),
-            "image_path": image_path if _valid_file(image_path) else "",
+            "image_path": image_path if _has_media_ref(image_path) else "",
             "media_kind": mk,
             "media_name": _friendly_media_name(media_name, mk or "photo"),
             "attachments": safe_atts,
@@ -2033,7 +1962,7 @@ class RedxScreen(FloatLayout):
         self._refresh_attach_tray()
 
     def _add_attachment_item(self, kind, raw_name, path, size_bytes=0):
-        if not _valid_file(path):
+        if not _has_media_ref(path):
             return
         norm_kind = "video" if str(kind or "").lower() == "video" else "photo"
         photo_count = sum(1 for x in self._pending_media if x.get("kind") == "photo")
@@ -2057,7 +1986,7 @@ class RedxScreen(FloatLayout):
         idx = len(self._pending_media) + 1
         clean_n = _friendly_media_name(raw_name, kind=norm_kind, idx=idx)
         mat_path, mat_size = _materialize_media_to_cache(path, kind=norm_kind, display_name=clean_n)
-        final_path = mat_path if _valid_file(mat_path) else path
+        final_path = mat_path if _has_media_ref(mat_path) else str(path).strip()
         final_size = mat_size or int(size_bytes or 0)
 
         self._pending_media.append({
@@ -2345,7 +2274,7 @@ class RedxScreen(FloatLayout):
             added = 0
             for u_str in uri_strs[: MAX_PHOTOS + MAX_VIDEOS]:
                 s_val = str(u_str or "").strip()
-                if not _valid_file(s_val):
+                if not _has_media_ref(s_val):
                     continue
                 kind = self._detect_picked_kind(s_val, intent=intent)
                 raw_nm = s_val.split("/")[-1].split("?")[0]
@@ -2547,7 +2476,7 @@ class RedxScreen(FloatLayout):
             m_name = first_att.get("name", "")
             m_path = first_att.get("path", "")
             m_thumb = ""
-            has_visual = any(x.get("kind") in ("photo", "video") and _valid_file(x.get("path", "")) for x in atts)
+            has_visual = any(x.get("kind") in ("photo", "video") and _has_media_ref(x.get("path", "")) for x in atts)
 
             if clean or atts:
                 self._push_message(

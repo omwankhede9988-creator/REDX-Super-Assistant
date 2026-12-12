@@ -25,7 +25,7 @@ source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
 version = 1.0.0
 
 # (list) Application requirements
-requirements = python3,kivy,pyjnius,pillow,android,certifi,openssl
+requirements = python3,kivy,jnius,pillow,android,certifi,openssl
 
 # (str) Presplash of the application
 #presplash.filename = %(source.dir)s/data/presplash.png

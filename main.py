@@ -100,6 +100,13 @@ def _valid_local_image(path):
         return False
 
 
+def _is_video_ref(path="", kind=""):
+    if str(kind or "").lower() == "video":
+        return True
+    low = str(path or "").lower().split("?")[0]
+    return any(low.endswith(ext) for ext in (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")) or "/video/" in low
+
+
 def _same_media_ref(a, b):
     sa = str(a or "").strip()
     sb = str(b or "").strip()
@@ -141,13 +148,22 @@ def _make_java_byte_array(size=16384):
         return None
 
 
-def _request_media_permissions_safe():
+def _request_all_permissions_safe():
     if not (HAS_ANDROID and HAS_ANDROID_PERMS and callable(request_permissions)):
         return
     try:
         perms = []
         if Permission is not None:
-            for attr in ("READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_EXTERNAL_STORAGE", "POST_NOTIFICATIONS"):
+            for attr in (
+                "READ_MEDIA_IMAGES",
+                "READ_MEDIA_VIDEO",
+                "READ_EXTERNAL_STORAGE",
+                "WRITE_EXTERNAL_STORAGE",
+                "POST_NOTIFICATIONS",
+                "READ_SMS",
+                "SEND_SMS",
+                "RECEIVE_SMS",
+            ):
                 p = getattr(Permission, attr, None)
                 if p:
                     perms.append(p)
@@ -156,11 +172,80 @@ def _request_media_permissions_safe():
                 "android.permission.READ_MEDIA_IMAGES",
                 "android.permission.READ_MEDIA_VIDEO",
                 "android.permission.READ_EXTERNAL_STORAGE",
+                "android.permission.WRITE_EXTERNAL_STORAGE",
                 "android.permission.POST_NOTIFICATIONS",
+                "android.permission.READ_SMS",
+                "android.permission.SEND_SMS",
+                "android.permission.RECEIVE_SMS",
             ]
         request_permissions(perms)
     except Exception:
         pass
+
+
+class SmsFullAccessHelper:
+    """SMS इनबॉक्स/सेंट पढ़ने, ब्रेन तक भेजने और SMS भेजने के लिए हेल्पर।"""
+
+    @staticmethod
+    def read_sms(folder="inbox", limit=15):
+        messages = []
+        if not (HAS_ANDROID and autoclass):
+            return messages
+        try:
+            act = _get_android_activity()
+            if not act:
+                return messages
+            Uri = autoclass("android.net.Uri")
+            resolver = act.getContentResolver()
+            uri_map = {
+                "inbox": "content://sms/inbox",
+                "sent": "content://sms/sent",
+                "all": "content://sms",
+            }
+            sms_uri = Uri.parse(uri_map.get(str(folder or "inbox").lower(), "content://sms/inbox"))
+            cursor = resolver.query(sms_uri, ["_id", "address", "body", "date"], None, None, "date DESC")
+            if cursor is not None:
+                try:
+                    idx_addr = cursor.getColumnIndex("address")
+                    idx_body = cursor.getColumnIndex("body")
+                    idx_date = cursor.getColumnIndex("date")
+                    cnt = 0
+                    while cursor.moveToNext() and cnt < int(limit):
+                        addr = str(cursor.getString(idx_addr) or "") if idx_addr >= 0 else ""
+                        body = str(cursor.getString(idx_body) or "") if idx_body >= 0 else ""
+                        ts = str(cursor.getLong(idx_date) or 0) if idx_date >= 0 else "0"
+                        messages.append({
+                            "from": _ui_safe_text(addr),
+                            "body": _ui_safe_text(body),
+                            "date": ts,
+                        })
+                        cnt += 1
+                finally:
+                    cursor.close()
+        except Exception as e:
+            _log_crash("READ_SMS", e)
+        return messages
+
+    @staticmethod
+    def send_sms(phone_number, message):
+        addr = re.sub(r"[^0-9+]", "", str(phone_number or ""))
+        body = _ui_safe_text(message or "").strip()
+        if not addr or not body:
+            return False, "फ़ोन नंबर और SMS मैसेज दोनों लिखें।"
+        if not (HAS_ANDROID and autoclass):
+            return False, "SMS भेजने के लिए Android डिवाइस ज़रूरी है।"
+        try:
+            SmsManager = autoclass("android.telephony.SmsManager")
+            mgr = SmsManager.getDefault()
+            if len(body) > 155:
+                parts = mgr.divideMessage(body)
+                mgr.sendMultipartTextMessage(addr, None, parts, None, None)
+            else:
+                mgr.sendTextMessage(addr, None, body, None, None)
+            return True, f"SMS भेज दिया गया ({addr})।"
+        except Exception as e:
+            _log_crash("SEND_SMS", e)
+            return False, f"SMS भेजने में समस्या: {e}"
 
 
 def append_voice_to_input(text_input, spoken_text, separator=" "):
@@ -384,7 +469,7 @@ def _format_bytes_human(num_bytes):
 
 
 def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
-    """Copy full photo/video file into app cache so bridge/script/animation modules get full access."""
+    """Copy full photo/video file into app cache so bridge/brain/script/animation modules get full access."""
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return "", 0
@@ -451,7 +536,7 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
     if not _valid_file(src_path) or str(src_path).startswith("content://"):
         return ""
     real_src = src_path[7:] if str(src_path).startswith("file://") else src_path
-    is_vid = (media_kind == "video") or str(real_src).lower().endswith((".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v"))
+    is_vid = _is_video_ref(real_src, media_kind)
     ext = os.path.splitext(real_src)[1].lower() or (".mp4" if is_vid else ".jpg")
     base_nm = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(real_src)) or f"redx_out_{int(time.time())}{ext}"
     if not base_nm.lower().endswith(ext):
@@ -536,47 +621,104 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
     return ""
 
 
-def _open_photo_viewer(photo_path):
-    if not _has_media_ref(photo_path):
-        return
-    resolved_p, _ = _materialize_media_to_cache(photo_path, kind="photo")
-    if not _valid_local_image(resolved_p):
-        return
+def _open_video_player_external(video_path):
+    """वीडियो चलाने के लिए सिस्टम वीडियो प्लेयर खोलता है।"""
+    if not (HAS_ANDROID and autoclass):
+        return False
+    p = str(video_path or "").strip()
+    if not p:
+        return False
+    act = _get_android_activity()
+    if not act:
+        return False
+    try:
+        Intent = autoclass("android.content.Intent")
+        Uri = autoclass("android.net.Uri")
+        if p.startswith("content://"):
+            uri = Uri.parse(p)
+        else:
+            real_p = p[7:] if p.startswith("file://") else p
+            File = autoclass("java.io.File")
+            uri = Uri.fromFile(File(real_p))
+        intent = Intent(Intent.ACTION_VIEW)
+        intent.setDataAndType(uri, "video/*")
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
+        act.startActivity(intent)
+        return True
+    except Exception as e:
+        _log_crash("OPEN_VIDEO_PLAYER", e)
+        return False
+
+
+def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thumb_path=""):
+    """कार्ड पर क्लिक करने पर अंदर जाने वाला व्यूअर — फ़ोटो ज़ूम और वीडियो प्ले का विकल्प।"""
+    is_vid = _is_video_ref(media_path, media_kind)
+    resolved_p, _ = _materialize_media_to_cache(
+        media_path,
+        kind=("video" if is_vid else "photo"),
+        display_name=display_name,
+    )
     real_p = resolved_p[7:] if str(resolved_p).startswith("file://") else resolved_p
 
-    box = BoxLayout(orientation="vertical", spacing=dp(6), padding=[dp(6), dp(6)])
+    photo_candidate = ""
+    if _valid_local_image(thumb_path):
+        rt, _ = _materialize_media_to_cache(thumb_path, kind="photo", display_name=display_name or "thumb")
+        if _valid_local_image(rt):
+            photo_candidate = rt[7:] if str(rt).startswith("file://") else rt
+    if not photo_candidate and _valid_local_image(real_p):
+        photo_candidate = real_p
+
+    box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(8), dp(8)])
     with box.canvas.before:
         Color(0.015, 0.018, 0.028, 1)
         box_bg = Rectangle(pos=box.pos, size=box.size)
     box.bind(pos=lambda inst, p: setattr(box_bg, "pos", p), size=lambda inst, s: setattr(box_bg, "size", s))
 
+    hdr_txt = display_name or (os.path.basename(str(real_p).split("?")[0]) if real_p else ("वीडियो" if is_vid else "फ़ोटो"))
+    hdr = make_label(text=hdr_txt, font_size=13, bold=True, color=(1.0, 0.92, 0.92, 1), halign="center", size_hint_y=None, height=dp(28))
+    box.add_widget(hdr)
+
     stage = FloatLayout(size_hint=(1, 1))
     with stage.canvas.before:
-        Color(0.015, 0.018, 0.028, 1)
+        Color(0.02, 0.024, 0.036, 1)
         stage_bg = Rectangle(pos=stage.pos, size=stage.size)
     stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
 
-    scatter = ScatterLayout(
-        size_hint=(1, 1),
-        pos_hint={"x": 0, "y": 0},
-        do_rotation=False,
-        do_translation=True,
-        do_scale=True,
-        scale_min=1.0,
-        scale_max=8.0,
-        auto_bring_to_front=False,
-    )
-    img = Image(
-        source=real_p,
-        color=(1, 1, 1, 1),
-        size_hint=(1, 1),
-        pos_hint={"x": 0, "y": 0},
-        allow_stretch=True,
-        keep_ratio=True,
-    )
-    _safe_call(img.reload)
-    scatter.add_widget(img)
-    stage.add_widget(scatter)
+    if photo_candidate:
+        scatter = ScatterLayout(
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
+            do_rotation=False,
+            do_translation=True,
+            do_scale=True,
+            scale_min=1.0,
+            scale_max=8.0,
+            auto_bring_to_front=False,
+        )
+        img = Image(
+            source=photo_candidate,
+            color=(1, 1, 1, 1),
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
+            allow_stretch=True,
+            keep_ratio=True,
+        )
+        _safe_call(img.reload)
+        scatter.add_widget(img)
+        stage.add_widget(scatter)
+    else:
+        banner_lbl = make_label(
+            text="वीडियो बैनर / प्रिव्यू\nनीचे 'वीडियो प्ले करें' दबाकर चलाएँ",
+            font_size=14,
+            bold=True,
+            color=(0.95, 0.85, 0.88, 1),
+            halign="center",
+            size_hint_y=None,
+            height=dp(60),
+            pos_hint={"center_x": 0.5, "center_y": 0.5},
+        )
+        stage.add_widget(banner_lbl)
+
     box.add_widget(stage)
 
     pop = Popup(
@@ -588,16 +730,30 @@ def _open_photo_viewer(photo_path):
         background_color=(0.015, 0.018, 0.028, 1),
     )
 
+    btn_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
+    if is_vid and _has_media_ref(media_path or real_p):
+        play_btn = PillButton(
+            text="वीडियो प्ले करें",
+            height=38,
+            bg=(0.62, 0.09, 0.15, 1),
+            border=(1.0, 0.28, 0.36, 0.80),
+            font_size=12,
+            radius=16,
+        )
+        play_btn.bind(on_release=lambda b: _safe_call(_open_video_player_external, media_path or real_p))
+        btn_row.add_widget(play_btn)
+
     close_btn = PillButton(
         text="बंद",
-        height=34,
-        bg=(0.35, 0.10, 0.16, 1),
+        height=38,
+        bg=(0.25, 0.10, 0.15, 1),
         border=(0.95, 0.25, 0.35, 0.75),
         font_size=12,
-        radius=14,
+        radius=16,
     )
     close_btn.bind(on_release=lambda b: _safe_call(pop.dismiss))
-    box.add_widget(close_btn)
+    btn_row.add_widget(close_btn)
+    box.add_widget(btn_row)
 
     _safe_call(pop.open)
 
@@ -657,7 +813,7 @@ def _is_call_active(act=None):
     return False
 
 
-def _trigger_tukkun_pulse(act, duration_ms=140, amplitude=180):
+def _trigger_tukkun_pulse(act, duration_ms=150, amplitude=190):
     if not (HAS_ANDROID and autoclass and act):
         return
     if _is_call_active(act):
@@ -681,7 +837,7 @@ def _trigger_tukkun_pulse(act, duration_ms=140, amplitude=180):
 
 
 class AndroidBackgroundNotifier:
-    CHANNEL_ID = "redx_alert_v4"
+    CHANNEL_ID = "redx_alert_v5"
     NOTIF_ID = 7071
 
     def __init__(self):
@@ -746,7 +902,7 @@ class AndroidBackgroundNotifier:
                 )
                 channel.setDescription("काम पूरा होने पर सूचना")
                 channel.enableVibration(True)
-                channel.setVibrationPattern([0, 140, 80, 140])
+                channel.setVibrationPattern([0, 150, 80, 150])
                 if sound_uri:
                     channel.setSound(sound_uri, attrs)
                 nm.createNotificationChannel(channel)
@@ -767,7 +923,25 @@ class AndroidBackgroundNotifier:
         except Exception:
             pass
 
-    def notify_done(self, title="REDX", body="काम पूरा हो गया है।", is_foreground=False):
+    def consume_opened_notification_payload(self):
+        act = self._get_activity()
+        if not act:
+            return ""
+        try:
+            intent = act.getIntent()
+            if intent is None:
+                return ""
+            opened = bool(intent.getBooleanExtra("redx_from_notif", False))
+            payload = str(intent.getStringExtra("redx_notif_payload") or "").strip()
+            if opened or payload:
+                intent.removeExtra("redx_from_notif")
+                intent.removeExtra("redx_notif_payload")
+                return payload
+        except Exception:
+            pass
+        return ""
+
+    def notify_done(self, title="REDX", body="काम पूरा हो गया है।", is_foreground=False, payload=""):
         if is_foreground and not self._app_in_background:
             return
         act = self._get_activity()
@@ -797,6 +971,10 @@ class AndroidBackgroundNotifier:
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP
             )
+            open_intent.putExtra("redx_from_notif", True)
+            if payload:
+                open_intent.putExtra("redx_notif_payload", str(payload))
+
             pi_flags = PendingIntent.FLAG_UPDATE_CURRENT
             if int(BuildVersion.SDK_INT) >= 23:
                 pi_flags |= PendingIntent.FLAG_IMMUTABLE
@@ -827,7 +1005,7 @@ class AndroidBackgroundNotifier:
             notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
             nm.notify(nid, notif)
             self._play_alert_sound(act)
-            _trigger_tukkun_pulse(act, duration_ms=140, amplitude=180)
+            _trigger_tukkun_pulse(act, duration_ms=150, amplitude=190)
         except Exception:
             pass
 
@@ -1139,6 +1317,7 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
     def __init__(self, photo_path="", display_name="", size_label="", height_dp=156, **kwargs):
         super().__init__(size_hint_y=None, height=dp(height_dp), **kwargs)
         self._photo_path = photo_path
+        self._display_name = display_name
 
         with self.canvas.before:
             Color(0.06, 0.08, 0.13, 1)
@@ -1172,7 +1351,7 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
 
         if not has_img:
             p_lbl = make_label(
-                text="फ़ोटो (खोलने के लिए दबाएँ)",
+                text="फ़ोटो (अंदर जाने के लिए दबाएँ)",
                 font_size=14,
                 bold=True,
                 color=(0.52, 0.84, 1.0, 1),
@@ -1205,13 +1384,16 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
 
     def on_release(self):
         if _has_media_ref(self._photo_path):
-            _safe_call(_open_photo_viewer, self._photo_path)
+            _safe_call(_open_media_inner_viewer, self._photo_path, "photo", self._display_name, self._photo_path)
 
 
 class TappableVideoCard(ButtonBehavior, FloatLayout):
-    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", height_dp=136, **kwargs):
+    """वीडियो का बैनर/थंबनेल कार्ड — क्लिक पर अंदर व्यूअर खुलता है और वीडियो प्ले करने का विकल्प देता है।"""
+
+    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", height_dp=148, **kwargs):
         super().__init__(size_hint_y=None, height=dp(height_dp), **kwargs)
         self._video_path = video_path
+        self._thumb_path = thumb_path
         self._display_name = display_name
         self._size_label = size_label
 
@@ -1222,14 +1404,43 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1))
         self.bind(pos=self._sync_bg, size=self._sync_bg)
 
-        play_lbl = make_label(
-            text="वीडियो",
-            font_size=14,
+        resolved_thumb = ""
+        if _has_media_ref(thumb_path):
+            rt, _ = _materialize_media_to_cache(thumb_path, kind="photo", display_name=display_name or "thumb")
+            if _valid_local_image(rt):
+                resolved_thumb = rt[7:] if str(rt).startswith("file://") else rt
+        if not resolved_thumb and _valid_local_image(video_path):
+            rv, _ = _materialize_media_to_cache(video_path, kind="photo", display_name=display_name or "video_photo")
+            if _valid_local_image(rv):
+                resolved_thumb = rv[7:] if str(rv).startswith("file://") else rv
+
+        self._viewer_thumb = resolved_thumb or thumb_path
+
+        if resolved_thumb:
+            try:
+                t_img = Image(
+                    source=resolved_thumb,
+                    color=(1, 1, 1, 1),
+                    size_hint=(1, 1),
+                    pos_hint={"x": 0, "y": 0},
+                    allow_stretch=True,
+                    keep_ratio=True,
+                )
+                _safe_call(t_img.reload)
+                if getattr(t_img, "texture", None) is not None:
+                    self.add_widget(t_img)
+                    return
+            except Exception:
+                pass
+
+        banner_lbl = make_label(
+            text="वीडियो बैनर • अंदर जाने के लिए दबाएँ",
+            font_size=13,
             bold=True,
-            color=(1, 0.95, 0.96, 1),
+            color=(1, 0.92, 0.94, 1),
             halign="center",
             size_hint_y=None,
-            height=dp(28),
+            height=dp(30),
             pos_hint={"center_x": 0.5, "center_y": 0.62},
         )
         base_nm = display_name or (os.path.basename(str(video_path).split("?")[0]) if video_path else "video.mp4")
@@ -1243,7 +1454,7 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
             height=dp(22),
             pos_hint={"center_x": 0.5, "center_y": 0.30},
         )
-        self.add_widget(play_lbl)
+        self.add_widget(banner_lbl)
         self.add_widget(name_lbl)
 
     def _sync_bg(self, *args):
@@ -1255,7 +1466,13 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
             pass
 
     def on_release(self):
-        return
+        _safe_call(
+            _open_media_inner_viewer,
+            self._video_path,
+            "video",
+            self._display_name,
+            self._viewer_thumb,
+        )
 
 
 class MessageCard(BoxLayout):
@@ -1319,7 +1536,7 @@ class MessageCard(BoxLayout):
                 self.add_widget(p_card)
                 has_visual = True
             elif kind == "video" and (p or nm):
-                v_card = TappableVideoCard(video_path=p, display_name=nm, size_label=sz_lbl, thumb_path=th_p, height_dp=136)
+                v_card = TappableVideoCard(video_path=p, display_name=nm, size_label=sz_lbl, thumb_path=th_p, height_dp=148)
                 self.add_widget(v_card)
                 has_visual = True
 
@@ -1349,6 +1566,7 @@ class MessageCard(BoxLayout):
             txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(30), ts[1] + dp(8))), self._recompute_height()))
             self.add_widget(txt_lbl)
 
+        # डाउनलोड बटन सिर्फ़ तभी आएगा जब असिस्टेंट (not is_user) खुद से नया/एडिट किया गया वीडियो/थंबनेल/एनिमेशन दे
         can_download = (
             (not is_user)
             and bool(allow_download)
@@ -1359,23 +1577,23 @@ class MessageCard(BoxLayout):
         if can_download:
             dl_btn = PillButton(
                 text="Gallery में सेव करें",
-                width=144,
-                height=32,
+                width=148,
+                height=34,
                 bg=(0.13, 0.24, 0.42, 1),
-                border=(0.35, 0.65, 0.98, 0.60),
+                border=(0.35, 0.65, 0.98, 0.65),
                 font_size=11,
-                radius=16,
+                radius=17,
             )
 
             def _do_dl(btn):
                 try:
                     saved = on_download(clean, primary_media_path, primary_media_kind)
-                    btn.set_label("Saved" if saved else "Download")
+                    btn.set_label("Saved" if saved else "Gallery में सेव करें")
                 except Exception:
                     pass
 
             dl_btn.bind(on_release=_do_dl)
-            row_dl = BoxLayout(size_hint_y=None, height=dp(32))
+            row_dl = BoxLayout(size_hint_y=None, height=dp(34))
             row_dl.add_widget(dl_btn)
             row_dl.add_widget(BoxLayout())
             self.add_widget(row_dl)
@@ -1525,6 +1743,12 @@ class RedxScreen(FloatLayout):
         else:
             start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
             self._load_session_into_feed(start_id)
+        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.25)
+
+    def _consume_notification_entry(self):
+        payload = _safe_call(self.bg_notifier.consume_opened_notification_payload) or ""
+        if payload:
+            self._push_message(f"नोटिफिकेशन से आए: {payload}", is_user=False, speak=False, allow_download=False)
 
     def _clear_job_timeout(self):
         if self._job_timeout_ev is not None:
@@ -1806,10 +2030,83 @@ class RedxScreen(FloatLayout):
         box.add_widget(close_b)
         _safe_call(pop.open)
 
+    def _open_sms_panel(self, btn=None):
+        _safe_call(_request_all_permissions_safe)
+        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
+        phone_inp = TextInput(
+            hint_text="नंबर लिखें...",
+            multiline=False,
+            size_hint_y=None,
+            height=dp(42),
+            background_color=(0.11, 0.13, 0.18, 1),
+            foreground_color=(1, 1, 1, 1),
+            hint_text_color=(0.6, 0.65, 0.75, 1),
+        )
+        msg_inp = TextInput(
+            hint_text="SMS मैसेज लिखें...",
+            multiline=True,
+            size_hint_y=None,
+            height=dp(80),
+            background_color=(0.11, 0.13, 0.18, 1),
+            foreground_color=(1, 1, 1, 1),
+            hint_text_color=(0.6, 0.65, 0.75, 1),
+        )
+        box.add_widget(phone_inp)
+        box.add_widget(msg_inp)
+
+        pop = Popup(title="SMS इनबॉक्स और भेजना", content=box, size_hint=(0.92, 0.66), background_color=(0.06, 0.07, 0.10, 1))
+
+        row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(6))
+        read_b = PillButton(text="SMS ब्रेन में लाएँ", height=38, bg=(0.16, 0.24, 0.38, 1), border=(0.45, 0.70, 0.98, 0.7), font_size=11, radius=15)
+        send_b = PillButton(text="SMS भेजें", height=38, bg=(0.62, 0.09, 0.15, 1), border=(1.0, 0.28, 0.36, 0.8), font_size=11, radius=15)
+
+        def _on_read(b):
+            _safe_call(pop.dismiss)
+            msgs = SmsFullAccessHelper.read_sms("inbox", limit=6)
+            if not msgs:
+                self._push_message("कोई SMS नहीं मिला या अनुमति नहीं है।", is_user=False, speak=False, allow_download=False)
+                return
+            lines = [f"{m.get('from') or 'Unknown'}: {m.get('body') or ''}" for m in msgs]
+            combined_sms = "\n".join(lines)
+            self._handle_prompt(f"ये SMS मैसेज हैं:\n{combined_sms}")
+
+        def _on_send(b):
+            ok, info = SmsFullAccessHelper.send_sms(phone_inp.text, msg_inp.text)
+            _safe_call(pop.dismiss)
+            self._push_message(info, is_user=False, speak=False, allow_download=False)
+
+        read_b.bind(on_release=_on_read)
+        send_b.bind(on_release=_on_send)
+        row.add_widget(read_b)
+        row.add_widget(send_b)
+        box.add_widget(row)
+        _safe_call(pop.open)
+
     def _bind_system(self):
         _safe_call(Window.bind, keyboard_height=self._on_kb)
         if HAS_ANDROID and android_activity:
             _safe_call(android_activity.bind, on_activity_result=self._on_result)
+            _safe_call(android_activity.bind, on_new_intent=self._on_new_intent)
+
+    def _on_new_intent(self, intent):
+        try:
+            if intent is not None:
+                opened = bool(intent.getBooleanExtra("redx_from_notif", False))
+                payload = str(intent.getStringExtra("redx_notif_payload") or "").strip()
+                if opened or payload:
+                    intent.removeExtra("redx_from_notif")
+                    intent.removeExtra("redx_notif_payload")
+                    Clock.schedule_once(
+                        lambda dt, p=payload: self._push_message(
+                            p or "नोटिफिकेशन से चैट खोली गई।",
+                            is_user=False,
+                            speak=False,
+                            allow_download=False,
+                        ),
+                        0.1,
+                    )
+        except Exception:
+            pass
 
     def _on_kb(self, win, kh):
         try:
@@ -1901,7 +2198,7 @@ class RedxScreen(FloatLayout):
                 path=f_path,
                 name=first.get("name", ""),
                 kind=f_kind,
-                thumb_path="",
+                thumb_path=first.get("thumb_path", ""),
                 attachments=atts_copy,
             )
         except TypeError:
@@ -1956,6 +2253,7 @@ class RedxScreen(FloatLayout):
         mat_path, mat_size = _materialize_media_to_cache(path, kind=norm_kind, display_name=clean_n)
         final_path = mat_path if _has_media_ref(mat_path) else str(path).strip()
         final_size = mat_size or int(size_bytes or 0)
+        thumb_p = final_path if (norm_kind == "photo" and _valid_local_image(final_path)) else ""
 
         self._pending_media.append({
             "kind": norm_kind,
@@ -1963,7 +2261,7 @@ class RedxScreen(FloatLayout):
             "path": final_path,
             "size_bytes": final_size,
             "size_label": _format_bytes_human(final_size),
-            "thumb_path": "",
+            "thumb_path": thumb_p,
         })
         self._refresh_attach_tray()
 
@@ -1992,6 +2290,17 @@ class RedxScreen(FloatLayout):
         title = make_label(text="REDX", font_size=22, bold=True, color=(1.0, 0.96, 0.96, 1), halign="left", size_hint_y=1)
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
 
+        sms_btn = PillButton(
+            text="SMS",
+            width=54,
+            height=34,
+            bg=(0.14, 0.16, 0.22, 1),
+            border=(0.45, 0.68, 0.95, 0.65),
+            font_size=11,
+            radius=17,
+        )
+        sms_btn.bind(on_release=self._open_sms_panel)
+
         self.stop_btn = PillButton(
             text="Stop",
             width=76,
@@ -2005,6 +2314,7 @@ class RedxScreen(FloatLayout):
 
         top.add_widget(menu_btn)
         top.add_widget(title)
+        top.add_widget(sms_btn)
         top.add_widget(self.stop_btn)
         self.main_col.add_widget(top)
 
@@ -2110,7 +2420,7 @@ class RedxScreen(FloatLayout):
         self.add_widget(self.down_btn)
 
     def _pick_media(self, btn=None):
-        _safe_call(_request_media_permissions_safe)
+        _safe_call(_request_all_permissions_safe)
 
         if not (HAS_ANDROID and autoclass):
             self._push_message("डेस्कटॉप मोड में गैलरी नहीं खुलती।", is_user=False, speak=False, allow_download=False)
@@ -2290,6 +2600,7 @@ class RedxScreen(FloatLayout):
             _log_crash("ON_RESULT", e)
 
     def _is_created_animation_edit_or_thumbnail(self, reply_text, input_media_path="", output_media_path="", media_kind=""):
+        """सिर्फ़ तभी True जब असिस्टेंट खुद से नया/एडिट किया गया वीडियो, थंबनेल या एनिमेशन तैयार करे।"""
         if not output_media_path or str(output_media_path).startswith("content://") or not _valid_file(output_media_path):
             return False
         if input_media_path and _same_media_ref(output_media_path, input_media_path):
@@ -2443,7 +2754,7 @@ class RedxScreen(FloatLayout):
             m_kind = "video" if first_att.get("kind") == "video" else ("photo" if first_att.get("kind") == "photo" else "")
             m_name = first_att.get("name", "")
             m_path = first_att.get("path", "")
-            m_thumb = ""
+            m_thumb = first_att.get("thumb_path", "") if m_kind == "video" else ""
             has_visual = any(x.get("kind") in ("photo", "video") and _has_media_ref(x.get("path", "")) for x in atts)
 
             if clean or atts:
@@ -2521,7 +2832,7 @@ class RedxScreen(FloatLayout):
             shown_media = out_path if can_dl else ""
             shown_kind = (
                 media_kind
-                or ("video" if str(shown_media).lower().endswith((".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")) else "photo")
+                or ("video" if _is_video_ref(shown_media) else "photo")
             ) if shown_media else ""
 
             _safe_call(
@@ -2544,6 +2855,7 @@ class RedxScreen(FloatLayout):
                 title="REDX",
                 body="काम पूरा हो गया है।" if can_dl else "REDX का जवाब तैयार है।",
                 is_foreground=is_fg,
+                payload=safe_reply[:160],
             )
             if not can_dl:
                 _safe_call(self.bg_notifier.release_work_lock)
@@ -2584,11 +2896,13 @@ class RedxMainApp(App):
             _safe_call(self._screen.bg_notifier.set_background_state, False)
             _safe_call(self._screen.bridge.set_app_foreground, True)
             Clock.schedule_once(self._screen._scroll_end, 0.12)
+            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.2)
 
     def on_resume(self):
         if self._screen:
             _safe_call(self._screen.bg_notifier.set_background_state, False)
             _safe_call(self._screen.bridge.set_app_foreground, True)
+            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.15)
             if getattr(self._screen, "_queued_job", None) and _is_network_available():
                 Clock.schedule_once(lambda dt: self._screen._poll_net_retry(0), 0.2)
             Clock.schedule_once(self._screen._scroll_end, 0.1)

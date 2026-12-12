@@ -71,20 +71,43 @@ class RedxBridge:
             return "photo"
         return ""
 
+    def _format_size(self, num_bytes):
+        try:
+            b = int(num_bytes or 0)
+            if b <= 0:
+                return ""
+            if b >= 1024 * 1024 * 1024:
+                return f"{b / (1024 ** 3):.2f} GB"
+            if b >= 1024 * 1024:
+                return f"{b / (1024 ** 2):.1f} MB"
+            return f"{max(1, b // 1024)} KB"
+        except Exception:
+            return ""
+
     def set_media(self, path="", name="", kind="", thumb_path="", attachments=None):
         try:
             atts = list(attachments) if isinstance(attachments, (list, tuple)) else []
             norm_atts = []
             for a in atts[:16]:
                 if isinstance(a, dict):
-                    ap = str(a.get("path") or "")
-                    an = str(a.get("name") or "")
+                    ap = str(a.get("path") or "").strip()
+                    an = str(a.get("name") or "").strip()
                     ak = self._classify_kind(ap, an, a.get("kind", "")) or "photo"
+                    sz_bytes = int(a.get("size_bytes", 0) or 0)
+                    if sz_bytes <= 0 and ap and not ap.startswith("content://"):
+                        try:
+                            real_p = ap[7:] if ap.startswith("file://") else ap
+                            if os.path.isfile(real_p):
+                                sz_bytes = os.path.getsize(real_p)
+                        except Exception:
+                            sz_bytes = 0
+                    sz_lbl = str(a.get("size_label") or "") or self._format_size(sz_bytes)
                     norm_atts.append({
                         "kind": ak,
                         "name": an,
                         "path": ap,
-                        "size_label": str(a.get("size_label") or ""),
+                        "size_bytes": sz_bytes,
+                        "size_label": sz_lbl,
                     })
 
             resolved_kind = self._classify_kind(path, name, kind)
@@ -92,8 +115,8 @@ class RedxBridge:
                 resolved_kind = norm_atts[0].get("kind", "photo")
 
             self._media = {
-                "path": str(path or ""),
-                "name": str(name or ""),
+                "path": str(path or "").strip(),
+                "name": str(name or "").strip(),
                 "kind": resolved_kind,
                 "attachments": norm_atts,
             }
@@ -110,7 +133,7 @@ class RedxBridge:
                 return False
             if p.startswith("file://"):
                 p = p[7:]
-            return bool(p and os.path.isfile(p))
+            return bool(p and os.path.isfile(p) and os.path.getsize(p) > 0)
         except Exception:
             return False
 
@@ -202,12 +225,12 @@ class RedxBridge:
         low = clean.lower()
         return any(w in clean for w in plan_words) or any(w in low for w in plan_words)
 
-    def _build_full_direction(self, script_text, video_names=None):
+    def _build_full_direction(self, script_text, video_items=None):
         vibe = self._detect_vibe(script_text)
         chars = self._extract_characters(script_text)
         location = self._extract_location(script_text)
         scenes = self._split_scenes(script_text)
-        v_list = list(video_names or [])
+        v_list = list(video_items or [])
 
         char_block = "\n".join(
             f"- **{c}**: चेहरा, बाल, आइब्रो, भाव और कपड़े हर सीन में लॉक; डायलॉग के समय स्पष्ट टोन और ठहराव।"
@@ -218,7 +241,12 @@ class RedxBridge:
         for idx, sc in enumerate(scenes, start=1):
             speaker = chars[(idx - 1) % len(chars)]
             clean_sc = re.sub(r"\s+", " ", sc).strip()
-            vid_tag = f" | वीडियो: {v_list[(idx - 1) % len(v_list)]}" if v_list else ""
+            vid_info = v_list[(idx - 1) % len(v_list)] if v_list else None
+            vid_tag = ""
+            if vid_info:
+                v_label = vid_info.get("name") or "वीडियो"
+                v_sz = f" ({vid_info.get('size_label')})" if vid_info.get("size_label") else ""
+                vid_tag = f" | वीडियो: {v_label}{v_sz}"
             scene_lines.append(
                 f"### सीन {idx}\n"
                 f"- **क्या होगा:** {clean_sc}{vid_tag}\n"
@@ -228,7 +256,13 @@ class RedxBridge:
             )
 
         vo_lines = " ".join(re.sub(r"\s+", " ", s).strip() for s in scenes)
-        media_line = f"- **वीडियो इनपुट:** {', '.join(v_list)}\n" if v_list else ""
+        media_summary_parts = []
+        for v in v_list:
+            nm = v.get("name") or "वीडियो"
+            sz = f" [{v.get('size_label')}]" if v.get("size_label") else ""
+            pth = f" -> {v.get('path')}" if v.get("path") else ""
+            media_summary_parts.append(f"{nm}{sz}{pth}")
+        media_line = f"- **वीडियो इनपुट:** {' ; '.join(media_summary_parts)}\n" if media_summary_parts else ""
 
         return (
             f"## डायरेक्शन प्लान\n"
@@ -257,19 +291,30 @@ class RedxBridge:
                     ap = str(a.get("path") or "").strip()
                     an = str(a.get("name") or "").strip()
                     ak = self._classify_kind(ap, an, a.get("kind", "")) or "photo"
+                    sz_bytes = int(a.get("size_bytes", 0) or 0)
+                    if sz_bytes <= 0 and ap and not ap.startswith("content://"):
+                        try:
+                            real_p = ap[7:] if ap.startswith("file://") else ap
+                            if os.path.isfile(real_p):
+                                sz_bytes = os.path.getsize(real_p)
+                        except Exception:
+                            sz_bytes = 0
+                    sz_lbl = str(a.get("size_label") or "") or self._format_size(sz_bytes)
                     label = an or (ap.split("/")[-1].split("?")[0] if ap else ak)
+                    item_rec = {"name": label, "path": ap, "size_bytes": sz_bytes, "size_label": sz_lbl}
                     if ak == "video":
-                        videos.append(label)
+                        videos.append(item_rec)
                     else:
-                        photos.append(label)
+                        photos.append(item_rec)
 
             if not photos and not videos and (m_path or m_name):
                 fallback_nm = m_name or (m_path.split("/")[-1].split("?")[0] if m_path else "फ़ाइल")
                 rk = self._classify_kind(m_path, fallback_nm, m_kind) or "photo"
+                rec = {"name": fallback_nm, "path": m_path, "size_bytes": 0, "size_label": ""}
                 if rk == "video":
-                    videos.append(fallback_nm)
+                    videos.append(rec)
                 else:
-                    photos.append(fallback_nm)
+                    photos.append(rec)
 
             has_video = bool(videos)
             has_photo = bool(photos)
@@ -278,17 +323,33 @@ class RedxBridge:
                 return "बोलो, क्या करना है?"
 
             if p and self._wants_full_plan(p):
-                result = self._build_full_direction(p, video_names=videos)
+                result = self._build_full_direction(p, video_items=videos)
             elif has_video and not has_photo and not p:
-                result = f"वीडियो पहचान लिया गया है ({', '.join(videos)})। एडिटिंग या एनिमेशन के लिए आगे क्या करना है?"
+                v_desc = ", ".join(
+                    f"{v['name']} ({v['size_label']})" if v.get("size_label") else v["name"]
+                    for v in videos
+                )
+                result = f"पूरा वीडियो लोड हो गया है ({v_desc})। स्क्रिप्ट या एनिमेशन के लिए आगे क्या करना है?"
             elif has_photo and not has_video and not p:
-                result = f"फ़ोटो पहचान ली गई है ({', '.join(photos)})। आगे क्या करना है?"
+                p_desc = ", ".join(
+                    f"{ph['name']} ({ph['size_label']})" if ph.get("size_label") else ph["name"]
+                    for ph in photos
+                )
+                result = f"पूरी फ़ोटो लोड हो गई है ({p_desc})। आगे क्या करना है?"
             elif has_video or has_photo:
                 parts = []
                 if has_video:
-                    parts.append(f"वीडियो: {', '.join(videos)}")
+                    v_txt = ", ".join(
+                        f"{v['name']} ({v['size_label']})" if v.get("size_label") else v["name"]
+                        for v in videos
+                    )
+                    parts.append(f"वीडियो: {v_txt}")
                 if has_photo:
-                    parts.append(f"फ़ोटो: {', '.join(photos)}")
+                    p_txt = ", ".join(
+                        f"{ph['name']} ({ph['size_label']})" if ph.get("size_label") else ph["name"]
+                        for ph in photos
+                    )
+                    parts.append(f"फ़ोटो: {p_txt}")
                 m_txt = " | ".join(parts)
                 if p:
                     result = f"{m_txt} — '{p}' मिल गया। बताओ आगे क्या करना है?"
@@ -308,8 +369,8 @@ class RedxBridge:
                     "ts": int(time.time()),
                     "has_video": has_video,
                     "has_photo": has_photo,
-                    "videos": videos[:8],
-                    "photos": photos[:8],
+                    "videos": [v["name"] for v in videos[:8]],
+                    "photos": [ph["name"] for ph in photos[:8]],
                     "prompt_preview": p[:180],
                     "reply_preview": result[:400],
                 })

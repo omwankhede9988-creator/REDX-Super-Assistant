@@ -536,7 +536,6 @@ def _open_photo_viewer(photo_path):
         return
     resolved_p, _ = _materialize_media_to_cache(photo_path, kind="photo")
     if not _valid_local_image(resolved_p):
-        _open_native_video_intent(photo_path)
         return
     real_p = resolved_p[7:] if str(resolved_p).startswith("file://") else resolved_p
 
@@ -595,69 +594,6 @@ def _open_photo_viewer(photo_path):
     box.add_widget(close_btn)
 
     _safe_call(pop.open)
-
-
-def _open_native_video_intent(video_ref):
-    if not (_has_media_ref(video_ref) and HAS_ANDROID and autoclass):
-        return False
-    act = _get_android_activity()
-    if not act:
-        return False
-
-    ref_str = str(video_ref).strip()
-    ext = os.path.splitext(ref_str.split("?")[0])[1].lower()
-    mime_map = {
-        ".mp4": "video/mp4",
-        ".mov": "video/quicktime",
-        ".mkv": "video/x-matroska",
-        ".avi": "video/x-msvideo",
-        ".3gp": "video/3gpp",
-        ".webm": "video/webm",
-        ".m4v": "video/mp4",
-    }
-    mime = mime_map.get(ext, "video/*")
-
-    try:
-        Intent = autoclass("android.content.Intent")
-        Uri = autoclass("android.net.Uri")
-        BuildVersion = autoclass("android.os.Build$VERSION")
-        File = autoclass("java.io.File")
-
-        uri_list = []
-        if ref_str.startswith("content://"):
-            uri_list.append(Uri.parse(ref_str))
-        else:
-            real_p = ref_str[7:] if ref_str.startswith("file://") else ref_str
-            if int(BuildVersion.SDK_INT) >= 24:
-                try:
-                    FileProvider = autoclass("androidx.core.content.FileProvider")
-                    pkg = str(act.getPackageName())
-                    fp_uri = FileProvider.getUriForFile(act, f"{pkg}.fileprovider", File(real_p))
-                    if fp_uri:
-                        uri_list.append(fp_uri)
-                except Exception:
-                    pass
-            uri_list.append(Uri.fromFile(File(real_p)))
-
-        for u in uri_list:
-            for m_type in (mime, "video/*"):
-                try:
-                    view_intent = Intent(Intent.ACTION_VIEW)
-                    view_intent.setDataAndType(u, m_type)
-                    view_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
-                    act.startActivity(view_intent)
-                    return True
-                except Exception:
-                    pass
-    except Exception:
-        pass
-    return False
-
-
-def _open_inapp_video_player(video_ref, display_name="", size_label=""):
-    if not _has_media_ref(video_ref):
-        return
-    _open_native_video_intent(video_ref)
 
 
 def _is_network_available(act=None):
@@ -1311,8 +1247,8 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
             pass
 
     def on_release(self):
-        if _has_media_ref(self._video_path):
-            _safe_call(_open_inapp_video_player, self._video_path, display_name=self._display_name, size_label=self._size_label)
+        # Video playback intentionally omitted per requirement; card remains visible in chat.
+        return
 
 
 class MessageCard(BoxLayout):

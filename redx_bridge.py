@@ -21,7 +21,13 @@ class RedxBridge:
 
         self.is_paused = False
         self._foreground = True
-        self._media = {"path": "", "name": "", "kind": "", "attachments": []}
+        self._media = {
+            "path": "",
+            "name": "",
+            "kind": "",
+            "thumb_path": "",
+            "attachments": [],
+        }
         self._speech_chunks = []
         self._speech_idx = 0
         self._notes_path = os.path.join(self.app_dir, "redx_notes.json")
@@ -43,10 +49,16 @@ class RedxBridge:
 
     def save_notes(self):
         try:
-            with open(self._notes_path, "w", encoding="utf-8") as f:
+            tmp_path = f"{self._notes_path}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(self._notes[-100:], f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, self._notes_path)
         except Exception:
-            pass
+            try:
+                with open(self._notes_path, "w", encoding="utf-8") as f:
+                    json.dump(self._notes[-100:], f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
 
     def set_app_foreground(self, fg: bool):
         self._foreground = bool(fg)
@@ -106,6 +118,9 @@ class RedxBridge:
                         "kind": ak,
                         "name": an,
                         "path": ap,
+                        "thumb_path": str(a.get("thumb_path") or "").strip(),
+                        "duration_label": str(a.get("duration_label") or "").strip(),
+                        "resolution_label": str(a.get("resolution_label") or "").strip(),
                         "size_bytes": sz_bytes,
                         "size_label": sz_lbl,
                     })
@@ -114,17 +129,34 @@ class RedxBridge:
             if not resolved_kind and norm_atts:
                 resolved_kind = norm_atts[0].get("kind", "photo")
 
+            resolved_thumb = str(thumb_path or "").strip()
+            if not resolved_thumb and norm_atts:
+                resolved_thumb = str(norm_atts[0].get("thumb_path") or "").strip()
+
             self._media = {
                 "path": str(path or "").strip(),
                 "name": str(name or "").strip(),
                 "kind": resolved_kind,
+                "thumb_path": resolved_thumb,
                 "attachments": norm_atts,
             }
         except Exception:
-            self._media = {"path": "", "name": "", "kind": "", "attachments": []}
+            self._media = {
+                "path": "",
+                "name": "",
+                "kind": "",
+                "thumb_path": "",
+                "attachments": [],
+            }
 
     def clear_media(self):
-        self._media = {"path": "", "name": "", "kind": "", "attachments": []}
+        self._media = {
+            "path": "",
+            "name": "",
+            "kind": "",
+            "thumb_path": "",
+            "attachments": [],
+        }
 
     def has_saveable_media(self, media_path="", media_kind=""):
         try:
@@ -301,7 +333,15 @@ class RedxBridge:
                             sz_bytes = 0
                     sz_lbl = str(a.get("size_label") or "") or self._format_size(sz_bytes)
                     label = an or (ap.split("/")[-1].split("?")[0] if ap else ak)
-                    item_rec = {"name": label, "path": ap, "size_bytes": sz_bytes, "size_label": sz_lbl}
+                    item_rec = {
+                        "name": label,
+                        "path": ap,
+                        "thumb_path": str(a.get("thumb_path") or "").strip(),
+                        "duration_label": str(a.get("duration_label") or "").strip(),
+                        "resolution_label": str(a.get("resolution_label") or "").strip(),
+                        "size_bytes": sz_bytes,
+                        "size_label": sz_lbl,
+                    }
                     if ak == "video":
                         videos.append(item_rec)
                     else:
@@ -310,7 +350,15 @@ class RedxBridge:
             if not photos and not videos and (m_path or m_name):
                 fallback_nm = m_name or (m_path.split("/")[-1].split("?")[0] if m_path else "फ़ाइल")
                 rk = self._classify_kind(m_path, fallback_nm, m_kind) or "photo"
-                rec = {"name": fallback_nm, "path": m_path, "size_bytes": 0, "size_label": ""}
+                rec = {
+                    "name": fallback_nm,
+                    "path": m_path,
+                    "thumb_path": str(thumb_path or self._media.get("thumb_path") or "").strip(),
+                    "duration_label": "",
+                    "resolution_label": "",
+                    "size_bytes": 0,
+                    "size_label": "",
+                }
                 if rk == "video":
                     videos.append(rec)
                 else:

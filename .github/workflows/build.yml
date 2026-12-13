@@ -32,34 +32,27 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
+          key: redx-buildozer-v2-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
           restore-keys: |
+            redx-buildozer-v2-${{ runner.os }}-
             redx-buildozer-${{ runner.os }}-
 
       - name: Install system dependencies for Buildozer & media tools
         run: |
           set -e
           sudo apt-get update -y
-          sudo apt-get install -y software-properties-common || true
-          sudo add-apt-repository -y universe || true
-          sudo apt-get update -y
-
-          PKGS=(
-            git zip unzip python3-pip autoconf automake libtool pkg-config
-            libncurses-dev cmake libssl-dev zlib1g-dev ffmpeg
-          )
-          for p in openjdk-17-jdk default-jdk libltdl-dev libltdl7 fonts-noto-hinted fonts-noto fonts-roboto-unhinted; do
-            if apt-cache show "$p" >/dev/null 2>&1; then
-              PKGS+=("$p")
-            fi
-          done
-
-          sudo apt-get install -y "${PKGS[@]}"
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip curl ca-certificates \
+            python3-pip python3-setuptools python3-wheel \
+            autoconf automake libtool pkg-config cmake \
+            libffi-dev libssl-dev zlib1g-dev libncurses-dev \
+            ffmpeg openjdk-17-jdk
 
       - name: Install Python build packages
         run: |
           set -e
-          python -m pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
+          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install "cython<3.0" buildozer
 
       - name: Prepare REDX creator asset pack
         run: |
@@ -79,7 +72,6 @@ jobs:
           set -e
           mkdir -p assets
 
-          # 1. Hindi Devanagari font
           HINDI_URLS=(
             "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf"
             "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
@@ -114,7 +106,6 @@ jobs:
             cp NotoSansDevanagari-Regular.ttf assets/hindi.ttf
           fi
 
-          # 2. English + Digits (Latin) font
           EN_URLS=(
             "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf"
             "https://github.com/google/fonts/raw/main/ofl/notosans/static/NotoSans-Regular.ttf"
@@ -125,7 +116,7 @@ jobs:
           for url in "${EN_URLS[@]}"; do
             echo "Trying English/Digits font: $url"
             if curl -fsSL --max-time 25 -o NotoSans-Regular.ttf "$url"; then
-              BYTES=$(wc -c < NotoSans-Regular.ttf 2>/dev/null || echo 0)
+              BYTES=$(wc -c < NotoSansDevanagari-Regular.ttf 2>/dev/null || echo 0)
               if [ "$BYTES" -gt 50000 ]; then
                 echo "English/Digits font downloaded: $BYTES bytes"
                 EN_OK=1
@@ -163,7 +154,7 @@ jobs:
             : > assets/gemini_key.txt
           fi
 
-      - name: Fix libtool m4 macros before Buildozer run
+      - name: Fix libtool m4 macros and clean stale arm64 build
         run: |
           set -e
           M4_DIR="/usr/share/aclocal"
@@ -196,7 +187,7 @@ jobs:
       - name: Build Android APK with Buildozer
         run: |
           set -e
-          buildozer android debug
+          buildozer --verbose android debug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

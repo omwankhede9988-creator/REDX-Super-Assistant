@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from urllib.parse import unquote
 
 
 class RedxChip:
@@ -33,7 +34,10 @@ class RedxChip:
 
     @classmethod
     def clip_safe(cls, text, max_chars=None):
-        limit = cls.MAX_RENDER_CHARS if max_chars is None else max(1, int(max_chars))
+        try:
+            limit = cls.MAX_RENDER_CHARS if max_chars is None else max(1, int(max_chars))
+        except Exception:
+            limit = cls.MAX_RENDER_CHARS
         s = "" if text is None else str(text)
         if len(s) <= limit:
             return s
@@ -49,6 +53,10 @@ class RedxChip:
         s = cls.sanitize_text(raw_name or "")
         if not s:
             return ""
+        try:
+            s = unquote(s)
+        except Exception:
+            pass
         if s.startswith("content://") or s.startswith("file://"):
             tail = s.split("/")[-1].split("?")[0]
             tail = re.sub(r"^(?:primary|raw|document|image|video)%3a", "", tail, flags=re.IGNORECASE)
@@ -57,4 +65,5 @@ class RedxChip:
                 s = tail
         else:
             s = s.split("/")[-1].split("\\")[-1].split("?")[0]
+        s = cls._MULTI_SPACE_RE.sub(" ", s).strip()
         return cls.clip_safe(s, 120).strip()

@@ -96,24 +96,71 @@ def _valid_local_image(path):
         return False
 
 
+def _convert_image_to_standard_jpeg(src_path):
+    """Android BitmapFactory के ज़रिए किसी भी इमेज फ़ाइल को साफ JPEG में बदलता है ताकि Kivy में हमेशा दिखे।"""
+    if not _valid_local_image(src_path) or not (HAS_ANDROID and autoclass):
+        return ""
+    real_p = src_path[7:] if str(src_path).startswith("file://") else src_path
+    try:
+        BitmapFactory = autoclass("android.graphics.BitmapFactory")
+        CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
+        FileOutputStream = autoclass("java.io.FileOutputStream")
+
+        opts = BitmapFactory.Options()
+        opts.inJustDecodeBounds = True
+        BitmapFactory.decodeFile(real_p, opts)
+        w = int(getattr(opts, "outWidth", 0) or 0)
+        h = int(getattr(opts, "outHeight", 0) or 0)
+
+        sample = 1
+        while max(w // sample, h // sample) > 1600:
+            sample *= 2
+
+        dec_opts = BitmapFactory.Options()
+        dec_opts.inSampleSize = max(1, sample)
+        bmp = BitmapFactory.decodeFile(real_p, dec_opts)
+        if bmp is None:
+            return ""
+
+        out_dir = os.path.join(_app_dir(), "media_thumbs")
+        os.makedirs(out_dir, exist_ok=True)
+        out_jpg = os.path.join(out_dir, f"std_{int(time.time() * 1000)}_{os.path.basename(real_p)[:18]}.jpg")
+        fos = FileOutputStream(out_jpg)
+        try:
+            bmp.compress(CompressFormat.JPEG, 82, fos)
+            fos.flush()
+        finally:
+            _safe_call(fos.close)
+            _safe_call(bmp.recycle)
+
+        if _valid_local_image(out_jpg):
+            return out_jpg
+    except Exception as e:
+        _log_crash("CONVERT_STD_JPEG", e)
+    return ""
+
+
 def _load_texture_reliable(image_path):
-    """फ़ाइल से Kivy Texture लोड करता है ताकि फ़ोटो और थंबनेल हर हाल में दिखें।"""
+    """फ़ाइल से Kivy Texture लोड करता है; ज़रूरत पड़ने पर Android Bitmap से JPEG बनाकर लोड करता है।"""
     if not _valid_local_image(image_path):
         return None
     real_p = image_path[7:] if str(image_path).startswith("file://") else image_path
-    try:
-        c_img = CoreImage(real_p)
-        if c_img is not None and getattr(c_img, "texture", None) is not None:
-            return c_img.texture
-    except Exception:
-        pass
-    try:
-        tmp_img = Image(source=real_p)
-        _safe_call(tmp_img.reload)
-        if getattr(tmp_img, "texture", None) is not None:
-            return tmp_img.texture
-    except Exception:
-        pass
+    for candidate in (real_p, _convert_image_to_standard_jpeg(real_p)):
+        if not candidate or not _valid_local_image(candidate):
+            continue
+        try:
+            c_img = CoreImage(candidate, nocache=True)
+            if c_img is not None and getattr(c_img, "texture", None) is not None:
+                return c_img.texture
+        except Exception:
+            pass
+        try:
+            tmp_img = Image(source=candidate, nocache=True)
+            _safe_call(tmp_img.reload)
+            if getattr(tmp_img, "texture", None) is not None:
+                return tmp_img.texture
+        except Exception:
+            pass
     return None
 
 
@@ -1542,7 +1589,7 @@ class TappablePhotoCard(BoxLayout):
             self._photo_path = resolved_p
 
         self._load_and_draw_photo()
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.2)
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.25)
 
     def _load_and_draw_photo(self):
         if self._tex is None:
@@ -1655,6 +1702,12 @@ class TappableVideoCard(BoxLayout):
         )
         self.add_widget(name_lbl)
         self._sync_all()
+        Clock.schedule_once(lambda dt: self._retry_thumb(), 0.3)
+
+    def _retry_thumb(self):
+        if self._tex is None and self._viewer_thumb and _valid_local_image(self._viewer_thumb):
+            self._tex = _load_texture_reliable(self._viewer_thumb)
+            self._sync_all()
 
     def _sync_all(self, *args):
         try:
@@ -2561,7 +2614,7 @@ class RedxScreen(FloatLayout):
         top = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
 
         menu_btn = PillButton(
-            text="⋮",
+            text="≡",
             width=40,
             height=34,
             bg=(0.11, 0.12, 0.16, 1),

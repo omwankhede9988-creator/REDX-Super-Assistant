@@ -13,7 +13,6 @@ from kivy.core.text import LabelBase
 from kivy.core.window import Window
 from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp
-from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.floatlayout import FloatLayout
@@ -91,57 +90,27 @@ def _valid_local_image(path):
             return False
         if p.startswith("file://"):
             p = p[7:]
-        if not (os.path.isfile(p) and os.path.getsize(p) > 0):
-            return False
-        with open(p, "rb") as f:
-            head = f.read(16)
-        if not head:
-            return False
-        is_known = (
-            head.startswith(b"\xff\xd8\xff")
-            or head.startswith(b"\x89PNG\r\n\x1a\n")
-            or head.startswith(b"GIF87a")
-            or head.startswith(b"GIF89a")
-            or head.startswith(b"BM")
-            or (head.startswith(b"RIFF") and b"WEBP" in head)
-        )
-        ext = os.path.splitext(p)[1].lower()
-        if not is_known and ext not in (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"):
-            return False
-        return True
+        return bool(os.path.isfile(p) and os.path.getsize(p) > 0)
     except Exception:
         return False
 
 
-def _load_image_widget_reliable(image_path):
-    """फ़ाइल से सुरक्षित और विश्वसनीय Kivy Image widget बनाता है।"""
+def _load_texture_reliable(image_path):
+    """फ़ाइल से Kivy Texture लोड करता है ताकि फ़ोटो और थंबनेल हर हाल में दिखें।"""
     if not _valid_local_image(image_path):
         return None
     real_p = image_path[7:] if str(image_path).startswith("file://") else image_path
     try:
-        img = Image(
-            source=real_p,
-            color=(1, 1, 1, 1),
-            size_hint=(1, 1),
-            allow_stretch=True,
-            keep_ratio=True,
-        )
-        _safe_call(img.reload)
-        if getattr(img, "texture", None) is not None:
-            return img
+        c_img = CoreImage(real_p)
+        if c_img is not None and getattr(c_img, "texture", None) is not None:
+            return c_img.texture
     except Exception:
         pass
     try:
-        c_img = CoreImage(real_p)
-        if c_img and getattr(c_img, "texture", None) is not None:
-            img = Image(
-                texture=c_img.texture,
-                color=(1, 1, 1, 1),
-                size_hint=(1, 1),
-                allow_stretch=True,
-                keep_ratio=True,
-            )
-            return img
+        tmp_img = Image(source=real_p)
+        _safe_call(tmp_img.reload)
+        if getattr(tmp_img, "texture", None) is not None:
+            return tmp_img.texture
     except Exception:
         pass
     return None
@@ -820,8 +789,8 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         stage_bg = Rectangle(pos=stage.pos, size=stage.size)
     stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
 
-    viewer_img = _load_image_widget_reliable(photo_candidate) if photo_candidate else None
-    if viewer_img is not None:
+    tex = _load_texture_reliable(photo_candidate) if photo_candidate else None
+    if tex is not None:
         scatter = ScatterLayout(
             size_hint=(1, 1),
             pos_hint={"x": 0, "y": 0},
@@ -832,11 +801,19 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
             scale_max=8.0,
             auto_bring_to_front=False,
         )
-        scatter.add_widget(viewer_img)
+        img = Image(
+            texture=tex,
+            color=(1, 1, 1, 1),
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
+            allow_stretch=True,
+            keep_ratio=True,
+        )
+        scatter.add_widget(img)
         stage.add_widget(scatter)
     else:
         banner_lbl = make_label(
-            text="वीडियो बैनर / प्रिव्यू\nनीचे 'वीडियो प्ले करें' दबाकर चलाएँ",
+            text="वीडियो प्रिव्यू तैयार है\nनीचे 'वीडियो प्ले करें' दबाकर चलाएँ",
             font_size=14,
             bold=True,
             color=(0.95, 0.85, 0.88, 1),
@@ -1441,14 +1418,15 @@ class CopyableBubbleLabel(Label):
         return super().on_touch_up(touch)
 
 
-class TappablePhotoCard(ButtonBehavior, BoxLayout):
+class TappablePhotoCard(BoxLayout):
     """चैट स्क्रीन पर फ़ोटो कार्ड — साफ़ फ़ोटो दिखती है और क्लिक पर अंदर ज़ूम व्यूअर खुलता है।"""
 
-    def __init__(self, photo_path="", display_name="", size_label="", height_dp=180, **kwargs):
+    def __init__(self, photo_path="", display_name="", size_label="", height_dp=188, **kwargs):
         super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(6), dp(6)], spacing=dp(0), **kwargs)
         self._photo_path = photo_path
         self._display_name = display_name
         self._size_label = size_label
+        self._touch_down_pos = None
 
         with self.canvas.before:
             Color(0.06, 0.08, 0.13, 1)
@@ -1461,22 +1439,23 @@ class TappablePhotoCard(ButtonBehavior, BoxLayout):
         if _has_media_ref(resolved_p):
             self._photo_path = resolved_p
 
-        img = _load_image_widget_reliable(self._photo_path)
-        if img is not None:
-            self.add_widget(img)
-        else:
-            Clock.schedule_once(self._deferred_photo_attach, 0.12)
+        self._attach_photo_view()
+        Clock.schedule_once(lambda dt: self._attach_photo_view(), 0.15)
 
-    def _deferred_photo_attach(self, dt=0):
-        try:
-            if any(isinstance(ch, Image) for ch in self.children):
-                return
-            img = _load_image_widget_reliable(self._photo_path)
-            if img is not None:
-                self.add_widget(img)
-                _safe_call(self.do_layout)
-        except Exception:
-            pass
+    def _attach_photo_view(self):
+        if any(isinstance(ch, Image) for ch in self.children):
+            return
+        tex = _load_texture_reliable(self._photo_path)
+        if tex is not None:
+            img = Image(
+                texture=tex,
+                color=(1, 1, 1, 1),
+                size_hint=(1, 1),
+                allow_stretch=True,
+                keep_ratio=True,
+            )
+            self.add_widget(img)
+            _safe_call(self.do_layout)
 
     def _sync_bg(self, *args):
         try:
@@ -1486,22 +1465,34 @@ class TappablePhotoCard(ButtonBehavior, BoxLayout):
         except Exception:
             pass
 
-    def on_release(self):
-        if _has_media_ref(self._photo_path):
-            _safe_call(
-                _open_media_inner_viewer,
-                self._photo_path,
-                "photo",
-                self._display_name,
-                self._photo_path,
-                self._size_label,
-            )
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            self._touch_down_pos = tuple(touch.pos)
+        return super().on_touch_down(touch)
+
+    def on_touch_up(self, touch):
+        if self._touch_down_pos is not None and self.collide_point(*touch.pos):
+            dx = abs(touch.x - self._touch_down_pos[0])
+            dy = abs(touch.y - self._touch_down_pos[1])
+            self._touch_down_pos = None
+            if dx < dp(18) and dy < dp(18) and _has_media_ref(self._photo_path):
+                _safe_call(
+                    _open_media_inner_viewer,
+                    self._photo_path,
+                    "photo",
+                    self._display_name,
+                    self._photo_path,
+                    self._size_label,
+                )
+                return True
+        self._touch_down_pos = None
+        return super().on_touch_up(touch)
 
 
-class TappableVideoCard(ButtonBehavior, BoxLayout):
-    """चैट स्क्रीन पर वीडियो कार्ड — थंबनेल या वीडियो प्रिव्यू दिखता है तथा क्लिक पर व्यूअर खुलता है।"""
+class TappableVideoCard(BoxLayout):
+    """चैट स्क्रीन पर वीडियो कार्ड — थंबनेल और वीडियो जानकारी दिखती है तथा क्लिक पर व्यूअर खुलता है।"""
 
-    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", height_dp=172, **kwargs):
+    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", height_dp=176, **kwargs):
         super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._video_path = video_path
         self._thumb_path = thumb_path
@@ -1509,6 +1500,7 @@ class TappableVideoCard(ButtonBehavior, BoxLayout):
         self._size_label = size_label
         self._duration_label = duration_label
         self._resolution_label = resolution_label
+        self._touch_down_pos = None
 
         meta_parts = [x for x in (duration_label, resolution_label, size_label) if x]
         self._meta_label = " • ".join(meta_parts)
@@ -1532,12 +1524,19 @@ class TappableVideoCard(ButtonBehavior, BoxLayout):
 
         self._viewer_thumb = resolved_thumb or thumb_path
 
-        t_img = _load_image_widget_reliable(resolved_thumb) if resolved_thumb else None
-        if t_img is not None:
+        tex = _load_texture_reliable(resolved_thumb) if resolved_thumb else None
+        if tex is not None:
+            t_img = Image(
+                texture=tex,
+                color=(1, 1, 1, 1),
+                size_hint=(1, 1),
+                allow_stretch=True,
+                keep_ratio=True,
+            )
             self.add_widget(t_img)
         else:
             banner_lbl = make_label(
-                text="वीडियो बैनर • चलाने के लिए दबाएँ",
+                text="वीडियो • चलाने के लिए दबाएँ",
                 font_size=13,
                 bold=True,
                 color=(1.0, 0.90, 0.92, 1),
@@ -1569,15 +1568,28 @@ class TappableVideoCard(ButtonBehavior, BoxLayout):
         except Exception:
             pass
 
-    def on_release(self):
-        _safe_call(
-            _open_media_inner_viewer,
-            self._video_path,
-            "video",
-            self._display_name,
-            self._viewer_thumb,
-            self._meta_label,
-        )
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            self._touch_down_pos = tuple(touch.pos)
+        return super().on_touch_down(touch)
+
+    def on_touch_up(self, touch):
+        if self._touch_down_pos is not None and self.collide_point(*touch.pos):
+            dx = abs(touch.x - self._touch_down_pos[0])
+            dy = abs(touch.y - self._touch_down_pos[1])
+            self._touch_down_pos = None
+            if dx < dp(18) and dy < dp(18):
+                _safe_call(
+                    _open_media_inner_viewer,
+                    self._video_path,
+                    "video",
+                    self._display_name,
+                    self._viewer_thumb,
+                    self._meta_label,
+                )
+                return True
+        self._touch_down_pos = None
+        return super().on_touch_up(touch)
 
 
 class MessageCard(BoxLayout):
@@ -1641,7 +1653,7 @@ class MessageCard(BoxLayout):
                 primary_media_kind = kind
 
             if kind == "photo" and (p or nm):
-                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=180)
+                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=188)
                 self.add_widget(p_card)
                 has_visual = True
             elif kind == "video" and (p or nm):
@@ -1652,7 +1664,7 @@ class MessageCard(BoxLayout):
                     thumb_path=th_p,
                     duration_label=dur_lbl,
                     resolution_label=res_lbl,
-                    height_dp=172,
+                    height_dp=176,
                 )
                 self.add_widget(v_card)
                 has_visual = True

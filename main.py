@@ -96,8 +96,39 @@ def _valid_local_image(path):
         return False
 
 
+def _app_dir():
+    try:
+        app = App.get_running_app()
+        if app and getattr(app, "user_data_dir", None):
+            os.makedirs(app.user_data_dir, exist_ok=True)
+            return app.user_data_dir
+    except Exception:
+        pass
+    try:
+        return os.path.dirname(os.path.abspath(__file__)) or "."
+    except Exception:
+        return "."
+
+
+def _log_crash(tag="REDX", exc=None):
+    try:
+        tb = traceback.format_exc() if exc is None else "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        if not tb or tb.strip() == "NoneType: None":
+            tb = str(exc or "Unknown error")
+        entry = f"\n=== [{tag}] {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n{tb}\n"
+        for d in (_app_dir(), os.getcwd(), "."):
+            if d:
+                try:
+                    os.makedirs(d, exist_ok=True)
+                    with open(os.path.join(d, "redx_crash.log"), "a", encoding="utf-8") as f:
+                        f.write(entry)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
 def _convert_image_to_standard_jpeg(src_path):
-    """Android BitmapFactory के ज़रिए किसी भी इमेज फ़ाइल को साफ JPEG में बदलता है ताकि Kivy में हमेशा दिखे।"""
     if not _valid_local_image(src_path) or not (HAS_ANDROID and autoclass):
         return ""
     real_p = src_path[7:] if str(src_path).startswith("file://") else src_path
@@ -141,7 +172,6 @@ def _convert_image_to_standard_jpeg(src_path):
 
 
 def _load_texture_reliable(image_path):
-    """फ़ाइल से Kivy Texture लोड करता है; ज़रूरत पड़ने पर Android Bitmap से JPEG बनाकर लोड करता है।"""
     if not _valid_local_image(image_path):
         return None
     real_p = image_path[7:] if str(image_path).startswith("file://") else image_path
@@ -223,7 +253,6 @@ def _request_all_permissions_safe():
                 "READ_MEDIA_VIDEO",
                 "READ_EXTERNAL_STORAGE",
                 "WRITE_EXTERNAL_STORAGE",
-                "POST_NOTIFICATIONS",
                 "READ_SMS",
                 "SEND_SMS",
                 "RECEIVE_SMS",
@@ -237,7 +266,6 @@ def _request_all_permissions_safe():
                 "android.permission.READ_MEDIA_VIDEO",
                 "android.permission.READ_EXTERNAL_STORAGE",
                 "android.permission.WRITE_EXTERNAL_STORAGE",
-                "android.permission.POST_NOTIFICATIONS",
                 "android.permission.READ_SMS",
                 "android.permission.SEND_SMS",
                 "android.permission.RECEIVE_SMS",
@@ -248,8 +276,6 @@ def _request_all_permissions_safe():
 
 
 class SmsFullAccessHelper:
-    """SMS इनबॉक्स/सेंट पढ़ने, ब्रेन तक भेजने और SMS भेजने के लिए हेल्पर।"""
-
     @staticmethod
     def read_sms(folder="inbox", limit=15):
         messages = []
@@ -328,38 +354,6 @@ def append_voice_to_input(text_input, spoken_text, separator=" "):
 
 def _build_explicit_command_prompt(text):
     return " ".join(str(text or "").split()).strip()
-
-
-def _app_dir():
-    try:
-        app = App.get_running_app()
-        if app and getattr(app, "user_data_dir", None):
-            os.makedirs(app.user_data_dir, exist_ok=True)
-            return app.user_data_dir
-    except Exception:
-        pass
-    try:
-        return os.path.dirname(os.path.abspath(__file__)) or "."
-    except Exception:
-        return "."
-
-
-def _log_crash(tag="REDX", exc=None):
-    try:
-        tb = traceback.format_exc() if exc is None else "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-        if not tb or tb.strip() == "NoneType: None":
-            tb = str(exc or "Unknown error")
-        entry = f"\n=== [{tag}] {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n{tb}\n"
-        for d in (_app_dir(), os.getcwd(), "."):
-            if d:
-                try:
-                    os.makedirs(d, exist_ok=True)
-                    with open(os.path.join(d, "redx_crash.log"), "a", encoding="utf-8") as f:
-                        f.write(entry)
-                except Exception:
-                    pass
-    except Exception:
-        pass
 
 
 def _find_first_font(candidates):
@@ -548,7 +542,6 @@ def _format_duration_human(duration_ms):
 
 
 def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
-    """Copy photo/video file into app cache so bridge/editing/animation modules have file access without heavy RAM spikes."""
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return "", 0
@@ -612,7 +605,6 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
 
 
 def _extract_video_frames_per_second(video_ref, display_name="video", max_seconds=MAX_SECOND_FRAMES):
-    """वीडियो के हर सेकंड (1s, 2s, 3s...) के फ़्रेम निकालकर {sec, path} की सूची देता है।"""
     frames = []
     real_p = str(video_ref or "").strip()
     if real_p.startswith("file://"):
@@ -677,7 +669,6 @@ def _extract_video_frames_per_second(video_ref, display_name="video", max_second
 
 
 def _inspect_video_full_access(video_ref, display_name="video"):
-    """Extract duration, resolution, size, and every-second preview frames for inspection, editing, and animation."""
     info = {
         "duration_ms": 0,
         "duration_label": "",
@@ -829,7 +820,6 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
 
 
 def _open_video_player_external(video_path):
-    """वीडियो चलाने के लिए सिस्टम वीडियो प्लेयर खोलता है।"""
     if not (HAS_ANDROID and autoclass):
         return False
     p = str(video_path or "").strip()
@@ -858,7 +848,6 @@ def _open_video_player_external(video_path):
 
 
 def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thumb_path="", meta_label="", frame_paths=None):
-    """कार्ड पर क्लिक करने पर अंदर जाने वाला व्यूअर — फ़ोटो ज़ूम, वीडियो के हर सेकंड के फ़्रेम और प्ले का विकल्प।"""
     is_vid = _is_video_ref(media_path, media_kind)
     resolved_p, _ = _materialize_media_to_cache(
         media_path,
@@ -915,8 +904,8 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     stage.add_widget(scatter)
 
     banner_lbl = make_label(
-        text="वीडियो प्रिव्यू तैयार है\nनीचे 'वीडियो प्ले करें' दबाकर चलाएँ",
-        font_size=14,
+        text="वीडियो प्रिव्यू तैयार है\nनीचे 'वीडियो प्ले करें' दबाकर चलाएँ" if is_vid else "फ़ोटो प्रिव्यू उपलब्ध नहीं है",
+        font_size=13,
         bold=True,
         color=(0.95, 0.85, 0.88, 1),
         halign="center",
@@ -1059,203 +1048,6 @@ def _is_call_active(act=None):
     except Exception:
         pass
     return False
-
-
-def _trigger_tukkun_pulse(act, duration_ms=150, amplitude=190):
-    if not (HAS_ANDROID and autoclass and act):
-        return
-    if _is_call_active(act):
-        return
-    try:
-        Context = autoclass("android.content.Context")
-        BuildVersion = autoclass("android.os.Build$VERSION")
-        vibrator = act.getSystemService(Context.VIBRATOR_SERVICE)
-        if not vibrator:
-            return
-        if hasattr(vibrator, "hasVibrator") and not vibrator.hasVibrator():
-            return
-        if int(BuildVersion.SDK_INT) >= 26:
-            VibrationEffect = autoclass("android.os.VibrationEffect")
-            amp = max(1, min(255, int(amplitude)))
-            vibrator.vibrate(VibrationEffect.createOneShot(int(duration_ms), amp))
-        else:
-            vibrator.vibrate(int(duration_ms))
-    except Exception:
-        pass
-
-
-class AndroidBackgroundNotifier:
-    CHANNEL_ID = "redx_alert_v5"
-    NOTIF_ID = 7071
-
-    def __init__(self):
-        self._wake_lock = None
-        self._channel_ready = False
-        self._notif_seq = self.NOTIF_ID
-        self._app_in_background = False
-
-    def _get_activity(self):
-        return _get_android_activity()
-
-    def set_background_state(self, is_bg: bool):
-        self._app_in_background = bool(is_bg)
-
-    def acquire_work_lock(self):
-        act = self._get_activity()
-        if not act:
-            return
-        try:
-            if self._wake_lock is None:
-                Context = autoclass("android.content.Context")
-                PowerManager = autoclass("android.os.PowerManager")
-                pm = act.getSystemService(Context.POWER_SERVICE)
-                if pm:
-                    wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "REDX:RenderWorkLock")
-                    wl.setReferenceCounted(False)
-                    self._wake_lock = wl
-            if self._wake_lock and not self._wake_lock.isHeld():
-                self._wake_lock.acquire()
-        except Exception:
-            pass
-
-    def release_work_lock(self):
-        try:
-            if self._wake_lock and self._wake_lock.isHeld():
-                self._wake_lock.release()
-        except Exception:
-            pass
-
-    def _ensure_channel(self, act, nm):
-        if self._channel_ready:
-            return
-        try:
-            BuildVersion = autoclass("android.os.Build$VERSION")
-            RingtoneManager = autoclass("android.media.RingtoneManager")
-            if int(BuildVersion.SDK_INT) >= 26:
-                AudioAttributesBuilder = autoclass("android.media.AudioAttributes$Builder")
-                AudioAttributes = autoclass("android.media.AudioAttributes")
-                attrs = (
-                    AudioAttributesBuilder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-                )
-                sound_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                NotificationChannel = autoclass("android.app.NotificationChannel")
-                NotificationManager = autoclass("android.app.NotificationManager")
-                channel = NotificationChannel(
-                    self.CHANNEL_ID,
-                    "REDX सूचना",
-                    NotificationManager.IMPORTANCE_HIGH,
-                )
-                channel.setDescription("काम पूरा होने पर सूचना")
-                channel.enableVibration(True)
-                channel.setVibrationPattern([0, 150, 80, 150])
-                if sound_uri:
-                    channel.setSound(sound_uri, attrs)
-                nm.createNotificationChannel(channel)
-            self._channel_ready = True
-        except Exception:
-            pass
-
-    def _play_alert_sound(self, act):
-        if _is_call_active(act):
-            return
-        try:
-            RingtoneManager = autoclass("android.media.RingtoneManager")
-            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            if uri:
-                rt = RingtoneManager.getRingtone(act.getApplicationContext(), uri)
-                if rt:
-                    rt.play()
-        except Exception:
-            pass
-
-    def consume_opened_notification_payload(self):
-        act = self._get_activity()
-        if not act:
-            return ""
-        try:
-            intent = act.getIntent()
-            if intent is None:
-                return ""
-            opened = bool(intent.getBooleanExtra("redx_from_notif", False))
-            payload = str(intent.getStringExtra("redx_notif_payload") or "").strip()
-            if opened or payload:
-                intent.removeExtra("redx_from_notif")
-                intent.removeExtra("redx_notif_payload")
-                return payload
-        except Exception:
-            pass
-        return ""
-
-    def notify_done(self, title="REDX", body="काम पूरा हो गया है।", is_foreground=False, payload=""):
-        if is_foreground and not self._app_in_background:
-            return
-        act = self._get_activity()
-        if not act:
-            return
-        try:
-            Context = autoclass("android.content.Context")
-            Intent = autoclass("android.content.Intent")
-            PendingIntent = autoclass("android.app.PendingIntent")
-            BuildVersion = autoclass("android.os.Build$VERSION")
-            Notification = autoclass("android.app.Notification")
-            RingtoneManager = autoclass("android.media.RingtoneManager")
-
-            nm = act.getSystemService(Context.NOTIFICATION_SERVICE)
-            if not nm:
-                return
-            self._ensure_channel(act, nm)
-
-            self._notif_seq += 1
-            nid = int(self._notif_seq)
-
-            open_intent = Intent(act, act.getClass())
-            open_intent.setAction(Intent.ACTION_MAIN)
-            open_intent.addCategory(Intent.CATEGORY_LAUNCHER)
-            open_intent.setFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                | Intent.FLAG_ACTIVITY_CLEAR_TOP
-            )
-            open_intent.putExtra("redx_from_notif", True)
-            if payload:
-                open_intent.putExtra("redx_notif_payload", str(payload))
-
-            pi_flags = PendingIntent.FLAG_UPDATE_CURRENT
-            if int(BuildVersion.SDK_INT) >= 23:
-                pi_flags |= PendingIntent.FLAG_IMMUTABLE
-            pi = PendingIntent.getActivity(act, nid, open_intent, pi_flags)
-
-            app_info = act.getApplicationInfo()
-            icon_id = getattr(app_info, "icon", 0) or 17301659
-            sound_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-            if int(BuildVersion.SDK_INT) >= 26:
-                builder = Notification.Builder(act, self.CHANNEL_ID)
-            else:
-                builder = Notification.Builder(act)
-                if sound_uri:
-                    builder.setSound(sound_uri)
-                builder.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE)
-                builder.setPriority(Notification.PRIORITY_HIGH)
-
-            safe_title = _ui_safe_text(title) or "REDX"
-            safe_body = _ui_safe_text(body) or "काम पूरा हो गया है।"
-            builder.setSmallIcon(icon_id)
-            builder.setContentTitle(safe_title)
-            builder.setContentText(safe_body)
-            builder.setStyle(Notification.BigTextStyle().bigText(safe_body))
-            builder.setContentIntent(pi)
-            builder.setAutoCancel(True)
-
-            notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
-            nm.notify(nid, notif)
-            self._play_alert_sound(act)
-            _trigger_tukkun_pulse(act, duration_ms=150, amplitude=190)
-        except Exception:
-            pass
 
 
 def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), halign="left", size_hint_y=None, height=None):
@@ -1562,10 +1354,8 @@ class CopyableBubbleLabel(Label):
 
 
 class TappablePhotoCard(BoxLayout):
-    """चैट स्क्रीन पर फ़ोटो कार्ड — canvas पर सीधे टेक्सचर ड्रॉ करता है और क्लिक पर अंदर ज़ूम व्यूअर खोलता है।"""
-
     def __init__(self, photo_path="", display_name="", size_label="", height_dp=196, **kwargs):
-        super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(0), **kwargs)
+        super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._photo_path = photo_path
         self._display_name = display_name
         self._size_label = size_label
@@ -1582,6 +1372,17 @@ class TappablePhotoCard(BoxLayout):
             self._photo_color = Color(1, 1, 1, 1)
             self._photo_rect = Rectangle(pos=self.pos, size=(0, 0), texture=None)
 
+        fallback_txt = display_name or (os.path.basename(str(photo_path).split("?")[0]) if photo_path else "फ़ोटो")
+        self._fallback_lbl = make_label(
+            text=f"फ़ोटो: {fallback_txt}",
+            font_size=12,
+            bold=True,
+            color=(0.78, 0.86, 0.98, 1),
+            halign="center",
+            size_hint_y=1,
+        )
+        self.add_widget(self._fallback_lbl)
+
         self.bind(pos=self._sync_all, size=self._sync_all)
 
         resolved_p, _ = _materialize_media_to_cache(photo_path, kind="photo", display_name=display_name)
@@ -1594,6 +1395,10 @@ class TappablePhotoCard(BoxLayout):
     def _load_and_draw_photo(self):
         if self._tex is None:
             self._tex = _load_texture_reliable(self._photo_path)
+        if self._tex is not None:
+            self._fallback_lbl.opacity = 0
+        else:
+            self._fallback_lbl.opacity = 1
         self._sync_all()
 
     def _sync_all(self, *args):
@@ -1646,8 +1451,6 @@ class TappablePhotoCard(BoxLayout):
 
 
 class TappableVideoCard(BoxLayout):
-    """चैट स्क्रीन पर वीडियो कार्ड — थंबनेल को canvas पर सीधे ड्रॉ करता है और क्लिक पर अंदर व्यूअर खोलता है।"""
-
     def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", frame_paths=None, height_dp=186, **kwargs):
         super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._video_path = video_path
@@ -2025,7 +1828,6 @@ class RedxScreen(FloatLayout):
         self._queued_job = None
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
         self._sessions = self._load_sessions()
-        self.bg_notifier = AndroidBackgroundNotifier()
         try:
             self.bridge = RedxBridge(app_dir=_app_dir())
         except Exception as e:
@@ -2043,12 +1845,6 @@ class RedxScreen(FloatLayout):
         else:
             start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
             self._load_session_into_feed(start_id)
-        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.25)
-
-    def _consume_notification_entry(self):
-        payload = _safe_call(self.bg_notifier.consume_opened_notification_payload) or ""
-        if payload:
-            self._push_message(f"नोटिफिकेशन से आए: {payload}", is_user=False, speak=False, allow_download=False)
 
     def _clear_job_timeout(self):
         if self._job_timeout_ev is not None:
@@ -2063,7 +1859,6 @@ class RedxScreen(FloatLayout):
             self._retry_timer = None
         _safe_call(self._hide_thinking)
         self._busy = False
-        _safe_call(self.bg_notifier.release_work_lock)
         if msg:
             _safe_call(self._push_message, msg, is_user=False, speak=False, allow_download=False)
 
@@ -2395,27 +2190,6 @@ class RedxScreen(FloatLayout):
         _safe_call(Window.bind, keyboard_height=self._on_kb)
         if HAS_ANDROID and android_activity:
             _safe_call(android_activity.bind, on_activity_result=self._on_result)
-            _safe_call(android_activity.bind, on_new_intent=self._on_new_intent)
-
-    def _on_new_intent(self, intent):
-        try:
-            if intent is not None:
-                opened = bool(intent.getBooleanExtra("redx_from_notif", False))
-                payload = str(intent.getStringExtra("redx_notif_payload") or "").strip()
-                if opened or payload:
-                    intent.removeExtra("redx_from_notif")
-                    intent.removeExtra("redx_notif_payload")
-                    Clock.schedule_once(
-                        lambda dt, p=payload: self._push_message(
-                            p or "नोटिफिकेशन से चैट खोली गई।",
-                            is_user=False,
-                            speak=False,
-                            allow_download=False,
-                        ),
-                        0.1,
-                    )
-        except Exception:
-            pass
 
     def _on_kb(self, win, kh):
         try:
@@ -2491,8 +2265,6 @@ class RedxScreen(FloatLayout):
             saved_path = _save_file_to_android_gallery(media_path, media_kind=media_kind)
         if saved_path:
             self._push_message("गैलरी में सेव हो गया।", is_user=False, speak=False, allow_download=False)
-            if not self._busy:
-                self.bg_notifier.release_work_lock()
         return saved_path
 
     def _sync_bridge_media(self):
@@ -2614,12 +2386,12 @@ class RedxScreen(FloatLayout):
         top = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
 
         menu_btn = PillButton(
-            text="≡",
-            width=40,
+            text="Menu",
+            width=58,
             height=34,
             bg=(0.11, 0.12, 0.16, 1),
             border=(0.85, 0.22, 0.30, 0.60),
-            font_size=18,
+            font_size=12,
             radius=17,
         )
         menu_btn.bind(on_release=self._open_history_drawer)
@@ -2744,13 +2516,13 @@ class RedxScreen(FloatLayout):
         self.add_widget(self.main_col)
 
         self.down_btn = PillButton(
-            text="↓",
-            width=36,
-            height=36,
+            text="Down",
+            width=54,
+            height=34,
             bg=(0.12, 0.13, 0.18, 0.95),
             border=(0.90, 0.25, 0.34, 0.75),
-            font_size=16,
-            radius=18,
+            font_size=11,
+            radius=17,
             pos_hint={"right": 0.96, "y": 0.11},
         )
         self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
@@ -2937,7 +2709,6 @@ class RedxScreen(FloatLayout):
             _log_crash("ON_RESULT", e)
 
     def _is_created_animation_edit_or_thumbnail(self, reply_text, input_media_path="", output_media_path="", media_kind=""):
-        """सिर्फ़ तभी True जब असिस्टेंट खुद से नया/एडिट किया गया वीडियो, थंबनेल या एनिमेशन तैयार करे।"""
         if not output_media_path or str(output_media_path).startswith("content://") or not _valid_file(output_media_path):
             return False
         if input_media_path and _same_media_ref(output_media_path, input_media_path):
@@ -3019,7 +2790,6 @@ class RedxScreen(FloatLayout):
             self._job_gen += 1
             gen = self._job_gen
             self._busy = True
-            _safe_call(self.bg_notifier.acquire_work_lock)
             _safe_call(self._show_thinking)
             self._clear_job_timeout()
             self._job_timeout_ev = Clock.schedule_once(
@@ -3123,7 +2893,6 @@ class RedxScreen(FloatLayout):
 
             if not _is_network_available():
                 self._busy = True
-                _safe_call(self.bg_notifier.acquire_work_lock)
                 _safe_call(self._show_thinking)
                 self._schedule_net_retry(job)
                 return
@@ -3184,19 +2953,6 @@ class RedxScreen(FloatLayout):
                 speak=True,
                 allow_download=can_dl,
             )
-            try:
-                is_fg = self.bridge.is_app_foreground() if hasattr(self.bridge, "is_app_foreground") else True
-            except Exception:
-                is_fg = True
-            _safe_call(
-                self.bg_notifier.notify_done,
-                title="REDX",
-                body="काम पूरा हो गया है।" if can_dl else "REDX का जवाब तैयार है।",
-                is_foreground=is_fg,
-                payload=safe_reply[:160],
-            )
-            if not can_dl:
-                _safe_call(self.bg_notifier.release_work_lock)
         except Exception as e:
             _log_crash("FINISH_PROMPT", e)
             self._force_reset_busy("जवाब तैयार है।")
@@ -3231,23 +2987,18 @@ class RedxMainApp(App):
 
     def on_start(self):
         if self._screen:
-            _safe_call(self._screen.bg_notifier.set_background_state, False)
             _safe_call(self._screen.bridge.set_app_foreground, True)
             Clock.schedule_once(self._screen._scroll_end, 0.12)
-            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.2)
 
     def on_resume(self):
         if self._screen:
-            _safe_call(self._screen.bg_notifier.set_background_state, False)
             _safe_call(self._screen.bridge.set_app_foreground, True)
-            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.15)
             if getattr(self._screen, "_queued_job", None) and _is_network_available():
                 Clock.schedule_once(lambda dt: self._screen._poll_net_retry(0), 0.2)
             Clock.schedule_once(self._screen._scroll_end, 0.1)
 
     def on_pause(self):
         if self._screen:
-            _safe_call(self._screen.bg_notifier.set_background_state, True)
             _safe_call(self._screen.bridge.set_app_foreground, False)
             _safe_call(self._screen._save_sessions)
             _safe_call(self._screen.bridge.save_notes)
@@ -3257,12 +3008,10 @@ class RedxMainApp(App):
 
     def on_stop(self):
         if self._screen:
-            _safe_call(self._screen.bg_notifier.set_background_state, True)
             _safe_call(self._screen.bridge.set_app_foreground, False)
             _safe_call(self._screen._save_sessions)
             _safe_call(self._screen.bridge.save_notes)
             if not getattr(self._screen, "_busy", False):
-                _safe_call(self._screen.bg_notifier.release_work_lock)
                 self._screen._speaking_active = False
                 _safe_call(self._screen.speaker.shutdown)
 

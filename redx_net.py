@@ -23,7 +23,12 @@ def build_ssl_context(verify=True):
 
 
 def post_json_with_retry(url, payload, timeout=45, max_attempts=2, ssl_ctx=None):
+    target_url = str(url or "").strip()
+    if not target_url:
+        return None, "INVALID_URL"
+
     attempts = max(1, int(max_attempts or 1))
+    req_timeout = max(3.0, float(timeout or 45))
     ctx = ssl_ctx if ssl_ctx is not None else build_ssl_context(verify=True)
     body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
     last_status = "SOFT_NET_UNSTABLE"
@@ -31,17 +36,23 @@ def post_json_with_retry(url, payload, timeout=45, max_attempts=2, ssl_ctx=None)
     for attempt in range(attempts):
         try:
             req = urllib.request.Request(
-                url,
+                target_url,
                 data=body,
                 headers={
                     "Content-Type": "application/json; charset=utf-8",
+                    "Accept": "application/json",
                     "User-Agent": "REDX-Pro/5.0",
                     "Connection": "close",
                 },
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
+            urlopen_kwargs = {"timeout": req_timeout}
+            if ctx is not None:
+                urlopen_kwargs["context"] = ctx
+
+            with urllib.request.urlopen(req, **urlopen_kwargs) as resp:
+                raw_bytes = resp.read()
+                raw = raw_bytes.decode("utf-8", errors="replace").strip() if raw_bytes else ""
                 if not raw:
                     return None, "SOFT_NO_REPLY"
                 parsed = json.loads(raw)
@@ -53,7 +64,7 @@ def post_json_with_retry(url, payload, timeout=45, max_attempts=2, ssl_ctx=None)
             code = getattr(e, "code", 0) or 0
             err_body = ""
             try:
-                err_body = e.read().decode("utf-8", errors="replace")[:300]
+                err_body = e.read().decode("utf-8", errors="replace").strip()[:300]
             except Exception:
                 err_body = ""
             last_status = f"HTTP_{code}:{err_body}" if err_body else f"HTTP_{code}"
@@ -63,15 +74,15 @@ def post_json_with_retry(url, payload, timeout=45, max_attempts=2, ssl_ctx=None)
             return None, last_status
 
         except urllib.error.URLError as e:
-            reason = str(getattr(e, "reason", e) or "URLError")
-            last_status = reason
+            reason = str(getattr(e, "reason", e) or "URLError").strip()
+            last_status = reason or "URLError"
             if attempt < attempts - 1:
                 time.sleep(0.8 * (attempt + 1))
                 continue
             return None, last_status
 
         except Exception as e:
-            last_status = str(e) or "SOFT_NET_UNSTABLE"
+            last_status = str(e).strip() or "SOFT_NET_UNSTABLE"
             if attempt < attempts - 1:
                 time.sleep(0.8 * (attempt + 1))
                 continue

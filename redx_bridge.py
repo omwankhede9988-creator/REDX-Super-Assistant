@@ -122,6 +122,7 @@ class RedxBridge:
                         "thumb_path": str(a.get("thumb_path") or "").strip(),
                         "duration_label": str(a.get("duration_label") or "").strip(),
                         "resolution_label": str(a.get("resolution_label") or "").strip(),
+                        "frame_paths": list(a.get("frame_paths") or [])[:8],
                         "size_bytes": sz_bytes,
                         "size_label": sz_lbl,
                     })
@@ -281,8 +282,9 @@ class RedxBridge:
             vid_tag = ""
             if vid_info:
                 v_label = vid_info.get("name") or "वीडियो"
-                v_sz = f" ({vid_info.get('size_label')})" if vid_info.get("size_label") else ""
-                vid_tag = f" | संदर्भ: {v_label}{v_sz}"
+                meta_bits = [x for x in (vid_info.get("duration_label"), vid_info.get("resolution_label"), vid_info.get("size_label")) if x]
+                v_sz = f" ({' • '.join(meta_bits)})" if meta_bits else ""
+                vid_tag = f" | वीडियो एक्सेस: {v_label}{v_sz}"
             scene_lines.append(
                 f"सीन {idx}\n"
                 f"- दृश्य: {clean_sc}{vid_tag}\n"
@@ -301,6 +303,13 @@ class RedxBridge:
             f"{chr(10).join(scene_lines)}\n\n"
             f"वॉयस-ओवर लाइन\n{vo_lines}"
         )
+
+    def _format_media_tag(self, item):
+        bits = [item["name"]]
+        extra = [x for x in (item.get("duration_label"), item.get("resolution_label"), item.get("size_label")) if x]
+        if extra:
+            bits.append(" • ".join(extra))
+        return " | ".join(bits)
 
     def ask_brain(self, prompt="", media_path="", media_name="", media_kind="", thumb_path="", attachments=None):
         try:
@@ -335,6 +344,7 @@ class RedxBridge:
                         "thumb_path": str(a.get("thumb_path") or "").strip(),
                         "duration_label": str(a.get("duration_label") or "").strip(),
                         "resolution_label": str(a.get("resolution_label") or "").strip(),
+                        "frame_paths": list(a.get("frame_paths") or [])[:8],
                         "size_bytes": sz_bytes,
                         "size_label": sz_lbl,
                     }
@@ -352,6 +362,7 @@ class RedxBridge:
                     "thumb_path": str(thumb_path or self._media.get("thumb_path") or "").strip(),
                     "duration_label": "",
                     "resolution_label": "",
+                    "frame_paths": [],
                     "size_bytes": 0,
                     "size_label": "",
                 }
@@ -369,30 +380,18 @@ class RedxBridge:
             if p and self._wants_full_plan(p):
                 result = self._build_full_direction(p, video_items=videos)
             elif has_video and not has_photo and not p:
-                v_desc = ", ".join(
-                    f"{v['name']} ({v['size_label']})" if v.get("size_label") else v["name"]
-                    for v in videos
-                )
-                result = f"वीडियो जुड़ गया है ({v_desc})। बताओ आगे क्या करना है?"
+                v_desc = " / ".join(self._format_media_tag(v) for v in videos)
+                result = f"वीडियो का पूरा एक्सेस मिल गया है ({v_desc})। बताओ आगे क्या एडिट या एनिमेशन करना है?"
             elif has_photo and not has_video and not p:
-                p_desc = ", ".join(
-                    f"{ph['name']} ({ph['size_label']})" if ph.get("size_label") else ph["name"]
-                    for ph in photos
-                )
-                result = f"फ़ोटो जुड़ गई है ({p_desc})। बताओ आगे क्या करना है?"
+                p_desc = " / ".join(self._format_media_tag(ph) for ph in photos)
+                result = f"फ़ोटो मिल गई है ({p_desc})। बताओ आगे क्या करना है?"
             elif has_video or has_photo:
                 parts = []
                 if has_video:
-                    v_txt = ", ".join(
-                        f"{v['name']} ({v['size_label']})" if v.get("size_label") else v["name"]
-                        for v in videos
-                    )
-                    parts.append(f"वीडियो: {v_txt}")
+                    v_txt = " / ".join(self._format_media_tag(v) for v in videos)
+                    parts.append(f"वीडियो एक्सेस: {v_txt}")
                 if has_photo:
-                    p_txt = ", ".join(
-                        f"{ph['name']} ({ph['size_label']})" if ph.get("size_label") else ph["name"]
-                        for ph in photos
-                    )
+                    p_txt = " / ".join(self._format_media_tag(ph) for ph in photos)
                     parts.append(f"फ़ोटो: {p_txt}")
                 m_txt = " | ".join(parts)
                 if p:

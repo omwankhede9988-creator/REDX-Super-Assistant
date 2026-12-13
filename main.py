@@ -520,6 +520,71 @@ def _apply_mixed_label_text(widget, text):
         widget.text = clean
 
 
+def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), halign="left", size_hint_y=None, height=None):
+    shown = _ui_safe_text(text)
+    use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
+    kw = {
+        "text": _to_mixed_markup(shown) if use_markup else shown,
+        "markup": use_markup,
+        "font_size": dp(font_size),
+        "bold": bold,
+        "color": color,
+        "halign": halign,
+        "valign": "middle",
+        "size_hint_y": size_hint_y,
+    }
+    if height is not None:
+        kw["height"] = height
+    if FONT_READY:
+        kw["font_name"] = ENGLISH_FONT_NAME
+    lbl = Label(**kw)
+    lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), s[1] if size_hint_y is not None else None)))
+    return lbl
+
+
+class PillButton(Button):
+    def __init__(self, text="", width=None, height=38, bg=(0.14, 0.16, 0.22, 1), border=(0.30, 0.38, 0.52, 0.55), fg=(0.97, 0.98, 1.0, 1), font_size=13, radius=19, **kwargs):
+        shown = _ui_safe_text(text)
+        use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
+        kw = {
+            "text": _to_mixed_markup(shown) if use_markup else shown,
+            "markup": use_markup,
+            "size_hint": (None, None) if width is not None else (1, None),
+            "height": dp(height),
+            "background_normal": "",
+            "background_down": "",
+            "background_color": (0, 0, 0, 0),
+            "color": fg,
+            "font_size": dp(font_size),
+            "bold": True,
+        }
+        if width is not None:
+            kw["width"] = dp(width)
+        if FONT_READY:
+            kw["font_name"] = ENGLISH_FONT_NAME
+        super().__init__(**kw, **kwargs)
+        self._bg_col = list(bg)
+        self._bd_col = list(border)
+        self._rad = dp(radius)
+        with self.canvas.before:
+            Color(*self._bg_col)
+            self._r_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[self._rad])
+            Color(*self._bd_col)
+            self._r_bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, self._rad), width=dp(1))
+        self.bind(pos=self._sync_pill, size=self._sync_pill)
+
+    def set_label(self, new_text):
+        _apply_mixed_label_text(self, new_text)
+
+    def _sync_pill(self, *args):
+        try:
+            self._r_bg.pos = self.pos
+            self._r_bg.size = self.size
+            self._r_bd.rounded_rectangle = (self.x, self.y, self.width, self.height, self._rad)
+        except Exception:
+            pass
+
+
 def _friendly_media_name(raw_name, kind="photo", idx=1):
     k = "video" if str(kind or "").lower() == "video" else "photo"
     ext = ".mp4" if k == "video" else ".jpg"
@@ -612,7 +677,6 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
     k = "video" if str(kind or "").lower() == "video" else "photo"
     known_sz = _query_media_size_bytes(ref_s)
 
-    # बड़े वीडियो (जैसे 1-2 घंटे के) की पूरी कॉपी cache में नहीं डालते ताकि GB भर न जाए
     if k == "video" and (known_sz <= 0 or known_sz > max_copy_bytes):
         return ref_s, known_sz
 
@@ -694,7 +758,6 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=MA
         dur_ms = int(float(dur_raw)) if dur_raw else 0
         total_sec = max(1, int(dur_ms // 1000))
 
-        # 1-2 घंटे के वीडियो पर भी सिर्फ़ max_frames (जैसे 6) जगहों से फ़्रेम लें, हर सेकंड 7200 फ़्रेम नहीं
         count = min(int(max_frames), total_sec)
         sample_secs = []
         if count <= 1:
@@ -898,8 +961,8 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
     return ""
 
 
-def _open_video_player_external(video_path):
-    """वीडियो चलाने के लिए सिस्टम वीडियो प्लेयर खोलता है।"""
+def _open_video_player_external(video_path, seek_ms=0):
+    """1-2 घंटे या किसी भी वीडियो को स्मूद तरीके से प्ले करने के लिए बाहरी वीडियो प्लेयर खोलता है।"""
     if not (HAS_ANDROID and autoclass):
         return False
     p = str(video_path or "").strip()
@@ -917,18 +980,25 @@ def _open_video_player_external(video_path):
             real_p = p[7:] if p.startswith("file://") else p
             File = autoclass("java.io.File")
             uri = Uri.fromFile(File(real_p))
+
         intent = Intent(Intent.ACTION_VIEW)
         intent.setDataAndType(uri, "video/*")
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
-        act.startActivity(intent)
+        if int(seek_ms or 0) > 0:
+            _safe_call(intent.putExtra, "extra_position", int(seek_ms))
+            _safe_call(intent.putExtra, "position", int(seek_ms))
+
+        chooser = Intent.createChooser(intent, "वीडियो प्लेयर चुनें")
+        _safe_call(chooser.addFlags, Intent.FLAG_ACTIVITY_NEW_TASK)
+        act.startActivity(chooser)
         return True
     except Exception as e:
         _log_crash("OPEN_VIDEO_PLAYER", e)
         return False
 
 
-def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thumb_path="", meta_label="", frame_paths=None):
-    """कार्ड पर क्लिक करने पर अंदर जाने वाला व्यूअर — फ़ोटो ज़ूम और वीडियो प्ले का विकल्प।"""
+def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thumb_path="", meta_label="", frame_paths=None, second_frames=None):
+    """कार्ड पर क्लिक करने पर अंदर जाने वाला व्यूअर — फ़ोटो ज़ूम और 1-2 घंटे के वीडियो प्ले का विकल्प।"""
     is_vid = _is_video_ref(media_path, media_kind)
     resolved_p, _ = _materialize_media_to_cache(
         media_path,
@@ -936,6 +1006,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         display_name=display_name,
     )
     real_p = resolved_p[7:] if str(resolved_p).startswith("file://") else resolved_p
+    play_target = media_path or real_p
 
     photo_candidate = ""
     if _valid_local_image(thumb_path):
@@ -951,9 +1022,8 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         box_bg = Rectangle(pos=box.pos, size=box.size)
     box.bind(pos=lambda inst, p: setattr(box_bg, "pos", p), size=lambda inst, s: setattr(box_bg, "size", s))
 
-    hdr_txt = display_name or (os.path.basename(str(real_p).split("?")[0]) if real_p else ("वीडियो" if is_vid else "फ़ोटो"))
-    if meta_label:
-        hdr_txt = f"{hdr_txt} • {meta_label}"
+    base_title = display_name or (os.path.basename(str(real_p).split("?")[0]) if real_p else ("वीडियो" if is_vid else "फ़ोटो"))
+    hdr_txt = f"{base_title} • {meta_label}" if meta_label else base_title
     hdr = make_label(text=hdr_txt, font_size=12, bold=True, color=(1.0, 0.92, 0.92, 1), halign="center", size_hint_y=None, height=dp(30))
     box.add_widget(hdr)
 
@@ -997,7 +1067,10 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     banner_lbl.opacity = 0
     stage.add_widget(banner_lbl)
 
-    def _set_stage_image(cand_path, sec_label=""):
+    selected_seek_ms = [0]
+
+    def _set_stage_image(cand_path, sec_label="", seek_ms=0):
+        selected_seek_ms[0] = int(seek_ms or 0)
         scatter.scale = 1.0
         scatter.pos = (0, 0)
         t = _load_texture_reliable(cand_path) if cand_path else None
@@ -1009,28 +1082,48 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
             img.texture = None
             img.opacity = 0
             banner_lbl.opacity = 1
-        if sec_label:
-            hdr.text = f"{display_name or 'वीडियो'} • {sec_label}"
+        _apply_mixed_label_text(hdr, f"{base_title} • {sec_label}" if sec_label else hdr_txt)
 
-    _set_stage_image(photo_candidate)
+    _set_stage_image(photo_candidate, seek_ms=0)
     box.add_widget(stage)
 
-    valid_frames = [fp for fp in list(frame_paths or []) if _valid_local_image(fp)]
-    if is_vid and valid_frames:
+    clip_items = []
+    for idx_sf, sf in enumerate(list(second_frames or [])):
+        if isinstance(sf, dict) and _valid_local_image(sf.get("path", "")):
+            sec_val = int(sf.get("sec", 0) or 0)
+            clip_items.append({
+                "path": sf["path"],
+                "label": _format_duration_human(sec_val * 1000) or f"Clip {idx_sf + 1}",
+                "seek_ms": sec_val * 1000,
+            })
+    if not clip_items:
+        for idx_f, fp in enumerate(list(frame_paths or [])):
+            if _valid_local_image(fp):
+                clip_items.append({
+                    "path": fp,
+                    "label": f"Clip {idx_f + 1}",
+                    "seek_ms": 0,
+                })
+
+    if is_vid and clip_items:
         f_scroll = ScrollView(do_scroll_x=True, do_scroll_y=False, size_hint_y=None, height=dp(38), bar_width=dp(2))
         f_row = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(36), spacing=dp(6))
         f_row.bind(minimum_width=f_row.setter("width"))
-        for idx_f, fp in enumerate(valid_frames):
+        for ci in clip_items:
             fb = PillButton(
-                text=f"Clip {idx_f + 1}",
-                width=64,
+                text=ci["label"],
+                width=68,
                 height=34,
                 bg=(0.14, 0.17, 0.25, 1),
                 border=(0.90, 0.28, 0.36, 0.70),
                 font_size=11,
                 radius=14,
             )
-            fb.bind(on_release=lambda b, p=fp, s_lbl=f"Clip {idx_f + 1}": _set_stage_image(p, sec_label=s_lbl))
+            fb.bind(
+                on_release=lambda b, p=ci["path"], s_lbl=ci["label"], sk=ci["seek_ms"]: _set_stage_image(
+                    p, sec_label=s_lbl, seek_ms=sk
+                )
+            )
             f_row.add_widget(fb)
         f_scroll.add_widget(f_row)
         box.add_widget(f_scroll)
@@ -1045,7 +1138,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     )
 
     btn_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
-    if is_vid and _has_media_ref(media_path or real_p):
+    if is_vid and _has_media_ref(play_target):
         play_btn = PillButton(
             text="वीडियो प्ले करें",
             height=38,
@@ -1054,7 +1147,9 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
             font_size=12,
             radius=16,
         )
-        play_btn.bind(on_release=lambda b: _safe_call(_open_video_player_external, media_path or real_p))
+        play_btn.bind(
+            on_release=lambda b: _safe_call(_open_video_player_external, play_target, selected_seek_ms[0])
+        )
         btn_row.add_widget(play_btn)
 
     close_btn = PillButton(
@@ -1230,71 +1325,6 @@ class AndroidNotificationHelper:
 
             notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
             nm.notify(nid, notif)
-        except Exception:
-            pass
-
-
-def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), halign="left", size_hint_y=None, height=None):
-    shown = _ui_safe_text(text)
-    use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
-    kw = {
-        "text": _to_mixed_markup(shown) if use_markup else shown,
-        "markup": use_markup,
-        "font_size": dp(font_size),
-        "bold": bold,
-        "color": color,
-        "halign": halign,
-        "valign": "middle",
-        "size_hint_y": size_hint_y,
-    }
-    if height is not None:
-        kw["height"] = height
-    if FONT_READY:
-        kw["font_name"] = ENGLISH_FONT_NAME
-    lbl = Label(**kw)
-    lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), s[1] if size_hint_y is not None else None)))
-    return lbl
-
-
-class PillButton(Button):
-    def __init__(self, text="", width=None, height=38, bg=(0.14, 0.16, 0.22, 1), border=(0.30, 0.38, 0.52, 0.55), fg=(0.97, 0.98, 1.0, 1), font_size=13, radius=19, **kwargs):
-        shown = _ui_safe_text(text)
-        use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
-        kw = {
-            "text": _to_mixed_markup(shown) if use_markup else shown,
-            "markup": use_markup,
-            "size_hint": (None, None) if width is not None else (1, None),
-            "height": dp(height),
-            "background_normal": "",
-            "background_down": "",
-            "background_color": (0, 0, 0, 0),
-            "color": fg,
-            "font_size": dp(font_size),
-            "bold": True,
-        }
-        if width is not None:
-            kw["width"] = dp(width)
-        if FONT_READY:
-            kw["font_name"] = ENGLISH_FONT_NAME
-        super().__init__(**kw, **kwargs)
-        self._bg_col = list(bg)
-        self._bd_col = list(border)
-        self._rad = dp(radius)
-        with self.canvas.before:
-            Color(*self._bg_col)
-            self._r_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[self._rad])
-            Color(*self._bd_col)
-            self._r_bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, self._rad), width=dp(1))
-        self.bind(pos=self._sync_pill, size=self._sync_pill)
-
-    def set_label(self, new_text):
-        _apply_mixed_label_text(self, new_text)
-
-    def _sync_pill(self, *args):
-        try:
-            self._r_bg.pos = self.pos
-            self._r_bg.size = self.size
-            self._r_bd.rounded_rectangle = (self.x, self.y, self.width, self.height, self._rad)
         except Exception:
             pass
 
@@ -1636,7 +1666,7 @@ class TappablePhotoCard(BoxLayout):
 class TappableVideoCard(BoxLayout):
     """वीडियो कार्ड — कम लोड में थंबनेल दिखाता है और क्लिक पर व्यूअर + प्ले विकल्प खोलता है।"""
 
-    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", frame_paths=None, height_dp=186, **kwargs):
+    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", frame_paths=None, second_frames=None, height_dp=186, **kwargs):
         super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._video_path = video_path
         self._thumb_path = thumb_path
@@ -1645,6 +1675,7 @@ class TappableVideoCard(BoxLayout):
         self._duration_label = duration_label
         self._resolution_label = resolution_label
         self._frame_paths = list(frame_paths or [])
+        self._second_frames = list(second_frames or [])
         self._touch_down_pos = None
         self._tex = None
 
@@ -1737,6 +1768,7 @@ class TappableVideoCard(BoxLayout):
                     self._viewer_thumb,
                     self._meta_label,
                     self._frame_paths,
+                    self._second_frames,
                 )
                 return True
         self._touch_down_pos = None
@@ -1786,6 +1818,7 @@ class MessageCard(BoxLayout):
                 "duration_label": "",
                 "resolution_label": "",
                 "frame_paths": [],
+                "second_frames": [],
             })
 
         primary_media_path = ""
@@ -1801,6 +1834,7 @@ class MessageCard(BoxLayout):
             dur_lbl = str(it.get("duration_label") or "").strip()
             res_lbl = str(it.get("resolution_label") or "").strip()
             f_paths = list(it.get("frame_paths") or [])
+            s_frames = list(it.get("second_frames") or [])
             if not primary_media_path and p:
                 primary_media_path = p
                 primary_media_kind = kind
@@ -1819,6 +1853,7 @@ class MessageCard(BoxLayout):
                     duration_label=dur_lbl,
                     resolution_label=res_lbl,
                     frame_paths=f_paths,
+                    second_frames=s_frames,
                     height_dp=186,
                 )
                 self.add_widget(v_card)
@@ -1828,7 +1863,7 @@ class MessageCard(BoxLayout):
         if not clean and not has_visual:
             clean = "REDX"
 
-        if clean:
+        if clean and (bool(show_caption) or not has_visual):
             lines_est = max(1, sum(max(1, math.ceil(len(ln) / 26.0)) for ln in clean.split("\n")))
             box_h = max(dp(30), dp(24) * lines_est + dp(14))
             use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
@@ -2077,6 +2112,10 @@ class RedxScreen(FloatLayout):
                                                 "duration_label": str(a.get("duration_label") or ""),
                                                 "resolution_label": str(a.get("resolution_label") or ""),
                                                 "frame_paths": [fp for fp in list(a.get("frame_paths") or [])[:MAX_PREVIEW_FRAMES] if _valid_local_image(fp)],
+                                                "second_frames": [
+                                                    sf for sf in list(a.get("second_frames") or [])[:MAX_PREVIEW_FRAMES]
+                                                    if isinstance(sf, dict) and _valid_local_image(sf.get("path", ""))
+                                                ],
                                             })
                                     ip = m.get("image_path", "") if _has_media_ref(m.get("image_path", "")) else ""
                                     mk = "video" if m.get("media_kind") == "video" else ("photo" if m.get("media_kind") == "photo" else "")
@@ -2162,6 +2201,10 @@ class RedxScreen(FloatLayout):
                     "duration_label": str(a.get("duration_label") or ""),
                     "resolution_label": str(a.get("resolution_label") or ""),
                     "frame_paths": [fp for fp in list(a.get("frame_paths") or [])[:MAX_PREVIEW_FRAMES] if _valid_local_image(fp)],
+                    "second_frames": [
+                        sf for sf in list(a.get("second_frames") or [])[:MAX_PREVIEW_FRAMES]
+                        if isinstance(sf, dict) and _valid_local_image(sf.get("path", ""))
+                    ],
                 })
 
         mk = "video" if media_kind == "video" else ("photo" if media_kind == "photo" else "")

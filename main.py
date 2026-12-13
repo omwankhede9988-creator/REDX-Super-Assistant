@@ -663,7 +663,6 @@ def _query_media_size_bytes(media_ref):
 
 
 def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_copy_bytes=30 * 1024 * 1024):
-    """Photos are cached for reliable viewing; large videos stay on direct content:// URI without heavy copy."""
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return "", 0

@@ -171,10 +171,15 @@ def _convert_image_to_standard_jpeg(src_path):
 
         out_dir = os.path.join(_app_dir(), "media_thumbs")
         os.makedirs(out_dir, exist_ok=True)
-        out_jpg = os.path.join(out_dir, f"std_{int(time.time() * 1000)}_{os.path.basename(real_p)[:16]}.jpg")
+        safe_base = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(real_p))[:16] or "photo"
+        if not safe_base.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+            safe_base = f"{safe_base}.jpg"
+        out_jpg = os.path.join(out_dir, f"std_{int(time.time() * 1000)}_{safe_base}")
+        if not out_jpg.lower().endswith(".jpg"):
+            out_jpg = f"{out_jpg}.jpg"
         fos = FileOutputStream(out_jpg)
         try:
-            bmp.compress(CompressFormat.JPEG, 82, fos)
+            bmp.compress(CompressFormat.JPEG, 85, fos)
             fos.flush()
         finally:
             _safe_call(fos.close)
@@ -996,9 +1001,22 @@ def _open_video_player_external(video_path, seek_ms=0, status_lbl=None):
         return True
     except Exception as e:
         _log_crash("OPEN_VIDEO_PLAYER", e)
-        if status_lbl:
-            _apply_mixed_label_text(status_lbl, f"प्लेयर नहीं खुल सका: {e}")
-        return False
+        try:
+            Intent = autoclass("android.content.Intent")
+            Uri = autoclass("android.net.Uri")
+            uri = Uri.parse(p) if p.startswith("content://") else Uri.fromFile(autoclass("java.io.File")(p[7:] if p.startswith("file://") else p))
+            direct_i = Intent(Intent.ACTION_VIEW)
+            direct_i.setDataAndType(uri, "video/*")
+            direct_i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
+            act.startActivity(direct_i)
+            if status_lbl:
+                _apply_mixed_label_text(status_lbl, "वीडियो प्लेयर खोला गया।")
+            return True
+        except Exception as e2:
+            _log_crash("OPEN_VIDEO_PLAYER_DIRECT", e2)
+            if status_lbl:
+                _apply_mixed_label_text(status_lbl, f"प्लेयर नहीं खुल सका: {e2}")
+            return False
 
 
 def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thumb_path="", meta_label="", frame_paths=None, second_frames=None):
@@ -1637,7 +1655,7 @@ class TappablePhotoCard(BoxLayout):
 
         self._load_and_draw_photo()
         Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.15)
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.55)
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.65)
 
     def _load_and_draw_photo(self, dt=0):
         if self._tex is None and _has_media_ref(self._photo_path):
@@ -1654,7 +1672,7 @@ class TappablePhotoCard(BoxLayout):
         else:
             self._img_widget.opacity = 0
             self._fallback_lbl.opacity = 1
-            if self._retries < 3:
+            if self._retries < 4:
                 self._retries += 1
                 Clock.schedule_once(self._load_and_draw_photo, 0.45)
         self._sync_all()
@@ -1681,7 +1699,7 @@ class TappablePhotoCard(BoxLayout):
             dx = abs(touch.x - self._touch_down_pos[0])
             dy = abs(touch.y - self._touch_down_pos[1])
             self._touch_down_pos = None
-            if dx < dp(18) and dy < dp(18) and _has_media_ref(self._photo_path):
+            if dx < dp(24) and dy < dp(24) and _has_media_ref(self._photo_path):
                 _safe_call(
                     _open_media_inner_viewer,
                     self._photo_path,
@@ -1809,7 +1827,7 @@ class TappableVideoCard(BoxLayout):
             dx = abs(touch.x - self._touch_down_pos[0])
             dy = abs(touch.y - self._touch_down_pos[1])
             self._touch_down_pos = None
-            if dx < dp(18) and dy < dp(18):
+            if dx < dp(24) and dy < dp(24):
                 _safe_call(
                     _open_media_inner_viewer,
                     self._video_path,

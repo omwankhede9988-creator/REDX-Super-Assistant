@@ -1,3218 +1,500 @@
-import json
-import math
-import os
-import re
-import threading
-import time
-import traceback
-from kivy.app import App
-from kivy.clock import Clock
-from kivy.core.clipboard import Clipboard
-from kivy.core.image import Image as CoreImage
-from kivy.core.text import LabelBase
-from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
-from kivy.metrics import dp
-from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.button import Button
-from kivy.uix.floatlayout import FloatLayout
-from kivy.uix.image import Image
-from kivy.uix.label import Label
-from kivy.uix.popup import Popup
-from kivy.uix.scatterlayout import ScatterLayout
-from kivy.uix.scrollview import ScrollView
-from kivy.uix.textinput import TextInput
-from kivy.utils import escape_markup
-
-from redx_bridge import RedxBridge
-from redx_chip import RedxChip
-
-try:
-    from jnius import autoclass, PythonJavaClass, java_method
-    from android import activity as android_activity
-    HAS_ANDROID = True
-except Exception:
-    autoclass = None
-    PythonJavaClass = object
-    android_activity = None
-    HAS_ANDROID = False
-
-    def java_method(*args, **kwargs):
-        def _decorator(func):
-            return func
-        return _decorator
-
-try:
-    from android.permissions import request_permissions, Permission
-    HAS_ANDROID_PERMS = True
-except Exception:
-    request_permissions = None
-    Permission = None
-    HAS_ANDROID_PERMS = False
-
-JOB_TIMEOUT_SEC = 180.0
-MAX_PHOTOS = 10
-MAX_VIDEOS = 6
-MAX_SECOND_FRAMES = 45
-
-Window.clearcolor = (0.042, 0.046, 0.060, 1)
-Window.softinput_mode = "pan"
-
-
-def _safe_call(fn, *args, **kwargs):
-    try:
-        return fn(*args, **kwargs)
-    except Exception:
-        return None
-
-
-def _has_media_ref(path):
-    return bool(str(path or "").strip())
-
-
-def _valid_file(path):
-    try:
-        p = str(path or "").strip()
-        if not p:
-            return False
-        if p.startswith("content://"):
-            return True
-        if p.startswith("file://"):
-            p = p[7:]
-        return bool(os.path.isfile(p) and os.path.getsize(p) > 0)
-    except Exception:
-        return False
-
-
-def _valid_local_image(path):
-    try:
-        p = str(path or "").strip()
-        if not p or p.startswith("content://"):
-            return False
-        if p.startswith("file://"):
-            p = p[7:]
-        return bool(os.path.isfile(p) and os.path.getsize(p) > 0)
-    except Exception:
-        return False
-
-
-def _load_texture_reliable(image_path):
-    """फ़ाइल से Kivy Texture लोड करता है ताकि फ़ोटो और थंबनेल हर हाल में दिखें।"""
-    if not _valid_local_image(image_path):
-        return None
-    real_p = image_path[7:] if str(image_path).startswith("file://") else image_path
-    try:
-        c_img = CoreImage(real_p)
-        if c_img is not None and getattr(c_img, "texture", None) is not None:
-            return c_img.texture
-    except Exception:
-        pass
-    try:
-        tmp_img = Image(source=real_p)
-        _safe_call(tmp_img.reload)
-        if getattr(tmp_img, "texture", None) is not None:
-            return tmp_img.texture
-    except Exception:
-        pass
-    return None
-
-
-def _is_video_ref(path="", kind=""):
-    if str(kind or "").lower() == "video":
-        return True
-    low = str(path or "").lower().split("?")[0]
-    return any(low.endswith(ext) for ext in (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")) or "/video/" in low or "video%3a" in low
-
-
-def _same_media_ref(a, b):
-    sa = str(a or "").strip()
-    sb = str(b or "").strip()
-    if not sa or not sb:
-        return False
-    if sa == sb:
-        return True
-    try:
-        if not sa.startswith("content://") and not sb.startswith("content://"):
-            pa = sa[7:] if sa.startswith("file://") else sa
-            pb = sb[7:] if sb.startswith("file://") else sb
-            return os.path.abspath(pa) == os.path.abspath(pb)
-    except Exception:
-        pass
-    return False
-
-
-def _get_android_activity():
-    if not (HAS_ANDROID and autoclass):
-        return None
-    try:
-        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-        act = getattr(PythonActivity, "mActivity", None)
-        if act:
-            return act
-        return getattr(PythonActivity, "mSingleton", None)
-    except Exception:
-        return None
-
-
-def _make_java_byte_array(size=32768):
-    if not (HAS_ANDROID and autoclass):
-        return None
-    try:
-        Array = autoclass("java.lang.reflect.Array")
-        Byte = autoclass("java.lang.Byte")
-        return Array.newInstance(Byte.TYPE, int(size))
-    except Exception:
-        return None
-
-
-def _request_all_permissions_safe():
-    if not (HAS_ANDROID and HAS_ANDROID_PERMS and callable(request_permissions)):
-        return
-    try:
-        perms = []
-        if Permission is not None:
-            for attr in (
-                "READ_MEDIA_IMAGES",
-                "READ_MEDIA_VIDEO",
-                "READ_EXTERNAL_STORAGE",
-                "WRITE_EXTERNAL_STORAGE",
-                "POST_NOTIFICATIONS",
-                "READ_SMS",
-                "SEND_SMS",
-                "RECEIVE_SMS",
-            ):
-                p = getattr(Permission, attr, None)
-                if p:
-                    perms.append(p)
-        if not perms:
-            perms = [
-                "android.permission.READ_MEDIA_IMAGES",
-                "android.permission.READ_MEDIA_VIDEO",
-                "android.permission.READ_EXTERNAL_STORAGE",
-                "android.permission.WRITE_EXTERNAL_STORAGE",
-                "android.permission.POST_NOTIFICATIONS",
-                "android.permission.READ_SMS",
-                "android.permission.SEND_SMS",
-                "android.permission.RECEIVE_SMS",
-            ]
-        request_permissions(perms)
-    except Exception:
-        pass
-
-
-class SmsFullAccessHelper:
-    """SMS इनबॉक्स/सेंट पढ़ने, ब्रेन तक भेजने और SMS भेजने के लिए हेल्पर।"""
-
-    @staticmethod
-    def read_sms(folder="inbox", limit=15):
-        messages = []
-        if not (HAS_ANDROID and autoclass):
-            return messages
-        try:
-            act = _get_android_activity()
-            if not act:
-                return messages
-            Uri = autoclass("android.net.Uri")
-            resolver = act.getContentResolver()
-            uri_map = {
-                "inbox": "content://sms/inbox",
-                "sent": "content://sms/sent",
-                "all": "content://sms",
-            }
-            sms_uri = Uri.parse(uri_map.get(str(folder or "inbox").lower(), "content://sms/inbox"))
-            cursor = resolver.query(sms_uri, ["_id", "address", "body", "date"], None, None, "date DESC")
-            if cursor is not None:
-                try:
-                    idx_addr = cursor.getColumnIndex("address")
-                    idx_body = cursor.getColumnIndex("body")
-                    idx_date = cursor.getColumnIndex("date")
-                    cnt = 0
-                    while cursor.moveToNext() and cnt < int(limit):
-                        addr = str(cursor.getString(idx_addr) or "") if idx_addr >= 0 else ""
-                        body = str(cursor.getString(idx_body) or "") if idx_body >= 0 else ""
-                        ts = str(cursor.getLong(idx_date) or 0) if idx_date >= 0 else "0"
-                        messages.append({
-                            "from": _ui_safe_text(addr),
-                            "body": _ui_safe_text(body),
-                            "date": ts,
-                        })
-                        cnt += 1
-                finally:
-                    cursor.close()
-        except Exception as e:
-            _log_crash("READ_SMS", e)
-        return messages
-
-    @staticmethod
-    def send_sms(phone_number, message):
-        addr = re.sub(r"[^0-9+]", "", str(phone_number or ""))
-        body = _ui_safe_text(message or "").strip()
-        if not addr or not body:
-            return False, "फ़ोन नंबर और SMS मैसेज दोनों लिखें।"
-        if not (HAS_ANDROID and autoclass):
-            return False, "SMS भेजने के लिए Android डिवाइस ज़रूरी है।"
-        try:
-            SmsManager = autoclass("android.telephony.SmsManager")
-            mgr = SmsManager.getDefault()
-            if len(body) > 155:
-                parts = mgr.divideMessage(body)
-                mgr.sendMultipartTextMessage(addr, None, parts, None, None)
-            else:
-                mgr.sendTextMessage(addr, None, body, None, None)
-            return True, f"SMS भेज दिया गया ({addr})।"
-        except Exception as e:
-            _log_crash("SEND_SMS", e)
-            return False, f"SMS भेजने में समस्या: {e}"
-
-
-def append_voice_to_input(text_input, spoken_text, separator=" "):
-    spoken = (spoken_text or "").strip()
-    if not spoken or text_input is None:
-        return
-
-    current = (text_input.text or "").strip()
-    if not current:
-        text_input.text = spoken
-    else:
-        text_input.text = f"{current}{separator}{spoken}"
-
-    _safe_call(setattr, text_input, "cursor", (len(text_input.text), 0))
-
-
-def _build_explicit_command_prompt(text):
-    return " ".join(str(text or "").split()).strip()
-
-
-def _app_dir():
-    try:
-        app = App.get_running_app()
-        if app and getattr(app, "user_data_dir", None):
-            os.makedirs(app.user_data_dir, exist_ok=True)
-            return app.user_data_dir
-    except Exception:
-        pass
-    try:
-        return os.path.dirname(os.path.abspath(__file__)) or "."
-    except Exception:
-        return "."
-
-
-def _log_crash(tag="REDX", exc=None):
-    try:
-        tb = traceback.format_exc() if exc is None else "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-        if not tb or tb.strip() == "NoneType: None":
-            tb = str(exc or "Unknown error")
-        entry = f"\n=== [{tag}] {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n{tb}\n"
-        for d in (_app_dir(), os.getcwd(), "."):
-            if d:
-                try:
-                    os.makedirs(d, exist_ok=True)
-                    with open(os.path.join(d, "redx_crash.log"), "a", encoding="utf-8") as f:
-                        f.write(entry)
-                except Exception:
-                    pass
-    except Exception:
-        pass
-
-
-def _find_first_font(candidates):
-    for p in candidates:
-        try:
-            if p and os.path.exists(p) and os.path.getsize(p) > 25000:
-                return p
-        except Exception:
-            pass
-    return None
-
-
-def _find_hindi_font():
-    base = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
-    cwd = os.getcwd()
-    app_d = _app_dir()
-    candidates = [
-        "hindi.ttf",
-        "NotoSansDevanagari-Regular.ttf",
-        "assets/hindi.ttf",
-        "assets/NotoSansDevanagari-Regular.ttf",
-        os.path.join(base, "hindi.ttf"),
-        os.path.join(base, "NotoSansDevanagari-Regular.ttf"),
-        os.path.join(base, "NotoSansDevanagari-Bold.ttf"),
-        os.path.join(app_d, "hindi.ttf"),
-        os.path.join(app_d, "NotoSansDevanagari-Regular.ttf"),
-        os.path.join(cwd, "hindi.ttf"),
-        os.path.join(cwd, "NotoSansDevanagari-Regular.ttf"),
-        os.path.join(base, "assets", "hindi.ttf"),
-        os.path.join(base, "assets", "NotoSansDevanagari-Regular.ttf"),
-        "/system/fonts/NotoSansDevanagari-Regular.ttf",
-        "/system/fonts/NotoSansDevanagariUI-Regular.ttf",
-        "/system/fonts/NotoSerifDevanagari-Regular.ttf",
-        "/system/fonts/DroidSansDevanagari-Regular.ttf",
-    ]
-    return _find_first_font(candidates)
-
-
-def _find_english_font():
-    base = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
-    cwd = os.getcwd()
-    app_d = _app_dir()
-    candidates = [
-        "english.ttf",
-        "NotoSans-Regular.ttf",
-        "Roboto-Regular.ttf",
-        "assets/english.ttf",
-        "assets/NotoSans-Regular.ttf",
-        os.path.join(base, "english.ttf"),
-        os.path.join(base, "NotoSans-Regular.ttf"),
-        os.path.join(base, "Roboto-Regular.ttf"),
-        os.path.join(app_d, "english.ttf"),
-        os.path.join(app_d, "NotoSans-Regular.ttf"),
-        os.path.join(cwd, "english.ttf"),
-        os.path.join(cwd, "NotoSans-Regular.ttf"),
-        os.path.join(base, "assets", "english.ttf"),
-        os.path.join(base, "assets", "NotoSans-Regular.ttf"),
-        "/system/fonts/Roboto-Regular.ttf",
-        "/system/fonts/NotoSans-Regular.ttf",
-        "/system/fonts/DroidSans.ttf",
-    ]
-    return _find_first_font(candidates)
-
-
-HINDI_FONT = _find_hindi_font()
-ENGLISH_FONT = _find_english_font()
-
-HINDI_FONT_NAME = "Roboto"
-ENGLISH_FONT_NAME = "Roboto"
-FONT_READY = False
-
-if HINDI_FONT:
-    try:
-        LabelBase.register(name="RedxHindi", fn_regular=HINDI_FONT)
-        HINDI_FONT_NAME = "RedxHindi"
-        FONT_READY = True
-    except Exception:
-        HINDI_FONT_NAME = "Roboto"
-
-if ENGLISH_FONT:
-    try:
-        LabelBase.register(name="RedxEnglish", fn_regular=ENGLISH_FONT)
-        ENGLISH_FONT_NAME = "RedxEnglish"
-        FONT_READY = True
-    except Exception:
-        ENGLISH_FONT_NAME = "Roboto"
-
-if HINDI_FONT_NAME == "RedxHindi" and ENGLISH_FONT_NAME == "Roboto":
-    ENGLISH_FONT_NAME = "RedxHindi"
-elif ENGLISH_FONT_NAME == "RedxEnglish" and HINDI_FONT_NAME == "Roboto":
-    HINDI_FONT_NAME = "RedxEnglish"
-
-
-def _strip_markdown_noise(text):
-    t = str(text or "")
-    t = re.sub(r"\[मीडिया:[^\]]*\]", "", t)
-    t = re.sub(r"(?im)^attached media:.*$", "", t)
-    t = re.sub(r"\*+", "", t)
-    t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)
-    t = re.sub(r"`{1,3}", "", t)
-    t = re.sub(r"[,\;]+", " ", t)
-    t = re.sub(r"[ \t]{2,}", " ", t)
-    return t.strip()
-
-
-def _ui_safe_text(text):
-    raw = _strip_markdown_noise(str(text or ""))
-    for bad in ("\ufffd", "□", "▯", "☒", "✗", "✘", "×"):
-        raw = raw.replace(bad, "")
-    return _safe_call(RedxChip.sanitize_text, raw) or raw
-
-
-def _to_mixed_markup(text):
-    clean = _ui_safe_text(text)
-    if not clean:
-        return ""
-    if HINDI_FONT_NAME == ENGLISH_FONT_NAME:
-        return escape_markup(clean)
-
-    parts = []
-    idx = 0
-    n = len(clean)
-    while idx < n:
-        is_dev = "\u0900" <= clean[idx] <= "\u097F"
-        end = idx + 1
-        while end < n and (("\u0900" <= clean[end] <= "\u097F") == is_dev):
-            end += 1
-        chunk = escape_markup(clean[idx:end])
-        font_tag = HINDI_FONT_NAME if is_dev else ENGLISH_FONT_NAME
-        parts.append(f"[font={font_tag}]{chunk}[/font]")
-        idx = end
-    return "".join(parts)
-
-
-def _apply_mixed_label_text(widget, text):
-    clean = _ui_safe_text(text)
-    widget.font_name = ENGLISH_FONT_NAME
-    if HINDI_FONT_NAME != ENGLISH_FONT_NAME:
-        widget.markup = True
-        widget.text = _to_mixed_markup(clean)
-    else:
-        widget.markup = False
-        widget.text = clean
-
-
-def _friendly_media_name(raw_name, kind="photo", idx=1):
-    k = "video" if str(kind or "").lower() == "video" else "photo"
-    ext = ".mp4" if k == "video" else ".jpg"
-    raw_s = str(raw_name or "").strip()
-    if raw_s.startswith("content://"):
-        raw_s = raw_s.split("/")[-1].split("?")[0]
-    base_clean = _safe_call(RedxChip.clean_media_name, raw_s) or raw_s
-    base_clean = re.sub(r"\.(jpg|jpeg|png|webp|mp4|mov|mkv|avi|3gp|webm|m4v)$", "", str(base_clean), flags=re.I).strip("._- ")
-    if not base_clean or re.fullmatch(r"\d+", base_clean):
-        return f"{k}{idx}{ext}" if idx > 1 else f"{k}{ext}"
-    return f"{base_clean[:28]}{ext}"
-
-
-def _format_bytes_human(num_bytes):
-    try:
-        b = int(num_bytes or 0)
-        if b <= 0:
-            return ""
-        if b >= 1024 * 1024 * 1024:
-            return f"{b / (1024 ** 3):.2f} GB"
-        if b >= 1024 * 1024:
-            return f"{b / (1024 ** 2):.1f} MB"
-        return f"{max(1, b // 1024)} KB"
-    except Exception:
-        return ""
-
-
-def _format_duration_human(duration_ms):
-    try:
-        ms = int(duration_ms or 0)
-        if ms <= 0:
-            return ""
-        sec = max(1, int(round(ms / 1000.0)))
-        mins, rem = divmod(sec, 60)
-        hrs, rem_m = divmod(mins, 60)
-        if hrs > 0:
-            return f"{hrs}:{rem_m:02d}:{rem:02d}"
-        return f"{mins}:{rem:02d}"
-    except Exception:
-        return ""
-
-
-def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
-    """Copy photo/video file into app cache so bridge/editing/animation modules have file access without heavy RAM spikes."""
-    ref_s = str(media_ref or "").strip()
-    if not ref_s:
-        return "", 0
-    if ref_s.startswith("file://"):
-        ref_s = ref_s[7:]
-
-    if os.path.isfile(ref_s) and os.path.getsize(ref_s) > 0:
-        return ref_s, os.path.getsize(ref_s)
-
-    if not ref_s.startswith("content://"):
-        return ref_s, 0
-
-    try:
-        cache_dir = os.path.join(_app_dir(), "media_cache")
-        os.makedirs(cache_dir, exist_ok=True)
-        k = "video" if str(kind or "").lower() == "video" else "photo"
-        ext = ".mp4" if k == "video" else ".jpg"
-        safe_base = re.sub(r"[^A-Za-z0-9._-]", "_", str(display_name or k))[:24] or k
-        if not safe_base.lower().endswith(ext):
-            safe_base = f"{safe_base}{ext}"
-        out_path = os.path.join(cache_dir, f"{int(time.time() * 1000)}_{safe_base}")
-
-        if HAS_ANDROID and autoclass:
-            act = _get_android_activity()
-            if act:
-                Uri = autoclass("android.net.Uri")
-                cr = act.getContentResolver()
-                u_obj = Uri.parse(ref_s)
-                in_stream = cr.openInputStream(u_obj)
-                if in_stream:
-                    j_buf = _make_java_byte_array(32768)
-                    try:
-                        FileOutputStream = autoclass("java.io.FileOutputStream")
-                        fos = FileOutputStream(out_path)
-                        try:
-                            if j_buf is not None:
-                                while True:
-                                    n_read = in_stream.read(j_buf)
-                                    if n_read is None or int(n_read) <= 0:
-                                        break
-                                    fos.write(j_buf, 0, int(n_read))
-                            else:
-                                while True:
-                                    b_val = in_stream.read()
-                                    if b_val is None or int(b_val) < 0:
-                                        break
-                                    fos.write(int(b_val))
-                            fos.flush()
-                        finally:
-                            _safe_call(fos.close)
-                    finally:
-                        _safe_call(in_stream.close)
-                    if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
-                        return out_path, os.path.getsize(out_path)
-                    if os.path.exists(out_path):
-                        _safe_call(os.remove, out_path)
-    except Exception as e:
-        _log_crash("MATERIALIZE_MEDIA", e)
-
-    return ref_s, 0
-
-
-def _extract_video_frames_per_second(video_ref, display_name="video", max_seconds=MAX_SECOND_FRAMES):
-    """वीडियो के हर सेकंड (1s, 2s, 3s...) के फ़्रेम निकालकर {sec, path} की सूची देता है।"""
-    frames = []
-    real_p = str(video_ref or "").strip()
-    if real_p.startswith("file://"):
-        real_p = real_p[7:]
-    if not real_p or not (HAS_ANDROID and autoclass):
-        return frames
-
-    retriever = None
-    try:
-        MediaMetadataRetriever = autoclass("android.media.MediaMetadataRetriever")
-        retriever = MediaMetadataRetriever()
-        if real_p.startswith("content://"):
-            act = _get_android_activity()
-            if not act:
-                return frames
-            Uri = autoclass("android.net.Uri")
-            retriever.setDataSource(act.getApplicationContext(), Uri.parse(real_p))
-        elif os.path.isfile(real_p) and os.path.getsize(real_p) > 0:
-            retriever.setDataSource(real_p)
-        else:
-            return frames
-
-        dur_raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-        dur_ms = int(float(dur_raw)) if dur_raw else 0
-        total_sec = max(1, int(dur_ms // 1000))
-        sec_limit = min(int(max_seconds), total_sec)
-
-        thumb_dir = os.path.join(_app_dir(), "media_thumbs")
-        os.makedirs(thumb_dir, exist_ok=True)
-        safe_nm = re.sub(r"[^A-Za-z0-9._-]", "_", str(display_name or "vid"))[:18] or "vid"
-        CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
-        FileOutputStream = autoclass("java.io.FileOutputStream")
-
-        for sec_idx in range(sec_limit):
-            seek_us = sec_idx * 1_000_000
-            bmp = None
-            try:
-                bmp = retriever.getFrameAtTime(seek_us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                if bmp is None:
-                    bmp = retriever.getFrameAtTime(seek_us)
-                if bmp is not None:
-                    frame_out = os.path.join(thumb_dir, f"sec_{int(time.time() * 1000)}_{sec_idx}_{safe_nm}.jpg")
-                    fos = FileOutputStream(frame_out)
-                    try:
-                        bmp.compress(CompressFormat.JPEG, 76, fos)
-                        fos.flush()
-                    finally:
-                        _safe_call(fos.close)
-                        _safe_call(bmp.recycle)
-                    if _valid_local_image(frame_out):
-                        frames.append({"sec": sec_idx, "path": frame_out})
-            except Exception:
-                if bmp is not None:
-                    _safe_call(bmp.recycle)
-    except Exception as e:
-        _log_crash("EXTRACT_SEC_FRAMES", e)
-    finally:
-        if retriever is not None:
-            _safe_call(retriever.release)
-
-    return frames
-
-
-def _inspect_video_full_access(video_ref, display_name="video"):
-    """Extract duration, resolution, size, and every-second preview frames for inspection, editing, and animation."""
-    info = {
-        "duration_ms": 0,
-        "duration_label": "",
-        "width": 0,
-        "height": 0,
-        "resolution_label": "",
-        "thumb_path": "",
-        "frame_paths": [],
-        "second_frames": [],
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>REDX</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
     }
-    real_p = str(video_ref or "").strip()
-    if real_p.startswith("file://"):
-        real_p = real_p[7:]
-    if not real_p or not (HAS_ANDROID and autoclass):
-        return info
-
-    retriever = None
-    try:
-        MediaMetadataRetriever = autoclass("android.media.MediaMetadataRetriever")
-        retriever = MediaMetadataRetriever()
-        if real_p.startswith("content://"):
-            act = _get_android_activity()
-            if not act:
-                return info
-            Uri = autoclass("android.net.Uri")
-            retriever.setDataSource(act.getApplicationContext(), Uri.parse(real_p))
-        elif os.path.isfile(real_p) and os.path.getsize(real_p) > 0:
-            retriever.setDataSource(real_p)
-        else:
-            return info
-
-        dur_raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-        w_raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
-        h_raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-
-        dur_ms = int(float(dur_raw)) if dur_raw else 0
-        w_px = int(float(w_raw)) if w_raw else 0
-        h_px = int(float(h_raw)) if h_raw else 0
-
-        info["duration_ms"] = max(0, dur_ms)
-        info["duration_label"] = _format_duration_human(dur_ms)
-        info["width"] = max(0, w_px)
-        info["height"] = max(0, h_px)
-        if w_px > 0 and h_px > 0:
-            info["resolution_label"] = f"{w_px}x{h_px}"
-    except Exception as e:
-        _log_crash("INSPECT_VIDEO", e)
-    finally:
-        if retriever is not None:
-            _safe_call(retriever.release)
-
-    sec_list = _extract_video_frames_per_second(real_p, display_name=display_name, max_seconds=MAX_SECOND_FRAMES)
-    if sec_list:
-        info["second_frames"] = sec_list
-        info["frame_paths"] = [item["path"] for item in sec_list if _valid_local_image(item.get("path"))]
-        if info["frame_paths"]:
-            info["thumb_path"] = info["frame_paths"][0]
-
-    return info
-
-
-def _save_file_to_android_gallery(src_path, media_kind="photo"):
-    if not _valid_file(src_path) or str(src_path).startswith("content://"):
-        return ""
-    real_src = src_path[7:] if str(src_path).startswith("file://") else src_path
-    is_vid = _is_video_ref(real_src, media_kind)
-    ext = os.path.splitext(real_src)[1].lower() or (".mp4" if is_vid else ".jpg")
-    base_nm = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(real_src)) or f"redx_out_{int(time.time())}{ext}"
-    if not base_nm.lower().endswith(ext):
-        base_nm = f"{base_nm}{ext}"
-
-    if HAS_ANDROID and autoclass:
-        act = _get_android_activity()
-        if act:
-            try:
-                BuildVersion = autoclass("android.os.Build$VERSION")
-                ContentValues = autoclass("android.content.ContentValues")
-                MediaStore = autoclass("android.provider.MediaStore")
-                Environment = autoclass("android.os.Environment")
-
-                cr = act.getContentResolver()
-                mime = "video/mp4" if is_vid else ("image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg"))
-
-                if int(BuildVersion.SDK_INT) >= 29:
-                    MediaCollection = MediaStore.Video.Media if is_vid else MediaStore.Images.Media
-                    rel_dir = os.path.join(Environment.DIRECTORY_MOVIES if is_vid else Environment.DIRECTORY_PICTURES, "REDX")
-                    cv = ContentValues()
-                    cv.put(MediaStore.MediaColumns.DISPLAY_NAME, base_nm)
-                    cv.put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                    cv.put(MediaStore.MediaColumns.RELATIVE_PATH, rel_dir)
-                    cv.put(MediaStore.MediaColumns.IS_PENDING, 1)
-
-                    target_uri = cr.insert(MediaCollection.EXTERNAL_CONTENT_URI, cv)
-                    if target_uri:
-                        out_stream = cr.openOutputStream(target_uri)
-                        if out_stream:
-                            try:
-                                with open(real_src, "rb") as f_in:
-                                    while True:
-                                        chunk = f_in.read(524288)
-                                        if not chunk:
-                                            break
-                                        out_stream.write(chunk)
-                                out_stream.flush()
-                            finally:
-                                _safe_call(out_stream.close)
-                        cv.clear()
-                        cv.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                        cr.update(target_uri, cv, None, None)
-                        return str(target_uri.toString())
-                else:
-                    base_pub = Environment.getExternalStoragePublicDirectory(
-                        Environment.DIRECTORY_MOVIES if is_vid else Environment.DIRECTORY_PICTURES
-                    )
-                    pub_dir = os.path.join(str(base_pub.getAbsolutePath()), "REDX")
-                    os.makedirs(pub_dir, exist_ok=True)
-                    dst_pub = os.path.join(pub_dir, base_nm)
-                    with open(real_src, "rb") as f_in, open(dst_pub, "wb") as f_out:
-                        while True:
-                            chunk = f_in.read(524288)
-                            if not chunk:
-                                break
-                            f_out.write(chunk)
-                    if _valid_file(dst_pub):
-                        try:
-                            MediaScannerConnection = autoclass("android.media.MediaScannerConnection")
-                            MediaScannerConnection.scanFile(act.getApplicationContext(), [dst_pub], [mime], None)
-                        except Exception:
-                            pass
-                        return dst_pub
-            except Exception as e:
-                _log_crash("GALLERY_SAVE", e)
-
-    try:
-        out_dir = os.path.join(_app_dir(), "saved_media")
-        os.makedirs(out_dir, exist_ok=True)
-        dst = os.path.join(out_dir, base_nm)
-        with open(real_src, "rb") as src_f, open(dst, "wb") as dst_f:
-            while True:
-                chunk = src_f.read(524288)
-                if not chunk:
-                    break
-                dst_f.write(chunk)
-        if _valid_file(dst):
-            return dst
-    except Exception as e:
-        _log_crash("LOCAL_SAVE", e)
-    return ""
-
-
-def _open_video_player_external(video_path):
-    """वीडियो चलाने के लिए सिस्टम वीडियो प्लेयर खोलता है।"""
-    if not (HAS_ANDROID and autoclass):
-        return False
-    p = str(video_path or "").strip()
-    if not p:
-        return False
-    act = _get_android_activity()
-    if not act:
-        return False
-    try:
-        Intent = autoclass("android.content.Intent")
-        Uri = autoclass("android.net.Uri")
-        if p.startswith("content://"):
-            uri = Uri.parse(p)
-        else:
-            real_p = p[7:] if p.startswith("file://") else p
-            File = autoclass("java.io.File")
-            uri = Uri.fromFile(File(real_p))
-        intent = Intent(Intent.ACTION_VIEW)
-        intent.setDataAndType(uri, "video/*")
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
-        act.startActivity(intent)
-        return True
-    except Exception as e:
-        _log_crash("OPEN_VIDEO_PLAYER", e)
-        return False
-
-
-def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thumb_path="", meta_label="", frame_paths=None):
-    """कार्ड पर क्लिक करने पर अंदर जाने वाला व्यूअर — फ़ोटो ज़ूम, वीडियो के हर सेकंड के फ़्रेम और प्ले का विकल्प।"""
-    is_vid = _is_video_ref(media_path, media_kind)
-    resolved_p, _ = _materialize_media_to_cache(
-        media_path,
-        kind=("video" if is_vid else "photo"),
-        display_name=display_name,
-    )
-    real_p = resolved_p[7:] if str(resolved_p).startswith("file://") else resolved_p
-
-    photo_candidate = ""
-    if _valid_local_image(thumb_path):
-        rt, _ = _materialize_media_to_cache(thumb_path, kind="photo", display_name=display_name or "thumb")
-        if _valid_local_image(rt):
-            photo_candidate = rt[7:] if str(rt).startswith("file://") else rt
-    if not photo_candidate and _valid_local_image(real_p):
-        photo_candidate = real_p
-
-    box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(8), dp(8)])
-    with box.canvas.before:
-        Color(0.015, 0.018, 0.028, 1)
-        box_bg = Rectangle(pos=box.pos, size=box.size)
-    box.bind(pos=lambda inst, p: setattr(box_bg, "pos", p), size=lambda inst, s: setattr(box_bg, "size", s))
-
-    hdr_txt = display_name or (os.path.basename(str(real_p).split("?")[0]) if real_p else ("वीडियो" if is_vid else "फ़ोटो"))
-    if meta_label:
-        hdr_txt = f"{hdr_txt} • {meta_label}"
-    hdr = make_label(text=hdr_txt, font_size=12, bold=True, color=(1.0, 0.92, 0.92, 1), halign="center", size_hint_y=None, height=dp(30))
-    box.add_widget(hdr)
-
-    stage = FloatLayout(size_hint=(1, 1))
-    with stage.canvas.before:
-        Color(0.02, 0.024, 0.036, 1)
-        stage_bg = Rectangle(pos=stage.pos, size=stage.size)
-    stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
-
-    scatter = ScatterLayout(
-        size_hint=(1, 1),
-        pos_hint={"x": 0, "y": 0},
-        do_rotation=False,
-        do_translation=True,
-        do_scale=True,
-        scale_min=1.0,
-        scale_max=8.0,
-        auto_bring_to_front=False,
-    )
-    img = Image(
-        texture=None,
-        color=(1, 1, 1, 1),
-        size_hint=(1, 1),
-        pos_hint={"x": 0, "y": 0},
-        allow_stretch=True,
-        keep_ratio=True,
-    )
-    scatter.add_widget(img)
-    stage.add_widget(scatter)
-
-    banner_lbl = make_label(
-        text="वीडियो प्रिव्यू तैयार है\nनीचे 'वीडियो प्ले करें' दबाकर चलाएँ",
-        font_size=14,
-        bold=True,
-        color=(0.95, 0.85, 0.88, 1),
-        halign="center",
-        size_hint_y=None,
-        height=dp(60),
-        pos_hint={"center_x": 0.5, "center_y": 0.5},
-    )
-    banner_lbl.opacity = 0
-    stage.add_widget(banner_lbl)
-
-    def _set_stage_image(cand_path, sec_label=""):
-        scatter.scale = 1.0
-        scatter.pos = (0, 0)
-        t = _load_texture_reliable(cand_path) if cand_path else None
-        if t is not None:
-            img.texture = t
-            img.opacity = 1
-            banner_lbl.opacity = 0
-        else:
-            img.texture = None
-            img.opacity = 0
-            banner_lbl.opacity = 1
-        if sec_label:
-            hdr.text = f"{display_name or 'वीडियो'} • {sec_label}"
-
-    _set_stage_image(photo_candidate)
-    box.add_widget(stage)
-
-    valid_frames = [fp for fp in list(frame_paths or []) if _valid_local_image(fp)]
-    if is_vid and not valid_frames and _has_media_ref(real_p):
-        extracted_now = _extract_video_frames_per_second(real_p, display_name=display_name or "vid", max_seconds=MAX_SECOND_FRAMES)
-        valid_frames = [item["path"] for item in extracted_now if _valid_local_image(item.get("path"))]
-
-    if is_vid and valid_frames:
-        f_scroll = ScrollView(do_scroll_x=True, do_scroll_y=False, size_hint_y=None, height=dp(38), bar_width=dp(2))
-        f_row = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(36), spacing=dp(6))
-        f_row.bind(minimum_width=f_row.setter("width"))
-        for idx_f, fp in enumerate(valid_frames):
-            fb = PillButton(
-                text=f"{idx_f}s",
-                width=58,
-                height=34,
-                bg=(0.14, 0.17, 0.25, 1),
-                border=(0.90, 0.28, 0.36, 0.70),
-                font_size=11,
-                radius=14,
-            )
-            fb.bind(on_release=lambda b, p=fp, s_lbl=f"{idx_f}s": _set_stage_image(p, sec_label=s_lbl))
-            f_row.add_widget(fb)
-        f_scroll.add_widget(f_row)
-        box.add_widget(f_scroll)
-
-    pop = Popup(
-        title="",
-        separator_height=0,
-        content=box,
-        size_hint=(0.96, 0.88),
-        background="",
-        background_color=(0.015, 0.018, 0.028, 1),
-    )
-
-    btn_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
-    if is_vid and _has_media_ref(media_path or real_p):
-        play_btn = PillButton(
-            text="वीडियो प्ले करें",
-            height=38,
-            bg=(0.62, 0.09, 0.15, 1),
-            border=(1.0, 0.28, 0.36, 0.80),
-            font_size=12,
-            radius=16,
-        )
-        play_btn.bind(on_release=lambda b: _safe_call(_open_video_player_external, media_path or real_p))
-        btn_row.add_widget(play_btn)
-
-    close_btn = PillButton(
-        text="बंद",
-        height=38,
-        bg=(0.25, 0.10, 0.15, 1),
-        border=(0.95, 0.25, 0.35, 0.75),
-        font_size=12,
-        radius=16,
-    )
-    close_btn.bind(on_release=lambda b: _safe_call(pop.dismiss))
-    btn_row.add_widget(close_btn)
-    box.add_widget(btn_row)
-
-    _safe_call(pop.open)
-
-
-def _is_network_available(act=None):
-    if not (HAS_ANDROID and autoclass):
-        return True
-    try:
-        activity = act or _get_android_activity()
-        if not activity:
-            return True
-        Context = autoclass("android.content.Context")
-        cm = activity.getSystemService(Context.CONNECTIVITY_SERVICE)
-        if not cm:
-            return True
-        BuildVersion = autoclass("android.os.Build$VERSION")
-        if int(BuildVersion.SDK_INT) >= 23:
-            net = cm.getActiveNetwork()
-            if net is None:
-                return False
-            caps = cm.getNetworkCapabilities(net)
-            return caps is not None
-        info = cm.getActiveNetworkInfo()
-        return bool(info and info.isConnected())
-    except Exception:
-        return True
-
-
-def _is_call_active(act=None):
-    if not (HAS_ANDROID and autoclass):
-        return False
-    try:
-        activity = act or _get_android_activity()
-        if not activity:
-            return False
-        Context = autoclass("android.content.Context")
-        AudioManager = autoclass("android.media.AudioManager")
-        am = activity.getSystemService(Context.AUDIO_SERVICE)
-        if am:
-            mode = int(am.getMode())
-            if mode in (
-                AudioManager.MODE_IN_CALL,
-                AudioManager.MODE_IN_COMMUNICATION,
-                AudioManager.MODE_RINGTONE,
-            ):
-                return True
-        try:
-            tm = activity.getSystemService(Context.TELEPHONY_SERVICE)
-            if tm and hasattr(tm, "getCallState"):
-                state = int(tm.getCallState())
-                if state != 0:
-                    return True
-        except Exception:
-            pass
-    except Exception:
-        pass
-    return False
-
-
-def _trigger_tukkun_pulse(act, duration_ms=150, amplitude=190):
-    if not (HAS_ANDROID and autoclass and act):
-        return
-    if _is_call_active(act):
-        return
-    try:
-        Context = autoclass("android.content.Context")
-        BuildVersion = autoclass("android.os.Build$VERSION")
-        vibrator = act.getSystemService(Context.VIBRATOR_SERVICE)
-        if not vibrator:
-            return
-        if hasattr(vibrator, "hasVibrator") and not vibrator.hasVibrator():
-            return
-        if int(BuildVersion.SDK_INT) >= 26:
-            VibrationEffect = autoclass("android.os.VibrationEffect")
-            amp = max(1, min(255, int(amplitude)))
-            vibrator.vibrate(VibrationEffect.createOneShot(int(duration_ms), amp))
-        else:
-            vibrator.vibrate(int(duration_ms))
-    except Exception:
-        pass
-
-
-class AndroidBackgroundNotifier:
-    CHANNEL_ID = "redx_alert_v5"
-    NOTIF_ID = 7071
-
-    def __init__(self):
-        self._wake_lock = None
-        self._channel_ready = False
-        self._notif_seq = self.NOTIF_ID
-        self._app_in_background = False
-
-    def _get_activity(self):
-        return _get_android_activity()
-
-    def set_background_state(self, is_bg: bool):
-        self._app_in_background = bool(is_bg)
-
-    def acquire_work_lock(self):
-        act = self._get_activity()
-        if not act:
-            return
-        try:
-            if self._wake_lock is None:
-                Context = autoclass("android.content.Context")
-                PowerManager = autoclass("android.os.PowerManager")
-                pm = act.getSystemService(Context.POWER_SERVICE)
-                if pm:
-                    wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "REDX:RenderWorkLock")
-                    wl.setReferenceCounted(False)
-                    self._wake_lock = wl
-            if self._wake_lock and not self._wake_lock.isHeld():
-                self._wake_lock.acquire()
-        except Exception:
-            pass
-
-    def release_work_lock(self):
-        try:
-            if self._wake_lock and self._wake_lock.isHeld():
-                self._wake_lock.release()
-        except Exception:
-            pass
-
-    def _ensure_channel(self, act, nm):
-        if self._channel_ready:
-            return
-        try:
-            BuildVersion = autoclass("android.os.Build$VERSION")
-            RingtoneManager = autoclass("android.media.RingtoneManager")
-            if int(BuildVersion.SDK_INT) >= 26:
-                AudioAttributesBuilder = autoclass("android.media.AudioAttributes$Builder")
-                AudioAttributes = autoclass("android.media.AudioAttributes")
-                attrs = (
-                    AudioAttributesBuilder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-                )
-                sound_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                NotificationChannel = autoclass("android.app.NotificationChannel")
-                NotificationManager = autoclass("android.app.NotificationManager")
-                channel = NotificationChannel(
-                    self.CHANNEL_ID,
-                    "REDX सूचना",
-                    NotificationManager.IMPORTANCE_HIGH,
-                )
-                channel.setDescription("काम पूरा होने पर सूचना")
-                channel.enableVibration(True)
-                channel.setVibrationPattern([0, 150, 80, 150])
-                if sound_uri:
-                    channel.setSound(sound_uri, attrs)
-                nm.createNotificationChannel(channel)
-            self._channel_ready = True
-        except Exception:
-            pass
-
-    def _play_alert_sound(self, act):
-        if _is_call_active(act):
-            return
-        try:
-            RingtoneManager = autoclass("android.media.RingtoneManager")
-            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            if uri:
-                rt = RingtoneManager.getRingtone(act.getApplicationContext(), uri)
-                if rt:
-                    rt.play()
-        except Exception:
-            pass
-
-    def consume_opened_notification_payload(self):
-        act = self._get_activity()
-        if not act:
-            return ""
-        try:
-            intent = act.getIntent()
-            if intent is None:
-                return ""
-            opened = bool(intent.getBooleanExtra("redx_from_notif", False))
-            payload = str(intent.getStringExtra("redx_notif_payload") or "").strip()
-            if opened or payload:
-                intent.removeExtra("redx_from_notif")
-                intent.removeExtra("redx_notif_payload")
-                return payload
-        except Exception:
-            pass
-        return ""
-
-    def notify_done(self, title="REDX", body="काम पूरा हो गया है।", is_foreground=False, payload=""):
-        if is_foreground and not self._app_in_background:
-            return
-        act = self._get_activity()
-        if not act:
-            return
-        try:
-            Context = autoclass("android.content.Context")
-            Intent = autoclass("android.content.Intent")
-            PendingIntent = autoclass("android.app.PendingIntent")
-            BuildVersion = autoclass("android.os.Build$VERSION")
-            Notification = autoclass("android.app.Notification")
-            RingtoneManager = autoclass("android.media.RingtoneManager")
-
-            nm = act.getSystemService(Context.NOTIFICATION_SERVICE)
-            if not nm:
-                return
-            self._ensure_channel(act, nm)
-
-            self._notif_seq += 1
-            nid = int(self._notif_seq)
-
-            open_intent = Intent(act, act.getClass())
-            open_intent.setAction(Intent.ACTION_MAIN)
-            open_intent.addCategory(Intent.CATEGORY_LAUNCHER)
-            open_intent.setFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                | Intent.FLAG_ACTIVITY_CLEAR_TOP
-            )
-            open_intent.putExtra("redx_from_notif", True)
-            if payload:
-                open_intent.putExtra("redx_notif_payload", str(payload))
-
-            pi_flags = PendingIntent.FLAG_UPDATE_CURRENT
-            if int(BuildVersion.SDK_INT) >= 23:
-                pi_flags |= PendingIntent.FLAG_IMMUTABLE
-            pi = PendingIntent.getActivity(act, nid, open_intent, pi_flags)
-
-            app_info = act.getApplicationInfo()
-            icon_id = getattr(app_info, "icon", 0) or 17301659
-            sound_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-            if int(BuildVersion.SDK_INT) >= 26:
-                builder = Notification.Builder(act, self.CHANNEL_ID)
-            else:
-                builder = Notification.Builder(act)
-                if sound_uri:
-                    builder.setSound(sound_uri)
-                builder.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE)
-                builder.setPriority(Notification.PRIORITY_HIGH)
-
-            safe_title = _ui_safe_text(title) or "REDX"
-            safe_body = _ui_safe_text(body) or "काम पूरा हो गया है।"
-            builder.setSmallIcon(icon_id)
-            builder.setContentTitle(safe_title)
-            builder.setContentText(safe_body)
-            builder.setStyle(Notification.BigTextStyle().bigText(safe_body))
-            builder.setContentIntent(pi)
-            builder.setAutoCancel(True)
-
-            notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
-            nm.notify(nid, notif)
-            self._play_alert_sound(act)
-            _trigger_tukkun_pulse(act, duration_ms=150, amplitude=190)
-        except Exception:
-            pass
-
-
-def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), halign="left", size_hint_y=None, height=None):
-    shown = _ui_safe_text(text)
-    use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
-    kw = {
-        "text": _to_mixed_markup(shown) if use_markup else shown,
-        "markup": use_markup,
-        "font_size": dp(font_size),
-        "bold": bold,
-        "color": color,
-        "halign": halign,
-        "valign": "middle",
-        "size_hint_y": size_hint_y,
+    body {
+      background-color: #090a0f;
+      color: #f4f6fb;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
     }
-    if height is not None:
-        kw["height"] = height
-    if FONT_READY:
-        kw["font_name"] = ENGLISH_FONT_NAME
-    lbl = Label(**kw)
-    lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), s[1] if size_hint_y is not None else None)))
-    return lbl
+    /* टॉप हेडर */
+    header {
+      height: 54px;
+      padding: 0 14px;
+      background: #0e1017;
+      border-bottom: 1px solid rgba(255, 56, 76, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .brand {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand span {
+      color: #ff2e44;
+    }
+    .pill-btn {
+      background: #171a24;
+      color: #f4f6fb;
+      border: 1px solid rgba(255, 64, 88, 0.55);
+      border-radius: 18px;
+      padding: 6px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .pill-btn.danger {
+      background: #7a111f;
+      border-color: #ff4458;
+    }
 
+    /* चैट फ़ीड */
+    #feed {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .msg {
+      max-width: 86%;
+      padding: 10px 14px;
+      border-radius: 18px;
+      font-size: 15px;
+      line-height: 1.5;
+      word-wrap: break-word;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: #16233d;
+      border: 1px solid rgba(86, 140, 230, 0.55);
+      color: #ffffff;
+    }
+    .msg.bot {
+      align-self: flex-start;
+      background: #12151f;
+      border: 1px solid rgba(255, 56, 76, 0.35);
+      color: #eef1f8;
+    }
+    .media-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .media-card {
+      width: 140px;
+      border-radius: 12px;
+      overflow: hidden;
+      background: #0b0d14;
+      border: 1px solid rgba(255, 64, 88, 0.5);
+      cursor: pointer;
+    }
+    .media-card img,
+    .media-card video {
+      width: 100%;
+      height: 110px;
+      object-fit: cover;
+      display: block;
+    }
+    .media-meta {
+      padding: 4px 6px;
+      font-size: 11px;
+      color: #ffb8c0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
-class PillButton(Button):
-    def __init__(self, text="", width=None, height=38, bg=(0.14, 0.16, 0.22, 1), border=(0.30, 0.38, 0.52, 0.55), fg=(0.97, 0.98, 1.0, 1), font_size=13, radius=19, **kwargs):
-        shown = _ui_safe_text(text)
-        use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
-        kw = {
-            "text": _to_mixed_markup(shown) if use_markup else shown,
-            "markup": use_markup,
-            "size_hint": (None, None) if width is not None else (1, None),
-            "height": dp(height),
-            "background_normal": "",
-            "background_down": "",
-            "background_color": (0, 0, 0, 0),
-            "color": fg,
-            "font_size": dp(font_size),
-            "bold": True,
+    /* अटैचमेंट ट्रे */
+    #attach-tray {
+      display: none;
+      padding: 8px 12px;
+      background: #0d1018;
+      border-top: 1px solid rgba(255, 56, 76, 0.25);
+      gap: 8px;
+      overflow-x: auto;
+      flex-shrink: 0;
+    }
+    .chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #161b29;
+      border: 1px solid rgba(255, 64, 88, 0.65);
+      border-radius: 12px;
+      padding: 6px 10px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .chip button {
+      background: #9e1424;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 2px 6px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    /* नीचे का इनपुट बार */
+    .composer-wrap {
+      padding: 8px 10px 12px;
+      background: #090a0f;
+      flex-shrink: 0;
+    }
+    .composer {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #12151f;
+      border: 1px solid rgba(255, 56, 76, 0.55);
+      border-radius: 24px;
+      padding: 6px 8px;
+    }
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 64, 88, 0.6);
+      background: #221017;
+      color: #ffffff;
+      font-size: 18px;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .icon-btn.mic {
+      background: #181b26;
+      border-color: rgba(110, 130, 170, 0.5);
+      font-size: 13px;
+    }
+    .icon-btn.mic.listening {
+      background: #a81426;
+      border-color: #ff5568;
+    }
+    #prompt-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: #ffffff;
+      font-size: 15px;
+      padding: 6px;
+      min-width: 0;
+    }
+    #send-btn {
+      height: 38px;
+      padding: 0 16px;
+      border-radius: 19px;
+      border: 1px solid #ff475b;
+      background: #9e1424;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    /* फुलस्क्रीन मीडिया और 1s वीडियो फ़्रेम व्यूअर */
+    #viewer-modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 7, 12, 0.96);
+      z-index: 999;
+      flex-direction: column;
+      padding: 14px;
+    }
+    #viewer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #ffccd2;
+    }
+    #viewer-stage {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    #viewer-stage img,
+    #viewer-stage video {
+      max-width: 100%;
+      max-height: 100%;
+      border-radius: 12px;
+    }
+    #frame-strip {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 8px 0;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="brand">RED<span>X</span></div>
+    <div style="display:flex; gap:8px;">
+      <button class="pill-btn" onclick="clearChat()">नई चैट</button>
+      <button class="pill-btn danger" id="stop-btn" onclick="toggleSpeech()">Stop</button>
+    </div>
+  </header>
+
+  <main id="feed">
+    <div class="msg bot">REDX तैयार है। नीचे + दबाकर फ़ोटो या वीडियो चुनें, या बोलकर/लिखकर कमांड दें।</div>
+  </main>
+
+  <div id="attach-tray"></div>
+
+  <!-- फ़ोटो और वीडियो फुल एक्सेस इनपुट -->
+  <input
+    type="file"
+    id="media-picker"
+    accept="image/*,video/*"
+    multiple
+    style="display:none;"
+    onchange="handleFilesSelected(this.files)"
+  />
+
+  <div class="composer-wrap">
+    <div class="composer">
+      <button class="icon-btn" title="फ़ोटो/वीडियो जोड़ें" onclick="document.getElementById('media-picker').click()">+</button>
+      <input type="text" id="prompt-input" placeholder="यहाँ लिखें..." onkeydown="if(event.key==='Enter') sendMessage()" />
+      <button class="icon-btn mic" id="mic-btn" title="बोलें" onclick="startVoice()">Mic</button>
+      <button id="send-btn" onclick="sendMessage()">Send</button>
+    </div>
+  </div>
+
+  <!-- इनर व्यूअर (फ़ोटो ज़ूम + वीडियो हर सेकंड के फ़्रेम) -->
+  <div id="viewer-modal">
+    <div id="viewer-header">
+      <span id="viewer-title">प्रिव्यू</span>
+      <button class="pill-btn danger" onclick="closeViewer()">बंद</button>
+    </div>
+    <div id="viewer-stage"></div>
+    <div id="frame-strip"></div>
+  </div>
+
+  <script>
+    let pendingFiles = [];
+    let isPaused = false;
+
+    function handleFilesSelected(fileList) {
+      const files = Array.from(fileList || []);
+      for (const f of files) {
+        if (pendingFiles.length >= 16) break;
+        const isVideo = f.type.startsWith("video/");
+        const url = URL.createObjectURL(f);
+        pendingFiles.push({
+          file: f,
+          name: f.name,
+          kind: isVideo ? "video" : "photo",
+          url: url,
+          sizeMB: (f.size / (1024 * 1024)).toFixed(1) + " MB"
+        });
+      }
+      document.getElementById("media-picker").value = "";
+      renderAttachTray();
+    }
+
+    function renderAttachTray() {
+      const tray = document.getElementById("attach-tray");
+      tray.innerHTML = "";
+      if (!pendingFiles.length) {
+        tray.style.display = "none";
+        return;
+      }
+      tray.style.display = "flex";
+      pendingFiles.forEach((item, idx) => {
+        const chip = document.createElement("div");
+        chip.className = "chip";
+        chip.innerHTML = `<span>${item.kind === "video" ? "Video" : "Photo"} • ${item.name.slice(0, 14)}</span>`;
+        const rm = document.createElement("button");
+        rm.textContent = "हटाएँ";
+        rm.onclick = () => {
+          pendingFiles.splice(idx, 1);
+          renderAttachTray();
+        };
+        chip.appendChild(rm);
+        tray.appendChild(chip);
+      });
+    }
+
+    function pushBubble(text, isUser, attachments = []) {
+      const feed = document.getElementById("feed");
+      const box = document.createElement("div");
+      box.className = "msg " + (isUser ? "user" : "bot");
+
+      if (attachments.length) {
+        const grid = document.createElement("div");
+        grid.className = "media-grid";
+        attachments.forEach(att => {
+          const card = document.createElement("div");
+          card.className = "media-card";
+          card.onclick = () => openInnerViewer(att);
+          if (att.kind === "video") {
+            card.innerHTML = `<video src="${att.url}" muted preload="metadata"></video><div class="media-meta">VIDEO • ${att.name}</div>`;
+          } else {
+            card.innerHTML = `<img src="${att.url}" alt="${att.name}" /><div class="media-meta">PHOTO • ${att.sizeMB}</div>`;
+          }
+          grid.appendChild(card);
+        });
+        box.appendChild(grid);
+      }
+
+      if (text) {
+        const p = document.createElement("div");
+        p.textContent = text;
+        box.appendChild(p);
+      }
+
+      feed.appendChild(box);
+      feed.scrollTop = feed.scrollHeight;
+
+      if (!isUser && text) {
+        speakHindi(text);
+      }
+    }
+
+    function sendMessage() {
+      const inp = document.getElementById("prompt-input");
+      const text = inp.value.trim();
+      if (!text && !pendingFiles.length) return;
+
+      const sentMedia = [...pendingFiles];
+      pendingFiles = [];
+      renderAttachTray();
+      inp.value = "";
+
+      pushBubble(text, true, sentMedia);
+
+      setTimeout(() => {
+        let reply = "इनपुट मिल गया है। आगे क्या करना है?";
+        if (sentMedia.length) {
+          const photos = sentMedia.filter(x => x.kind === "photo").length;
+          const videos = sentMedia.filter(x => x.kind === "video").length;
+          reply = `${photos} फ़ोटो और ${videos} वीडियो एक्सेस हो गए हैं। कार्ड पर टैप करके हर सेकंड के फ़्रेम या प्रिव्यू देख सकते हैं।`;
+        } else if (text) {
+          reply = `REDX: "${text}" पर काम शुरू है।`;
         }
-        if width is not None:
-            kw["width"] = dp(width)
-        if FONT_READY:
-            kw["font_name"] = ENGLISH_FONT_NAME
-        super().__init__(**kw, **kwargs)
-        self._bg_col = list(bg)
-        self._bd_col = list(border)
-        self._rad = dp(radius)
-        with self.canvas.before:
-            Color(*self._bg_col)
-            self._r_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[self._rad])
-            Color(*self._bd_col)
-            self._r_bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, self._rad), width=dp(1))
-        self.bind(pos=self._sync_pill, size=self._sync_pill)
-
-    def set_label(self, new_text):
-        _apply_mixed_label_text(self, new_text)
-
-    def _sync_pill(self, *args):
-        try:
-            self._r_bg.pos = self.pos
-            self._r_bg.size = self.size
-            self._r_bd.rounded_rectangle = (self.x, self.y, self.width, self.height, self._rad)
-        except Exception:
-            pass
-
-
-class FloatingDots(FloatLayout):
-    def __init__(self, **kwargs):
-        super().__init__(
-            size_hint=(None, None),
-            size=(dp(96), dp(36)),
-            **kwargs,
-        )
-        self._phase = 0.0
-        self._dot_items = []
-        with self.canvas:
-            for _ in range(3):
-                col = Color(1.0, 0.24, 0.34, 1.0)
-                ell = Ellipse(pos=self.pos, size=(dp(10), dp(10)))
-                self._dot_items.append((col, ell))
-
-        self.bind(pos=self._update_dots, size=self._update_dots)
-        self._ev = Clock.schedule_interval(self._tick, 0.03)
-
-    def _update_dots(self, *args):
-        self._tick(0)
-
-    def _tick(self, dt):
-        try:
-            self._phase += 0.24
-            base_x = self.x + dp(16)
-            spacing = dp(24)
-            base_y = self.y + dp(12)
-            for idx, (col, ell) in enumerate(self._dot_items):
-                wave = math.sin(self._phase - idx * 0.95)
-                norm = max(0.0, wave)
-                r = dp(9 + norm * 4)
-                x = base_x + idx * spacing + (dp(10) - r) * 0.5
-                y = base_y + norm * dp(8)
-                ell.pos = (x, y)
-                ell.size = (r, r)
-                col.rgba = (1.0, 0.22 + 0.35 * norm, 0.32 + 0.35 * norm, 0.38 + 0.62 * norm)
-        except Exception:
-            pass
-
-    def stop_spin(self):
-        if getattr(self, "_ev", None):
-            _safe_call(self._ev.cancel)
-            self._ev = None
-
-    def on_parent(self, widget, parent):
-        if parent is None:
-            self.stop_spin()
-
-
-if HAS_ANDROID and autoclass:
-    class _TtsInitListener(PythonJavaClass):
-        __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
-        __javacontext__ = "app"
-
-        def __init__(self, on_ready):
-            super().__init__()
-            self._on_ready = on_ready
-
-        @java_method("(I)V")
-        def onInit(self, status):
-            if callable(self._on_ready):
-                Clock.schedule_once(lambda dt, st=status: self._on_ready(st), 0)
-
-    class _TtsUtteranceListener(PythonJavaClass):
-        __javainterfaces__ = ["android/speech/tts/UtteranceProgressListener"]
-        __javacontext__ = "app"
-
-        def __init__(self, callback):
-            super().__init__()
-            self._callback = callback
-
-        @java_method("(Ljava/lang/String;)V")
-        def onStart(self, utteranceId):
-            pass
-
-        @java_method("(Ljava/lang/String;)V")
-        def onDone(self, utteranceId):
-            if callable(self._callback):
-                Clock.schedule_once(lambda dt: self._callback(), 0)
-
-        @java_method("(Ljava/lang/String;)V")
-        def onError(self, utteranceId):
-            if callable(self._callback):
-                Clock.schedule_once(lambda dt: self._callback(), 0)
-else:
-    _TtsInitListener = None
-    _TtsUtteranceListener = None
-
-
-class HindiSpeaker:
-    def __init__(self, on_done_chunk=None):
-        self._tts = None
-        self._ready = False
-        self._pending_msg = ""
-        self._pending_auto_next = True
-        self._on_done_chunk = on_done_chunk
-        self._timer = None
-        self._listener = None
-        self._init_listener = None
-        self._setup()
-
-    def _on_tts_ready(self, status):
-        try:
-            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-            Locale = autoclass("java.util.Locale")
-            if status == TextToSpeech.SUCCESS and self._tts is not None:
-                res = _safe_call(self._tts.setLanguage, Locale("hi", "IN"))
-                if res in (TextToSpeech.LANG_MISSING_DATA, TextToSpeech.LANG_NOT_SUPPORTED):
-                    _safe_call(self._tts.setLanguage, Locale.getDefault())
-                if _TtsUtteranceListener is not None and callable(self._on_done_chunk):
-                    try:
-                        self._listener = _TtsUtteranceListener(self._on_done_chunk)
-                        self._tts.setOnUtteranceProgressListener(self._listener)
-                    except Exception:
-                        self._listener = None
-                self._ready = True
-                if self._pending_msg:
-                    msg = self._pending_msg
-                    auto_n = self._pending_auto_next
-                    self._pending_msg = ""
-                    self.speak_chunk(msg, auto_next=auto_n)
-            else:
-                self._ready = False
-        except Exception:
-            self._ready = False
-
-    def _setup(self):
-        if not (HAS_ANDROID and autoclass):
-            return
-        try:
-            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-            ctx = _get_android_activity()
-            if not ctx:
-                return
-            if _TtsInitListener is not None:
-                self._init_listener = _TtsInitListener(self._on_tts_ready)
-                self._tts = TextToSpeech(ctx, self._init_listener)
-            else:
-                self._tts = TextToSpeech(ctx, None)
-                self._ready = True
-        except Exception:
-            self._tts = None
-            self._ready = False
-
-    def speak_chunk(self, text, auto_next=True):
-        if self._timer:
-            _safe_call(self._timer.cancel)
-            self._timer = None
-
-        if _is_call_active():
-            return
-
-        msg = " ".join(_ui_safe_text(text).split()).strip()
-        if not msg:
-            return
-
-        if self._tts is None:
-            self._setup()
-
-        if not self._ready and self._tts is not None:
-            self._pending_msg = msg[:1200]
-            self._pending_auto_next = bool(auto_next)
-            if auto_next and callable(self._on_done_chunk):
-                est_seconds = max(2.2, min(14.0, len(msg) / 14.0))
-                self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
-            return
-
-        if self._ready and self._tts is not None:
-            try:
-                TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                spoken_part = msg[:1200]
-                self._tts.speak(spoken_part, TextToSpeech.QUEUE_ADD, None, f"redx_{int(time.time() * 1000)}")
-            except Exception:
-                _safe_call(self._tts.speak, msg[:1200], 1, None)
-
-        if auto_next and callable(self._on_done_chunk):
-            est_seconds = max(2.2, min(14.0, len(msg) / 14.0))
-            self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
-
-    def stop(self):
-        self._pending_msg = ""
-        if self._timer:
-            _safe_call(self._timer.cancel)
-            self._timer = None
-        if self._tts is not None:
-            _safe_call(self._tts.stop)
-
-    def shutdown(self):
-        self.stop()
-        if self._tts is not None:
-            _safe_call(self._tts.stop)
-            _safe_call(self._tts.shutdown)
-            self._tts = None
-            self._ready = False
-
-
-class RoundedCard(BoxLayout):
-    def __init__(self, bg_color=(0.08, 0.09, 0.13, 1), border_color=(0.28, 0.36, 0.50, 0.50), radius=18, **kwargs):
-        super().__init__(**kwargs)
-        self._radius = dp(radius)
-        with self.canvas.before:
-            Color(*bg_color)
-            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[self._radius])
-            Color(*border_color)
-            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, self._radius), width=dp(1))
-        self.bind(pos=self._sync, size=self._sync)
-
-    def _sync(self, *args):
-        try:
-            self._bg.pos = self.pos
-            self._bg.size = self.size
-            self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, self._radius)
-        except Exception:
-            pass
-
-
-class CopyableBubbleLabel(Label):
-    def __init__(self, copy_text="", **kwargs):
-        super().__init__(**kwargs)
-        self._copy_text = _ui_safe_text(copy_text)
-        self._press_ts = 0.0
-
-    def on_touch_down(self, touch):
-        if self.collide_point(*touch.pos):
-            self._press_ts = time.time()
-        return super().on_touch_down(touch)
-
-    def on_touch_up(self, touch):
-        if self.collide_point(*touch.pos) and self._press_ts > 0:
-            held = time.time() - self._press_ts
-            self._press_ts = 0.0
-            if held >= 0.40 and self._copy_text:
-                _safe_call(Clipboard.copy, self._copy_text)
-                return True
-        self._press_ts = 0.0
-        return super().on_touch_up(touch)
-
-
-class TappablePhotoCard(BoxLayout):
-    """चैट स्क्रीन पर फ़ोटो कार्ड — canvas पर सीधे टेक्सचर ड्रॉ करता है और क्लिक पर अंदर ज़ूम व्यूअर खोलता है।"""
-
-    def __init__(self, photo_path="", display_name="", size_label="", height_dp=196, **kwargs):
-        super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(0), **kwargs)
-        self._photo_path = photo_path
-        self._display_name = display_name
-        self._size_label = size_label
-        self._touch_down_pos = None
-        self._tex = None
-
-        with self.canvas.before:
-            Color(0.06, 0.08, 0.13, 1)
-            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
-            Color(0.35, 0.65, 0.98, 0.78)
-            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
-
-        with self.canvas.after:
-            self._photo_color = Color(1, 1, 1, 1)
-            self._photo_rect = Rectangle(pos=self.pos, size=(0, 0), texture=None)
-
-        self.bind(pos=self._sync_all, size=self._sync_all)
-
-        resolved_p, _ = _materialize_media_to_cache(photo_path, kind="photo", display_name=display_name)
-        if _has_media_ref(resolved_p):
-            self._photo_path = resolved_p
-
-        self._load_and_draw_photo()
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.2)
-
-    def _load_and_draw_photo(self):
-        if self._tex is None:
-            self._tex = _load_texture_reliable(self._photo_path)
-        self._sync_all()
-
-    def _sync_all(self, *args):
-        try:
-            self._bg.pos = self.pos
-            self._bg.size = self.size
-            self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
-
-            if self._tex is not None and self.width > dp(16) and self.height > dp(16):
-                box_w = max(1.0, self.width - dp(16))
-                box_h = max(1.0, self.height - dp(16))
-                tex_w = max(1.0, float(self._tex.width))
-                tex_h = max(1.0, float(self._tex.height))
-                scale = min(box_w / tex_w, box_h / tex_h)
-                draw_w = tex_w * scale
-                draw_h = tex_h * scale
-                draw_x = self.x + dp(8) + (box_w - draw_w) * 0.5
-                draw_y = self.y + dp(8) + (box_h - draw_h) * 0.5
-                self._photo_rect.texture = self._tex
-                self._photo_rect.pos = (draw_x, draw_y)
-                self._photo_rect.size = (draw_w, draw_h)
-                self._photo_color.rgba = (1, 1, 1, 1)
-            else:
-                self._photo_rect.size = (0, 0)
-        except Exception as e:
-            _log_crash("PHOTO_CARD_SYNC", e)
-
-    def on_touch_down(self, touch):
-        if self.collide_point(*touch.pos):
-            self._touch_down_pos = tuple(touch.pos)
-        return super().on_touch_down(touch)
-
-    def on_touch_up(self, touch):
-        if self._touch_down_pos is not None and self.collide_point(*touch.pos):
-            dx = abs(touch.x - self._touch_down_pos[0])
-            dy = abs(touch.y - self._touch_down_pos[1])
-            self._touch_down_pos = None
-            if dx < dp(18) and dy < dp(18) and _has_media_ref(self._photo_path):
-                _safe_call(
-                    _open_media_inner_viewer,
-                    self._photo_path,
-                    "photo",
-                    self._display_name,
-                    self._photo_path,
-                    self._size_label,
-                )
-                return True
-        self._touch_down_pos = None
-        return super().on_touch_up(touch)
-
-
-class TappableVideoCard(BoxLayout):
-    """चैट स्क्रीन पर वीडियो कार्ड — थंबनेल को canvas पर सीधे ड्रॉ करता है और क्लिक पर अंदर व्यूअर खोलता है।"""
-
-    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", frame_paths=None, height_dp=186, **kwargs):
-        super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
-        self._video_path = video_path
-        self._thumb_path = thumb_path
-        self._display_name = display_name
-        self._size_label = size_label
-        self._duration_label = duration_label
-        self._resolution_label = resolution_label
-        self._frame_paths = list(frame_paths or [])
-        self._touch_down_pos = None
-        self._tex = None
-
-        meta_parts = [x for x in (duration_label, resolution_label, size_label) if x]
-        self._meta_label = " • ".join(meta_parts)
-
-        with self.canvas.before:
-            Color(0.08, 0.08, 0.14, 1)
-            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
-            Color(0.95, 0.24, 0.34, 0.78)
-            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
-
-        with self.canvas.after:
-            self._thumb_color = Color(1, 1, 1, 1)
-            self._thumb_rect = Rectangle(pos=self.pos, size=(0, 0), texture=None)
-
-        self.bind(pos=self._sync_all, size=self._sync_all)
-
-        resolved_thumb = ""
-        if _has_media_ref(thumb_path):
-            rt, _ = _materialize_media_to_cache(thumb_path, kind="photo", display_name=display_name or "thumb")
-            if _valid_local_image(rt):
-                resolved_thumb = rt[7:] if str(rt).startswith("file://") else rt
-        if not resolved_thumb and _valid_local_image(video_path):
-            rv, _ = _materialize_media_to_cache(video_path, kind="photo", display_name=display_name or "video_photo")
-            if _valid_local_image(rv):
-                resolved_thumb = rv[7:] if str(rv).startswith("file://") else rv
-
-        self._viewer_thumb = resolved_thumb or thumb_path
-        if resolved_thumb:
-            self._tex = _load_texture_reliable(resolved_thumb)
-
-        base_nm = display_name or (os.path.basename(str(video_path).split("?")[0]) if video_path else "video.mp4")
-        sub_txt = f"VIDEO • {base_nm} • {self._meta_label}" if self._meta_label else f"VIDEO • {base_nm}"
-        name_lbl = make_label(
-            text=sub_txt,
-            font_size=11,
-            bold=True,
-            color=(1.0, 0.75, 0.78, 1),
-            halign="center",
-            size_hint_y=None,
-            height=dp(24),
-        )
-        self.add_widget(name_lbl)
-        self._sync_all()
-
-    def _sync_all(self, *args):
-        try:
-            self._bg.pos = self.pos
-            self._bg.size = self.size
-            self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
-
-            if self._tex is not None and self.width > dp(16) and self.height > dp(42):
-                box_w = max(1.0, self.width - dp(16))
-                box_h = max(1.0, self.height - dp(40))
-                tex_w = max(1.0, float(self._tex.width))
-                tex_h = max(1.0, float(self._tex.height))
-                scale = min(box_w / tex_w, box_h / tex_h)
-                draw_w = tex_w * scale
-                draw_h = tex_h * scale
-                draw_x = self.x + dp(8) + (box_w - draw_w) * 0.5
-                draw_y = self.y + dp(32) + (box_h - draw_h) * 0.5
-                self._thumb_rect.texture = self._tex
-                self._thumb_rect.pos = (draw_x, draw_y)
-                self._thumb_rect.size = (draw_w, draw_h)
-                self._thumb_color.rgba = (1, 1, 1, 1)
-            else:
-                self._thumb_rect.size = (0, 0)
-        except Exception as e:
-            _log_crash("VIDEO_CARD_SYNC", e)
-
-    def on_touch_down(self, touch):
-        if self.collide_point(*touch.pos):
-            self._touch_down_pos = tuple(touch.pos)
-        return super().on_touch_down(touch)
-
-    def on_touch_up(self, touch):
-        if self._touch_down_pos is not None and self.collide_point(*touch.pos):
-            dx = abs(touch.x - self._touch_down_pos[0])
-            dy = abs(touch.y - self._touch_down_pos[1])
-            self._touch_down_pos = None
-            if dx < dp(18) and dy < dp(18):
-                _safe_call(
-                    _open_media_inner_viewer,
-                    self._video_path,
-                    "video",
-                    self._display_name,
-                    self._viewer_thumb,
-                    self._meta_label,
-                    self._frame_paths,
-                )
-                return True
-        self._touch_down_pos = None
-        return super().on_touch_up(touch)
-
-
-class MessageCard(BoxLayout):
-    def __init__(
-        self,
-        text="",
-        is_user=False,
-        image_path="",
-        media_kind="",
-        media_name="",
-        attachments=None,
-        show_caption=False,
-        allow_download=False,
-        on_download=None,
-        on_more_media=None,
-        **kwargs,
-    ):
-        super().__init__(
-            orientation="vertical",
-            size_hint_y=None,
-            height=dp(44),
-            padding=[dp(8), dp(6)],
-            spacing=dp(6),
-            **kwargs,
-        )
-
-        if is_user:
-            with self.canvas.before:
-                Color(0.10, 0.16, 0.28, 1)
-                self._u_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(18)])
-                Color(0.35, 0.56, 0.90, 0.55)
-                self._u_bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=dp(1))
-            self.bind(pos=self._sync_user_bg, size=self._sync_user_bg)
-
-        items = list(attachments or [])
-        if not items and (image_path or media_name):
-            items.append({
-                "kind": "video" if media_kind == "video" else "photo",
-                "name": media_name or (os.path.basename(str(image_path).split("?")[0]) if image_path else "photo.jpg"),
-                "path": image_path,
-                "size_label": "",
-                "thumb_path": "",
-                "duration_label": "",
-                "resolution_label": "",
-                "frame_paths": [],
-            })
-
-        primary_media_path = ""
-        primary_media_kind = ""
-        has_visual = False
-
-        for it in items:
-            kind = "video" if it.get("kind") == "video" else "photo"
-            p = str(it.get("path") or "").strip()
-            nm = str(it.get("name") or "").strip()
-            sz_lbl = str(it.get("size_label") or "").strip()
-            th_p = str(it.get("thumb_path") or "").strip()
-            dur_lbl = str(it.get("duration_label") or "").strip()
-            res_lbl = str(it.get("resolution_label") or "").strip()
-            f_paths = list(it.get("frame_paths") or [])
-            if not primary_media_path and p:
-                primary_media_path = p
-                primary_media_kind = kind
-
-            if kind == "photo" and (p or th_p or nm):
-                effective_photo = p if _has_media_ref(p) else th_p
-                p_card = TappablePhotoCard(photo_path=effective_photo, display_name=nm, size_label=sz_lbl, height_dp=196)
-                self.add_widget(p_card)
-                has_visual = True
-            elif kind == "video" and (p or nm):
-                v_card = TappableVideoCard(
-                    video_path=p,
-                    display_name=nm,
-                    size_label=sz_lbl,
-                    thumb_path=th_p,
-                    duration_label=dur_lbl,
-                    resolution_label=res_lbl,
-                    frame_paths=f_paths,
-                    height_dp=186,
-                )
-                self.add_widget(v_card)
-                has_visual = True
-
-        clean = _ui_safe_text(_safe_call(RedxChip.clip_safe, text, RedxChip.MAX_RENDER_CHARS) or text)
-        if not clean and not has_visual:
-            clean = "REDX"
-
-        if clean:
-            lines_est = max(1, sum(max(1, math.ceil(len(ln) / 26.0)) for ln in clean.split("\n")))
-            box_h = max(dp(30), dp(24) * lines_est + dp(14))
-            use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
-            lbl_kw = {
-                "text": _to_mixed_markup(clean) if use_markup else clean,
-                "markup": use_markup,
-                "copy_text": clean,
-                "font_size": dp(15.5),
-                "color": (0.98, 0.99, 1.0, 1) if is_user else (0.94, 0.95, 0.98, 1),
-                "halign": "left",
-                "valign": "top",
-                "size_hint_y": None,
-                "height": box_h,
-            }
-            if FONT_READY:
-                lbl_kw["font_name"] = ENGLISH_FONT_NAME
-            txt_lbl = CopyableBubbleLabel(**lbl_kw)
-            txt_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), None)))
-            txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(30), ts[1] + dp(8))), self._recompute_height()))
-            self.add_widget(txt_lbl)
-
-        can_download = (
-            (not is_user)
-            and bool(allow_download)
-            and callable(on_download)
-            and _valid_file(primary_media_path)
-            and not str(primary_media_path).startswith("content://")
-        )
-        if can_download:
-            dl_btn = PillButton(
-                text="Gallery में सेव करें",
-                width=148,
-                height=34,
-                bg=(0.13, 0.24, 0.42, 1),
-                border=(0.35, 0.65, 0.98, 0.65),
-                font_size=11,
-                radius=17,
-            )
-
-            def _do_dl(btn):
-                try:
-                    saved = on_download(clean, primary_media_path, primary_media_kind)
-                    btn.set_label("Saved" if saved else "Gallery में सेव करें")
-                except Exception:
-                    pass
-
-            dl_btn.bind(on_release=_do_dl)
-            row_dl = BoxLayout(size_hint_y=None, height=dp(34))
-            row_dl.add_widget(dl_btn)
-            row_dl.add_widget(BoxLayout())
-            self.add_widget(row_dl)
-
-        self._recompute_height()
-
-    def _sync_user_bg(self, *args):
-        try:
-            self._u_bg.pos = self.pos
-            self._u_bg.size = self.size
-            self._u_bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(18))
-        except Exception:
-            pass
-
-    def _recompute_height(self, *args):
-        if not self.children:
-            self.height = dp(38)
-            return
-        total = dp(14) + dp(6) * (len(self.children) - 1)
-        for ch in self.children:
-            total += max(dp(20), float(ch.height or 0))
-        self.height = max(dp(38), total)
-
-
-class ThinkingRow(BoxLayout):
-    def __init__(self, **kwargs):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(38), padding=[dp(10), dp(2)], **kwargs)
-        self.dots = FloatingDots()
-        self.add_widget(self.dots)
-        self.add_widget(BoxLayout())
-
-    def cleanup(self):
-        _safe_call(self.dots.stop_spin)
-
-
-class SideChatRow(BoxLayout):
-    def __init__(self, card, is_user=False, **kwargs):
-        super().__init__(
-            orientation="horizontal",
-            size_hint_y=None,
-            height=card.height,
-            **kwargs,
-        )
-        card.size_hint_x = 1
-        if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.10))
-            self.add_widget(card)
-        else:
-            self.add_widget(card)
-            self.add_widget(BoxLayout(size_hint_x=0.04))
-
-        card.bind(height=lambda inst, val: setattr(self, "height", val))
-
-
-class AttachmentChipCard(RoundedCard):
-    def __init__(self, item, on_remove, **kwargs):
-        super().__init__(
-            bg_color=(0.08, 0.11, 0.18, 1),
-            border_color=(0.85, 0.22, 0.30, 0.65),
-            radius=12,
-            orientation="horizontal",
-            size_hint=(None, None),
-            size=(dp(142), dp(62)),
-            padding=[dp(6), dp(5)],
-            spacing=dp(4),
-            **kwargs,
-        )
-        kind = "video" if item.get("kind") == "video" else "photo"
-        sz_lbl = item.get("size_label", "")
-        dur_lbl = item.get("duration_label", "")
-        nm = item.get("name", "")
-        prefix = "Photo" if kind == "photo" else "Video"
-        extra = " • ".join([x for x in (dur_lbl, sz_lbl) if x])
-        chip_txt = f"{prefix} • {extra}" if extra else f"{prefix}\n{nm[:12]}"
-        lbl_col = (0.45, 0.78, 1.0, 1) if kind == "photo" else (1.0, 0.32, 0.40, 1)
-        play_lbl = make_label(text=chip_txt, font_size=10, bold=True, color=lbl_col, size_hint_y=None, height=dp(48))
-        play_lbl.size_hint_x = None
-        play_lbl.width = dp(86)
-        self.add_widget(play_lbl)
-
-        self.add_widget(BoxLayout())
-
-        rm_btn = PillButton(
-            text="हटाएँ",
-            width=36,
-            height=26,
-            bg=(0.65, 0.10, 0.16, 1),
-            border=(1.0, 0.35, 0.42, 0.80),
-            font_size=10,
-            radius=13,
-        )
-        rm_btn.bind(on_release=lambda b: on_remove(item))
-        self.add_widget(rm_btn)
-
-
-class _FallbackBridge:
-    is_paused = False
-    def set_app_foreground(self, f): pass
-    def is_app_foreground(self): return True
-    def set_media(self, **kw): pass
-    def clear_media(self): pass
-    def has_saveable_media(self, **kw): return False
-    def prepare_speech(self, t): return ""
-    def next_speech_chunk(self): return ""
-    def stop_speech(self): self.is_paused = True
-    def resume_speech(self): self.is_paused = False; return ""
-    def ask_brain(self, **kw): return "REDX तैयार है।"
-    def download_media_or_script(self, **kw): return ""
-    def save_notes(self): pass
-
-
-class _FallbackSpeaker:
-    def speak_chunk(self, *a, **kw): pass
-    def stop(self): pass
-    def shutdown(self): pass
-
-
-class RedxScreen(FloatLayout):
-    def __init__(self, fresh_start=False, **kwargs):
-        super().__init__(**kwargs)
-        self._busy = False
-        self._job_gen = 0
-        self._job_timeout_ev = None
-        self._thinking_row = None
-        self._pending_media = []
-        self._req_media = 9931
-        self._req_mic = 9932
-        self._speaking_active = False
-        self._retry_timer = None
-        self._queued_job = None
-        self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
-        self._sessions = self._load_sessions()
-        self.bg_notifier = AndroidBackgroundNotifier()
-        try:
-            self.bridge = RedxBridge(app_dir=_app_dir())
-        except Exception as e:
-            _log_crash("BRIDGE_INIT", e)
-            self.bridge = _FallbackBridge()
-        try:
-            self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech)
-        except Exception as e:
-            _log_crash("SPEAKER_INIT", e)
-            self.speaker = _FallbackSpeaker()
-        self._build()
-        self._bind_system()
-        if fresh_start:
-            self._start_new_chat()
-        else:
-            start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
-            self._load_session_into_feed(start_id)
-        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.25)
-
-    def _consume_notification_entry(self):
-        payload = _safe_call(self.bg_notifier.consume_opened_notification_payload) or ""
-        if payload:
-            self._push_message(f"नोटिफिकेशन से आए: {payload}", is_user=False, speak=False, allow_download=False)
-
-    def _clear_job_timeout(self):
-        if self._job_timeout_ev is not None:
-            _safe_call(self._job_timeout_ev.cancel)
-            self._job_timeout_ev = None
-
-    def _force_reset_busy(self, msg="दोबारा भेजें।"):
-        self._clear_job_timeout()
-        self._queued_job = None
-        if self._retry_timer is not None:
-            _safe_call(self._retry_timer.cancel)
-            self._retry_timer = None
-        _safe_call(self._hide_thinking)
-        self._busy = False
-        _safe_call(self.bg_notifier.release_work_lock)
-        if msg:
-            _safe_call(self._push_message, msg, is_user=False, speak=False, allow_download=False)
-
-    def _load_sessions(self):
-        try:
-            if os.path.exists(self._sessions_file):
-                with open(self._sessions_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                if isinstance(data, list) and data:
-                    valid = []
-                    for s in data[:12]:
-                        if isinstance(s, dict) and s.get("id"):
-                            msgs = []
-                            for m in list(s.get("messages") or [])[-24:]:
-                                if isinstance(m, dict):
-                                    clean_atts = []
-                                    for a in list(m.get("attachments") or [])[:16]:
-                                        if isinstance(a, dict) and _has_media_ref(a.get("path", "")):
-                                            ak = "video" if a.get("kind") == "video" else "photo"
-                                            th = str(a.get("thumb_path") or "").strip()
-                                            clean_atts.append({
-                                                "kind": ak,
-                                                "name": _friendly_media_name(a.get("name", ""), ak),
-                                                "path": a.get("path", ""),
-                                                "size_bytes": int(a.get("size_bytes", 0) or 0),
-                                                "size_label": str(a.get("size_label", "") or ""),
-                                                "thumb_path": th if _valid_local_image(th) else "",
-                                                "duration_label": str(a.get("duration_label") or ""),
-                                                "resolution_label": str(a.get("resolution_label") or ""),
-                                                "frame_paths": [fp for fp in list(a.get("frame_paths") or [])[:MAX_SECOND_FRAMES] if _valid_local_image(fp)],
-                                            })
-                                    ip = m.get("image_path", "") if _has_media_ref(m.get("image_path", "")) else ""
-                                    mk = "video" if m.get("media_kind") == "video" else ("photo" if m.get("media_kind") == "photo" else "")
-                                    msgs.append({
-                                        "text": _ui_safe_text(m.get("text", ""))[:320],
-                                        "is_user": bool(m.get("is_user", False)),
-                                        "image_path": ip,
-                                        "media_kind": mk,
-                                        "media_name": _friendly_media_name(m.get("media_name", ""), mk or "photo"),
-                                        "attachments": clean_atts,
-                                        "show_caption": bool(m.get("show_caption", False)),
-                                        "allow_download": bool(m.get("allow_download", False)),
-                                    })
-                            valid.append({
-                                "id": str(s.get("id")),
-                                "title": _ui_safe_text(s.get("title") or "चैट")[:26],
-                                "lines": list(s.get("lines") or [])[-20:],
-                                "messages": msgs,
-                            })
-                    if valid:
-                        return valid
-        except Exception as e:
-            _log_crash("LOAD_SESSIONS", e)
-        return [{
-            "id": f"chat_{int(time.time())}",
-            "title": "नई चैट",
-            "lines": [],
-            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
-        }]
-
-    def _save_sessions(self):
-        try:
-            trimmed = []
-            for s in self._sessions[:12]:
-                trimmed.append({
-                    "id": s.get("id"),
-                    "title": _ui_safe_text(s.get("title") or "चैट")[:26],
-                    "lines": list(s.get("lines") or [])[-20:],
-                    "messages": list(s.get("messages") or [])[-24:],
-                })
-            tmp_file = f"{self._sessions_file}.tmp"
-            with open(tmp_file, "w", encoding="utf-8") as f:
-                json.dump(trimmed, f, ensure_ascii=False)
-            os.replace(tmp_file, self._sessions_file)
-        except Exception as e:
-            _log_crash("SAVE_SESSIONS", e)
-
-    def _get_current_session(self):
-        for s in self._sessions:
-            if s.get("id") == self._active_session_id:
-                return s
-        s = {
-            "id": self._active_session_id,
-            "title": "नई चैट",
-            "lines": [],
-            "messages": [],
+        pushBubble(reply, false);
+      }, 300);
+    }
+
+    /* इनर व्यूअर और वीडियो के हर सेकंड (1s, 2s...) के फ़्रेम */
+    function openInnerViewer(att) {
+      const modal = document.getElementById("viewer-modal");
+      const stage = document.getElementById("viewer-stage");
+      const strip = document.getElementById("frame-strip");
+      const title = document.getElementById("viewer-title");
+
+      title.textContent = `${att.name} (${att.sizeMB})`;
+      stage.innerHTML = "";
+      strip.innerHTML = "";
+      modal.style.display = "flex";
+
+      if (att.kind === "photo") {
+        const img = document.createElement("img");
+        img.src = att.url;
+        stage.appendChild(img);
+        return;
+      }
+
+      const vid = document.createElement("video");
+      vid.src = att.url;
+      vid.controls = true;
+      vid.autoplay = false;
+      stage.appendChild(vid);
+
+      vid.onloadedmetadata = () => {
+        const totalSec = Math.min(45, Math.max(1, Math.floor(vid.duration || 1)));
+        for (let s = 0; s < totalSec; s++) {
+          const btn = document.createElement("button");
+          btn.className = "pill-btn";
+          btn.textContent = `${s}s`;
+          btn.onclick = () => {
+            vid.pause();
+            vid.currentTime = s;
+            title.textContent = `${att.name} • ${s}s`;
+          };
+          strip.appendChild(btn);
         }
-        self._sessions.insert(0, s)
-        return s
-
-    def _record_session_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=False, allow_download=False):
-        s = self._get_current_session()
-        clean_t = _ui_safe_text(text)[:320]
-        if is_user and clean_t:
-            s["title"] = clean_t[:26]
-            lines = list(s.get("lines") or [])
-            if clean_t not in lines:
-                lines.append(clean_t[:60])
-            s["lines"] = lines[-20:]
-
-        safe_atts = []
-        for a in list(attachments or [])[:16]:
-            if isinstance(a, dict) and _has_media_ref(a.get("path", "")):
-                ak = "video" if a.get("kind") == "video" else "photo"
-                th = str(a.get("thumb_path") or "").strip()
-                safe_atts.append({
-                    "kind": ak,
-                    "name": _friendly_media_name(a.get("name", ""), ak),
-                    "path": a.get("path", ""),
-                    "size_bytes": int(a.get("size_bytes", 0) or 0),
-                    "size_label": str(a.get("size_label", "") or ""),
-                    "thumb_path": th if _valid_local_image(th) else "",
-                    "duration_label": str(a.get("duration_label") or ""),
-                    "resolution_label": str(a.get("resolution_label") or ""),
-                    "frame_paths": [fp for fp in list(a.get("frame_paths") or [])[:MAX_SECOND_FRAMES] if _valid_local_image(fp)],
-                })
-
-        mk = "video" if media_kind == "video" else ("photo" if media_kind == "photo" else "")
-        s.setdefault("messages", []).append({
-            "text": clean_t,
-            "is_user": bool(is_user),
-            "image_path": image_path if _has_media_ref(image_path) else "",
-            "media_kind": mk,
-            "media_name": _friendly_media_name(media_name, mk or "photo"),
-            "attachments": safe_atts,
-            "show_caption": bool(show_caption),
-            "allow_download": bool(allow_download),
-        })
-        s["messages"] = s["messages"][-24:]
-        self._save_sessions()
-
-    def _load_session_into_feed(self, session_id, focus_line=""):
-        self._active_session_id = session_id
-        self.feed.clear_widgets()
-        s = self._get_current_session()
-        msgs = s.get("messages") or [{"text": "REDX तैयार है।", "is_user": False}]
-        for m in msgs:
-            self._push_message(
-                text=m.get("text", ""),
-                is_user=bool(m.get("is_user", False)),
-                image_path=m.get("image_path", ""),
-                media_kind=m.get("media_kind", ""),
-                media_name=m.get("media_name", ""),
-                attachments=m.get("attachments"),
-                show_caption=bool(m.get("show_caption", False)),
-                speak=False,
-                allow_download=bool(m.get("allow_download", False)),
-                persist=False,
-            )
-        if focus_line:
-            self.txt_input.text = focus_line
-            _safe_call(setattr, self.txt_input, "cursor", (len(self.txt_input.text), 0))
-        Clock.schedule_once(self._scroll_end, 0.08)
-
-    def _start_new_chat(self):
-        new_id = f"chat_{int(time.time() * 1000)}"
-        self._active_session_id = new_id
-        self._sessions.insert(0, {
-            "id": new_id,
-            "title": "नई चैट",
-            "lines": [],
-            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
-        })
-        self._sessions = self._sessions[:12]
-        self._save_sessions()
-        self._load_session_into_feed(new_id)
-
-    def _delete_session(self, target_id):
-        remaining = [s for s in self._sessions if s.get("id") != target_id]
-        if not remaining:
-            remaining = [{
-                "id": f"chat_{int(time.time() * 1000)}",
-                "title": "नई चैट",
-                "lines": [],
-                "messages": [{"text": "REDX तैयार है।", "is_user": False}],
-            }]
-        self._sessions = remaining[:12]
-        self._save_sessions()
-        if self._active_session_id == target_id:
-            self._load_session_into_feed(self._sessions[0]["id"])
-
-    def _open_history_drawer(self, btn=None):
-        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
-        new_b = PillButton(text="+ नई चैट", height=38, bg=(0.55, 0.11, 0.17, 1), border=(1.0, 0.30, 0.38, 0.75), font_size=12, radius=16)
-
-        list_scroll = ScrollView(do_scroll_x=False, bar_width=dp(2))
-        list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
-        list_box.bind(minimum_height=list_box.setter("height"))
-
-        pop = Popup(
-            title="सेव बातचीत",
-            content=box,
-            size_hint=(0.88, 0.76),
-            background_color=(0.06, 0.07, 0.10, 1),
-        )
-
-        def _refresh_list():
-            list_box.clear_widgets()
-            for s in self._sessions[:12]:
-                sid = s.get("id", "")
-                stitle = s.get("title") or "चैट"
-                row_wrap = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(4))
-
-                top_row = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(6))
-                item_b = PillButton(
-                    text=stitle,
-                    height=36,
-                    bg=(0.24, 0.10, 0.15, 1) if sid == self._active_session_id else (0.10, 0.12, 0.17, 1),
-                    border=(0.88, 0.24, 0.32, 0.60),
-                    font_size=12,
-                    radius=14,
-                )
-
-                def _select_sess(b, target_id=sid):
-                    self._load_session_into_feed(target_id)
-                    _safe_call(pop.dismiss)
-
-                item_b.bind(on_release=_select_sess)
-
-                del_b = PillButton(
-                    text="हटाएँ",
-                    width=56,
-                    height=36,
-                    bg=(0.45, 0.12, 0.16, 1),
-                    border=(0.90, 0.30, 0.38, 0.65),
-                    font_size=11,
-                    radius=14,
-                )
-
-                def _do_del(b, target_id=sid):
-                    self._delete_session(target_id)
-                    _refresh_list()
-
-                del_b.bind(on_release=_do_del)
-                top_row.add_widget(item_b)
-                top_row.add_widget(del_b)
-                row_wrap.add_widget(top_row)
-
-                saved_lines = list(s.get("lines") or [])[-4:]
-                for ln in saved_lines:
-                    ln_btn = PillButton(
-                        text=f"↳ {ln}",
-                        height=30,
-                        bg=(0.08, 0.09, 0.13, 1),
-                        border=(0.28, 0.34, 0.46, 0.45),
-                        font_size=11,
-                        radius=12,
-                    )
-
-                    def _jump_line(b, target_id=sid, line_txt=ln):
-                        self._load_session_into_feed(target_id, focus_line=line_txt)
-                        _safe_call(pop.dismiss)
-
-                    ln_btn.bind(on_release=_jump_line)
-                    row_wrap.add_widget(ln_btn)
-
-                wrap_h = dp(36) + (dp(34) * len(saved_lines))
-                row_wrap.height = wrap_h
-                list_box.add_widget(row_wrap)
-
-        def _on_new(b):
-            self._start_new_chat()
-            _safe_call(pop.dismiss)
-
-        new_b.bind(on_release=_on_new)
-        box.add_widget(new_b)
-        _refresh_list()
-        list_scroll.add_widget(list_box)
-        box.add_widget(list_scroll)
-
-        close_b = PillButton(text="बंद", height=36, bg=(0.35, 0.10, 0.16, 1), border=(0.95, 0.25, 0.35, 0.75), font_size=12, radius=16)
-        close_b.bind(on_release=lambda b: _safe_call(pop.dismiss))
-        box.add_widget(close_b)
-        _safe_call(pop.open)
-
-    def _open_sms_panel(self, btn=None):
-        _safe_call(_request_all_permissions_safe)
-        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
-        phone_inp = TextInput(
-            hint_text="नंबर लिखें...",
-            multiline=False,
-            size_hint_y=None,
-            height=dp(42),
-            background_color=(0.11, 0.13, 0.18, 1),
-            foreground_color=(1, 1, 1, 1),
-            hint_text_color=(0.6, 0.65, 0.75, 1),
-        )
-        msg_inp = TextInput(
-            hint_text="SMS मैसेज लिखें...",
-            multiline=True,
-            size_hint_y=None,
-            height=dp(80),
-            background_color=(0.11, 0.13, 0.18, 1),
-            foreground_color=(1, 1, 1, 1),
-            hint_text_color=(0.6, 0.65, 0.75, 1),
-        )
-        box.add_widget(phone_inp)
-        box.add_widget(msg_inp)
-
-        pop = Popup(title="SMS इनबॉक्स और भेजना", content=box, size_hint=(0.92, 0.66), background_color=(0.06, 0.07, 0.10, 1))
-
-        row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(6))
-        read_b = PillButton(text="SMS ब्रेन में लाएँ", height=38, bg=(0.16, 0.24, 0.38, 1), border=(0.45, 0.70, 0.98, 0.7), font_size=11, radius=15)
-        send_b = PillButton(text="SMS भेजें", height=38, bg=(0.62, 0.09, 0.15, 1), border=(1.0, 0.28, 0.36, 0.8), font_size=11, radius=15)
-
-        def _on_read(b):
-            _safe_call(pop.dismiss)
-            msgs = SmsFullAccessHelper.read_sms("inbox", limit=6)
-            if not msgs:
-                self._push_message("कोई SMS नहीं मिला या अनुमति नहीं है।", is_user=False, speak=False, allow_download=False)
-                return
-            lines = [f"{m.get('from') or 'Unknown'}: {m.get('body') or ''}" for m in msgs]
-            combined_sms = "\n".join(lines)
-            self._handle_prompt(f"ये SMS मैसेज हैं:\n{combined_sms}")
-
-        def _on_send(b):
-            ok, info = SmsFullAccessHelper.send_sms(phone_inp.text, msg_inp.text)
-            _safe_call(pop.dismiss)
-            self._push_message(info, is_user=False, speak=False, allow_download=False)
-
-        read_b.bind(on_release=_on_read)
-        send_b.bind(on_release=_on_send)
-        row.add_widget(read_b)
-        row.add_widget(send_b)
-        box.add_widget(row)
-        _safe_call(pop.open)
-
-    def _bind_system(self):
-        _safe_call(Window.bind, keyboard_height=self._on_kb)
-        if HAS_ANDROID and android_activity:
-            _safe_call(android_activity.bind, on_activity_result=self._on_result)
-            _safe_call(android_activity.bind, on_new_intent=self._on_new_intent)
-
-    def _on_new_intent(self, intent):
-        try:
-            if intent is not None:
-                opened = bool(intent.getBooleanExtra("redx_from_notif", False))
-                payload = str(intent.getStringExtra("redx_notif_payload") or "").strip()
-                if opened or payload:
-                    intent.removeExtra("redx_from_notif")
-                    intent.removeExtra("redx_notif_payload")
-                    Clock.schedule_once(
-                        lambda dt, p=payload: self._push_message(
-                            p or "नोटिफिकेशन से चैट खोली गई।",
-                            is_user=False,
-                            speak=False,
-                            allow_download=False,
-                        ),
-                        0.1,
-                    )
-        except Exception:
-            pass
-
-    def _on_kb(self, win, kh):
-        try:
-            k = float(kh or 0)
-            if k > dp(35):
-                self.main_col.padding = [dp(10), dp(10), dp(10), max(dp(18), k + dp(18))]
-            else:
-                self.main_col.padding = [dp(10), dp(10), dp(10), dp(14)]
-            Clock.schedule_once(self._scroll_end, 0.08)
-        except Exception:
-            pass
-
-    def _scroll_end(self, dt=0):
-        _safe_call(self.feed.do_layout)
-        _safe_call(setattr, self.scroll, "scroll_y", 0)
-
-    def _show_thinking(self):
-        self._hide_thinking()
-        row = ThinkingRow()
-        self._thinking_row = row
-        self.feed.add_widget(row)
-        Clock.schedule_once(self._scroll_end, 0.06)
-
-    def _hide_thinking(self):
-        if self._thinking_row is not None:
-            _safe_call(self._thinking_row.cleanup)
-            _safe_call(self.feed.remove_widget, self._thinking_row)
-            self._thinking_row = None
-
-    def _auto_continue_speech(self):
-        if _is_call_active():
-            self._speaking_active = False
-            self.speaker.stop()
-            return
-        if not self._speaking_active or getattr(self.bridge, "is_paused", False):
-            return
-        nxt = _safe_call(self.bridge.next_speech_chunk) or ""
-        if nxt:
-            self.speaker.speak_chunk(nxt, auto_next=True)
-        else:
-            self._speaking_active = False
-
-    def _toggle_stop_resume(self, btn=None):
-        if self._busy:
-            self._job_gen += 1
-            self._force_reset_busy("रोक दिया गया।")
-            self.stop_btn.set_label("Stop")
-            return
-
-        if not getattr(self.bridge, "is_paused", False):
-            self._speaking_active = False
-            self.speaker.stop()
-            _safe_call(self.bridge.stop_speech)
-            self.stop_btn.set_label("Resume")
-        else:
-            _safe_call(setattr, self.bridge, "is_paused", False)
-            nxt = _safe_call(self.bridge.resume_speech) or ""
-            self.stop_btn.set_label("Stop")
-            if nxt and not _is_call_active():
-                self._speaking_active = True
-                self.speaker.speak_chunk(nxt, auto_next=True)
-
-    def _download_item(self, text_val, media_path="", media_kind=""):
-        if not _valid_file(media_path) or str(media_path).startswith("content://"):
-            return ""
-        saved_path = _safe_call(
-            self.bridge.download_media_or_script,
-            text=text_val,
-            media_path=media_path,
-            media_kind=media_kind,
-        ) or ""
-        if not saved_path and _valid_file(media_path):
-            saved_path = _save_file_to_android_gallery(media_path, media_kind=media_kind)
-        if saved_path:
-            self._push_message("गैलरी में सेव हो गया।", is_user=False, speak=False, allow_download=False)
-            if not self._busy:
-                self.bg_notifier.release_work_lock()
-        return saved_path
-
-    def _sync_bridge_media(self):
-        atts_copy = list(self._pending_media)
-        if not atts_copy:
-            _safe_call(self.bridge.clear_media)
-            return
-        first = atts_copy[0]
-        f_kind = "video" if first.get("kind") == "video" else "photo"
-        f_path = first.get("path", "")
-        try:
-            self.bridge.set_media(
-                path=f_path,
-                name=first.get("name", ""),
-                kind=f_kind,
-                thumb_path=first.get("thumb_path", ""),
-                attachments=atts_copy,
-            )
-        except TypeError:
-            _safe_call(
-                self.bridge.set_media,
-                path=f_path,
-                name=first.get("name", ""),
-                kind=f_kind,
-            )
-
-    def _refresh_attach_tray(self):
-        self.attach_list.clear_widgets()
-        if not self._pending_media:
-            self.attach_tray.height = dp(0)
-            self.attach_tray.opacity = 0
-            self._sync_bridge_media()
-            return
-        self.attach_tray.opacity = 1
-        self.attach_tray.height = dp(70)
-        for it in self._pending_media:
-            self.attach_list.add_widget(AttachmentChipCard(item=it, on_remove=self._remove_single_attachment))
-        self._sync_bridge_media()
-
-    def _remove_single_attachment(self, target_item):
-        self._pending_media = [x for x in self._pending_media if x is not target_item]
-        self._refresh_attach_tray()
-
-    def _add_attachment_item(self, kind, raw_name, path, size_bytes=0):
-        if not _has_media_ref(path):
-            return
-        norm_kind = "video" if str(kind or "").lower() == "video" else "photo"
-        photo_count = sum(1 for x in self._pending_media if x.get("kind") == "photo")
-        video_count = sum(1 for x in self._pending_media if x.get("kind") == "video")
-
-        if norm_kind == "video":
-            while video_count >= MAX_VIDEOS:
-                for idx_rm, existing in enumerate(self._pending_media):
-                    if existing.get("kind") == "video":
-                        self._pending_media.pop(idx_rm)
-                        video_count -= 1
-                        break
-        else:
-            while photo_count >= MAX_PHOTOS:
-                for idx_rm, existing in enumerate(self._pending_media):
-                    if existing.get("kind") == "photo":
-                        self._pending_media.pop(idx_rm)
-                        photo_count -= 1
-                        break
-
-        idx = len(self._pending_media) + 1
-        clean_n = _friendly_media_name(raw_name, kind=norm_kind, idx=idx)
-        mat_path, mat_size = _materialize_media_to_cache(path, kind=norm_kind, display_name=clean_n)
-        final_path = mat_path if _has_media_ref(mat_path) else str(path).strip()
-        final_size = mat_size or int(size_bytes or 0)
-
-        thumb_p = final_path if (norm_kind == "photo" and _valid_local_image(final_path)) else ""
-        dur_ms = 0
-        dur_lbl = ""
-        w_px = 0
-        h_px = 0
-        res_lbl = ""
-        frame_paths = []
-        second_frames = []
-
-        if norm_kind == "video":
-            v_info = _inspect_video_full_access(final_path, display_name=clean_n)
-            dur_ms = v_info.get("duration_ms", 0)
-            dur_lbl = v_info.get("duration_label", "")
-            w_px = v_info.get("width", 0)
-            h_px = v_info.get("height", 0)
-            res_lbl = v_info.get("resolution_label", "")
-            frame_paths = list(v_info.get("frame_paths") or [])
-            second_frames = list(v_info.get("second_frames") or [])
-            if _valid_local_image(v_info.get("thumb_path", "")):
-                thumb_p = v_info["thumb_path"]
-
-        self._pending_media.append({
-            "kind": norm_kind,
-            "name": clean_n,
-            "path": final_path,
-            "size_bytes": final_size,
-            "size_label": _format_bytes_human(final_size),
-            "thumb_path": thumb_p,
-            "duration_ms": dur_ms,
-            "duration_label": dur_lbl,
-            "width": w_px,
-            "height": h_px,
-            "resolution_label": res_lbl,
-            "frame_paths": frame_paths,
-            "second_frames": second_frames,
-        })
-        self._refresh_attach_tray()
-
-    def _build(self):
-        self.main_col = BoxLayout(
-            orientation="vertical",
-            size_hint=(1, 1),
-            pos_hint={"x": 0, "y": 0},
-            padding=[dp(10), dp(10), dp(10), dp(14)],
-            spacing=dp(8),
-        )
-
-        top = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
-
-        menu_btn = PillButton(
-            text="⋮",
-            width=40,
-            height=34,
-            bg=(0.11, 0.12, 0.16, 1),
-            border=(0.85, 0.22, 0.30, 0.60),
-            font_size=18,
-            radius=17,
-        )
-        menu_btn.bind(on_release=self._open_history_drawer)
-
-        title = make_label(text="REDX", font_size=22, bold=True, color=(1.0, 0.96, 0.96, 1), halign="left", size_hint_y=1)
-        title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
-
-        sms_btn = PillButton(
-            text="SMS",
-            width=54,
-            height=34,
-            bg=(0.14, 0.16, 0.22, 1),
-            border=(0.45, 0.68, 0.95, 0.65),
-            font_size=11,
-            radius=17,
-        )
-        sms_btn.bind(on_release=self._open_sms_panel)
-
-        self.stop_btn = PillButton(
-            text="Stop",
-            width=76,
-            height=34,
-            bg=(0.62, 0.09, 0.15, 1),
-            border=(1.0, 0.28, 0.36, 0.75),
-            font_size=12,
-            radius=17,
-        )
-        self.stop_btn.bind(on_release=self._toggle_stop_resume)
-
-        top.add_widget(menu_btn)
-        top.add_widget(title)
-        top.add_widget(sms_btn)
-        top.add_widget(self.stop_btn)
-        self.main_col.add_widget(top)
-
-        self.attach_tray = ScrollView(do_scroll_x=True, do_scroll_y=False, size_hint_y=None, height=dp(0), bar_width=dp(2))
-        self.attach_tray.opacity = 0
-        self.attach_list = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(64), spacing=dp(8), padding=[dp(2), dp(2)])
-        self.attach_list.bind(minimum_width=self.attach_list.setter("width"))
-        self.attach_tray.add_widget(self.attach_list)
-        self.main_col.add_widget(self.attach_tray)
-
-        self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
-        self.feed = BoxLayout(
-            orientation="vertical",
-            size_hint_y=None,
-            spacing=dp(10),
-            padding=[0, dp(4)],
-        )
-        self.feed.bind(minimum_height=self.feed.setter("height"))
-        self.scroll.add_widget(self.feed)
-        self.main_col.add_widget(self.scroll)
-
-        composer = RoundedCard(
-            bg_color=(0.08, 0.09, 0.13, 1),
-            border_color=(0.85, 0.22, 0.30, 0.55),
-            radius=24,
-            orientation="horizontal",
-            size_hint_y=None,
-            height=dp(52),
-            padding=[dp(8), dp(6)],
-            spacing=dp(6),
-        )
-
-        self.plus_btn = PillButton(
-            text="+",
-            width=40,
-            height=38,
-            bg=(0.24, 0.09, 0.14, 1),
-            border=(1.0, 0.28, 0.36, 0.80),
-            font_size=20,
-            radius=19,
-        )
-        self.plus_btn.bind(on_release=self._pick_media)
-
-        input_font = HINDI_FONT_NAME if HINDI_FONT_NAME != "Roboto" else ENGLISH_FONT_NAME
-        input_hint = "यहाँ लिखें..." if input_font == "RedxHindi" else "Type here..."
-        inp_kw = {
-            "hint_text": input_hint,
-            "multiline": True,
-            "allow_copy": True,
-            "background_color": (0, 0, 0, 0),
-            "foreground_color": (0.98, 0.99, 1.0, 1),
-            "hint_text_color": (0.58, 0.62, 0.72, 1),
-            "cursor_color": (1.0, 0.28, 0.36, 1),
-            "font_size": dp(15),
-            "padding": [dp(6), dp(9)],
-        }
-        if FONT_READY:
-            inp_kw["font_name"] = input_font
-        self.txt_input = TextInput(**inp_kw)
-        self.txt_input.bind(focus=lambda inst, f: Clock.schedule_once(self._scroll_end, 0.18) if f else None)
-
-        mic_btn = PillButton(
-            text="Mic",
-            width=48,
-            height=38,
-            bg=(0.11, 0.12, 0.17, 1),
-            border=(0.35, 0.42, 0.56, 0.55),
-            font_size=12,
-            radius=19,
-        )
-        mic_btn.bind(on_release=self._start_mic)
-
-        send_btn = PillButton(
-            text="Send",
-            width=60,
-            height=38,
-            bg=(0.62, 0.09, 0.15, 1),
-            border=(1.0, 0.28, 0.36, 0.75),
-            font_size=12,
-            radius=19,
-        )
-        send_btn.bind(on_release=self._send_text)
-
-        composer.add_widget(self.plus_btn)
-        composer.add_widget(self.txt_input)
-        composer.add_widget(mic_btn)
-        composer.add_widget(send_btn)
-        self.main_col.add_widget(composer)
-
-        self.add_widget(self.main_col)
-
-        self.down_btn = PillButton(
-            text="V",
-            width=36,
-            height=36,
-            bg=(0.12, 0.13, 0.18, 0.95),
-            border=(0.90, 0.25, 0.34, 0.75),
-            font_size=14,
-            radius=18,
-            pos_hint={"right": 0.96, "y": 0.11},
-        )
-        self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
-        self.add_widget(self.down_btn)
-
-    def _pick_media(self, btn=None):
-        _safe_call(_request_all_permissions_safe)
-
-        if not (HAS_ANDROID and autoclass):
-            self._push_message("डेस्कटॉप मोड में गैलरी नहीं खुलती।", is_user=False, speak=False, allow_download=False)
-            return
-
-        act = _get_android_activity()
-        if not act:
-            self._push_message("Android Activity नहीं मिली।", is_user=False, speak=False, allow_download=False)
-            return
-
-        try:
-            Intent = autoclass("android.content.Intent")
-            open_doc_intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            open_doc_intent.addCategory(Intent.CATEGORY_OPENABLE)
-            open_doc_intent.setType("*/*")
-            open_doc_intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
-            open_doc_intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
-            open_doc_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            act.startActivityForResult(open_doc_intent, self._req_media)
-        except Exception:
-            try:
-                Intent = autoclass("android.content.Intent")
-                get_intent = Intent(Intent.ACTION_GET_CONTENT)
-                get_intent.addCategory(Intent.CATEGORY_OPENABLE)
-                get_intent.setType("*/*")
-                get_intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
-                get_intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
-                get_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                act.startActivityForResult(get_intent, self._req_media)
-            except Exception as e:
-                _log_crash("PICK_MEDIA", e)
-                self._push_message(f"गैलरी खोलने में समस्या: {e}", is_user=False, speak=False, allow_download=False)
-
-    def _start_mic(self, btn=None):
-        self._speaking_active = False
-        self.speaker.stop()
-        _safe_call(self.bridge.stop_speech)
-        self.stop_btn.set_label("Resume")
-
-        if _is_call_active():
-            return
-
-        if not (HAS_ANDROID and autoclass):
-            append_voice_to_input(self.txt_input, "Voice command")
-            return
-        try:
-            Intent = autoclass("android.content.Intent")
-            RecognizerIntent = autoclass("android.speech.RecognizerIntent")
-            act = _get_android_activity()
-            if not act:
-                return
-            intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX...")
-            act.startActivityForResult(intent, self._req_mic)
-        except Exception as e:
-            _log_crash("START_MIC", e)
-
-    def _safe_uri_to_str(self, uri):
-        if uri is None:
-            return ""
-        try:
-            if hasattr(uri, "toString"):
-                s = uri.toString()
-                if s:
-                    return str(s)
-        except Exception:
-            pass
-        try:
-            return str(uri)
-        except Exception:
-            return ""
-
-    def _extract_uris_from_intent(self, intent):
-        uris = []
-        if intent is None:
-            return uris
-        try:
-            clip = intent.getClipData()
-            if clip is not None:
-                cnt = int(clip.getItemCount() or 0)
-                max_items = MAX_PHOTOS + MAX_VIDEOS
-                for i in range(min(max_items, cnt)):
-                    try:
-                        it = clip.getItemAt(i)
-                        u = it.getUri() if it is not None else None
-                        if u is not None:
-                            uris.append(u)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-        if not uris:
-            try:
-                u = intent.getData()
-                if u is not None:
-                    uris.append(u)
-            except Exception:
-                pass
-        return uris
-
-    def _detect_picked_kind(self, uri_str, intent=None):
-        low_s = str(uri_str or "").lower()
-        if any(ext in low_s for ext in (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")) or "/video/" in low_s or "video%3a" in low_s:
-            return "video"
-        if any(ext in low_s for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")) or "/image/" in low_s or "image%3a" in low_s:
-            return "photo"
-
-        if HAS_ANDROID and autoclass and str(uri_str).startswith("content://"):
-            act = _get_android_activity()
-            if act:
-                try:
-                    Uri = autoclass("android.net.Uri")
-                    u_obj = Uri.parse(str(uri_str))
-                    mime = act.getContentResolver().getType(u_obj)
-                    if mime:
-                        m_low = str(mime).lower()
-                        if m_low.startswith("video/"):
-                            return "video"
-                        if m_low.startswith("image/"):
-                            return "photo"
-                except Exception:
-                    pass
-        return "photo"
-
-    def _process_picked_uris_deferred(self, uri_strs, intent=None, dt=0):
-        try:
-            added = 0
-            for u_str in uri_strs[: MAX_PHOTOS + MAX_VIDEOS]:
-                s_val = str(u_str or "").strip()
-                if not _has_media_ref(s_val):
-                    continue
-                kind = self._detect_picked_kind(s_val, intent=intent)
-                raw_nm = s_val.split("/")[-1].split("?")[0]
-                self._add_attachment_item(kind, raw_nm, s_val, size_bytes=0)
-                added += 1
-            if added == 0:
-                self._push_message("चुनी गई फ़ाइल नहीं जुड़ सकी।", is_user=False, speak=False, allow_download=False)
-        except Exception as e:
-            _log_crash("PROCESS_URIS", e)
-            self._push_message("मीडिया जुड़ गया है।", is_user=False, speak=False, allow_download=False)
-
-    def _on_result(self, *args):
-        try:
-            req_code = args[0] if len(args) > 0 else 0
-            res_code = args[1] if len(args) > 1 else 0
-            intent = args[2] if len(args) > 2 else None
-            r_code = int(req_code or 0)
-            s_code = int(res_code or 0)
-        except Exception:
-            return
-
-        try:
-            if r_code == self._req_media and s_code == -1 and intent is not None:
-                raw_uris = self._extract_uris_from_intent(intent)
-                uri_strs = []
-                for u in raw_uris:
-                    us = self._safe_uri_to_str(u)
-                    if us:
-                        uri_strs.append(us)
-                if uri_strs:
-                    Clock.schedule_once(lambda dt, lst=uri_strs, it=intent: self._process_picked_uris_deferred(lst, it), 0.05)
-                else:
-                    Clock.schedule_once(
-                        lambda dt: self._push_message("कोई फ़ोटो या वीडियो नहीं मिला।", is_user=False, speak=False, allow_download=False),
-                        0.05,
-                    )
-            elif r_code == self._req_mic and s_code == -1 and intent is not None and HAS_ANDROID and autoclass:
-                RecognizerIntent = autoclass("android.speech.RecognizerIntent")
-                res = intent.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                if res is not None and int(res.size() or 0) > 0:
-                    spoken = (_safe_call(RedxChip.clip_safe, str(res.get(0) or ""), 2000) or "").strip()
-                    if spoken:
-                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.05)
-        except Exception as e:
-            _log_crash("ON_RESULT", e)
-
-    def _is_created_animation_edit_or_thumbnail(self, reply_text, input_media_path="", output_media_path="", media_kind=""):
-        """सिर्फ़ तभी True जब असिस्टेंट खुद से नया/एडिट किया गया वीडियो, थंबनेल या एनिमेशन तैयार करे।"""
-        if not output_media_path or str(output_media_path).startswith("content://") or not _valid_file(output_media_path):
-            return False
-        if input_media_path and _same_media_ref(output_media_path, input_media_path):
-            return False
-        try:
-            if not self.bridge.has_saveable_media(media_path=output_media_path, media_kind=media_kind):
-                return False
-        except Exception:
-            return False
-
-        t = str(reply_text or "").lower()
-        target_words = ["animation", "एनिमेशन", "video", "वीडियो", "thumbnail", "थंबनेल", "thumb"]
-        action_words = ["बन गया", "बन गई", "बना दिया", "बना दी", "एडिट", "edit", "edited", "तैयार", "generated", "rendered"]
-        return any(k in t for k in target_words) and any(w in t for w in action_words)
-
-    def _push_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=False, speak=True, allow_download=False, persist=True):
-        try:
-            safe_dl = False if is_user else bool(allow_download)
-            card = MessageCard(
-                text=text,
-                is_user=is_user,
-                image_path=image_path,
-                media_kind=media_kind,
-                media_name=media_name,
-                attachments=attachments,
-                show_caption=show_caption,
-                allow_download=safe_dl,
-                on_download=(self._download_item if safe_dl else None),
-                on_more_media=None,
-            )
-            row = SideChatRow(card=card, is_user=is_user)
-            self.feed.add_widget(row)
-            _safe_call(self.feed.do_layout)
-            Clock.schedule_once(self._scroll_end, 0.06)
-
-            if persist:
-                self._record_session_message(
-                    text=text,
-                    is_user=is_user,
-                    image_path=image_path,
-                    media_kind=media_kind,
-                    media_name=media_name,
-                    attachments=attachments,
-                    show_caption=show_caption,
-                    allow_download=safe_dl,
-                )
-
-            if not is_user and speak and str(text or "").strip() and not _is_call_active():
-                _safe_call(setattr, self.bridge, "is_paused", False)
-                self.stop_btn.set_label("Stop")
-                first_chunk = _safe_call(self.bridge.prepare_speech, text) or ""
-                if first_chunk:
-                    self._speaking_active = True
-                    self.speaker.speak_chunk(first_chunk, auto_next=True)
-        except Exception as e:
-            _log_crash("PUSH_MESSAGE", e)
-
-    def _schedule_net_retry(self, job):
-        self._queued_job = job
-        if self._retry_timer is None:
-            self._retry_timer = Clock.schedule_interval(self._poll_net_retry, 2.0)
-
-    def _poll_net_retry(self, dt):
-        if not self._queued_job:
-            if self._retry_timer:
-                _safe_call(self._retry_timer.cancel)
-                self._retry_timer = None
-            return
-        if _is_network_available():
-            job = self._queued_job
-            self._queued_job = None
-            if self._retry_timer:
-                _safe_call(self._retry_timer.cancel)
-                self._retry_timer = None
-            self._run_job_thread(job)
-
-    def _run_job_thread(self, job):
-        try:
-            self._job_gen += 1
-            gen = self._job_gen
-            self._busy = True
-            _safe_call(self.bg_notifier.acquire_work_lock)
-            _safe_call(self._show_thinking)
-            self._clear_job_timeout()
-            self._job_timeout_ev = Clock.schedule_once(
-                lambda dt, g=gen: self._force_reset_busy("दोबारा भेजें।") if self._job_gen == g and self._busy else None,
-                JOB_TIMEOUT_SEC,
-            )
-
-            brain_prompt = str(job.get("brain_prompt") or "")
-            m_path = str(job.get("m_path") or "")
-            m_name = str(job.get("m_name") or "")
-            m_kind = str(job.get("m_kind") or "")
-            m_thumb = str(job.get("m_thumb") or "")
-            m_atts = list(job.get("attachments") or [])
-
-            def _worker():
-                res = "इनपुट मिल गया है। आगे क्या करना है?"
-                try:
-                    try:
-                        out = self.bridge.ask_brain(
-                            prompt=brain_prompt,
-                            media_path=m_path,
-                            media_name=m_name,
-                            media_kind=m_kind,
-                            thumb_path=m_thumb,
-                            attachments=m_atts,
-                        )
-                    except TypeError:
-                        out = self.bridge.ask_brain(
-                            prompt=brain_prompt,
-                            media_path=m_path,
-                            media_name=m_name,
-                            media_kind=m_kind,
-                        )
-                    if isinstance(out, str) and out.strip():
-                        res = out
-                except Exception as e:
-                    _log_crash("BRIDGE_ASK_BRAIN", e)
-                    res = "इनपुट मिल गया है। आगे क्या करना है?"
-
-                def _on_main(dt, r=res, mp=m_path, mk=m_kind, jb=job, g=gen):
-                    try:
-                        self._finish_prompt(r, mp, mk, jb, g)
-                    except Exception as e:
-                        _log_crash("ON_MAIN_FINISH", e)
-                        self._force_reset_busy("जवाब तैयार है।")
-
-                try:
-                    Clock.schedule_once(_on_main, 0)
-                except Exception as e:
-                    _log_crash("SCHEDULE_MAIN", e)
-
-            threading.Thread(target=_worker, daemon=True).start()
-        except Exception as e:
-            _log_crash("RUN_JOB_THREAD", e)
-            self._force_reset_busy("दोबारा भेजें।")
-
-    def _handle_prompt(self, prompt):
-        try:
-            if self._busy:
-                return
-
-            clipped = _safe_call(RedxChip.clip_safe, prompt, RedxChip.MAX_RENDER_CHARS)
-            clean = " ".join((clipped if clipped is not None else str(prompt or "")).split()).strip()
-            atts = list(self._pending_media)
-            self._pending_media = []
-            self._refresh_attach_tray()
-
-            first_att = atts[0] if atts else {}
-            img = first_att.get("path", "") if first_att.get("kind") == "photo" else ""
-            m_kind = "video" if first_att.get("kind") == "video" else ("photo" if first_att.get("kind") == "photo" else "")
-            m_name = first_att.get("name", "")
-            m_path = first_att.get("path", "")
-            m_thumb = first_att.get("thumb_path", "") if m_kind == "video" else ""
-            has_visual = any(x.get("kind") in ("photo", "video") and _has_media_ref(x.get("path", "")) for x in atts)
-
-            if clean or atts:
-                self._push_message(
-                    clean,
-                    is_user=True,
-                    image_path=img,
-                    media_kind=m_kind,
-                    media_name=m_name,
-                    attachments=atts,
-                    show_caption=bool(clean),
-                    speak=False,
-                    allow_download=False,
-                )
-
-            formatted_clean = _build_explicit_command_prompt(clean) if clean else ""
-            brain_prompt = formatted_clean if formatted_clean else ("मीडिया" if has_visual else "")
-
-            job = {
-                "brain_prompt": brain_prompt,
-                "m_path": m_path,
-                "m_name": m_name,
-                "m_kind": m_kind,
-                "m_thumb": m_thumb,
-                "attachments": atts,
-                "retries": 0,
-            }
-
-            if not _is_network_available():
-                self._busy = True
-                _safe_call(self.bg_notifier.acquire_work_lock)
-                _safe_call(self._show_thinking)
-                self._schedule_net_retry(job)
-                return
-
-            self._run_job_thread(job)
-        except Exception as e:
-            _log_crash("HANDLE_PROMPT", e)
-            self._force_reset_busy("दोबारा भेजें।")
-
-    def _finish_prompt(self, reply, media_path="", media_kind="", job=None, gen=None):
-        try:
-            if gen is not None and gen != self._job_gen:
-                return
-
-            self._clear_job_timeout()
-            _safe_call(self._hide_thinking)
-            self._busy = False
-
-            safe_reply = str(reply or "").strip() or "REDX तैयार है।"
-            if len(safe_reply) > 3500:
-                safe_reply = safe_reply[:3500]
-
-            out_path = ""
-            try:
-                for attr in ("last_output_path", "output_media_path", "generated_media_path"):
-                    cand = getattr(self.bridge, attr, "") if hasattr(self.bridge, attr) else ""
-                    if _valid_file(cand) and not str(cand).startswith("content://") and not _same_media_ref(cand, media_path):
-                        out_path = cand
-                        break
-            except Exception:
-                out_path = ""
-
-            can_dl = False
-            try:
-                can_dl = self._is_created_animation_edit_or_thumbnail(
-                    safe_reply,
-                    input_media_path=media_path,
-                    output_media_path=out_path,
-                    media_kind=media_kind,
-                )
-            except Exception:
-                can_dl = False
-
-            shown_media = out_path if can_dl else ""
-            shown_kind = (
-                media_kind
-                or ("video" if _is_video_ref(shown_media) else "photo")
-            ) if shown_media else ""
-
-            _safe_call(
-                self._push_message,
-                safe_reply,
-                is_user=False,
-                image_path=shown_media,
-                media_kind=shown_kind,
-                media_name=(os.path.basename(shown_media) if shown_media else ""),
-                show_caption=bool(shown_media),
-                speak=True,
-                allow_download=can_dl,
-            )
-            try:
-                is_fg = self.bridge.is_app_foreground() if hasattr(self.bridge, "is_app_foreground") else True
-            except Exception:
-                is_fg = True
-            _safe_call(
-                self.bg_notifier.notify_done,
-                title="REDX",
-                body="काम पूरा हो गया है।" if can_dl else "REDX का जवाब तैयार है।",
-                is_foreground=is_fg,
-                payload=safe_reply[:160],
-            )
-            if not can_dl:
-                _safe_call(self.bg_notifier.release_work_lock)
-        except Exception as e:
-            _log_crash("FINISH_PROMPT", e)
-            self._force_reset_busy("जवाब तैयार है।")
-
-    def _send_text(self, instance=None):
-        try:
-            clipped = _safe_call(RedxChip.clip_safe, self.txt_input.text or "", RedxChip.MAX_INPUT_CHARS)
-            raw = (clipped if clipped is not None else str(self.txt_input.text or "")).strip()
-            if not raw and not self._pending_media:
-                return
-            self.txt_input.text = ""
-            self._handle_prompt(raw)
-        except Exception as e:
-            _log_crash("SEND_TEXT", e)
-            self._force_reset_busy("दोबारा भेजें।")
-
-
-class RedxMainApp(App):
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self._screen = None
-
-    def build(self):
-        try:
-            self._screen = RedxScreen(fresh_start=True)
-            return self._screen
-        except Exception as e:
-            _log_crash("APP_BUILD", e)
-            box = BoxLayout(padding=dp(14))
-            box.add_widget(Label(text=traceback.format_exc(), color=(1, 0.35, 0.35, 1), font_size=dp(12)))
-            return box
-
-    def on_start(self):
-        if self._screen:
-            _safe_call(self._screen.bg_notifier.set_background_state, False)
-            _safe_call(self._screen.bridge.set_app_foreground, True)
-            Clock.schedule_once(self._screen._scroll_end, 0.12)
-            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.2)
-
-    def on_resume(self):
-        if self._screen:
-            _safe_call(self._screen.bg_notifier.set_background_state, False)
-            _safe_call(self._screen.bridge.set_app_foreground, True)
-            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.15)
-            if getattr(self._screen, "_queued_job", None) and _is_network_available():
-                Clock.schedule_once(lambda dt: self._screen._poll_net_retry(0), 0.2)
-            Clock.schedule_once(self._screen._scroll_end, 0.1)
-
-    def on_pause(self):
-        if self._screen:
-            _safe_call(self._screen.bg_notifier.set_background_state, True)
-            _safe_call(self._screen.bridge.set_app_foreground, False)
-            _safe_call(self._screen._save_sessions)
-            _safe_call(self._screen.bridge.save_notes)
-            self._screen._speaking_active = False
-            _safe_call(self._screen.speaker.stop)
-        return True
-
-    def on_stop(self):
-        if self._screen:
-            _safe_call(self._screen.bg_notifier.set_background_state, True)
-            _safe_call(self._screen.bridge.set_app_foreground, False)
-            _safe_call(self._screen._save_sessions)
-            _safe_call(self._screen.bridge.save_notes)
-            if not getattr(self._screen, "_busy", False):
-                _safe_call(self._screen.bg_notifier.release_work_lock)
-                self._screen._speaking_active = False
-                _safe_call(self._screen.speaker.shutdown)
-
-
-if __name__ == "__main__":
-    RedxMainApp().run()
+      };
+    }
+
+    function closeViewer() {
+      const modal = document.getElementById("viewer-modal");
+      document.getElementById("viewer-stage").innerHTML = "";
+      modal.style.display = "none";
+    }
+
+    /* वॉयस इनपुट (Hindi) */
+    function startVoice() {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        alert("इस ब्राउज़र में वॉयस इनपुट उपलब्ध नहीं है।");
+        return;
+      }
+      const micBtn = document.getElementById("mic-btn");
+      const rec = new SpeechRec();
+      rec.lang = "hi-IN";
+      micBtn.classList.add("listening");
+      rec.onresult = (e) => {
+        const spoken = e.results[0][0].transcript;
+        const inp = document.getElementById("prompt-input");
+        inp.value = inp.value ? `${inp.value} ${spoken}` : spoken;
+      };
+      rec.onend = () => micBtn.classList.remove("listening");
+      rec.onerror = () => micBtn.classList.remove("listening");
+      rec.start();
+    }
+
+    /* हिंदी वॉयस आउटपुट और Stop/Resume */
+    function speakHindi(text) {
+      if (!("speechSynthesis" in window)) return;
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "hi-IN";
+      isPaused = false;
+      document.getElementById("stop-btn").textContent = "Stop";
+      window.speechSynthesis.speak(utter);
+    }
+
+    function toggleSpeech() {
+      if (!("speechSynthesis" in window)) return;
+      const btn = document.getElementById("stop-btn");
+      if (!isPaused) {
+        window.speechSynthesis.pause();
+        isPaused = true;
+        btn.textContent = "Resume";
+      } else {
+        window.speechSynthesis.resume();
+        isPaused = false;
+        btn.textContent = "Stop";
+      }
+    }
+
+    function clearChat() {
+      document.getElementById("feed").innerHTML =
+        '<div class="msg bot">नई चैट शुरू हो गई है। + दबाकर फ़ोटो या वीडियो चुनें।</div>';
+    }
+  </script>
+</body>
+</html>

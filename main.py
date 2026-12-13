@@ -120,7 +120,7 @@ def _is_video_ref(path="", kind=""):
     if str(kind or "").lower() == "video":
         return True
     low = str(path or "").lower().split("?")[0]
-    return any(low.endswith(ext) for ext in (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")) or "/video/" in low
+    return any(low.endswith(ext) for ext in (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")) or "/video/" in low or "video%3a" in low
 
 
 def _same_media_ref(a, b):
@@ -463,10 +463,10 @@ def _friendly_media_name(raw_name, kind="photo", idx=1):
     raw_s = str(raw_name or "").strip()
     if raw_s.startswith("content://"):
         raw_s = raw_s.split("/")[-1].split("?")[0]
-    base_clean = _safe_call(RedxChip.clean_media_name, raw_s, ext="") or raw_s
+    base_clean = _safe_call(RedxChip.clean_media_name, raw_s) or raw_s
     base_clean = re.sub(r"\.(jpg|jpeg|png|webp|mp4|mov|mkv|avi|3gp|webm|m4v)$", "", str(base_clean), flags=re.I).strip("._- ")
     if not base_clean or re.fullmatch(r"\d+", base_clean):
-        return f"{k}{ext}"
+        return f"{k}{idx}{ext}" if idx > 1 else f"{k}{ext}"
     return f"{base_clean[:28]}{ext}"
 
 
@@ -564,7 +564,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
 
 
 def _inspect_video_full_access(video_ref, display_name="video"):
-    """Extract duration, resolution, size, and a preview frame from the full video file."""
+    """Extract duration, resolution, size, and a reliable preview frame from the full video file."""
     info = {
         "duration_ms": 0,
         "duration_label": "",
@@ -609,7 +609,18 @@ def _inspect_video_full_access(video_ref, display_name="video"):
         if w_px > 0 and h_px > 0:
             info["resolution_label"] = f"{w_px}x{h_px}"
 
-        bmp = retriever.getFrameAtTime(0)
+        bmp = None
+        for seek_us in (1000000, 300000, 0):
+            try:
+                cand_bmp = retriever.getFrameAtTime(seek_us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                if cand_bmp is not None:
+                    bmp = cand_bmp
+                    break
+            except Exception:
+                pass
+        if bmp is None:
+            bmp = retriever.getFrameAtTime(0)
+
         if bmp is not None:
             thumb_dir = os.path.join(_app_dir(), "media_thumbs")
             os.makedirs(thumb_dir, exist_ok=True)
@@ -1545,9 +1556,8 @@ class TappableVideoCard(BoxLayout):
         if resolved_thumb:
             self._tex = _load_texture_reliable(resolved_thumb)
 
-        self.add_widget(BoxLayout(size_hint=(1, 1)))
         base_nm = display_name or (os.path.basename(str(video_path).split("?")[0]) if video_path else "video.mp4")
-        sub_txt = f"{base_nm} • {self._meta_label}" if self._meta_label else base_nm
+        sub_txt = f"VIDEO • {base_nm} • {self._meta_label}" if self._meta_label else f"VIDEO • {base_nm}"
         name_lbl = make_label(
             text=sub_txt,
             font_size=11,
@@ -1555,7 +1565,7 @@ class TappableVideoCard(BoxLayout):
             color=(1.0, 0.75, 0.78, 1),
             halign="center",
             size_hint_y=None,
-            height=dp(22),
+            height=dp(24),
         )
         self.add_widget(name_lbl)
         self._sync_all()

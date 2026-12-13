@@ -50,7 +50,7 @@ except Exception:
     Permission = None
     HAS_ANDROID_PERMS = False
 
-JOB_TIMEOUT_SEC = 180.0
+JOB_TIMEOUT_SEC = 240.0
 MAX_PHOTOS = 10
 MAX_VIDEOS = 6
 MAX_PREVIEW_FRAMES = 6
@@ -128,7 +128,7 @@ def _log_crash(tag="REDX", exc=None):
         pass
 
 
-def _trim_cache_dir(dir_path, keep_latest=24):
+def _trim_cache_dir(dir_path, keep_latest=20):
     try:
         if not os.path.isdir(dir_path):
             return
@@ -185,7 +185,7 @@ def _convert_image_to_standard_jpeg(src_path):
             _safe_call(fos.close)
             _safe_call(bmp.recycle)
 
-        _trim_cache_dir(out_dir, keep_latest=24)
+        _trim_cache_dir(out_dir, keep_latest=20)
         if _valid_local_image(out_jpg):
             return out_jpg
     except Exception as e:
@@ -662,8 +662,8 @@ def _query_media_size_bytes(media_ref):
     return 0
 
 
-def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_copy_bytes=25 * 1024 * 1024):
-    """Photos are cached for reliable viewing; large videos stay on direct content:// URI."""
+def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_copy_bytes=30 * 1024 * 1024):
+    """Photos are cached for reliable viewing; large videos stay on direct content:// URI without heavy copy."""
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return "", 0
@@ -700,6 +700,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
                 in_stream = cr.openInputStream(u_obj)
                 if in_stream:
                     j_buf = _make_java_byte_array(65536)
+                    copied = 0
                     try:
                         FileOutputStream = autoclass("java.io.FileOutputStream")
                         fos = FileOutputStream(out_path)
@@ -710,12 +711,18 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
                                     if n_read is None or int(n_read) <= 0:
                                         break
                                     fos.write(j_buf, 0, int(n_read))
+                                    copied += int(n_read)
+                                    if copied > max_copy_bytes:
+                                        break
                             else:
                                 while True:
                                     b_val = in_stream.read()
                                     if b_val is None or int(b_val) < 0:
                                         break
                                     fos.write(int(b_val))
+                                    copied += 1
+                                    if copied > max_copy_bytes:
+                                        break
                             fos.flush()
                         finally:
                             _safe_call(fos.close)
@@ -723,6 +730,9 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
                         _safe_call(in_stream.close)
                     _trim_cache_dir(cache_dir, keep_latest=16)
                     if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                        std_jpg = _convert_image_to_standard_jpeg(out_path)
+                        if _valid_local_image(std_jpg):
+                            return std_jpg, os.path.getsize(std_jpg)
                         return out_path, os.path.getsize(out_path)
                     if os.path.exists(out_path):
                         _safe_call(os.remove, out_path)
@@ -789,7 +799,7 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=MA
                     frame_out = os.path.join(thumb_dir, f"vf_{int(time.time() * 1000)}_{sec_idx}_{safe_nm}.jpg")
                     fos = FileOutputStream(frame_out)
                     try:
-                        bmp.compress(CompressFormat.JPEG, 72, fos)
+                        bmp.compress(CompressFormat.JPEG, 75, fos)
                         fos.flush()
                     finally:
                         _safe_call(fos.close)
@@ -800,7 +810,7 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=MA
                 if bmp is not None:
                     _safe_call(bmp.recycle)
 
-        _trim_cache_dir(thumb_dir, keep_latest=24)
+        _trim_cache_dir(thumb_dir, keep_latest=20)
     except Exception as e:
         _log_crash("EXTRACT_PREVIEW_FRAMES", e)
     finally:
@@ -1267,7 +1277,7 @@ def _is_call_active(act=None):
 
 
 class AndroidNotificationHelper:
-    CHANNEL_ID = "redx_alert_v6"
+    CHANNEL_ID = "redx_alert_v7"
     NOTIF_ID = 7071
 
     def __init__(self):
@@ -1288,7 +1298,7 @@ class AndroidNotificationHelper:
                 channel = NotificationChannel(
                     self.CHANNEL_ID,
                     "REDX सूचना",
-                    NotificationManager.IMPORTANCE_DEFAULT,
+                    NotificationManager.IMPORTANCE_HIGH,
                 )
                 channel.setDescription("REDX नोटिफिकेशन")
                 nm.createNotificationChannel(channel)
@@ -1672,7 +1682,7 @@ class TappablePhotoCard(BoxLayout):
         else:
             self._img_widget.opacity = 0
             self._fallback_lbl.opacity = 1
-            if self._retries < 4:
+            if self._retries < 5:
                 self._retries += 1
                 Clock.schedule_once(self._load_and_draw_photo, 0.45)
         self._sync_all()
@@ -2108,6 +2118,10 @@ class RedxScreen(FloatLayout):
         self._req_media = 9931
         self._req_mic = 9932
         self._speaking_active = False
+        self._speech_paused = False
+        self._speech_chunks = []
+        self._speech_idx = 0
+        self._last_spoken_chunk = ""
         self._retry_timer = None
         self._queued_job = None
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
@@ -2131,6 +2145,47 @@ class RedxScreen(FloatLayout):
             start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
             self._load_session_into_feed(start_id)
         Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.25)
+
+    def _split_speech_chunks(self, text):
+        clean = " ".join(_ui_safe_text(text).split()).strip()
+        if not clean:
+            return []
+        parts = re.split(r"(?<=[।.!?])\s+", clean)
+        chunks = []
+        for p in parts:
+            p = p.strip()
+            if not p:
+                continue
+            if len(p) <= 220:
+                chunks.append(p)
+            else:
+                for i in range(0, len(p), 220):
+                    sub = p[i:i + 220].strip()
+                    if sub:
+                        chunks.append(sub)
+        return chunks or [clean[:1200]]
+
+    def _start_speech_from_text(self, text):
+        if _is_call_active():
+            return
+        b_first = _safe_call(self.bridge.prepare_speech, text)
+        chunks = self._split_speech_chunks(text)
+        if b_first and isinstance(b_first, str) and b_first.strip():
+            f_clean = b_first.strip()
+            if not chunks or chunks[0] != f_clean:
+                chunks = [f_clean] + [c for c in chunks if c != f_clean]
+        if not chunks:
+            return
+        self._speech_chunks = chunks
+        self._speech_idx = 0
+        self._speech_paused = False
+        self._speaking_active = True
+        _safe_call(setattr, self.bridge, "is_paused", False)
+        self.stop_btn.set_label("Stop")
+        first = self._speech_chunks[0]
+        self._last_spoken_chunk = first
+        self._speech_idx = 1
+        self.speaker.speak_chunk(first, auto_next=True)
 
     def _consume_notification_entry(self):
         payload = _safe_call(self.notif.consume_opened_notification_payload) or ""
@@ -2200,7 +2255,7 @@ class RedxScreen(FloatLayout):
                                         "media_name": _friendly_media_name(m.get("media_name", ""), mk or "photo"),
                                         "attachments": clean_atts,
                                         "show_caption": bool(m.get("show_caption", False)),
-                                        "allow_download": bool(m.get("allow_download", False)),
+                                        "allow_download": False if bool(m.get("is_user", False)) else bool(m.get("allow_download", False)),
                                     })
                             valid.append({
                                 "id": str(s.get("id")),
@@ -2289,7 +2344,7 @@ class RedxScreen(FloatLayout):
             "media_name": _friendly_media_name(media_name, mk or "photo"),
             "attachments": safe_atts,
             "show_caption": bool(show_caption),
-            "allow_download": bool(allow_download),
+            "allow_download": False if is_user else bool(allow_download),
         })
         s["messages"] = s["messages"][-24:]
         self._save_sessions()
@@ -2300,16 +2355,17 @@ class RedxScreen(FloatLayout):
         s = self._get_current_session()
         msgs = s.get("messages") or [{"text": "REDX तैयार है।", "is_user": False}]
         for m in msgs:
+            is_u = bool(m.get("is_user", False))
             self._push_message(
                 text=m.get("text", ""),
-                is_user=bool(m.get("is_user", False)),
+                is_user=is_u,
                 image_path=m.get("image_path", ""),
                 media_kind=m.get("media_kind", ""),
                 media_name=m.get("media_name", ""),
                 attachments=m.get("attachments"),
                 show_caption=bool(m.get("show_caption", False)),
                 speak=False,
-                allow_download=bool(m.get("allow_download", False)),
+                allow_download=(False if is_u else bool(m.get("allow_download", False))),
                 persist=False,
             )
         if focus_line:
@@ -2506,7 +2562,7 @@ class RedxScreen(FloatLayout):
                     intent.removeExtra("redx_notif_payload")
                     Clock.schedule_once(
                         lambda dt, p=payload: self._push_message(
-                            p or "नोटिफिकेशन से चैट खोली गई।",
+                            f"नोटिफिकेशन: {p}" if not p.startswith("नोटिफिकेशन") else p,
                             is_user=False,
                             speak=False,
                             allow_download=False,
@@ -2549,10 +2605,17 @@ class RedxScreen(FloatLayout):
             self._speaking_active = False
             self.speaker.stop()
             return
-        if not self._speaking_active or getattr(self.bridge, "is_paused", False):
+        if not self._speaking_active or self._speech_paused or getattr(self.bridge, "is_paused", False):
+            return
+        if self._speech_idx < len(self._speech_chunks):
+            nxt = self._speech_chunks[self._speech_idx]
+            self._speech_idx += 1
+            self._last_spoken_chunk = nxt
+            self.speaker.speak_chunk(nxt, auto_next=True)
             return
         nxt = _safe_call(self.bridge.next_speech_chunk) or ""
         if nxt:
+            self._last_spoken_chunk = nxt
             self.speaker.speak_chunk(nxt, auto_next=True)
         else:
             self._speaking_active = False
@@ -2564,15 +2627,26 @@ class RedxScreen(FloatLayout):
             self.stop_btn.set_label("Stop")
             return
 
-        if not getattr(self.bridge, "is_paused", False):
+        if not self._speech_paused and not getattr(self.bridge, "is_paused", False):
+            self._speech_paused = True
             self._speaking_active = False
             self.speaker.stop()
             _safe_call(self.bridge.stop_speech)
+            if self._speech_idx > 0 and self._speech_idx <= len(self._speech_chunks):
+                self._speech_idx -= 1
             self.stop_btn.set_label("Resume")
         else:
+            self._speech_paused = False
             _safe_call(setattr, self.bridge, "is_paused", False)
-            nxt = _safe_call(self.bridge.resume_speech) or ""
             self.stop_btn.set_label("Stop")
+            if self._speech_chunks and self._speech_idx < len(self._speech_chunks):
+                nxt = self._speech_chunks[self._speech_idx]
+                self._speech_idx += 1
+                self._last_spoken_chunk = nxt
+                self._speaking_active = True
+                self.speaker.speak_chunk(nxt, auto_next=True)
+                return
+            nxt = _safe_call(self.bridge.resume_speech) or self._last_spoken_chunk or ""
             if nxt and not _is_call_active():
                 self._speaking_active = True
                 self.speaker.speak_chunk(nxt, auto_next=True)
@@ -2898,9 +2972,10 @@ class RedxScreen(FloatLayout):
 
     def _start_mic(self, btn=None):
         self._speaking_active = False
+        self._speech_paused = False
         self.speaker.stop()
         _safe_call(self.bridge.stop_speech)
-        self.stop_btn.set_label("Resume")
+        self.stop_btn.set_label("Stop")
 
         if _is_call_active():
             return
@@ -3046,6 +3121,9 @@ class RedxScreen(FloatLayout):
             return False
         if input_media_path and _same_media_ref(output_media_path, input_media_path):
             return False
+        for a in list(self._pending_media or []):
+            if _same_media_ref(output_media_path, a.get("path", "")):
+                return False
         try:
             if not self.bridge.has_saveable_media(media_path=output_media_path, media_kind=media_kind):
                 return False
@@ -3090,12 +3168,7 @@ class RedxScreen(FloatLayout):
                 )
 
             if not is_user and speak and str(text or "").strip() and not _is_call_active():
-                _safe_call(setattr, self.bridge, "is_paused", False)
-                self.stop_btn.set_label("Stop")
-                first_chunk = _safe_call(self.bridge.prepare_speech, text) or ""
-                if first_chunk:
-                    self._speaking_active = True
-                    self.speaker.speak_chunk(first_chunk, auto_next=True)
+                self._start_speech_from_text(text)
         except Exception as e:
             _log_crash("PUSH_MESSAGE", e)
 

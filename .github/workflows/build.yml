@@ -32,7 +32,7 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
           restore-keys: |
             redx-buildozer-${{ runner.os }}-
 
@@ -142,7 +142,7 @@ jobs:
             fi
           fi
 
-          if [ "$EN_OK" -eq 1 ] && [ -s NotoSansDevanagari-Regular.ttf ]; then
+          if [ "$EN_OK" -eq 1 ] && [ -s NotoSans-Regular.ttf ]; then
             cp NotoSans-Regular.ttf english.ttf
             cp NotoSans-Regular.ttf assets/NotoSans-Regular.ttf
             cp NotoSans-Regular.ttf assets/english.ttf
@@ -195,7 +195,7 @@ jobs:
       - name: Build Android APK with Buildozer
         run: |
           set -e
-          (yes || true) | buildozer android debug
+          buildozer android debug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

@@ -160,7 +160,7 @@ def _convert_image_to_standard_jpeg(src_path):
         h = int(getattr(opts, "outHeight", 0) or 0)
 
         sample = 1
-        while max(w // sample, h // sample) > 1280:
+        while max(w // sample, h // sample) > 1600:
             sample *= 2
 
         dec_opts = BitmapFactory.Options()
@@ -174,7 +174,7 @@ def _convert_image_to_standard_jpeg(src_path):
         out_jpg = os.path.join(out_dir, f"std_{int(time.time() * 1000)}_{os.path.basename(real_p)[:16]}.jpg")
         fos = FileOutputStream(out_jpg)
         try:
-            bmp.compress(CompressFormat.JPEG, 75, fos)
+            bmp.compress(CompressFormat.JPEG, 82, fos)
             fos.flush()
         finally:
             _safe_call(fos.close)
@@ -657,7 +657,7 @@ def _query_media_size_bytes(media_ref):
     return 0
 
 
-def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_copy_bytes=25 * 1024 * 1024):
+def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_copy_bytes=40 * 1024 * 1024):
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return "", 0
@@ -1026,8 +1026,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
 
     scatter = ScatterLayout(
-        size_hint=(1, 1),
-        pos_hint={"x": 0, "y": 0},
+        size_hint=(None, None),
         do_rotation=False,
         do_translation=True,
         do_scale=True,
@@ -1038,14 +1037,24 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     img = Image(
         texture=None,
         color=(1, 1, 1, 1),
-        size_hint=(1, 1),
-        pos_hint={"x": 0, "y": 0},
+        size_hint=(None, None),
         allow_stretch=True,
         keep_ratio=True,
     )
     scatter.add_widget(img)
     stage.add_widget(scatter)
-    stage.bind(size=lambda stg, sz: (setattr(scatter, "size", sz), setattr(img, "size", sz)))
+
+    def _reset_zoom_center(*args):
+        sw, sh = stage.width, stage.height
+        if sw <= 0 or sh <= 0:
+            return
+        scatter.scale = 1.0
+        scatter.size = (sw, sh)
+        scatter.pos = (stage.x, stage.y)
+        img.size = (sw, sh)
+        img.pos = (0, 0)
+
+    stage.bind(pos=_reset_zoom_center, size=_reset_zoom_center)
 
     banner_lbl = make_label(
         text="वीडियो तैयार है\nनीचे 'वीडियो प्ले करें' दबाकर चलाएँ" if is_vid else "फ़ोटो प्रिव्यू उपलब्ध नहीं है",
@@ -1064,8 +1073,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
 
     def _set_stage_image(cand_path, sec_label="", seek_ms=0):
         selected_seek_ms[0] = int(seek_ms or 0)
-        scatter.scale = 1.0
-        scatter.pos = (0, 0)
+        _reset_zoom_center()
         t = _load_texture_reliable(cand_path) if cand_path else None
         if t is not None:
             img.texture = t
@@ -1078,6 +1086,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         _apply_mixed_label_text(hdr, f"{base_title} • {sec_label}" if sec_label else hdr_txt)
 
     _set_stage_image(photo_candidate, seek_ms=0)
+    Clock.schedule_once(lambda dt: _reset_zoom_center(), 0.05)
     box.add_widget(stage)
 
     clip_items = []
@@ -1131,6 +1140,19 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     )
 
     btn_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
+    if not is_vid:
+        reset_z_btn = PillButton(
+            text="Reset Zoom",
+            width=102,
+            height=38,
+            bg=(0.14, 0.18, 0.28, 1),
+            border=(0.45, 0.70, 0.98, 0.75),
+            font_size=11,
+            radius=16,
+        )
+        reset_z_btn.bind(on_release=lambda b: _reset_zoom_center())
+        btn_row.add_widget(reset_z_btn)
+
     if is_vid and _has_media_ref(play_target):
         play_btn = PillButton(
             text="वीडियो प्ले करें",
@@ -1586,7 +1608,7 @@ class TappablePhotoCard(BoxLayout):
 
         fallback_txt = display_name or (os.path.basename(str(photo_path).split("?")[0]) if photo_path else "फ़ोटो")
         self._fallback_lbl = make_label(
-            text=f"फ़ोटो लोड हो रही है: {fallback_txt}",
+            text=f"फ़ोटो: {fallback_txt}",
             font_size=11,
             bold=True,
             color=(0.78, 0.86, 0.98, 1),
@@ -1603,11 +1625,15 @@ class TappablePhotoCard(BoxLayout):
             self._photo_path = resolved_p
 
         self._load_and_draw_photo()
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.20)
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.65)
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.15)
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.55)
 
     def _load_and_draw_photo(self, dt=0):
         if self._tex is None and _has_media_ref(self._photo_path):
+            if not _valid_local_image(self._photo_path) and str(self._photo_path).startswith("content://"):
+                mat_p, _ = _materialize_media_to_cache(self._photo_path, kind="photo", display_name=self._display_name)
+                if _has_media_ref(mat_p):
+                    self._photo_path = mat_p
             self._tex = _load_texture_reliable(self._photo_path)
         if self._tex is not None:
             self._img_widget.color = (1, 1, 1, 1)
@@ -1619,7 +1645,7 @@ class TappablePhotoCard(BoxLayout):
             self._fallback_lbl.opacity = 1
             if self._retries < 3:
                 self._retries += 1
-                Clock.schedule_once(self._load_and_draw_photo, 0.5)
+                Clock.schedule_once(self._load_and_draw_photo, 0.45)
         self._sync_all()
 
     def _sync_all(self, *args):

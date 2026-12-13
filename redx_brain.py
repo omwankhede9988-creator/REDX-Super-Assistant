@@ -143,8 +143,11 @@ def _resolve_local_file_path(path):
         return ""
     if p.startswith("file://"):
         p = p[7:]
-    if os.path.isfile(p) and os.path.getsize(p) > 0:
-        return p
+    try:
+        if os.path.isfile(p) and os.path.getsize(p) > 0:
+            return p
+    except Exception:
+        return ""
     return ""
 
 
@@ -390,7 +393,7 @@ class RedxBrain:
                     headers={"User-Agent": "REDX-Pro/5.0", "Connection": "close"},
                     method="GET",
                 )
-                with urllib.request.urlopen(req, timeout=20, context=ssl_ctx) as resp:
+                with urllib.request.urlopen(req, timeout=15, context=ssl_ctx) as resp:
                     raw_text = resp.read().decode("utf-8", errors="replace")
                     data = json.loads(raw_text) if raw_text else {}
                 models_list = data.get("models") or [] if isinstance(data, dict) else []
@@ -419,7 +422,7 @@ class RedxBrain:
                 break
             except Exception:
                 if attempt == 0:
-                    time.sleep(0.8)
+                    time.sleep(0.5)
                 found = []
 
         if found:
@@ -431,6 +434,8 @@ class RedxBrain:
         try:
             file_size = os.path.getsize(local_path)
             if file_size <= 0:
+                return ""
+            if file_size > 25 * 1024 * 1024:
                 return ""
             start_url = f"https://generativelanguage.googleapis.com/upload/v1beta/files?key={self._api_key}"
             init_headers = {
@@ -445,7 +450,7 @@ class RedxBrain:
             meta_bytes = json.dumps({"file": {"display_name": os.path.basename(local_path)[:60]}}).encode("utf-8")
             init_req = urllib.request.Request(start_url, data=meta_bytes, headers=init_headers, method="POST")
             upload_url = ""
-            with urllib.request.urlopen(init_req, timeout=25, context=ssl_ctx) as resp:
+            with urllib.request.urlopen(init_req, timeout=20, context=ssl_ctx) as resp:
                 upload_url = resp.headers.get("X-Goog-Upload-URL") or resp.headers.get("x-goog-upload-url") or ""
             if not upload_url:
                 return ""
@@ -461,7 +466,7 @@ class RedxBrain:
                 "Connection": "close",
             }
             up_req = urllib.request.Request(upload_url, data=raw_bytes, headers=up_headers, method="POST")
-            with urllib.request.urlopen(up_req, timeout=90, context=ssl_ctx) as up_resp:
+            with urllib.request.urlopen(up_req, timeout=60, context=ssl_ctx) as up_resp:
                 up_data = json.loads(up_resp.read().decode("utf-8", errors="replace") or "{}")
 
             file_obj = up_data.get("file") if isinstance(up_data, dict) else {}
@@ -471,10 +476,10 @@ class RedxBrain:
 
             if file_name and state == "PROCESSING":
                 status_url = f"https://generativelanguage.googleapis.com/v1beta/{file_name}?key={self._api_key}"
-                for _ in range(25):
-                    time.sleep(1.5)
+                for _ in range(15):
+                    time.sleep(1.2)
                     st_req = urllib.request.Request(status_url, headers={"User-Agent": "REDX-Pro/5.0", "Connection": "close"}, method="GET")
-                    with urllib.request.urlopen(st_req, timeout=20, context=ssl_ctx) as st_resp:
+                    with urllib.request.urlopen(st_req, timeout=15, context=ssl_ctx) as st_resp:
                         st_data = json.loads(st_resp.read().decode("utf-8", errors="replace") or "{}")
                     state = str(st_data.get("state") or "").upper()
                     file_uri = str(st_data.get("uri") or file_uri).strip()
@@ -527,8 +532,8 @@ class RedxBrain:
             data, net_status = post_json_with_retry(
                 url,
                 payload=payload,
-                timeout=60,
-                max_attempts=3,
+                timeout=45,
+                max_attempts=2,
                 ssl_ctx=ssl_ctx,
             )
             if not data or not isinstance(data, dict):
@@ -652,49 +657,54 @@ class RedxBrain:
         return ""
 
     def think(self, prompt="", media_path="", media_name="", media_kind="", quick_exit=False, attachments=None):
-        self._step += 1
-        raw = RedxChip.clip_safe(RedxChip.sanitize_text(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
-        m_name = RedxChip.clean_media_name(media_name or media_path or "")
-        m_kind = RedxChip.sanitize_text(media_kind or "")
-        combined = "\n".join(x for x in [raw, m_name, m_kind] if x.strip())
+        try:
+            self._step += 1
+            raw = RedxChip.clip_safe(RedxChip.sanitize_text(prompt or ""), RedxChip.MAX_INPUT_CHARS).strip()
+            m_name = RedxChip.clean_media_name(media_name or media_path or "")
+            m_kind = RedxChip.sanitize_text(media_kind or "")
+            combined = "\n".join(x for x in [raw, m_name, m_kind] if x.strip())
 
-        self.notify_status("start", raw or "काम शुरू", m_name, force_background_alert=bool(quick_exit))
+            self.notify_status("start", raw or "काम शुरू", m_name, force_background_alert=bool(quick_exit))
 
-        if not combined and not attachments:
-            out_text = "बोलो ओम, आज किस विषय या आइडिया पर काम करना है?"
-            self.notify_status("done", "जवाब तैयार", force_background_alert=bool(quick_exit))
+            if not combined and not attachments:
+                out_text = "बोलो ओम, आज किस विषय या आइडिया पर काम करना है?"
+                self.notify_status("done", "जवाब तैयार", force_background_alert=bool(quick_exit))
+                out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
+                self._last_reply = out
+                return out
+
+            self._update_memory(combined)
+            self.notify_status("processing", "जवाब तैयार हो रहा है", m_name, force_background_alert=bool(quick_exit))
+
+            ai_reply, status = self._ask_gemini(
+                raw,
+                media_path=media_path,
+                media_name=m_name,
+                media_kind=m_kind,
+                attachments=attachments,
+            )
+            if ai_reply:
+                out_text = ai_reply
+            elif status == "NO_KEY":
+                out_text = "REDX को API Key नहीं मिली (`assets/gemini_key.txt` या `GEMINI_API_KEY` जाँचें)।"
+            elif "Errno 7" in str(status) or "No address associated" in str(status):
+                out_text = "इंटरनेट DNS अस्थायी रूप से अटका है — कृपया 2 सेकंड बाद दोबारा भेजें।"
+            else:
+                out_text = f"जवाब अभी नहीं मिल पाया ({status})। कृपया दोबारा कोशिश करें।"
+
+            self.notify_status("done", "जवाब तैयार", m_name, force_background_alert=bool(quick_exit))
+
+            self._history.append({"role": "user", "text": combined or m_name})
+            self._history.append({"role": "model", "text": out_text})
+            if len(self._history) > 16:
+                self._history = self._history[-16:]
+
             out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
+            if self._is_dup(out):
+                out = f"{out} "
             self._last_reply = out
             return out
-
-        self._update_memory(combined)
-        self.notify_status("processing", "जवाब तैयार हो रहा है", m_name, force_background_alert=bool(quick_exit))
-
-        ai_reply, status = self._ask_gemini(
-            raw,
-            media_path=media_path,
-            media_name=m_name,
-            media_kind=m_kind,
-            attachments=attachments,
-        )
-        if ai_reply:
-            out_text = ai_reply
-        elif status == "NO_KEY":
-            out_text = "REDX को API Key नहीं मिली (`assets/gemini_key.txt` या `GEMINI_API_KEY` जाँचें)।"
-        elif "Errno 7" in str(status) or "No address associated" in str(status):
-            out_text = "इंटरनेट DNS अस्थायी रूप से अटका है — कृपया 2 सेकंड बाद दोबारा भेजें।"
-        else:
-            out_text = f"जवाब अभी नहीं मिल पाया ({status})। कृपया दोबारा कोशिश करें।"
-
-        self.notify_status("done", "जवाब तैयार", m_name, force_background_alert=bool(quick_exit))
-
-        self._history.append({"role": "user", "text": combined or m_name})
-        self._history.append({"role": "model", "text": out_text})
-        if len(self._history) > 16:
-            self._history = self._history[-16:]
-
-        out = RedxChip.clip_safe(RedxChip.sanitize_text(out_text), RedxChip.MAX_RENDER_CHARS).strip()
-        if self._is_dup(out):
-            out = f"{out} "
-        self._last_reply = out
-        return out
+        except Exception:
+            fallback_msg = "अभी इनपुट प्रोसेस करते समय अस्थायी दिक्कत आई — कृपया दोबारा कोशिश करें।"
+            self._last_reply = fallback_msg
+            return fallback_msg

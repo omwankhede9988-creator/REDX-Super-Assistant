@@ -471,7 +471,7 @@ class RedxBrain:
 
             if file_name and state == "PROCESSING":
                 status_url = f"https://generativelanguage.googleapis.com/v1beta/{file_name}?key={self._api_key}"
-                for _ in range(15):
+                for _ in range(25):
                     time.sleep(1.5)
                     st_req = urllib.request.Request(status_url, headers={"User-Agent": "REDX-Pro/5.0", "Connection": "close"}, method="GET")
                     with urllib.request.urlopen(st_req, timeout=20, context=ssl_ctx) as st_resp:
@@ -684,7 +684,7 @@ class RedxBrain:
         elif "Errno 7" in str(status) or "No address associated" in str(status):
             out_text = "इंटरनेट DNS अस्थायी रूप से अटका है — कृपया 2 सेकंड बाद दोबारा भेजें।"
         else:
-            out_text = f"Gemini कॉल स्थिति: {status}"
+            out_text = f"जवाब अभी नहीं मिल पाया ({status})। कृपया दोबारा कोशिश करें।"
 
         self.notify_status("done", "जवाब तैयार", m_name, force_background_alert=bool(quick_exit))
 

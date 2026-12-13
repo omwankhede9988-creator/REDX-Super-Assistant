@@ -26,6 +26,16 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
+      - name: Cache Buildozer and Android SDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            ~/.gradle
+          key: redx-buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          restore-keys: |
+            redx-buildozer-${{ runner.os }}-
+
       - name: Install system dependencies for Buildozer & media tools
         run: |
           set -e
@@ -53,6 +63,7 @@ jobs:
 
       - name: Prepare REDX creator asset pack
         run: |
+          set -e
           mkdir -p redx_assets_pack/sfx redx_assets_pack/memes redx_assets_pack/scenes
           if ls redx_assets_pack/*.zip >/dev/null 2>&1; then
             for z in redx_assets_pack/*.zip; do
@@ -131,7 +142,7 @@ jobs:
             fi
           fi
 
-          if [ "$EN_OK" -eq 1 ] && [ -s NotoSans-Regular.ttf ]; then
+          if [ "$EN_OK" -eq 1 ] && [ -s NotoSansDevanagari-Regular.ttf ]; then
             cp NotoSans-Regular.ttf english.ttf
             cp NotoSans-Regular.ttf assets/NotoSans-Regular.ttf
             cp NotoSans-Regular.ttf assets/english.ttf
@@ -141,6 +152,7 @@ jobs:
 
       - name: Inject GEMINI_API_KEY into APK assets
         run: |
+          set -e
           mkdir -p assets
           if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
             printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
@@ -152,6 +164,7 @@ jobs:
 
       - name: Fix libtool m4 macros before Buildozer run
         run: |
+          set -e
           M4_DIR="/usr/share/aclocal"
           mkdir -p "$M4_DIR"
           ALT_M4_DIR="$(dirname "$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1)")"
@@ -177,12 +190,12 @@ jobs:
           if [ ! -x "$SDK_DIR/tools/bin/sdkmanager" ]; then
             ln -sf "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "$SDK_DIR/tools/bin/sdkmanager"
           fi
-          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2" || true
+          (yes || true) | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
       - name: Build Android APK with Buildozer
         run: |
           set -e
-          yes | buildozer android debug
+          (yes || true) | buildozer android debug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

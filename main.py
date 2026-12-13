@@ -599,7 +599,6 @@ def _inspect_video_full_access(video_ref, display_name="video"):
             os.makedirs(thumb_dir, exist_ok=True)
             safe_nm = re.sub(r"[^A-Za-z0-9._-]", "_", str(display_name or "vid"))[:20] or "vid"
             thumb_out = os.path.join(thumb_dir, f"thumb_{int(time.time() * 1000)}_{safe_nm}.jpg")
-            Bitmap = autoclass("android.graphics.Bitmap")
             CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
             FileOutputStream = autoclass("java.io.FileOutputStream")
             fos = FileOutputStream(thumb_out)
@@ -1403,9 +1402,11 @@ class CopyableBubbleLabel(Label):
         return super().on_touch_up(touch)
 
 
-class TappablePhotoCard(ButtonBehavior, FloatLayout):
-    def __init__(self, photo_path="", display_name="", size_label="", height_dp=156, **kwargs):
-        super().__init__(size_hint_y=None, height=dp(height_dp), **kwargs)
+class TappablePhotoCard(ButtonBehavior, BoxLayout):
+    """चैट स्क्रीन पर फ़ोटो कार्ड — स्पष्ट रूप से दिखता है और क्लिक पर अंदर व्यूअर खोलता है।"""
+
+    def __init__(self, photo_path="", display_name="", size_label="", height_dp=168, **kwargs):
+        super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(6), dp(6)], spacing=dp(4), **kwargs)
         self._photo_path = photo_path
         self._display_name = display_name
         self._size_label = size_label
@@ -1413,23 +1414,22 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
         with self.canvas.before:
             Color(0.06, 0.08, 0.13, 1)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
-            Color(0.35, 0.65, 0.98, 0.65)
-            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1))
+            Color(0.35, 0.65, 0.98, 0.72)
+            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
         self.bind(pos=self._sync_bg, size=self._sync_bg)
 
         resolved_p, _ = _materialize_media_to_cache(photo_path, kind="photo", display_name=display_name)
         if _has_media_ref(resolved_p):
             self._photo_path = resolved_p
 
+        real_p = self._photo_path[7:] if str(self._photo_path).startswith("file://") else self._photo_path
         has_img = False
-        if _valid_local_image(self._photo_path):
+        if _valid_local_image(real_p):
             try:
-                real_p = self._photo_path[7:] if str(self._photo_path).startswith("file://") else self._photo_path
                 img = Image(
                     source=real_p,
                     color=(1, 1, 1, 1),
                     size_hint=(1, 1),
-                    pos_hint={"x": 0, "y": 0},
                     allow_stretch=True,
                     keep_ratio=True,
                 )
@@ -1440,30 +1440,20 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
             except Exception:
                 has_img = False
 
+        base_nm = display_name or (os.path.basename(str(real_p).split("?")[0]) if real_p else "photo.jpg")
+        info_txt = f"फ़ोटो • {base_nm}" + (f" ({size_label})" if size_label else "")
+        cap_lbl = make_label(
+            text=info_txt,
+            font_size=11,
+            bold=True,
+            color=(0.70, 0.90, 1.0, 1),
+            halign="center",
+            size_hint_y=None,
+            height=dp(22),
+        )
         if not has_img:
-            p_lbl = make_label(
-                text="फ़ोटो (अंदर जाने के लिए दबाएँ)",
-                font_size=14,
-                bold=True,
-                color=(0.52, 0.84, 1.0, 1),
-                halign="center",
-                size_hint_y=None,
-                height=dp(28),
-                pos_hint={"center_x": 0.5, "center_y": 0.62},
-            )
-            base_nm = display_name or (os.path.basename(str(self._photo_path).split("?")[0]) if self._photo_path else "photo.jpg")
-            sub_txt = f"{base_nm} ({size_label})" if size_label else base_nm
-            nm_lbl = make_label(
-                text=sub_txt,
-                font_size=11,
-                color=(0.82, 0.88, 0.98, 1),
-                halign="center",
-                size_hint_y=None,
-                height=dp(22),
-                pos_hint={"center_x": 0.5, "center_y": 0.30},
-            )
-            self.add_widget(p_lbl)
-            self.add_widget(nm_lbl)
+            self.add_widget(BoxLayout(size_hint=(1, 1)))
+        self.add_widget(cap_lbl)
 
     def _sync_bg(self, *args):
         try:
@@ -1485,11 +1475,11 @@ class TappablePhotoCard(ButtonBehavior, FloatLayout):
             )
 
 
-class TappableVideoCard(ButtonBehavior, FloatLayout):
-    """वीडियो का बैनर/थंबनेल कार्ड — क्लिक पर अंदर व्यूअर खुलता है और वीडियो प्ले करने का विकल्प देता है।"""
+class TappableVideoCard(ButtonBehavior, BoxLayout):
+    """चैट स्क्रीन पर वीडियो कार्ड/बैनर — थंबनेल और वीडियो मेटाडेटा दिखता है तथा क्लिक पर व्यूअर खुलता है।"""
 
-    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", height_dp=152, **kwargs):
-        super().__init__(size_hint_y=None, height=dp(height_dp), **kwargs)
+    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", height_dp=164, **kwargs):
+        super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._video_path = video_path
         self._thumb_path = thumb_path
         self._display_name = display_name
@@ -1501,10 +1491,10 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
         self._meta_label = " • ".join(meta_parts)
 
         with self.canvas.before:
-            Color(0.07, 0.08, 0.12, 1)
+            Color(0.08, 0.08, 0.14, 1)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
-            Color(0.85, 0.22, 0.30, 0.65)
-            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1))
+            Color(0.95, 0.24, 0.34, 0.78)
+            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
         self.bind(pos=self._sync_bg, size=self._sync_bg)
 
         resolved_thumb = ""
@@ -1519,45 +1509,47 @@ class TappableVideoCard(ButtonBehavior, FloatLayout):
 
         self._viewer_thumb = resolved_thumb or thumb_path
 
+        has_thumb = False
         if resolved_thumb:
             try:
                 t_img = Image(
                     source=resolved_thumb,
                     color=(1, 1, 1, 1),
                     size_hint=(1, 1),
-                    pos_hint={"x": 0, "y": 0},
                     allow_stretch=True,
                     keep_ratio=True,
                 )
                 _safe_call(t_img.reload)
                 if getattr(t_img, "texture", None) is not None:
                     self.add_widget(t_img)
-                    return
+                    has_thumb = True
             except Exception:
-                pass
+                has_thumb = False
 
-        banner_lbl = make_label(
-            text="वीडियो बैनर • अंदर जाने के लिए दबाएँ",
-            font_size=13,
-            bold=True,
-            color=(1, 0.92, 0.94, 1),
-            halign="center",
-            size_hint_y=None,
-            height=dp(30),
-            pos_hint={"center_x": 0.5, "center_y": 0.64},
-        )
+        if not has_thumb:
+            banner_lbl = make_label(
+                text="वीडियो बैनर • चलाने के लिए दबाएँ",
+                font_size=13,
+                bold=True,
+                color=(1.0, 0.90, 0.92, 1),
+                halign="center",
+                size_hint_y=None,
+                height=dp(28),
+            )
+            self.add_widget(BoxLayout(size_hint=(1, 1)))
+            self.add_widget(banner_lbl)
+
         base_nm = display_name or (os.path.basename(str(video_path).split("?")[0]) if video_path else "video.mp4")
-        sub_txt = f"{base_nm} ({self._meta_label})" if self._meta_label else base_nm
+        sub_txt = f"{base_nm} • {self._meta_label}" if self._meta_label else base_nm
         name_lbl = make_label(
             text=sub_txt,
             font_size=11,
-            color=(0.82, 0.84, 0.92, 1),
+            bold=True,
+            color=(1.0, 0.72, 0.76, 1),
             halign="center",
             size_hint_y=None,
-            height=dp(24),
-            pos_hint={"center_x": 0.5, "center_y": 0.30},
+            height=dp(22),
         )
-        self.add_widget(banner_lbl)
         self.add_widget(name_lbl)
 
     def _sync_bg(self, *args):
@@ -1597,7 +1589,7 @@ class MessageCard(BoxLayout):
         super().__init__(
             orientation="vertical",
             size_hint_y=None,
-            height=dp(42),
+            height=dp(44),
             padding=[dp(8), dp(6)],
             spacing=dp(6),
             **kwargs,
@@ -1640,7 +1632,7 @@ class MessageCard(BoxLayout):
                 primary_media_kind = kind
 
             if kind == "photo" and (p or nm):
-                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=156)
+                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=168)
                 self.add_widget(p_card)
                 has_visual = True
             elif kind == "video" and (p or nm):
@@ -1651,7 +1643,7 @@ class MessageCard(BoxLayout):
                     thumb_path=th_p,
                     duration_label=dur_lbl,
                     resolution_label=res_lbl,
-                    height_dp=152,
+                    height_dp=164,
                 )
                 self.add_widget(v_card)
                 has_visual = True
@@ -1752,12 +1744,11 @@ class SideChatRow(BoxLayout):
             height=card.height,
             **kwargs,
         )
+        card.size_hint_x = 1
         if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.14))
-            card.size_hint_x = 0.86
+            self.add_widget(BoxLayout(size_hint_x=0.10))
             self.add_widget(card)
         else:
-            card.size_hint_x = 0.96
             self.add_widget(card)
             self.add_widget(BoxLayout(size_hint_x=0.04))
 
@@ -1772,7 +1763,7 @@ class AttachmentChipCard(RoundedCard):
             radius=12,
             orientation="horizontal",
             size_hint=(None, None),
-            size=(dp(136), dp(62)),
+            size=(dp(142), dp(62)),
             padding=[dp(6), dp(5)],
             spacing=dp(4),
             **kwargs,
@@ -1787,7 +1778,7 @@ class AttachmentChipCard(RoundedCard):
         lbl_col = (0.45, 0.78, 1.0, 1) if kind == "photo" else (1.0, 0.32, 0.40, 1)
         play_lbl = make_label(text=chip_txt, font_size=10, bold=True, color=lbl_col, size_hint_y=None, height=dp(48))
         play_lbl.size_hint_x = None
-        play_lbl.width = dp(82)
+        play_lbl.width = dp(86)
         self.add_widget(play_lbl)
 
         self.add_widget(BoxLayout())
@@ -2779,7 +2770,8 @@ class RedxScreen(FloatLayout):
             )
             row = SideChatRow(card=card, is_user=is_user)
             self.feed.add_widget(row)
-            Clock.schedule_once(self._scroll_end, 0.08)
+            _safe_call(self.feed.do_layout)
+            Clock.schedule_once(self._scroll_end, 0.06)
 
             if persist:
                 self._record_session_message(

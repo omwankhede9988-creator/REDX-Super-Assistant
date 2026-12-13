@@ -76,6 +76,7 @@ jobs:
 
       - name: Download and prepare Hindi + English + Digits fonts
         run: |
+          set -e
           mkdir -p assets
 
           # 1. Hindi Devanagari font

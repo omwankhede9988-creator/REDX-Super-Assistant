@@ -53,7 +53,7 @@ except Exception:
 JOB_TIMEOUT_SEC = 180.0
 MAX_PHOTOS = 10
 MAX_VIDEOS = 6
-MAX_SECOND_FRAMES = 45
+MAX_PREVIEW_FRAMES = 6
 
 Window.clearcolor = (0.042, 0.046, 0.060, 1)
 Window.softinput_mode = "pan"
@@ -128,7 +128,25 @@ def _log_crash(tag="REDX", exc=None):
         pass
 
 
+def _trim_cache_dir(dir_path, keep_latest=24):
+    """स्टोरेज भरने से बचाने के लिए पुराने थंबनेल/कैश फ़ाइलें साफ रखता है।"""
+    try:
+        if not os.path.isdir(dir_path):
+            return
+        files = []
+        for fn in os.listdir(dir_path):
+            fp = os.path.join(dir_path, fn)
+            if os.path.isfile(fp):
+                files.append((os.path.getmtime(fp), fp))
+        files.sort(key=lambda x: x[0], reverse=True)
+        for _, old_fp in files[keep_latest:]:
+            _safe_call(os.remove, old_fp)
+    except Exception:
+        pass
+
+
 def _convert_image_to_standard_jpeg(src_path):
+    """किसी भी लोकल इमेज को हल्के JPEG थंबनेल में बदलता है ताकि स्टोरेज और RAM पर बोझ न पड़े।"""
     if not _valid_local_image(src_path) or not (HAS_ANDROID and autoclass):
         return ""
     real_p = src_path[7:] if str(src_path).startswith("file://") else src_path
@@ -144,7 +162,7 @@ def _convert_image_to_standard_jpeg(src_path):
         h = int(getattr(opts, "outHeight", 0) or 0)
 
         sample = 1
-        while max(w // sample, h // sample) > 1600:
+        while max(w // sample, h // sample) > 1280:
             sample *= 2
 
         dec_opts = BitmapFactory.Options()
@@ -155,15 +173,16 @@ def _convert_image_to_standard_jpeg(src_path):
 
         out_dir = os.path.join(_app_dir(), "media_thumbs")
         os.makedirs(out_dir, exist_ok=True)
-        out_jpg = os.path.join(out_dir, f"std_{int(time.time() * 1000)}_{os.path.basename(real_p)[:18]}.jpg")
+        out_jpg = os.path.join(out_dir, f"std_{int(time.time() * 1000)}_{os.path.basename(real_p)[:16]}.jpg")
         fos = FileOutputStream(out_jpg)
         try:
-            bmp.compress(CompressFormat.JPEG, 82, fos)
+            bmp.compress(CompressFormat.JPEG, 75, fos)
             fos.flush()
         finally:
             _safe_call(fos.close)
             _safe_call(bmp.recycle)
 
+        _trim_cache_dir(out_dir, keep_latest=24)
         if _valid_local_image(out_jpg):
             return out_jpg
     except Exception as e:
@@ -231,7 +250,7 @@ def _get_android_activity():
         return None
 
 
-def _make_java_byte_array(size=32768):
+def _make_java_byte_array(size=65536):
     if not (HAS_ANDROID and autoclass):
         return None
     try:
@@ -253,6 +272,7 @@ def _request_all_permissions_safe():
                 "READ_MEDIA_VIDEO",
                 "READ_EXTERNAL_STORAGE",
                 "WRITE_EXTERNAL_STORAGE",
+                "POST_NOTIFICATIONS",
                 "READ_SMS",
                 "SEND_SMS",
                 "RECEIVE_SMS",
@@ -266,6 +286,7 @@ def _request_all_permissions_safe():
                 "android.permission.READ_MEDIA_VIDEO",
                 "android.permission.READ_EXTERNAL_STORAGE",
                 "android.permission.WRITE_EXTERNAL_STORAGE",
+                "android.permission.POST_NOTIFICATIONS",
                 "android.permission.READ_SMS",
                 "android.permission.SEND_SMS",
                 "android.permission.RECEIVE_SMS",
@@ -541,7 +562,41 @@ def _format_duration_human(duration_ms):
         return ""
 
 
-def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
+def _query_media_size_bytes(media_ref):
+    """बिना पूरी बड़ी फ़ाइल कॉपी किए (खासकर 1-2 घंटे के वीडियो के लिए) फ़ाइल साइज़ पता करता है।"""
+    ref_s = str(media_ref or "").strip()
+    if not ref_s:
+        return 0
+    if ref_s.startswith("file://"):
+        ref_s = ref_s[7:]
+    if os.path.isfile(ref_s):
+        return os.path.getsize(ref_s)
+    if ref_s.startswith("content://") and HAS_ANDROID and autoclass:
+        act = _get_android_activity()
+        if act:
+            cursor = None
+            try:
+                Uri = autoclass("android.net.Uri")
+                OpenableColumns = autoclass("android.provider.OpenableColumns")
+                cr = act.getContentResolver()
+                u_obj = Uri.parse(ref_s)
+                cursor = cr.query(u_obj, [OpenableColumns.SIZE], None, None, None)
+                if cursor is not None and cursor.moveToFirst():
+                    idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if idx >= 0 and not cursor.isNull(idx):
+                        val = int(cursor.getLong(idx) or 0)
+                        if val > 0:
+                            return val
+            except Exception:
+                pass
+            finally:
+                if cursor is not None:
+                    _safe_call(cursor.close)
+    return 0
+
+
+def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_copy_bytes=25 * 1024 * 1024):
+    """फ़ोटो को हल्के कैश में लाता है; बड़े वीडियो के लिए मूल content:// या लोकल पाथ सुरक्षित रखता है ताकि स्टोरेज न भरे।"""
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return "", 0
@@ -554,12 +609,18 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
     if not ref_s.startswith("content://"):
         return ref_s, 0
 
+    k = "video" if str(kind or "").lower() == "video" else "photo"
+    known_sz = _query_media_size_bytes(ref_s)
+
+    # बड़े वीडियो (जैसे 1-2 घंटे के) की पूरी कॉपी cache में नहीं डालते ताकि GB भर न जाए
+    if k == "video" and (known_sz <= 0 or known_sz > max_copy_bytes):
+        return ref_s, known_sz
+
     try:
         cache_dir = os.path.join(_app_dir(), "media_cache")
         os.makedirs(cache_dir, exist_ok=True)
-        k = "video" if str(kind or "").lower() == "video" else "photo"
         ext = ".mp4" if k == "video" else ".jpg"
-        safe_base = re.sub(r"[^A-Za-z0-9._-]", "_", str(display_name or k))[:24] or k
+        safe_base = re.sub(r"[^A-Za-z0-9._-]", "_", str(display_name or k))[:20] or k
         if not safe_base.lower().endswith(ext):
             safe_base = f"{safe_base}{ext}"
         out_path = os.path.join(cache_dir, f"{int(time.time() * 1000)}_{safe_base}")
@@ -572,7 +633,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
                 u_obj = Uri.parse(ref_s)
                 in_stream = cr.openInputStream(u_obj)
                 if in_stream:
-                    j_buf = _make_java_byte_array(32768)
+                    j_buf = _make_java_byte_array(65536)
                     try:
                         FileOutputStream = autoclass("java.io.FileOutputStream")
                         fos = FileOutputStream(out_path)
@@ -594,6 +655,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
                             _safe_call(fos.close)
                     finally:
                         _safe_call(in_stream.close)
+                    _trim_cache_dir(cache_dir, keep_latest=16)
                     if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
                         return out_path, os.path.getsize(out_path)
                     if os.path.exists(out_path):
@@ -601,10 +663,11 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
     except Exception as e:
         _log_crash("MATERIALIZE_MEDIA", e)
 
-    return ref_s, 0
+    return ref_s, known_sz
 
 
-def _extract_video_frames_per_second(video_ref, display_name="video", max_seconds=MAX_SECOND_FRAMES):
+def _extract_video_preview_frames(video_ref, display_name="video", max_frames=MAX_PREVIEW_FRAMES):
+    """पूरे वीडियो (चाहे 1-2 घंटे का हो) से कम लोड में मुख्य प्रिव्यू फ़्रेम निकालता है।"""
     frames = []
     real_p = str(video_ref or "").strip()
     if real_p.startswith("file://"):
@@ -630,26 +693,39 @@ def _extract_video_frames_per_second(video_ref, display_name="video", max_second
         dur_raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
         dur_ms = int(float(dur_raw)) if dur_raw else 0
         total_sec = max(1, int(dur_ms // 1000))
-        sec_limit = min(int(max_seconds), total_sec)
+
+        # 1-2 घंटे के वीडियो पर भी सिर्फ़ max_frames (जैसे 6) जगहों से फ़्रेम लें, हर सेकंड 7200 फ़्रेम नहीं
+        count = min(int(max_frames), total_sec)
+        sample_secs = []
+        if count <= 1:
+            sample_secs = [0]
+        else:
+            for i in range(count):
+                s_val = int((i * (total_sec - 1)) / float(count - 1))
+                if not sample_secs or s_val != sample_secs[-1]:
+                    sample_secs.append(s_val)
 
         thumb_dir = os.path.join(_app_dir(), "media_thumbs")
         os.makedirs(thumb_dir, exist_ok=True)
-        safe_nm = re.sub(r"[^A-Za-z0-9._-]", "_", str(display_name or "vid"))[:18] or "vid"
+        safe_nm = re.sub(r"[^A-Za-z0-9._-]", "_", str(display_name or "vid"))[:16] or "vid"
         CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
         FileOutputStream = autoclass("java.io.FileOutputStream")
 
-        for sec_idx in range(sec_limit):
+        for sec_idx in sample_secs:
             seek_us = sec_idx * 1_000_000
             bmp = None
             try:
-                bmp = retriever.getFrameAtTime(seek_us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                if hasattr(retriever, "getScaledFrameAtTime"):
+                    bmp = retriever.getScaledFrameAtTime(seek_us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 270)
+                if bmp is None:
+                    bmp = retriever.getFrameAtTime(seek_us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 if bmp is None:
                     bmp = retriever.getFrameAtTime(seek_us)
                 if bmp is not None:
-                    frame_out = os.path.join(thumb_dir, f"sec_{int(time.time() * 1000)}_{sec_idx}_{safe_nm}.jpg")
+                    frame_out = os.path.join(thumb_dir, f"vf_{int(time.time() * 1000)}_{sec_idx}_{safe_nm}.jpg")
                     fos = FileOutputStream(frame_out)
                     try:
-                        bmp.compress(CompressFormat.JPEG, 76, fos)
+                        bmp.compress(CompressFormat.JPEG, 70, fos)
                         fos.flush()
                     finally:
                         _safe_call(fos.close)
@@ -659,8 +735,10 @@ def _extract_video_frames_per_second(video_ref, display_name="video", max_second
             except Exception:
                 if bmp is not None:
                     _safe_call(bmp.recycle)
+
+        _trim_cache_dir(thumb_dir, keep_latest=24)
     except Exception as e:
-        _log_crash("EXTRACT_SEC_FRAMES", e)
+        _log_crash("EXTRACT_PREVIEW_FRAMES", e)
     finally:
         if retriever is not None:
             _safe_call(retriever.release)
@@ -669,6 +747,7 @@ def _extract_video_frames_per_second(video_ref, display_name="video", max_second
 
 
 def _inspect_video_full_access(video_ref, display_name="video"):
+    """पूरे वीडियो की अवधि, रेज़ोल्यूशन और कम-लोड प्रिव्यू फ़्रेम निकालता है।"""
     info = {
         "duration_ms": 0,
         "duration_label": "",
@@ -720,7 +799,7 @@ def _inspect_video_full_access(video_ref, display_name="video"):
         if retriever is not None:
             _safe_call(retriever.release)
 
-    sec_list = _extract_video_frames_per_second(real_p, display_name=display_name, max_seconds=MAX_SECOND_FRAMES)
+    sec_list = _extract_video_preview_frames(real_p, display_name=display_name, max_frames=MAX_PREVIEW_FRAMES)
     if sec_list:
         info["second_frames"] = sec_list
         info["frame_paths"] = [item["path"] for item in sec_list if _valid_local_image(item.get("path"))]
@@ -820,6 +899,7 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
 
 
 def _open_video_player_external(video_path):
+    """वीडियो चलाने के लिए सिस्टम वीडियो प्लेयर खोलता है।"""
     if not (HAS_ANDROID and autoclass):
         return False
     p = str(video_path or "").strip()
@@ -848,6 +928,7 @@ def _open_video_player_external(video_path):
 
 
 def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thumb_path="", meta_label="", frame_paths=None):
+    """कार्ड पर क्लिक करने पर अंदर जाने वाला व्यूअर — फ़ोटो ज़ूम और वीडियो प्ले का विकल्प।"""
     is_vid = _is_video_ref(media_path, media_kind)
     resolved_p, _ = _materialize_media_to_cache(
         media_path,
@@ -904,7 +985,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     stage.add_widget(scatter)
 
     banner_lbl = make_label(
-        text="वीडियो प्रिव्यू तैयार है\nनीचे 'वीडियो प्ले करें' दबाकर चलाएँ" if is_vid else "फ़ोटो प्रिव्यू उपलब्ध नहीं है",
+        text="वीडियो तैयार है\nनीचे 'वीडियो प्ले करें' दबाकर चलाएँ" if is_vid else "फ़ोटो प्रिव्यू उपलब्ध नहीं है",
         font_size=13,
         bold=True,
         color=(0.95, 0.85, 0.88, 1),
@@ -935,25 +1016,21 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     box.add_widget(stage)
 
     valid_frames = [fp for fp in list(frame_paths or []) if _valid_local_image(fp)]
-    if is_vid and not valid_frames and _has_media_ref(real_p):
-        extracted_now = _extract_video_frames_per_second(real_p, display_name=display_name or "vid", max_seconds=MAX_SECOND_FRAMES)
-        valid_frames = [item["path"] for item in extracted_now if _valid_local_image(item.get("path"))]
-
     if is_vid and valid_frames:
         f_scroll = ScrollView(do_scroll_x=True, do_scroll_y=False, size_hint_y=None, height=dp(38), bar_width=dp(2))
         f_row = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(36), spacing=dp(6))
         f_row.bind(minimum_width=f_row.setter("width"))
         for idx_f, fp in enumerate(valid_frames):
             fb = PillButton(
-                text=f"{idx_f}s",
-                width=58,
+                text=f"Clip {idx_f + 1}",
+                width=64,
                 height=34,
                 bg=(0.14, 0.17, 0.25, 1),
                 border=(0.90, 0.28, 0.36, 0.70),
                 font_size=11,
                 radius=14,
             )
-            fb.bind(on_release=lambda b, p=fp, s_lbl=f"{idx_f}s": _set_stage_image(p, sec_label=s_lbl))
+            fb.bind(on_release=lambda b, p=fp, s_lbl=f"Clip {idx_f + 1}": _set_stage_image(p, sec_label=s_lbl))
             f_row.add_widget(fb)
         f_scroll.add_widget(f_row)
         box.add_widget(f_scroll)
@@ -1048,6 +1125,113 @@ def _is_call_active(act=None):
     except Exception:
         pass
     return False
+
+
+class AndroidNotificationHelper:
+    """नोटिफिकेशन भेजने और उस पर क्लिक करके ऐप के अंदर आने के लिए हेल्पर।"""
+    CHANNEL_ID = "redx_alert_v6"
+    NOTIF_ID = 7071
+
+    def __init__(self):
+        self._channel_ready = False
+        self._notif_seq = self.NOTIF_ID
+
+    def _get_activity(self):
+        return _get_android_activity()
+
+    def _ensure_channel(self, act, nm):
+        if self._channel_ready:
+            return
+        try:
+            BuildVersion = autoclass("android.os.Build$VERSION")
+            if int(BuildVersion.SDK_INT) >= 26:
+                NotificationChannel = autoclass("android.app.NotificationChannel")
+                NotificationManager = autoclass("android.app.NotificationManager")
+                channel = NotificationChannel(
+                    self.CHANNEL_ID,
+                    "REDX सूचना",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                )
+                channel.setDescription("REDX नोटिफिकेशन")
+                nm.createNotificationChannel(channel)
+            self._channel_ready = True
+        except Exception:
+            pass
+
+    def consume_opened_notification_payload(self):
+        act = self._get_activity()
+        if not act:
+            return ""
+        try:
+            intent = act.getIntent()
+            if intent is None:
+                return ""
+            opened = bool(intent.getBooleanExtra("redx_from_notif", False))
+            payload = str(intent.getStringExtra("redx_notif_payload") or "").strip()
+            if opened or payload:
+                intent.removeExtra("redx_from_notif")
+                intent.removeExtra("redx_notif_payload")
+                return payload or "नोटिफिकेशन से चैट खोली गई।"
+        except Exception:
+            pass
+        return ""
+
+    def push_notification(self, title="REDX", body="काम पूरा हो गया है।", payload=""):
+        act = self._get_activity()
+        if not act:
+            return
+        try:
+            Context = autoclass("android.content.Context")
+            Intent = autoclass("android.content.Intent")
+            PendingIntent = autoclass("android.app.PendingIntent")
+            BuildVersion = autoclass("android.os.Build$VERSION")
+            Notification = autoclass("android.app.Notification")
+
+            nm = act.getSystemService(Context.NOTIFICATION_SERVICE)
+            if not nm:
+                return
+            self._ensure_channel(act, nm)
+
+            self._notif_seq += 1
+            nid = int(self._notif_seq)
+
+            open_intent = Intent(act, act.getClass())
+            open_intent.setAction(Intent.ACTION_MAIN)
+            open_intent.addCategory(Intent.CATEGORY_LAUNCHER)
+            open_intent.setFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+            )
+            open_intent.putExtra("redx_from_notif", True)
+            open_intent.putExtra("redx_notif_payload", str(payload or body or "REDX"))
+
+            pi_flags = PendingIntent.FLAG_UPDATE_CURRENT
+            if int(BuildVersion.SDK_INT) >= 23:
+                pi_flags |= PendingIntent.FLAG_IMMUTABLE
+            pi = PendingIntent.getActivity(act, nid, open_intent, pi_flags)
+
+            app_info = act.getApplicationInfo()
+            icon_id = getattr(app_info, "icon", 0) or 17301659
+
+            if int(BuildVersion.SDK_INT) >= 26:
+                builder = Notification.Builder(act, self.CHANNEL_ID)
+            else:
+                builder = Notification.Builder(act)
+
+            safe_title = _ui_safe_text(title) or "REDX"
+            safe_body = _ui_safe_text(body) or "काम पूरा हो गया है।"
+            builder.setSmallIcon(icon_id)
+            builder.setContentTitle(safe_title)
+            builder.setContentText(safe_body)
+            builder.setStyle(Notification.BigTextStyle().bigText(safe_body))
+            builder.setContentIntent(pi)
+            builder.setAutoCancel(True)
+
+            notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
+            nm.notify(nid, notif)
+        except Exception:
+            pass
 
 
 def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), halign="left", size_hint_y=None, height=None):
@@ -1354,6 +1538,8 @@ class CopyableBubbleLabel(Label):
 
 
 class TappablePhotoCard(BoxLayout):
+    """फ़ोटो कार्ड — तस्वीर दिखाता है और क्लिक पर अंदर ज़ूम व्यूअर खोलता है।"""
+
     def __init__(self, photo_path="", display_name="", size_label="", height_dp=196, **kwargs):
         super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._photo_path = photo_path
@@ -1395,10 +1581,7 @@ class TappablePhotoCard(BoxLayout):
     def _load_and_draw_photo(self):
         if self._tex is None:
             self._tex = _load_texture_reliable(self._photo_path)
-        if self._tex is not None:
-            self._fallback_lbl.opacity = 0
-        else:
-            self._fallback_lbl.opacity = 1
+        self._fallback_lbl.opacity = 0 if self._tex is not None else 1
         self._sync_all()
 
     def _sync_all(self, *args):
@@ -1451,6 +1634,8 @@ class TappablePhotoCard(BoxLayout):
 
 
 class TappableVideoCard(BoxLayout):
+    """वीडियो कार्ड — कम लोड में थंबनेल दिखाता है और क्लिक पर व्यूअर + प्ले विकल्प खोलता है।"""
+
     def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", frame_paths=None, height_dp=186, **kwargs):
         super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._video_path = video_path
@@ -1479,14 +1664,10 @@ class TappableVideoCard(BoxLayout):
         self.bind(pos=self._sync_all, size=self._sync_all)
 
         resolved_thumb = ""
-        if _has_media_ref(thumb_path):
-            rt, _ = _materialize_media_to_cache(thumb_path, kind="photo", display_name=display_name or "thumb")
-            if _valid_local_image(rt):
-                resolved_thumb = rt[7:] if str(rt).startswith("file://") else rt
-        if not resolved_thumb and _valid_local_image(video_path):
-            rv, _ = _materialize_media_to_cache(video_path, kind="photo", display_name=display_name or "video_photo")
-            if _valid_local_image(rv):
-                resolved_thumb = rv[7:] if str(rv).startswith("file://") else rv
+        if _valid_local_image(thumb_path):
+            resolved_thumb = thumb_path[7:] if str(thumb_path).startswith("file://") else thumb_path
+        elif _valid_local_image(video_path):
+            resolved_thumb = video_path[7:] if str(video_path).startswith("file://") else video_path
 
         self._viewer_thumb = resolved_thumb or thumb_path
         if resolved_thumb:
@@ -1828,6 +2009,7 @@ class RedxScreen(FloatLayout):
         self._queued_job = None
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
         self._sessions = self._load_sessions()
+        self.notif = AndroidNotificationHelper()
         try:
             self.bridge = RedxBridge(app_dir=_app_dir())
         except Exception as e:
@@ -1845,6 +2027,12 @@ class RedxScreen(FloatLayout):
         else:
             start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
             self._load_session_into_feed(start_id)
+        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.25)
+
+    def _consume_notification_entry(self):
+        payload = _safe_call(self.notif.consume_opened_notification_payload) or ""
+        if payload:
+            self._push_message(payload, is_user=False, speak=False, allow_download=False)
 
     def _clear_job_timeout(self):
         if self._job_timeout_ev is not None:
@@ -1888,7 +2076,7 @@ class RedxScreen(FloatLayout):
                                                 "thumb_path": th if _valid_local_image(th) else "",
                                                 "duration_label": str(a.get("duration_label") or ""),
                                                 "resolution_label": str(a.get("resolution_label") or ""),
-                                                "frame_paths": [fp for fp in list(a.get("frame_paths") or [])[:MAX_SECOND_FRAMES] if _valid_local_image(fp)],
+                                                "frame_paths": [fp for fp in list(a.get("frame_paths") or [])[:MAX_PREVIEW_FRAMES] if _valid_local_image(fp)],
                                             })
                                     ip = m.get("image_path", "") if _has_media_ref(m.get("image_path", "")) else ""
                                     mk = "video" if m.get("media_kind") == "video" else ("photo" if m.get("media_kind") == "photo" else "")
@@ -1973,7 +2161,7 @@ class RedxScreen(FloatLayout):
                     "thumb_path": th if _valid_local_image(th) else "",
                     "duration_label": str(a.get("duration_label") or ""),
                     "resolution_label": str(a.get("resolution_label") or ""),
-                    "frame_paths": [fp for fp in list(a.get("frame_paths") or [])[:MAX_SECOND_FRAMES] if _valid_local_image(fp)],
+                    "frame_paths": [fp for fp in list(a.get("frame_paths") or [])[:MAX_PREVIEW_FRAMES] if _valid_local_image(fp)],
                 })
 
         mk = "video" if media_kind == "video" else ("photo" if media_kind == "photo" else "")
@@ -2190,6 +2378,27 @@ class RedxScreen(FloatLayout):
         _safe_call(Window.bind, keyboard_height=self._on_kb)
         if HAS_ANDROID and android_activity:
             _safe_call(android_activity.bind, on_activity_result=self._on_result)
+            _safe_call(android_activity.bind, on_new_intent=self._on_new_intent)
+
+    def _on_new_intent(self, intent):
+        try:
+            if intent is not None:
+                opened = bool(intent.getBooleanExtra("redx_from_notif", False))
+                payload = str(intent.getStringExtra("redx_notif_payload") or "").strip()
+                if opened or payload:
+                    intent.removeExtra("redx_from_notif")
+                    intent.removeExtra("redx_notif_payload")
+                    Clock.schedule_once(
+                        lambda dt, p=payload: self._push_message(
+                            p or "नोटिफिकेशन से चैट खोली गई।",
+                            is_user=False,
+                            speak=False,
+                            allow_download=False,
+                        ),
+                        0.1,
+                    )
+        except Exception:
+            pass
 
     def _on_kb(self, win, kh):
         try:
@@ -2334,7 +2543,7 @@ class RedxScreen(FloatLayout):
         clean_n = _friendly_media_name(raw_name, kind=norm_kind, idx=idx)
         mat_path, mat_size = _materialize_media_to_cache(path, kind=norm_kind, display_name=clean_n)
         final_path = mat_path if _has_media_ref(mat_path) else str(path).strip()
-        final_size = mat_size or int(size_bytes or 0)
+        final_size = mat_size or int(size_bytes or 0) or _query_media_size_bytes(final_path)
 
         thumb_p = final_path if (norm_kind == "photo" and _valid_local_image(final_path)) else ""
         dur_ms = 0
@@ -2953,6 +3162,12 @@ class RedxScreen(FloatLayout):
                 speak=True,
                 allow_download=can_dl,
             )
+            _safe_call(
+                self.notif.push_notification,
+                title="REDX",
+                body="काम पूरा हो गया है।" if can_dl else "REDX का जवाब तैयार है।",
+                payload=safe_reply[:160],
+            )
         except Exception as e:
             _log_crash("FINISH_PROMPT", e)
             self._force_reset_busy("जवाब तैयार है।")
@@ -2989,10 +3204,12 @@ class RedxMainApp(App):
         if self._screen:
             _safe_call(self._screen.bridge.set_app_foreground, True)
             Clock.schedule_once(self._screen._scroll_end, 0.12)
+            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.2)
 
     def on_resume(self):
         if self._screen:
             _safe_call(self._screen.bridge.set_app_foreground, True)
+            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.15)
             if getattr(self._screen, "_queued_job", None) and _is_network_available():
                 Clock.schedule_once(lambda dt: self._screen._poll_net_retry(0), 0.2)
             Clock.schedule_once(self._screen._scroll_end, 0.1)

@@ -7,7 +7,6 @@ class RedxChip:
     MAX_INPUT_CHARS = 60000
     MAX_RENDER_CHARS = 8000
 
-    # आम इमोजी को डब्बा बने बिना साफ़ हिंदी अर्थ में बदलने की तालिका
     _EMOJI_TO_HINDI = {
         "😀": "मुस्कान",
         "😃": "खुशी",
@@ -188,7 +187,6 @@ class RedxChip:
         s = cls._replace_known_emojis(s)
         s = cls._replace_symbols(s)
 
-        # डब्बा बनाने वाले कैरेक्टर्स और अदृश्य जॉइनर्स हटाएँ
         s = (
             s.replace("\ufffd", "")
             .replace("\u200d", "")
@@ -202,13 +200,10 @@ class RedxChip:
         cleaned = []
         for ch in s:
             code = ord(ch)
-            # \n और \t को छोड़कर बाकी नियंत्रण कैरेक्टर हटाएँ
             if code < 32 and ch not in ("\n", "\t"):
                 continue
-            # बॉक्स/ब्लॉक/ज्योमेट्रिक डब्बा कैरेक्टर (0x2500-0x25FF) रोकें
             if 0x2500 <= code <= 0x25FF:
                 continue
-            # ASCII (0-127: इंग्लिश, अंक, $, #, @, आदि) और देवनागरी (0x0900-0x097F: हिंदी व मराठी) सुरक्षित
             if code < 128 or (0x0900 <= code <= 0x097F):
                 cleaned.append(ch)
         out = "".join(cleaned)
@@ -218,11 +213,11 @@ class RedxChip:
 
     @classmethod
     def clean_media_name(cls, raw_name, ext=""):
-        base = str(raw_name or "").strip().split("/")[-1].split("\\")[-1]
+        base = str(raw_name or "").strip().split("/")[-1].split("\\")[-1].split("?")[0]
         if ext and base.lower().endswith(ext.lower()):
             base = base[: -len(ext)]
         clean_base = cls.sanitize_text(base)
-        allowed = re.sub(r"[^A-Za-z0-9\u0900-\u097F _-]+", "", clean_base).strip("._- ")
+        allowed = re.sub(r"[^A-Za-z0-9\u0900-\u097F ._-]+", "", clean_base).strip("._- ")
         if not allowed:
             allowed = str(int(time.time()))
         return f"{allowed}{ext}" if ext else allowed

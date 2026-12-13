@@ -1419,51 +1419,64 @@ class CopyableBubbleLabel(Label):
 
 
 class TappablePhotoCard(BoxLayout):
-    """चैट स्क्रीन पर फ़ोटो कार्ड — साफ़ फ़ोटो दिखती है और क्लिक पर अंदर ज़ूम व्यूअर खुलता है।"""
+    """चैट स्क्रीन पर फ़ोटो कार्ड — canvas पर सीधे टेक्सचर ड्रॉ करता है और क्लिक पर अंदर ज़ूम व्यूअर खोलता है।"""
 
-    def __init__(self, photo_path="", display_name="", size_label="", height_dp=188, **kwargs):
-        super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(6), dp(6)], spacing=dp(0), **kwargs)
+    def __init__(self, photo_path="", display_name="", size_label="", height_dp=196, **kwargs):
+        super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(0), **kwargs)
         self._photo_path = photo_path
         self._display_name = display_name
         self._size_label = size_label
         self._touch_down_pos = None
+        self._tex = None
 
         with self.canvas.before:
             Color(0.06, 0.08, 0.13, 1)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
-            Color(0.35, 0.65, 0.98, 0.72)
+            Color(0.35, 0.65, 0.98, 0.78)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
-        self.bind(pos=self._sync_bg, size=self._sync_bg)
+
+        with self.canvas.after:
+            self._photo_color = Color(1, 1, 1, 1)
+            self._photo_rect = Rectangle(pos=self.pos, size=(0, 0), texture=None)
+
+        self.bind(pos=self._sync_all, size=self._sync_all)
 
         resolved_p, _ = _materialize_media_to_cache(photo_path, kind="photo", display_name=display_name)
         if _has_media_ref(resolved_p):
             self._photo_path = resolved_p
 
-        self._attach_photo_view()
-        Clock.schedule_once(lambda dt: self._attach_photo_view(), 0.15)
+        self._load_and_draw_photo()
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.2)
 
-    def _attach_photo_view(self):
-        if any(isinstance(ch, Image) for ch in self.children):
-            return
-        tex = _load_texture_reliable(self._photo_path)
-        if tex is not None:
-            img = Image(
-                texture=tex,
-                color=(1, 1, 1, 1),
-                size_hint=(1, 1),
-                allow_stretch=True,
-                keep_ratio=True,
-            )
-            self.add_widget(img)
-            _safe_call(self.do_layout)
+    def _load_and_draw_photo(self):
+        if self._tex is None:
+            self._tex = _load_texture_reliable(self._photo_path)
+        self._sync_all()
 
-    def _sync_bg(self, *args):
+    def _sync_all(self, *args):
         try:
             self._bg.pos = self.pos
             self._bg.size = self.size
             self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
-        except Exception:
-            pass
+
+            if self._tex is not None and self.width > dp(16) and self.height > dp(16):
+                box_w = max(1.0, self.width - dp(16))
+                box_h = max(1.0, self.height - dp(16))
+                tex_w = max(1.0, float(self._tex.width))
+                tex_h = max(1.0, float(self._tex.height))
+                scale = min(box_w / tex_w, box_h / tex_h)
+                draw_w = tex_w * scale
+                draw_h = tex_h * scale
+                draw_x = self.x + dp(8) + (box_w - draw_w) * 0.5
+                draw_y = self.y + dp(8) + (box_h - draw_h) * 0.5
+                self._photo_rect.texture = self._tex
+                self._photo_rect.pos = (draw_x, draw_y)
+                self._photo_rect.size = (draw_w, draw_h)
+                self._photo_color.rgba = (1, 1, 1, 1)
+            else:
+                self._photo_rect.size = (0, 0)
+        except Exception as e:
+            _log_crash("PHOTO_CARD_SYNC", e)
 
     def on_touch_down(self, touch):
         if self.collide_point(*touch.pos):
@@ -1490,9 +1503,9 @@ class TappablePhotoCard(BoxLayout):
 
 
 class TappableVideoCard(BoxLayout):
-    """चैट स्क्रीन पर वीडियो कार्ड — थंबनेल और वीडियो जानकारी दिखती है तथा क्लिक पर व्यूअर खुलता है।"""
+    """चैट स्क्रीन पर वीडियो कार्ड — थंबनेल को canvas पर सीधे ड्रॉ करता है और क्लिक पर अंदर व्यूअर खोलता है।"""
 
-    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", height_dp=176, **kwargs):
+    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", height_dp=186, **kwargs):
         super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._video_path = video_path
         self._thumb_path = thumb_path
@@ -1501,6 +1514,7 @@ class TappableVideoCard(BoxLayout):
         self._duration_label = duration_label
         self._resolution_label = resolution_label
         self._touch_down_pos = None
+        self._tex = None
 
         meta_parts = [x for x in (duration_label, resolution_label, size_label) if x]
         self._meta_label = " • ".join(meta_parts)
@@ -1510,7 +1524,12 @@ class TappableVideoCard(BoxLayout):
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
             Color(0.95, 0.24, 0.34, 0.78)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
-        self.bind(pos=self._sync_bg, size=self._sync_bg)
+
+        with self.canvas.after:
+            self._thumb_color = Color(1, 1, 1, 1)
+            self._thumb_rect = Rectangle(pos=self.pos, size=(0, 0), texture=None)
+
+        self.bind(pos=self._sync_all, size=self._sync_all)
 
         resolved_thumb = ""
         if _has_media_ref(thumb_path):
@@ -1523,50 +1542,48 @@ class TappableVideoCard(BoxLayout):
                 resolved_thumb = rv[7:] if str(rv).startswith("file://") else rv
 
         self._viewer_thumb = resolved_thumb or thumb_path
+        if resolved_thumb:
+            self._tex = _load_texture_reliable(resolved_thumb)
 
-        tex = _load_texture_reliable(resolved_thumb) if resolved_thumb else None
-        if tex is not None:
-            t_img = Image(
-                texture=tex,
-                color=(1, 1, 1, 1),
-                size_hint=(1, 1),
-                allow_stretch=True,
-                keep_ratio=True,
-            )
-            self.add_widget(t_img)
-        else:
-            banner_lbl = make_label(
-                text="वीडियो • चलाने के लिए दबाएँ",
-                font_size=13,
-                bold=True,
-                color=(1.0, 0.90, 0.92, 1),
-                halign="center",
-                size_hint_y=None,
-                height=dp(28),
-            )
-            self.add_widget(BoxLayout(size_hint=(1, 1)))
-            self.add_widget(banner_lbl)
-
+        self.add_widget(BoxLayout(size_hint=(1, 1)))
         base_nm = display_name or (os.path.basename(str(video_path).split("?")[0]) if video_path else "video.mp4")
         sub_txt = f"{base_nm} • {self._meta_label}" if self._meta_label else base_nm
         name_lbl = make_label(
             text=sub_txt,
             font_size=11,
             bold=True,
-            color=(1.0, 0.72, 0.76, 1),
+            color=(1.0, 0.75, 0.78, 1),
             halign="center",
             size_hint_y=None,
             height=dp(22),
         )
         self.add_widget(name_lbl)
+        self._sync_all()
 
-    def _sync_bg(self, *args):
+    def _sync_all(self, *args):
         try:
             self._bg.pos = self.pos
             self._bg.size = self.size
             self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
-        except Exception:
-            pass
+
+            if self._tex is not None and self.width > dp(16) and self.height > dp(42):
+                box_w = max(1.0, self.width - dp(16))
+                box_h = max(1.0, self.height - dp(40))
+                tex_w = max(1.0, float(self._tex.width))
+                tex_h = max(1.0, float(self._tex.height))
+                scale = min(box_w / tex_w, box_h / tex_h)
+                draw_w = tex_w * scale
+                draw_h = tex_h * scale
+                draw_x = self.x + dp(8) + (box_w - draw_w) * 0.5
+                draw_y = self.y + dp(32) + (box_h - draw_h) * 0.5
+                self._thumb_rect.texture = self._tex
+                self._thumb_rect.pos = (draw_x, draw_y)
+                self._thumb_rect.size = (draw_w, draw_h)
+                self._thumb_color.rgba = (1, 1, 1, 1)
+            else:
+                self._thumb_rect.size = (0, 0)
+        except Exception as e:
+            _log_crash("VIDEO_CARD_SYNC", e)
 
     def on_touch_down(self, touch):
         if self.collide_point(*touch.pos):
@@ -1653,7 +1670,7 @@ class MessageCard(BoxLayout):
                 primary_media_kind = kind
 
             if kind == "photo" and (p or nm):
-                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=188)
+                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=196)
                 self.add_widget(p_card)
                 has_visual = True
             elif kind == "video" and (p or nm):
@@ -1664,7 +1681,7 @@ class MessageCard(BoxLayout):
                     thumb_path=th_p,
                     duration_label=dur_lbl,
                     resolution_label=res_lbl,
-                    height_dp=176,
+                    height_dp=186,
                 )
                 self.add_widget(v_card)
                 has_visual = True

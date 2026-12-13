@@ -4,99 +4,77 @@ import time
 import urllib.error
 import urllib.request
 
-try:
-    import certifi
-except Exception:
-    certifi = None
-
 
 def build_ssl_context(verify=True):
     if not verify:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        return ctx
-
-    if certifi is not None:
         try:
-            ca_file = certifi.where()
-            if ca_file:
-                return ssl.create_default_context(cafile=ca_file)
+            ctx = ssl._create_unverified_context()
+            return ctx
         except Exception:
-            pass
+            return None
     try:
-        return ssl.create_default_context()
-    except Exception:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
+        ctx = ssl.create_default_context()
         return ctx
-
-
-def _extract_http_error_detail(err_obj):
-    code = getattr(err_obj, "code", 0) or 0
-    reason = ""
-    try:
-        raw_err = err_obj.read().decode("utf-8", errors="replace").strip()
-        if raw_err:
-            parsed = json.loads(raw_err)
-            if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
-                e_info = parsed["error"]
-                st = str(e_info.get("status") or "").strip()
-                msg = str(e_info.get("message") or "").strip()
-                if st and msg:
-                    reason = f"{st}: {msg[:80]}"
-                else:
-                    reason = st or msg
-            else:
-                reason = raw_err[:140]
     except Exception:
-        pass
-    if not reason:
-        reason = str(getattr(err_obj, "reason", "") or "HTTP Error").strip()
-    reason = " ".join(reason.split())[:130]
-    return f"HTTP_{code}:{reason}"
+        try:
+            return ssl._create_unverified_context()
+        except Exception:
+            return None
 
 
-def post_json_with_retry(url, payload, timeout=25, max_attempts=3, ssl_ctx=None):
-    try:
-        ctx = ssl_ctx or build_ssl_context(verify=True)
-        body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        per_try_timeout = max(12.0, min(60.0, float(timeout)))
-        attempts = max(1, min(int(max_attempts), 3))
-    except Exception:
-        return None, "SOFT_NET_UNSTABLE"
-
+def post_json_with_retry(url, payload, timeout=45, max_attempts=2, ssl_ctx=None):
+    attempts = max(1, int(max_attempts or 1))
+    ctx = ssl_ctx if ssl_ctx is not None else build_ssl_context(verify=True)
+    body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
     last_status = "SOFT_NET_UNSTABLE"
+
     for attempt in range(attempts):
         try:
             req = urllib.request.Request(
                 url,
-                data=body_bytes,
+                data=body,
                 headers={
                     "Content-Type": "application/json; charset=utf-8",
-                    "Connection": "close",
                     "User-Agent": "REDX-Pro/5.0",
+                    "Connection": "close",
                 },
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=per_try_timeout, context=ctx) as resp:
-                raw_text = resp.read().decode("utf-8", errors="replace")
-                if raw_text:
-                    return json.loads(raw_text), "OK"
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                if not raw:
+                    return None, "SOFT_NO_REPLY"
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    return parsed, "OK"
                 return None, "SOFT_NO_REPLY"
+
         except urllib.error.HTTPError as e:
-            code = getattr(e, "code", 0)
-            last_status = _extract_http_error_detail(e)
+            code = getattr(e, "code", 0) or 0
+            err_body = ""
+            try:
+                err_body = e.read().decode("utf-8", errors="replace")[:300]
+            except Exception:
+                err_body = ""
+            last_status = f"HTTP_{code}:{err_body}" if err_body else f"HTTP_{code}"
             if code in (429, 500, 502, 503, 504) and attempt < attempts - 1:
-                time.sleep(min(2.0, 0.8 * (attempt + 1)))
+                time.sleep(0.8 * (attempt + 1))
                 continue
             return None, last_status
-        except Exception as e:
-            err_txt = " ".join(str(e).split())[:90]
-            last_status = f"NET_ERR:{err_txt}" if err_txt else "SOFT_NET_UNSTABLE"
+
+        except urllib.error.URLError as e:
+            reason = str(getattr(e, "reason", e) or "URLError")
+            last_status = reason
             if attempt < attempts - 1:
-                time.sleep(min(2.0, 0.8 * (attempt + 1)))
+                time.sleep(0.8 * (attempt + 1))
                 continue
+            return None, last_status
+
+        except Exception as e:
+            last_status = str(e) or "SOFT_NET_UNSTABLE"
+            if attempt < attempts - 1:
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            return None, last_status
 
     return None, last_status

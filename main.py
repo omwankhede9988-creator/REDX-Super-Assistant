@@ -2744,12 +2744,12 @@ class RedxScreen(FloatLayout):
         self.add_widget(self.main_col)
 
         self.down_btn = PillButton(
-            text="V",
+            text="↓",
             width=36,
             height=36,
             bg=(0.12, 0.13, 0.18, 0.95),
             border=(0.90, 0.25, 0.34, 0.75),
-            font_size=14,
+            font_size=16,
             radius=18,
             pos_hint={"right": 0.96, "y": 0.11},
         )

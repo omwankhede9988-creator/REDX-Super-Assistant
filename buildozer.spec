@@ -13,10 +13,10 @@ package.domain = org.redx.studio
 source.dir = .
 
 # (list) Source files to include (let empty to include all the files)
-source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,mp4,ttf,txt,yml,html,css,js
+source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,ttf,txt,yml,html,css,js
 
 # (list) List of inclusions using pattern matching
-source.include_patterns = assets/*.ttf,*.ttf,redx_assets_pack/**
+source.include_patterns = assets/*.ttf,*.ttf,assets/gemini_key.txt,redx_assets_pack/**
 
 # (list) Source files to exclude (let empty to not exclude anything)
 source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
@@ -41,7 +41,7 @@ orientation = portrait
 fullscreen = 0
 
 # (list) Permissions
-android.permissions = INTERNET,POST_NOTIFICATIONS,RECORD_AUDIO,WAKE_LOCK,VIBRATE,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO
+android.permissions = INTERNET,POST_NOTIFICATIONS,RECORD_AUDIO,WAKE_LOCK,VIBRATE,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO,READ_SMS,SEND_SMS
 
 # (int) Target Android API, should be as high as possible.
 android.api = 33
@@ -67,7 +67,7 @@ p4a.branch = master
 [buildozer]
 
 # (int) Log level (0 = error only, 1 = info, 2 = debug (with command output))
-log_level = 1
+log_level = 2
 
 # (bool) Display warning if buildozer is run as root
 warn_on_root = 1

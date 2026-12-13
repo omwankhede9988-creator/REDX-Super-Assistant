@@ -129,7 +129,6 @@ def _log_crash(tag="REDX", exc=None):
 
 
 def _trim_cache_dir(dir_path, keep_latest=24):
-    """स्टोरेज भरने से बचाने के लिए पुराने थंबनेल/कैश फ़ाइलें साफ रखता है।"""
     try:
         if not os.path.isdir(dir_path):
             return
@@ -146,7 +145,6 @@ def _trim_cache_dir(dir_path, keep_latest=24):
 
 
 def _convert_image_to_standard_jpeg(src_path):
-    """किसी भी लोकल इमेज को हल्के JPEG थंबनेल में बदलता है ताकि स्टोरेज और RAM पर बोझ न पड़े।"""
     if not _valid_local_image(src_path) or not (HAS_ANDROID and autoclass):
         return ""
     real_p = src_path[7:] if str(src_path).startswith("file://") else src_path
@@ -628,7 +626,6 @@ def _format_duration_human(duration_ms):
 
 
 def _query_media_size_bytes(media_ref):
-    """बिना पूरी बड़ी फ़ाइल कॉपी किए (खासकर 1-2 घंटे के वीडियो के लिए) फ़ाइल साइज़ पता करता है।"""
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return 0
@@ -661,7 +658,6 @@ def _query_media_size_bytes(media_ref):
 
 
 def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_copy_bytes=25 * 1024 * 1024):
-    """फ़ोटो को हल्के कैश में लाता है; बड़े वीडियो के लिए मूल content:// या लोकल पाथ सुरक्षित रखता है ताकि स्टोरेज न भरे।"""
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return "", 0
@@ -731,7 +727,6 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
 
 
 def _extract_video_preview_frames(video_ref, display_name="video", max_frames=MAX_PREVIEW_FRAMES):
-    """पूरे वीडियो (चाहे 1-2 घंटे का हो) से कम लोड में मुख्य प्रिव्यू फ़्रेम निकालता है।"""
     frames = []
     real_p = str(video_ref or "").strip()
     if real_p.startswith("file://"):
@@ -810,7 +805,6 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=MA
 
 
 def _inspect_video_full_access(video_ref, display_name="video"):
-    """पूरे वीडियो की अवधि, रेज़ोल्यूशन और कम-लोड प्रिव्यू फ़्रेम निकालता है।"""
     info = {
         "duration_ms": 0,
         "duration_label": "",
@@ -962,7 +956,6 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
 
 
 def _open_video_player_external(video_path, seek_ms=0):
-    """1-2 घंटे या किसी भी वीडियो को स्मूद तरीके से प्ले करने के लिए बाहरी वीडियो प्लेयर खोलता है।"""
     if not (HAS_ANDROID and autoclass):
         return False
     p = str(video_path or "").strip()
@@ -998,7 +991,6 @@ def _open_video_player_external(video_path, seek_ms=0):
 
 
 def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thumb_path="", meta_label="", frame_paths=None, second_frames=None):
-    """कार्ड पर क्लिक करने पर अंदर जाने वाला व्यूअर — फ़ोटो ज़ूम और 1-2 घंटे के वीडियो प्ले का विकल्प।"""
     is_vid = _is_video_ref(media_path, media_kind)
     resolved_p, _ = _materialize_media_to_cache(
         media_path,
@@ -1053,6 +1045,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     )
     scatter.add_widget(img)
     stage.add_widget(scatter)
+    stage.bind(size=lambda stg, sz: (setattr(scatter, "size", sz), setattr(img, "size", sz)))
 
     banner_lbl = make_label(
         text="वीडियो तैयार है\nनीचे 'वीडियो प्ले करें' दबाकर चलाएँ" if is_vid else "फ़ोटो प्रिव्यू उपलब्ध नहीं है",
@@ -1223,7 +1216,6 @@ def _is_call_active(act=None):
 
 
 class AndroidNotificationHelper:
-    """नोटिफिकेशन भेजने और उस पर क्लिक करके ऐप के अंदर आने के लिए हेल्पर।"""
     CHANNEL_ID = "redx_alert_v6"
     NOTIF_ID = 7071
 
@@ -1568,34 +1560,39 @@ class CopyableBubbleLabel(Label):
 
 
 class TappablePhotoCard(BoxLayout):
-    """फ़ोटो कार्ड — तस्वीर दिखाता है और क्लिक पर अंदर ज़ूम व्यूअर खोलता है।"""
-
-    def __init__(self, photo_path="", display_name="", size_label="", height_dp=196, **kwargs):
+    def __init__(self, photo_path="", display_name="", size_label="", height_dp=210, **kwargs):
         super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._photo_path = photo_path
         self._display_name = display_name
         self._size_label = size_label
         self._touch_down_pos = None
         self._tex = None
+        self._retries = 0
 
         with self.canvas.before:
-            Color(0.06, 0.08, 0.13, 1)
+            Color(0.07, 0.09, 0.14, 1)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
             Color(0.35, 0.65, 0.98, 0.78)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
 
-        with self.canvas.after:
-            self._photo_color = Color(1, 1, 1, 1)
-            self._photo_rect = Rectangle(pos=self.pos, size=(0, 0), texture=None)
+        self._img_widget = Image(
+            texture=None,
+            color=(1, 1, 1, 1),
+            allow_stretch=True,
+            keep_ratio=True,
+            size_hint=(1, 1),
+        )
+        self.add_widget(self._img_widget)
 
         fallback_txt = display_name or (os.path.basename(str(photo_path).split("?")[0]) if photo_path else "फ़ोटो")
         self._fallback_lbl = make_label(
-            text=f"फ़ोटो: {fallback_txt}",
-            font_size=12,
+            text=f"फ़ोटो लोड हो रही है: {fallback_txt}",
+            font_size=11,
             bold=True,
             color=(0.78, 0.86, 0.98, 1),
             halign="center",
-            size_hint_y=1,
+            size_hint_y=None,
+            height=dp(22),
         )
         self.add_widget(self._fallback_lbl)
 
@@ -1606,12 +1603,23 @@ class TappablePhotoCard(BoxLayout):
             self._photo_path = resolved_p
 
         self._load_and_draw_photo()
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.25)
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.20)
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.65)
 
-    def _load_and_draw_photo(self):
-        if self._tex is None:
+    def _load_and_draw_photo(self, dt=0):
+        if self._tex is None and _has_media_ref(self._photo_path):
             self._tex = _load_texture_reliable(self._photo_path)
-        self._fallback_lbl.opacity = 0 if self._tex is not None else 1
+        if self._tex is not None:
+            self._img_widget.color = (1, 1, 1, 1)
+            self._img_widget.texture = self._tex
+            self._img_widget.opacity = 1
+            self._fallback_lbl.opacity = 0
+        else:
+            self._img_widget.opacity = 0
+            self._fallback_lbl.opacity = 1
+            if self._retries < 3:
+                self._retries += 1
+                Clock.schedule_once(self._load_and_draw_photo, 0.5)
         self._sync_all()
 
     def _sync_all(self, *args):
@@ -1619,23 +1627,10 @@ class TappablePhotoCard(BoxLayout):
             self._bg.pos = self.pos
             self._bg.size = self.size
             self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
-
-            if self._tex is not None and self.width > dp(16) and self.height > dp(16):
-                box_w = max(1.0, self.width - dp(16))
-                box_h = max(1.0, self.height - dp(16))
-                tex_w = max(1.0, float(self._tex.width))
-                tex_h = max(1.0, float(self._tex.height))
-                scale = min(box_w / tex_w, box_h / tex_h)
-                draw_w = tex_w * scale
-                draw_h = tex_h * scale
-                draw_x = self.x + dp(8) + (box_w - draw_w) * 0.5
-                draw_y = self.y + dp(8) + (box_h - draw_h) * 0.5
-                self._photo_rect.texture = self._tex
-                self._photo_rect.pos = (draw_x, draw_y)
-                self._photo_rect.size = (draw_w, draw_h)
-                self._photo_color.rgba = (1, 1, 1, 1)
-            else:
-                self._photo_rect.size = (0, 0)
+            if self._tex is not None:
+                self._img_widget.color = (1, 1, 1, 1)
+                self._img_widget.texture = self._tex
+                self._img_widget.opacity = 1
         except Exception as e:
             _log_crash("PHOTO_CARD_SYNC", e)
 
@@ -1664,8 +1659,6 @@ class TappablePhotoCard(BoxLayout):
 
 
 class TappableVideoCard(BoxLayout):
-    """वीडियो कार्ड — कम लोड में थंबनेल दिखाता है और क्लिक पर व्यूअर + प्ले विकल्प खोलता है।"""
-
     def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", frame_paths=None, second_frames=None, height_dp=186, **kwargs):
         super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._video_path = video_path
@@ -2067,7 +2060,12 @@ class RedxScreen(FloatLayout):
     def _consume_notification_entry(self):
         payload = _safe_call(self.notif.consume_opened_notification_payload) or ""
         if payload:
-            self._push_message(payload, is_user=False, speak=False, allow_download=False)
+            self._push_message(
+                f"नोटिफिकेशन: {payload}" if not payload.startswith("नोटिफिकेशन") else payload,
+                is_user=False,
+                speak=False,
+                allow_download=False,
+            )
 
     def _clear_job_timeout(self):
         if self._job_timeout_ev is not None:
@@ -2597,19 +2595,7 @@ class RedxScreen(FloatLayout):
         frame_paths = []
         second_frames = []
 
-        if norm_kind == "video":
-            v_info = _inspect_video_full_access(final_path, display_name=clean_n)
-            dur_ms = v_info.get("duration_ms", 0)
-            dur_lbl = v_info.get("duration_label", "")
-            w_px = v_info.get("width", 0)
-            h_px = v_info.get("height", 0)
-            res_lbl = v_info.get("resolution_label", "")
-            frame_paths = list(v_info.get("frame_paths") or [])
-            second_frames = list(v_info.get("second_frames") or [])
-            if _valid_local_image(v_info.get("thumb_path", "")):
-                thumb_p = v_info["thumb_path"]
-
-        self._pending_media.append({
+        item_entry = {
             "kind": norm_kind,
             "name": clean_n,
             "path": final_path,
@@ -2623,8 +2609,28 @@ class RedxScreen(FloatLayout):
             "resolution_label": res_lbl,
             "frame_paths": frame_paths,
             "second_frames": second_frames,
-        })
+        }
+        self._pending_media.append(item_entry)
         self._refresh_attach_tray()
+
+        if norm_kind == "video":
+            def _bg_inspect(entry_ref=item_entry, v_ref=final_path, v_name=clean_n):
+                v_info = _inspect_video_full_access(v_ref, display_name=v_name)
+                def _apply_info(dt):
+                    if entry_ref not in self._pending_media:
+                        return
+                    entry_ref["duration_ms"] = v_info.get("duration_ms", 0)
+                    entry_ref["duration_label"] = v_info.get("duration_label", "")
+                    entry_ref["width"] = v_info.get("width", 0)
+                    entry_ref["height"] = v_info.get("height", 0)
+                    entry_ref["resolution_label"] = v_info.get("resolution_label", "")
+                    entry_ref["frame_paths"] = list(v_info.get("frame_paths") or [])
+                    entry_ref["second_frames"] = list(v_info.get("second_frames") or [])
+                    if _valid_local_image(v_info.get("thumb_path", "")):
+                        entry_ref["thumb_path"] = v_info["thumb_path"]
+                    self._refresh_attach_tray()
+                Clock.schedule_once(_apply_info, 0)
+            threading.Thread(target=_bg_inspect, daemon=True).start()
 
     def _build(self):
         self.main_col = BoxLayout(

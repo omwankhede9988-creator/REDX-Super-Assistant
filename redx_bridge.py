@@ -21,6 +21,7 @@ class RedxBridge:
 
         self.is_paused = False
         self._foreground = True
+        self.last_output_path = ""
         self._media = {
             "path": "",
             "name": "",
@@ -160,8 +161,11 @@ class RedxBridge:
 
     def has_saveable_media(self, media_path="", media_kind=""):
         try:
-            p = str(media_path or self._media.get("path", "") or "").strip()
-            if not p or p.startswith("content://"):
+            out_p = str(self.last_output_path or "").strip()
+            p = str(media_path or "").strip()
+            if not p or not out_p or os.path.abspath(p) != os.path.abspath(out_p):
+                return False
+            if p.startswith("content://"):
                 return False
             if p.startswith("file://"):
                 p = p[7:]
@@ -178,25 +182,25 @@ class RedxBridge:
         ) or any(k in low for k in ["roast", "funny", "comedy", "lol", "punch"]):
             return {
                 "mood": "तीखा कॉमेडी / पंच-ड्रिवन",
-                "lighting": "ब्राइट कंट्रास्ट लाइट, साफ़ बैकग्राउंड, रिएक्शन पर फोकस",
-                "bgm": "अपबीट हल्का कॉमिक लूप + शार्प पंच SFX",
-                "pacing": "तेज़ कट्स, 2–4 सेकंड के शॉट्स, तीखे पॉज़ के बाद पंच",
+                "lighting": "ब्राइट कंट्रास्ट लाइट, रिएक्शन पर फोकस",
+                "bgm": "हल्का कॉमिक लूप + पंच SFX",
+                "pacing": "तेज़ कट्स, छोटे शॉट्स, पॉज़ के बाद पंच",
             }
         if any(
             k in text
             for k in ["दर्द", "याद", "घर", "अकेला", "आँसू", "आंसू", "रात", "खोया", "दिल", "गांव", "गाँव", "माँ", "पिता"]
         ) or any(k in low for k in ["sad", "emotional", "night", "alone", "home"]):
             return {
-                "mood": "गहरा इमोशनल / दिल छूने वाला",
-                "lighting": "सॉफ्ट मूनलाइट / वॉर्म एम्बर शैडो, हल्की विग्नेट",
-                "bgm": "धीमा इमोशनल पियानो / एम्बिएंट पैड, कम वॉल्यूम पर डायलॉग के साथ",
-                "pacing": "धीमा ज़ूम, शांत पॉज़, भावनात्मक ठहराव",
+                "mood": "गहरा इमोशनल",
+                "lighting": "सॉफ्ट लाइट और हल्की शैडो",
+                "bgm": "धीमा इमोशनल बैकग्राउंड स्कोर",
+                "pacing": "धीमा ज़ूम और शांत पॉज़",
             }
         return {
-            "mood": "डायनामिक स्टोरीटेलिंग / एनिमेटेड ड्रामा",
-            "lighting": "सीन के हिसाब से नेचुरल डेलाइट या ड्रामाटिक साइड-लाइट",
-            "bgm": "कहानी के मोड़ के साथ बदलता हल्का बैकग्राउंड स्कोर",
-            "pacing": "स्मूथ कट्स, रिएक्शन शॉट्स, क्लियर डायलॉग टाइमिंग",
+            "mood": "डायनामिक स्टोरीटेलिंग",
+            "lighting": "सीन के हिसाब से नेचुरल या ड्रामाटिक लाइट",
+            "bgm": "सीन के हिसाब से हल्का बैकग्राउंड स्कोर",
+            "pacing": "स्मूथ कट्स और स्पष्ट डायलॉग टाइमिंग",
         }
 
     def _extract_characters(self, text):
@@ -216,13 +220,13 @@ class RedxBridge:
         text = str(text or "")
         loc_map = [
             (["कमरा", "घर", "आँगन", "आंगन", "दरवाज़ा", "दरवाजा", "छत", "किचन", "रसोई"], "घर के भीतर / आँगन / छत"),
-            (["गाँव", "गांव", "खेत", "सड़क", "सडक", "बाज़ार", "बाजार", "गली", "स्टेशन"], "गाँव/कस्बे की सड़क, गली या बाहरी लोकेशन"),
-            (["ऑफिस", "स्कूल", "कॉलेज", "क्लास", "हॉस्टल", "रूम"], "हॉस्टल / कमरा / वर्कस्पेस"),
+            (["गाँव", "गांव", "खेत", "सड़क", "सडक", "बाज़ार", "बाजार", "गली", "स्टेशन"], "गाँव या शहर की सड़क / गली"),
+            (["ऑफिस", "स्कूल", "कॉलेज", "क्लास", "हॉस्टल", "रूम"], "कमरा / क्लास / वर्कस्पेस"),
         ]
         for keys, loc in loc_map:
             if any(k in text for k in keys):
                 return loc
-        return "कहानी के मुताबिक मुख्य लोकेशन (घर का कमरा / बाहरी रास्ता)"
+        return "कहानी के मुताबिक मुख्य लोकेशन"
 
     def _split_scenes(self, text):
         text = str(text or "").strip()
@@ -265,7 +269,7 @@ class RedxBridge:
         v_list = list(video_items or [])
 
         char_block = "\n".join(
-            f"- **{c}**: चेहरा, बाल, आइब्रो, भाव और कपड़े हर सीन में लॉक; डायलॉग के समय स्पष्ट टोन और ठहराव।"
+            f"- {c}: हर सीन में एक जैसा लुक और स्पष्ट डायलॉग टाइमिंग।"
             for c in chars
         )
 
@@ -278,37 +282,29 @@ class RedxBridge:
             if vid_info:
                 v_label = vid_info.get("name") or "वीडियो"
                 v_sz = f" ({vid_info.get('size_label')})" if vid_info.get("size_label") else ""
-                vid_tag = f" | वीडियो: {v_label}{v_sz}"
+                vid_tag = f" | संदर्भ: {v_label}{v_sz}"
             scene_lines.append(
-                f"### सीन {idx}\n"
-                f"- **क्या होगा:** {clean_sc}{vid_tag}\n"
-                f"- **बोलने वाला / टाइमिंग:** {speaker} — शुरुआत में भाव के साथ बोलेगा, बीच में पॉज़, अंत में रिएक्शन/कट।\n"
-                f"- **घर व लोकेशन:** {location} | प्रॉप्स: सीन से जुड़ी मुख्य चीज़ें साफ़ दिखें।\n"
-                f"- **लाइटिंग व एडिटिंग:** {vibe['lighting']} | {vibe['pacing']} | {vibe['bgm']}।"
+                f"सीन {idx}\n"
+                f"- दृश्य: {clean_sc}{vid_tag}\n"
+                f"- पात्र व टाइमिंग: {speaker} — संवाद, पॉज़ और रिएक्शन।\n"
+                f"- लोकेशन व एडिटिंग: {location} | {vibe['lighting']} | {vibe['pacing']} | {vibe['bgm']}"
             )
 
         vo_lines = " ".join(re.sub(r"\s+", " ", s).strip() for s in scenes)
-        media_summary_parts = []
-        for v in v_list:
-            nm = v.get("name") or "वीडियो"
-            sz = f" [{v.get('size_label')}]" if v.get("size_label") else ""
-            pth = f" -> {v.get('path')}" if v.get("path") else ""
-            media_summary_parts.append(f"{nm}{sz}{pth}")
-        media_line = f"- **वीडियो इनपुट:** {' ; '.join(media_summary_parts)}\n" if media_summary_parts else ""
 
         return (
-            f"## डायरेक्शन प्लान\n"
-            f"{media_line}"
-            f"- **मूड व टोन:** {vibe['mood']}\n"
-            f"- **मुख्य लोकेशन / घर:** {location}\n"
-            f"- **एडिटिंग व साउंड:** {vibe['pacing']} | {vibe['bgm']}\n\n"
-            f"## कैरेक्टर लॉक\n{char_block}\n\n"
+            f"डायरेक्शन प्लान\n"
+            f"- मूड: {vibe['mood']}\n"
+            f"- लोकेशन: {location}\n"
+            f"- एडिटिंग व साउंड: {vibe['pacing']} | {vibe['bgm']}\n\n"
+            f"कैरेक्टर\n{char_block}\n\n"
             f"{chr(10).join(scene_lines)}\n\n"
-            f"## वॉयस-ओवर / TTS लाइन\n{vo_lines}"
+            f"वॉयस-ओवर लाइन\n{vo_lines}"
         )
 
     def ask_brain(self, prompt="", media_path="", media_name="", media_kind="", thumb_path="", attachments=None):
         try:
+            self.last_output_path = ""
             p = str(prompt or "").strip()
             m_path = str(media_path or self._media.get("path", "") or "").strip()
             m_name = str(media_name or self._media.get("name", "") or "").strip()
@@ -377,13 +373,13 @@ class RedxBridge:
                     f"{v['name']} ({v['size_label']})" if v.get("size_label") else v["name"]
                     for v in videos
                 )
-                result = f"पूरा वीडियो लोड हो गया है ({v_desc})। स्क्रिप्ट या एनिमेशन के लिए आगे क्या करना है?"
+                result = f"वीडियो जुड़ गया है ({v_desc})। बताओ आगे क्या करना है?"
             elif has_photo and not has_video and not p:
                 p_desc = ", ".join(
                     f"{ph['name']} ({ph['size_label']})" if ph.get("size_label") else ph["name"]
                     for ph in photos
                 )
-                result = f"पूरी फ़ोटो लोड हो गई है ({p_desc})। आगे क्या करना है?"
+                result = f"फ़ोटो जुड़ गई है ({p_desc})। बताओ आगे क्या करना है?"
             elif has_video or has_photo:
                 parts = []
                 if has_video:
@@ -408,7 +404,7 @@ class RedxBridge:
                 if low in {"hi", "hello", "hey", "hii", "हाय", "हैलो", "नमस्ते"}:
                     result = "बोलो, क्या काम करना है?"
                 elif any(q in p for q in ["कैसे हो", "क्या हाल", "कैसा है", "क्या चल रहा"]):
-                    result = "ठीक हूँ, बताओ आगे क्या चलाना है?"
+                    result = "ठीक हूँ, बताओ आगे क्या करना है?"
                 else:
                     result = f"'{p}' समझ आ गया। आगे क्या करना है?"
 
@@ -483,29 +479,19 @@ class RedxBridge:
 
     def download_media_or_script(self, text="", media_path="", media_kind=""):
         try:
-            src_media = str(media_path or self._media.get("path", "") or "").strip()
-            if src_media and not src_media.startswith("content://") and os.path.exists(src_media):
+            out_p = str(self.last_output_path or "").strip()
+            p = str(media_path or "").strip()
+            if out_p and p and os.path.abspath(p) == os.path.abspath(out_p) and not p.startswith("content://") and os.path.isfile(p):
                 out_dir = os.path.join(self.app_dir, "exports")
                 os.makedirs(out_dir, exist_ok=True)
-                base = os.path.basename(src_media)
+                base = os.path.basename(p)
                 dst = os.path.join(out_dir, f"{int(time.time())}_{base}")
                 try:
-                    with open(src_media, "rb") as rf, open(dst, "wb") as wf:
+                    with open(p, "rb") as rf, open(dst, "wb") as wf:
                         wf.write(rf.read())
                     return dst
                 except Exception:
-                    return src_media
-
-            if text:
-                out_dir = os.path.join(self.app_dir, "exports")
-                os.makedirs(out_dir, exist_ok=True)
-                dst = os.path.join(out_dir, f"redx_plan_{int(time.time())}.txt")
-                try:
-                    with open(dst, "w", encoding="utf-8") as f:
-                        f.write(str(text))
-                    return dst
-                except Exception:
-                    return ""
+                    return p
         except Exception:
             pass
         return ""

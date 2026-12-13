@@ -53,6 +53,7 @@ except Exception:
 JOB_TIMEOUT_SEC = 180.0
 MAX_PHOTOS = 10
 MAX_VIDEOS = 6
+MAX_SECOND_FRAMES = 45
 
 Window.clearcolor = (0.042, 0.046, 0.060, 1)
 Window.softinput_mode = "pan"
@@ -563,8 +564,73 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name=""):
     return ref_s, 0
 
 
+def _extract_video_frames_per_second(video_ref, display_name="video", max_seconds=MAX_SECOND_FRAMES):
+    """वीडियो के हर सेकंड (1s, 2s, 3s...) के फ़्रेम निकालकर {sec, path} की सूची देता है।"""
+    frames = []
+    real_p = str(video_ref or "").strip()
+    if real_p.startswith("file://"):
+        real_p = real_p[7:]
+    if not real_p or not (HAS_ANDROID and autoclass):
+        return frames
+
+    retriever = None
+    try:
+        MediaMetadataRetriever = autoclass("android.media.MediaMetadataRetriever")
+        retriever = MediaMetadataRetriever()
+        if real_p.startswith("content://"):
+            act = _get_android_activity()
+            if not act:
+                return frames
+            Uri = autoclass("android.net.Uri")
+            retriever.setDataSource(act.getApplicationContext(), Uri.parse(real_p))
+        elif os.path.isfile(real_p) and os.path.getsize(real_p) > 0:
+            retriever.setDataSource(real_p)
+        else:
+            return frames
+
+        dur_raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+        dur_ms = int(float(dur_raw)) if dur_raw else 0
+        total_sec = max(1, int(dur_ms // 1000))
+        sec_limit = min(int(max_seconds), total_sec)
+
+        thumb_dir = os.path.join(_app_dir(), "media_thumbs")
+        os.makedirs(thumb_dir, exist_ok=True)
+        safe_nm = re.sub(r"[^A-Za-z0-9._-]", "_", str(display_name or "vid"))[:18] or "vid"
+        CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
+        FileOutputStream = autoclass("java.io.FileOutputStream")
+
+        for sec_idx in range(sec_limit):
+            seek_us = sec_idx * 1_000_000
+            bmp = None
+            try:
+                bmp = retriever.getFrameAtTime(seek_us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                if bmp is None:
+                    bmp = retriever.getFrameAtTime(seek_us)
+                if bmp is not None:
+                    frame_out = os.path.join(thumb_dir, f"sec_{int(time.time() * 1000)}_{sec_idx}_{safe_nm}.jpg")
+                    fos = FileOutputStream(frame_out)
+                    try:
+                        bmp.compress(CompressFormat.JPEG, 76, fos)
+                        fos.flush()
+                    finally:
+                        _safe_call(fos.close)
+                        _safe_call(bmp.recycle)
+                    if _valid_local_image(frame_out):
+                        frames.append({"sec": sec_idx, "path": frame_out})
+            except Exception:
+                if bmp is not None:
+                    _safe_call(bmp.recycle)
+    except Exception as e:
+        _log_crash("EXTRACT_SEC_FRAMES", e)
+    finally:
+        if retriever is not None:
+            _safe_call(retriever.release)
+
+    return frames
+
+
 def _inspect_video_full_access(video_ref, display_name="video"):
-    """Extract duration, resolution, size, and preview frames from video for inspection and editing."""
+    """Extract duration, resolution, size, and every-second preview frames for inspection, editing, and animation."""
     info = {
         "duration_ms": 0,
         "duration_label": "",
@@ -573,6 +639,7 @@ def _inspect_video_full_access(video_ref, display_name="video"):
         "resolution_label": "",
         "thumb_path": "",
         "frame_paths": [],
+        "second_frames": [],
     }
     real_p = str(video_ref or "").strip()
     if real_p.startswith("file://"):
@@ -609,52 +676,18 @@ def _inspect_video_full_access(video_ref, display_name="video"):
         info["height"] = max(0, h_px)
         if w_px > 0 and h_px > 0:
             info["resolution_label"] = f"{w_px}x{h_px}"
-
-        thumb_dir = os.path.join(_app_dir(), "media_thumbs")
-        os.makedirs(thumb_dir, exist_ok=True)
-        safe_nm = re.sub(r"[^A-Za-z0-9._-]", "_", str(display_name or "vid"))[:20] or "vid"
-        CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
-        FileOutputStream = autoclass("java.io.FileOutputStream")
-
-        seek_points_us = [0]
-        if dur_ms > 1500:
-            seek_points_us = [
-                0,
-                max(0, int(dur_ms * 0.25) * 1000),
-                max(0, int(dur_ms * 0.50) * 1000),
-                max(0, int(dur_ms * 0.80) * 1000),
-            ]
-
-        extracted = []
-        for idx_s, seek_us in enumerate(seek_points_us):
-            bmp = None
-            try:
-                bmp = retriever.getFrameAtTime(seek_us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                if bmp is None:
-                    bmp = retriever.getFrameAtTime(seek_us)
-                if bmp is not None:
-                    frame_out = os.path.join(thumb_dir, f"frame_{int(time.time() * 1000)}_{idx_s}_{safe_nm}.jpg")
-                    fos = FileOutputStream(frame_out)
-                    try:
-                        bmp.compress(CompressFormat.JPEG, 78, fos)
-                        fos.flush()
-                    finally:
-                        _safe_call(fos.close)
-                        _safe_call(bmp.recycle)
-                    if _valid_local_image(frame_out):
-                        extracted.append(frame_out)
-            except Exception:
-                if bmp is not None:
-                    _safe_call(bmp.recycle)
-
-        if extracted:
-            info["frame_paths"] = extracted
-            info["thumb_path"] = extracted[0]
     except Exception as e:
         _log_crash("INSPECT_VIDEO", e)
     finally:
         if retriever is not None:
             _safe_call(retriever.release)
+
+    sec_list = _extract_video_frames_per_second(real_p, display_name=display_name, max_seconds=MAX_SECOND_FRAMES)
+    if sec_list:
+        info["second_frames"] = sec_list
+        info["frame_paths"] = [item["path"] for item in sec_list if _valid_local_image(item.get("path"))]
+        if info["frame_paths"]:
+            info["thumb_path"] = info["frame_paths"][0]
 
     return info
 
@@ -778,7 +811,7 @@ def _open_video_player_external(video_path):
 
 
 def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thumb_path="", meta_label="", frame_paths=None):
-    """कार्ड पर क्लिक करने पर अंदर जाने वाला व्यूअर — फ़ोटो ज़ूम, वीडियो भाग/फ़्रेम और प्ले का विकल्प।"""
+    """कार्ड पर क्लिक करने पर अंदर जाने वाला व्यूअर — फ़ोटो ज़ूम, वीडियो के हर सेकंड के फ़्रेम और प्ले का विकल्प।"""
     is_vid = _is_video_ref(media_path, media_kind)
     resolved_p, _ = _materialize_media_to_cache(
         media_path,
@@ -847,7 +880,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     banner_lbl.opacity = 0
     stage.add_widget(banner_lbl)
 
-    def _set_stage_image(cand_path):
+    def _set_stage_image(cand_path, sec_label=""):
         scatter.scale = 1.0
         scatter.pos = (0, 0)
         t = _load_texture_reliable(cand_path) if cand_path else None
@@ -859,26 +892,32 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
             img.texture = None
             img.opacity = 0
             banner_lbl.opacity = 1
+        if sec_label:
+            hdr.text = f"{display_name or 'वीडियो'} • {sec_label}"
 
     _set_stage_image(photo_candidate)
     box.add_widget(stage)
 
     valid_frames = [fp for fp in list(frame_paths or []) if _valid_local_image(fp)]
+    if is_vid and not valid_frames and _has_media_ref(real_p):
+        extracted_now = _extract_video_frames_per_second(real_p, display_name=display_name or "vid", max_seconds=MAX_SECOND_FRAMES)
+        valid_frames = [item["path"] for item in extracted_now if _valid_local_image(item.get("path"))]
+
     if is_vid and valid_frames:
-        f_scroll = ScrollView(do_scroll_x=True, do_scroll_y=False, size_hint_y=None, height=dp(36), bar_width=dp(2))
-        f_row = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(34), spacing=dp(6))
+        f_scroll = ScrollView(do_scroll_x=True, do_scroll_y=False, size_hint_y=None, height=dp(38), bar_width=dp(2))
+        f_row = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(36), spacing=dp(6))
         f_row.bind(minimum_width=f_row.setter("width"))
         for idx_f, fp in enumerate(valid_frames):
             fb = PillButton(
-                text=f"हिस्सा {idx_f + 1}",
-                width=74,
-                height=32,
+                text=f"{idx_f}s",
+                width=58,
+                height=34,
                 bg=(0.14, 0.17, 0.25, 1),
                 border=(0.90, 0.28, 0.36, 0.70),
                 font_size=11,
                 radius=14,
             )
-            fb.bind(on_release=lambda b, p=fp: _set_stage_image(p))
+            fb.bind(on_release=lambda b, p=fp, s_lbl=f"{idx_f}s": _set_stage_image(p, sec_label=s_lbl))
             f_row.add_widget(fb)
         f_scroll.add_widget(f_row)
         box.add_widget(f_scroll)
@@ -1729,8 +1768,9 @@ class MessageCard(BoxLayout):
                 primary_media_path = p
                 primary_media_kind = kind
 
-            if kind == "photo" and (p or nm):
-                p_card = TappablePhotoCard(photo_path=p, display_name=nm, size_label=sz_lbl, height_dp=196)
+            if kind == "photo" and (p or th_p or nm):
+                effective_photo = p if _has_media_ref(p) else th_p
+                p_card = TappablePhotoCard(photo_path=effective_photo, display_name=nm, size_label=sz_lbl, height_dp=196)
                 self.add_widget(p_card)
                 has_visual = True
             elif kind == "video" and (p or nm):
@@ -2000,7 +2040,7 @@ class RedxScreen(FloatLayout):
                                                 "thumb_path": th if _valid_local_image(th) else "",
                                                 "duration_label": str(a.get("duration_label") or ""),
                                                 "resolution_label": str(a.get("resolution_label") or ""),
-                                                "frame_paths": [fp for fp in list(a.get("frame_paths") or [])[:6] if _valid_local_image(fp)],
+                                                "frame_paths": [fp for fp in list(a.get("frame_paths") or [])[:MAX_SECOND_FRAMES] if _valid_local_image(fp)],
                                             })
                                     ip = m.get("image_path", "") if _has_media_ref(m.get("image_path", "")) else ""
                                     mk = "video" if m.get("media_kind") == "video" else ("photo" if m.get("media_kind") == "photo" else "")
@@ -2085,7 +2125,7 @@ class RedxScreen(FloatLayout):
                     "thumb_path": th if _valid_local_image(th) else "",
                     "duration_label": str(a.get("duration_label") or ""),
                     "resolution_label": str(a.get("resolution_label") or ""),
-                    "frame_paths": [fp for fp in list(a.get("frame_paths") or [])[:6] if _valid_local_image(fp)],
+                    "frame_paths": [fp for fp in list(a.get("frame_paths") or [])[:MAX_SECOND_FRAMES] if _valid_local_image(fp)],
                 })
 
         mk = "video" if media_kind == "video" else ("photo" if media_kind == "photo" else "")
@@ -2478,6 +2518,7 @@ class RedxScreen(FloatLayout):
         h_px = 0
         res_lbl = ""
         frame_paths = []
+        second_frames = []
 
         if norm_kind == "video":
             v_info = _inspect_video_full_access(final_path, display_name=clean_n)
@@ -2487,6 +2528,7 @@ class RedxScreen(FloatLayout):
             h_px = v_info.get("height", 0)
             res_lbl = v_info.get("resolution_label", "")
             frame_paths = list(v_info.get("frame_paths") or [])
+            second_frames = list(v_info.get("second_frames") or [])
             if _valid_local_image(v_info.get("thumb_path", "")):
                 thumb_p = v_info["thumb_path"]
 
@@ -2503,6 +2545,7 @@ class RedxScreen(FloatLayout):
             "height": h_px,
             "resolution_label": res_lbl,
             "frame_paths": frame_paths,
+            "second_frames": second_frames,
         })
         self._refresh_attach_tray()
 

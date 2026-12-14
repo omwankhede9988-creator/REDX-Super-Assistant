@@ -1012,7 +1012,7 @@ def _open_video_player_external(video_path, seek_ms=0, status_lbl=None):
         _safe_call(chooser.addFlags, Intent.FLAG_ACTIVITY_NEW_TASK)
         act.startActivity(chooser)
         if status_lbl:
-            _apply_mixed_label_text(status_lbl, "बाहर का वीडियो प्लेयर खोला गया।")
+            _apply_mixed_label_text(status_lbl, "वीडियो प्लेयर खोला गया।")
         return True
     except Exception as e:
         _log_crash("OPEN_VIDEO_PLAYER", e)
@@ -1078,6 +1078,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         source="",
         texture=None,
         color=(1, 1, 1, 1),
+        opacity=0,
         size_hint=(None, None),
         allow_stretch=True,
         keep_ratio=True,
@@ -1097,7 +1098,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
 
     stage.bind(pos=_reset_zoom_center, size=_reset_zoom_center)
 
-    info_detail = f"{base_title}\n{meta_label or 'वीडियो तैयार'}\nनीचे 'वीडियो प्ले करें' दबाकर पूरा वीडियो चलाएँ" if is_vid else "फ़ोटो लोड हो रही है..."
+    info_detail = f"{base_title}\n{meta_label or 'वीडियो तैयार'}\nनीचे 'वीडियो प्ले करें' दबाकर पूरा वीडियो चलाएँ" if is_vid else "फ़ोटो तैयार की जा रही है..."
     banner_lbl = make_label(
         text=info_detail,
         font_size=13,
@@ -1108,7 +1109,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         height=dp(72),
         pos_hint={"center_x": 0.5, "center_y": 0.5},
     )
-    banner_lbl.opacity = 0
+    banner_lbl.opacity = 1
     stage.add_widget(banner_lbl)
 
     selected_seek_ms = [0]
@@ -1119,11 +1120,6 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         t = _load_texture_reliable(cand_path) if cand_path else None
         if t is not None:
             img.texture = t
-            img.opacity = 1
-            banner_lbl.opacity = 0
-        elif cand_path and _valid_local_image(cand_path):
-            img.source = cand_path
-            _safe_call(img.reload)
             img.opacity = 1
             banner_lbl.opacity = 0
         else:
@@ -1716,7 +1712,6 @@ class TappablePhotoCard(BoxLayout):
         self._size_label = size_label
         self._touch_down_pos = None
         self._tex = None
-        self._source_set = False
         self._retries = 0
 
         with self.canvas.before:
@@ -1725,10 +1720,12 @@ class TappablePhotoCard(BoxLayout):
             Color(0.35, 0.65, 0.98, 0.78)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
 
+        # opacity=0 by default so an unloaded Image never draws a solid white box
         self._img_widget = Image(
             source="",
             texture=None,
             color=(1, 1, 1, 1),
+            opacity=0,
             allow_stretch=True,
             keep_ratio=True,
             size_hint=(1, 1),
@@ -1737,13 +1734,13 @@ class TappablePhotoCard(BoxLayout):
 
         fallback_txt = display_name or (os.path.basename(str(photo_path).split("?")[0]) if photo_path else "फ़ोटो")
         self._fallback_lbl = make_label(
-            text=f"फ़ोटो लोड हो रही है: {fallback_txt}",
+            text=f"फ़ोटो तैयार हो रही है: {fallback_txt}",
             font_size=11,
             bold=True,
             color=(0.78, 0.86, 0.98, 1),
             halign="center",
             size_hint_y=None,
-            height=dp(22),
+            height=dp(24),
         )
         self.add_widget(self._fallback_lbl)
 
@@ -1770,16 +1767,6 @@ class TappablePhotoCard(BoxLayout):
             self._img_widget.texture = self._tex
             self._img_widget.opacity = 1
             self._fallback_lbl.opacity = 0
-        elif _valid_local_image(self._photo_path):
-            rp = self._photo_path[7:] if str(self._photo_path).startswith("file://") else self._photo_path
-            self._img_widget.color = (1, 1, 1, 1)
-            self._img_widget.source = rp
-            _safe_call(self._img_widget.reload)
-            self._img_widget.opacity = 1
-            self._source_set = True
-            if getattr(self._img_widget, "texture", None) is not None:
-                self._tex = self._img_widget.texture
-                self._fallback_lbl.opacity = 0
         else:
             self._img_widget.opacity = 0
             self._fallback_lbl.opacity = 1
@@ -1799,6 +1786,8 @@ class TappablePhotoCard(BoxLayout):
                 self._img_widget.color = (1, 1, 1, 1)
                 self._img_widget.texture = self._tex
                 self._img_widget.opacity = 1
+            else:
+                self._img_widget.opacity = 0
         except Exception as e:
             _log_crash("PHOTO_CARD_SYNC", e)
 
@@ -1853,6 +1842,7 @@ class TappableVideoCard(BoxLayout):
         self._img_widget = Image(
             texture=None,
             color=(1, 1, 1, 1),
+            opacity=0,
             allow_stretch=True,
             keep_ratio=True,
             size_hint=(1, 1),
@@ -1927,6 +1917,8 @@ class TappableVideoCard(BoxLayout):
                 self._img_widget.color = (1, 1, 1, 1)
                 self._img_widget.texture = self._tex
                 self._img_widget.opacity = 1
+            else:
+                self._img_widget.opacity = 0
         except Exception as e:
             _log_crash("VIDEO_CARD_SYNC", e)
 
@@ -2118,10 +2110,12 @@ class MessageCard(BoxLayout):
 
 
 class ThinkingRow(BoxLayout):
-    def __init__(self, **kwargs):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(38), padding=[dp(10), dp(2)], **kwargs)
+    def __init__(self, work_label="REDX काम चालू है...", **kwargs):
+        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(38), padding=[dp(10), dp(2)], spacing=dp(6), **kwargs)
         self.dots = FloatingDots()
         self.add_widget(self.dots)
+        self.lbl = make_label(text=work_label, font_size=12, bold=True, color=(1.0, 0.72, 0.76, 1), size_hint_y=None, height=dp(34))
+        self.add_widget(self.lbl)
         self.add_widget(BoxLayout())
 
     def cleanup(self):
@@ -2622,10 +2616,10 @@ class RedxScreen(FloatLayout):
         box.add_widget(phone_inp)
         box.add_widget(msg_inp)
 
-        pop = Popup(title="SMS इनबॉक्स और भेजना", content=box, size_hint=(0.92, 0.66), background_color=(0.06, 0.07, 0.10, 1))
+        pop = Popup(title="SMS चेक और भेजना", content=box, size_hint=(0.92, 0.66), background_color=(0.06, 0.07, 0.10, 1))
 
         row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(6))
-        read_b = PillButton(text="SMS ब्रेन में लाएँ", height=38, bg=(0.16, 0.24, 0.38, 1), border=(0.45, 0.70, 0.98, 0.7), font_size=11, radius=15)
+        read_b = PillButton(text="SMS चेक करें", height=38, bg=(0.16, 0.24, 0.38, 1), border=(0.45, 0.70, 0.98, 0.7), font_size=11, radius=15)
         send_b = PillButton(text="SMS भेजें", height=38, bg=(0.62, 0.09, 0.15, 1), border=(1.0, 0.28, 0.36, 0.8), font_size=11, radius=15)
 
         def _on_read(b):
@@ -2693,7 +2687,7 @@ class RedxScreen(FloatLayout):
 
     def _show_thinking(self, work_label="REDX काम चालू है..."):
         self._hide_thinking()
-        row = ThinkingRow()
+        row = ThinkingRow(work_label=work_label)
         self._thinking_row = row
         self.feed.add_widget(row)
         _safe_call(self.notif.show_ongoing_work, "REDX", work_label)

@@ -54,7 +54,7 @@ JOB_TIMEOUT_SEC = 240.0
 MAX_PHOTOS = 10
 MAX_VIDEOS = 6
 MAX_PREVIEW_FRAMES = 4
-MAX_PHOTO_CACHE_BYTES = 18 * 1024 * 1024
+MAX_PHOTO_CACHE_BYTES = 20 * 1024 * 1024
 
 Window.clearcolor = (0.042, 0.046, 0.060, 1)
 Window.softinput_mode = "pan"
@@ -276,9 +276,6 @@ def _request_all_permissions_safe():
                 "READ_EXTERNAL_STORAGE",
                 "WRITE_EXTERNAL_STORAGE",
                 "POST_NOTIFICATIONS",
-                "READ_SMS",
-                "SEND_SMS",
-                "RECEIVE_SMS",
             ):
                 p = getattr(Permission, attr, None)
                 if p:
@@ -290,76 +287,10 @@ def _request_all_permissions_safe():
                 "android.permission.READ_EXTERNAL_STORAGE",
                 "android.permission.WRITE_EXTERNAL_STORAGE",
                 "android.permission.POST_NOTIFICATIONS",
-                "android.permission.READ_SMS",
-                "android.permission.SEND_SMS",
-                "android.permission.RECEIVE_SMS",
             ]
         request_permissions(perms)
     except Exception:
         pass
-
-
-class SmsFullAccessHelper:
-    @staticmethod
-    def read_sms(folder="inbox", limit=15):
-        messages = []
-        if not (HAS_ANDROID and autoclass):
-            return messages
-        try:
-            act = _get_android_activity()
-            if not act:
-                return messages
-            Uri = autoclass("android.net.Uri")
-            resolver = act.getContentResolver()
-            uri_map = {
-                "inbox": "content://sms/inbox",
-                "sent": "content://sms/sent",
-                "all": "content://sms",
-            }
-            sms_uri = Uri.parse(uri_map.get(str(folder or "inbox").lower(), "content://sms/inbox"))
-            cursor = resolver.query(sms_uri, ["_id", "address", "body", "date"], None, None, "date DESC")
-            if cursor is not None:
-                try:
-                    idx_addr = cursor.getColumnIndex("address")
-                    idx_body = cursor.getColumnIndex("body")
-                    idx_date = cursor.getColumnIndex("date")
-                    cnt = 0
-                    while cursor.moveToNext() and cnt < int(limit):
-                        addr = str(cursor.getString(idx_addr) or "") if idx_addr >= 0 else ""
-                        body = str(cursor.getString(idx_body) or "") if idx_body >= 0 else ""
-                        ts = str(cursor.getLong(idx_date) or 0) if idx_date >= 0 else "0"
-                        messages.append({
-                            "from": _ui_safe_text(addr),
-                            "body": _ui_safe_text(body),
-                            "date": ts,
-                        })
-                        cnt += 1
-                finally:
-                    cursor.close()
-        except Exception as e:
-            _log_crash("READ_SMS", e)
-        return messages
-
-    @staticmethod
-    def send_sms(phone_number, message):
-        addr = re.sub(r"[^0-9+]", "", str(phone_number or ""))
-        body = _ui_safe_text(message or "").strip()
-        if not addr or not body:
-            return False, "फ़ोन नंबर और SMS मैसेज दोनों लिखें।"
-        if not (HAS_ANDROID and autoclass):
-            return False, "SMS भेजने के लिए Android डिवाइस ज़रूरी है।"
-        try:
-            SmsManager = autoclass("android.telephony.SmsManager")
-            mgr = SmsManager.getDefault()
-            if len(body) > 155:
-                parts = mgr.divideMessage(body)
-                mgr.sendMultipartTextMessage(addr, None, parts, None, None)
-            else:
-                mgr.sendTextMessage(addr, None, body, None, None)
-            return True, f"SMS भेज दिया गया ({addr})।"
-        except Exception as e:
-            _log_crash("SEND_SMS", e)
-            return False, f"SMS भेजने में समस्या: {e}"
 
 
 def append_voice_to_input(text_input, spoken_text, separator=" "):
@@ -679,7 +610,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
     k = "video" if str(kind or "").lower() == "video" else "photo"
     known_sz = _query_media_size_bytes(ref_s)
 
-    # 2-3 घंटे या बड़े वीडियो के लिए कभी भी भारी कॉपी नहीं करेंगे—सीधे URI रखें
+    # 1-2 घंटे या बड़े वीडियो के लिए फ़ोन पर कोई भारी कॉपी नहीं—सीधे URI रखें
     if k == "video":
         return ref_s, known_sz
 
@@ -794,7 +725,6 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=1)
         dur_ms = int(float(dur_raw)) if dur_raw else 0
         total_sec = max(1, int(dur_ms // 1000))
 
-        # 0वें सेकंड में ब्लैक/की-फ्रेम की दिक्कत से बचने के लिए 0s, 1s, 5s में से पहला साफ फ्रेम लें
         candidate_secs = [0]
         if total_sec > 1:
             candidate_secs.append(1)
@@ -1706,7 +1636,7 @@ class TappablePhotoCard(BoxLayout):
 
         fallback_txt = display_name or (os.path.basename(str(photo_path).split("?")[0]) if photo_path else "फ़ोटो")
         self._fallback_lbl = make_label(
-            text=f"फ़ोटो तैयार हो रही है: {fallback_txt}",
+            text=f"फ़ाइल: {fallback_txt} (खोलने के लिए टैप करें)",
             font_size=11,
             bold=True,
             color=(0.78, 0.86, 0.98, 1),
@@ -2560,58 +2490,6 @@ class RedxScreen(FloatLayout):
         box.add_widget(close_b)
         _safe_call(pop.open)
 
-    def _open_sms_panel(self, btn=None):
-        _safe_call(_request_all_permissions_safe)
-        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
-        phone_inp = TextInput(
-            hint_text="नंबर लिखें...",
-            multiline=False,
-            size_hint_y=None,
-            height=dp(42),
-            background_color=(0.11, 0.13, 0.18, 1),
-            foreground_color=(1, 1, 1, 1),
-            hint_text_color=(0.6, 0.65, 0.75, 1),
-        )
-        msg_inp = TextInput(
-            hint_text="SMS मैसेज लिखें...",
-            multiline=True,
-            size_hint_y=None,
-            height=dp(80),
-            background_color=(0.11, 0.13, 0.18, 1),
-            foreground_color=(1, 1, 1, 1),
-            hint_text_color=(0.6, 0.65, 0.75, 1),
-        )
-        box.add_widget(phone_inp)
-        box.add_widget(msg_inp)
-
-        pop = Popup(title="SMS चेक और भेजना", content=box, size_hint=(0.92, 0.66), background_color=(0.06, 0.07, 0.10, 1))
-
-        row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(6))
-        read_b = PillButton(text="SMS चेक करें", height=38, bg=(0.16, 0.24, 0.38, 1), border=(0.45, 0.70, 0.98, 0.7), font_size=11, radius=15)
-        send_b = PillButton(text="SMS भेजें", height=38, bg=(0.62, 0.09, 0.15, 1), border=(1.0, 0.28, 0.36, 0.8), font_size=11, radius=15)
-
-        def _on_read(b):
-            _safe_call(pop.dismiss)
-            msgs = SmsFullAccessHelper.read_sms("inbox", limit=6)
-            if not msgs:
-                self._push_message("कोई SMS नहीं मिला या अनुमति नहीं है।", is_user=False, speak=False, allow_download=False)
-                return
-            lines = [f"{m.get('from') or 'Unknown'}: {m.get('body') or ''}" for m in msgs]
-            combined_sms = "\n".join(lines)
-            self._handle_prompt(f"ये SMS मैसेज हैं:\n{combined_sms}")
-
-        def _on_send(b):
-            ok, info = SmsFullAccessHelper.send_sms(phone_inp.text, msg_inp.text)
-            _safe_call(pop.dismiss)
-            self._push_message(info, is_user=False, speak=False, allow_download=False)
-
-        read_b.bind(on_release=_on_read)
-        send_b.bind(on_release=_on_send)
-        row.add_widget(read_b)
-        row.add_widget(send_b)
-        box.add_widget(row)
-        _safe_call(pop.open)
-
     def _bind_system(self):
         _safe_call(Window.bind, keyboard_height=self._on_kb)
         if HAS_ANDROID and android_activity:
@@ -2865,17 +2743,6 @@ class RedxScreen(FloatLayout):
         title = make_label(text="REDX", font_size=22, bold=True, color=(1.0, 0.96, 0.96, 1), halign="left", size_hint_y=1)
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
 
-        sms_btn = PillButton(
-            text="SMS",
-            width=54,
-            height=34,
-            bg=(0.14, 0.16, 0.22, 1),
-            border=(0.45, 0.68, 0.95, 0.65),
-            font_size=11,
-            radius=17,
-        )
-        sms_btn.bind(on_release=self._open_sms_panel)
-
         self.stop_btn = PillButton(
             text="Stop",
             width=76,
@@ -2889,7 +2756,6 @@ class RedxScreen(FloatLayout):
 
         top.add_widget(menu_btn)
         top.add_widget(title)
-        top.add_widget(sms_btn)
         top.add_widget(self.stop_btn)
         self.main_col.add_widget(top)
 

@@ -128,7 +128,7 @@ def _log_crash(tag="REDX", exc=None):
         pass
 
 
-def _trim_cache_dir(dir_path, keep_latest=20):
+def _trim_cache_dir(dir_path, keep_latest=16):
     try:
         if not os.path.isdir(dir_path):
             return
@@ -185,7 +185,7 @@ def _convert_image_to_standard_jpeg(src_path):
             _safe_call(fos.close)
             _safe_call(bmp.recycle)
 
-        _trim_cache_dir(out_dir, keep_latest=20)
+        _trim_cache_dir(out_dir, keep_latest=16)
         if _valid_local_image(out_jpg):
             return out_jpg
     except Exception as e:
@@ -662,7 +662,7 @@ def _query_media_size_bytes(media_ref):
     return 0
 
 
-def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_copy_bytes=30 * 1024 * 1024):
+def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_copy_bytes=25 * 1024 * 1024):
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return "", 0
@@ -727,7 +727,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
                             _safe_call(fos.close)
                     finally:
                         _safe_call(in_stream.close)
-                    _trim_cache_dir(cache_dir, keep_latest=16)
+                    _trim_cache_dir(cache_dir, keep_latest=14)
                     if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
                         std_jpg = _convert_image_to_standard_jpeg(out_path)
                         if _valid_local_image(std_jpg):
@@ -809,7 +809,7 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=MA
                 if bmp is not None:
                     _safe_call(bmp.recycle)
 
-        _trim_cache_dir(thumb_dir, keep_latest=20)
+        _trim_cache_dir(thumb_dir, keep_latest=16)
     except Exception as e:
         _log_crash("EXTRACT_PREVIEW_FRAMES", e)
     finally:
@@ -1276,7 +1276,8 @@ def _is_call_active(act=None):
 
 
 class AndroidNotificationHelper:
-    CHANNEL_ID = "redx_alert_v7"
+    CHANNEL_ID = "redx_alert_sound_v1"
+    ONGOING_ID = 7070
     NOTIF_ID = 7071
 
     def __init__(self):
@@ -1294,12 +1295,27 @@ class AndroidNotificationHelper:
             if int(BuildVersion.SDK_INT) >= 26:
                 NotificationChannel = autoclass("android.app.NotificationChannel")
                 NotificationManager = autoclass("android.app.NotificationManager")
+                AudioAttributes = autoclass("android.media.AudioAttributes")
+                RingtoneManager = autoclass("android.media.RingtoneManager")
+
                 channel = NotificationChannel(
                     self.CHANNEL_ID,
-                    "REDX सूचना",
+                    "REDX लाइव और अलर्ट",
                     NotificationManager.IMPORTANCE_HIGH,
                 )
-                channel.setDescription("REDX नोटिफिकेशन")
+                channel.setDescription("REDX काम चालू और पूरा होने की सूचना")
+                channel.enableVibration(True)
+                try:
+                    sound_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    attrs = (
+                        AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    )
+                    channel.setSound(sound_uri, attrs)
+                except Exception:
+                    pass
                 nm.createNotificationChannel(channel)
             self._channel_ready = True
         except Exception:
@@ -1323,16 +1339,86 @@ class AndroidNotificationHelper:
             pass
         return ""
 
-    def push_notification(self, title="REDX", body="काम पूरा हो गया है।", payload=""):
+    def _build_open_pending_intent(self, act, req_id, payload_str):
+        Intent = autoclass("android.content.Intent")
+        PendingIntent = autoclass("android.app.PendingIntent")
+        BuildVersion = autoclass("android.os.Build$VERSION")
+
+        open_intent = Intent(act, act.getClass())
+        open_intent.setAction(Intent.ACTION_MAIN)
+        open_intent.addCategory(Intent.CATEGORY_LAUNCHER)
+        open_intent.setFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK
+            | Intent.FLAG_ACTIVITY_SINGLE_TOP
+            | Intent.FLAG_ACTIVITY_CLEAR_TOP
+        )
+        open_intent.putExtra("redx_from_notif", True)
+        open_intent.putExtra("redx_notif_payload", str(payload_str or "REDX"))
+
+        pi_flags = PendingIntent.FLAG_UPDATE_CURRENT
+        if int(BuildVersion.SDK_INT) >= 23:
+            pi_flags |= PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getActivity(act, int(req_id), open_intent, pi_flags)
+
+    def show_ongoing_work(self, title="REDX", body="काम चालू है..."):
         act = self._get_activity()
         if not act:
             return
         try:
             Context = autoclass("android.content.Context")
-            Intent = autoclass("android.content.Intent")
-            PendingIntent = autoclass("android.app.PendingIntent")
             BuildVersion = autoclass("android.os.Build$VERSION")
             Notification = autoclass("android.app.Notification")
+
+            nm = act.getSystemService(Context.NOTIFICATION_SERVICE)
+            if not nm:
+                return
+            self._ensure_channel(act, nm)
+
+            pi = self._build_open_pending_intent(act, self.ONGOING_ID, body)
+            app_info = act.getApplicationInfo()
+            icon_id = getattr(app_info, "icon", 0) or 17301659
+
+            if int(BuildVersion.SDK_INT) >= 26:
+                builder = Notification.Builder(act, self.CHANNEL_ID)
+            else:
+                builder = Notification.Builder(act)
+
+            safe_title = _ui_safe_text(title) or "REDX"
+            safe_body = _ui_safe_text(body) or "काम चालू है..."
+            builder.setSmallIcon(icon_id)
+            builder.setContentTitle(safe_title)
+            builder.setContentText(safe_body)
+            builder.setContentIntent(pi)
+            builder.setOngoing(True)
+            builder.setAutoCancel(False)
+
+            notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
+            nm.notify(self.ONGOING_ID, notif)
+        except Exception:
+            pass
+
+    def clear_ongoing_work(self):
+        act = self._get_activity()
+        if not act:
+            return
+        try:
+            Context = autoclass("android.content.Context")
+            nm = act.getSystemService(Context.NOTIFICATION_SERVICE)
+            if nm:
+                nm.cancel(self.ONGOING_ID)
+        except Exception:
+            pass
+
+    def push_notification(self, title="REDX", body="काम पूरा हो गया है।", payload=""):
+        self.clear_ongoing_work()
+        act = self._get_activity()
+        if not act:
+            return
+        try:
+            Context = autoclass("android.content.Context")
+            BuildVersion = autoclass("android.os.Build$VERSION")
+            Notification = autoclass("android.app.Notification")
+            RingtoneManager = autoclass("android.media.RingtoneManager")
 
             nm = act.getSystemService(Context.NOTIFICATION_SERVICE)
             if not nm:
@@ -1342,22 +1428,7 @@ class AndroidNotificationHelper:
             self._notif_seq += 1
             nid = int(self._notif_seq)
 
-            open_intent = Intent(act, act.getClass())
-            open_intent.setAction(Intent.ACTION_MAIN)
-            open_intent.addCategory(Intent.CATEGORY_LAUNCHER)
-            open_intent.setFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                | Intent.FLAG_ACTIVITY_CLEAR_TOP
-            )
-            open_intent.putExtra("redx_from_notif", True)
-            open_intent.putExtra("redx_notif_payload", str(payload or body or "REDX"))
-
-            pi_flags = PendingIntent.FLAG_UPDATE_CURRENT
-            if int(BuildVersion.SDK_INT) >= 23:
-                pi_flags |= PendingIntent.FLAG_IMMUTABLE
-            pi = PendingIntent.getActivity(act, nid, open_intent, pi_flags)
-
+            pi = self._build_open_pending_intent(act, nid, payload or body or "REDX")
             app_info = act.getApplicationInfo()
             icon_id = getattr(app_info, "icon", 0) or 17301659
 
@@ -1365,6 +1436,12 @@ class AndroidNotificationHelper:
                 builder = Notification.Builder(act, self.CHANNEL_ID)
             else:
                 builder = Notification.Builder(act)
+                try:
+                    sound_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    builder.setSound(sound_uri)
+                    builder.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE)
+                except Exception:
+                    pass
 
             safe_title = _ui_safe_text(title) or "REDX"
             safe_body = _ui_safe_text(body) or "काम पूरा हो गया है।"
@@ -2207,6 +2284,7 @@ class RedxScreen(FloatLayout):
         if self._retry_timer is not None:
             _safe_call(self._retry_timer.cancel)
             self._retry_timer = None
+        _safe_call(self.notif.clear_ongoing_work)
         _safe_call(self._hide_thinking)
         self._busy = False
         if msg:
@@ -2586,11 +2664,12 @@ class RedxScreen(FloatLayout):
         _safe_call(self.feed.do_layout)
         _safe_call(setattr, self.scroll, "scroll_y", 0)
 
-    def _show_thinking(self):
+    def _show_thinking(self, work_label="REDX काम चालू है..."):
         self._hide_thinking()
         row = ThinkingRow()
         self._thinking_row = row
         self.feed.add_widget(row)
+        _safe_call(self.notif.show_ongoing_work, "REDX", work_label)
         Clock.schedule_once(self._scroll_end, 0.06)
 
     def _hide_thinking(self):
@@ -3195,7 +3274,8 @@ class RedxScreen(FloatLayout):
             self._job_gen += 1
             gen = self._job_gen
             self._busy = True
-            _safe_call(self._show_thinking)
+            work_lbl = str(job.get("work_label") or "REDX काम चालू है...")
+            _safe_call(self._show_thinking, work_lbl)
             self._clear_job_timeout()
             self._job_timeout_ev = Clock.schedule_once(
                 lambda dt, g=gen: self._force_reset_busy("दोबारा भेजें।") if self._job_gen == g and self._busy else None,
@@ -3285,6 +3365,7 @@ class RedxScreen(FloatLayout):
 
             formatted_clean = _build_explicit_command_prompt(clean) if clean else ""
             brain_prompt = formatted_clean if formatted_clean else ("मीडिया" if has_visual else "")
+            work_lbl = f"{m_name} पर काम चालू है..." if m_name else "REDX काम चालू है..."
 
             job = {
                 "brain_prompt": brain_prompt,
@@ -3293,12 +3374,13 @@ class RedxScreen(FloatLayout):
                 "m_kind": m_kind,
                 "m_thumb": m_thumb,
                 "attachments": atts,
+                "work_label": work_lbl,
                 "retries": 0,
             }
 
             if not _is_network_available():
                 self._busy = True
-                _safe_call(self._show_thinking)
+                _safe_call(self._show_thinking, work_lbl)
                 self._schedule_net_retry(job)
                 return
 
@@ -3314,6 +3396,7 @@ class RedxScreen(FloatLayout):
 
             self._clear_job_timeout()
             _safe_call(self._hide_thinking)
+            _safe_call(self.notif.clear_ongoing_work)
             self._busy = False
 
             safe_reply = str(reply or "").strip() or "REDX तैयार है।"
@@ -3361,7 +3444,7 @@ class RedxScreen(FloatLayout):
             _safe_call(
                 self.notif.push_notification,
                 title="REDX",
-                body="काम पूरा हो गया है।" if can_dl else "REDX का जवाब तैयार है।",
+                body="काम पूरा हो गया है!" if can_dl else "REDX का काम पूरा हो गया है।",
                 payload=safe_reply[:160],
             )
         except Exception as e:

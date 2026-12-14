@@ -26,67 +26,174 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Install system dependencies
+      - name: Cache Buildozer and Android SDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            ~/.gradle
+          key: redx-buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
+          restore-keys: |
+            redx-buildozer-${{ runner.os }}-
+
+      - name: Install system dependencies for Buildozer & media tools
         run: |
           set -e
           sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends \
-            git zip unzip curl ca-certificates \
-            python3-pip python3-setuptools python3-wheel \
-            autoconf automake libtool pkg-config cmake \
-            libffi-dev libssl-dev zlib1g-dev libncurses-dev \
-            openjdk-17-jdk
+          sudo apt-get install -y software-properties-common || true
+          sudo add-apt-repository -y universe || true
+          sudo apt-get update -y
 
-      - name: Install Python build tools
+          PKGS=(
+            git zip unzip python3-pip autoconf automake libtool pkg-config
+            libncurses-dev cmake libssl-dev zlib1g-dev ffmpeg
+          )
+          for p in openjdk-17-jdk default-jdk libltdl-dev libltdl7 fonts-noto-hinted fonts-noto fonts-roboto-unhinted; do
+            if apt-cache show "$p" >/dev/null 2>&1; then
+              PKGS+=("$p")
+            fi
+          done
+
+          sudo apt-get install -y "${PKGS[@]}"
+
+      - name: Install Python build packages
         run: |
           set -e
-          python -m pip install --upgrade pip wheel setuptools
-          python -m pip install "cython<3.0" buildozer
+          python -m pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
 
-      - name: Prepare assets and fonts
+      - name: Prepare REDX creator asset pack
         run: |
           set -e
-          mkdir -p assets redx_assets_pack/sfx redx_assets_pack/memes redx_assets_pack/scenes
-
+          mkdir -p redx_assets_pack/sfx redx_assets_pack/memes redx_assets_pack/scenes
           if ls redx_assets_pack/*.zip >/dev/null 2>&1; then
             for z in redx_assets_pack/*.zip; do
               unzip -o "$z" -d redx_assets_pack/
             done
           fi
+          ffmpeg -y -f lavfi -i sine=frequency=440:duration=1 redx_assets_pack/sfx/hit_440.wav >/dev/null 2>&1 || true
+          ffmpeg -y -f lavfi -i sine=frequency=880:duration=1 redx_assets_pack/sfx/alert_880.wav >/dev/null 2>&1 || true
+          ls -lh redx_assets_pack || true
 
-          for url in \
-            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf" \
-            "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf" \
+      - name: Download and prepare Hindi + English + Digits fonts
+        run: |
+          set -e
+          mkdir -p assets
+
+          # 1. Hindi Devanagari font
+          HINDI_URLS=(
+            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf"
+            "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
             "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
-          do
-            if curl -fsSL --max-time 25 -o assets/hindi.ttf "$url" && [ "$(wc -c < assets/hindi.ttf 2>/dev/null || echo 0)" -gt 50000 ]; then
-              cp assets/hindi.ttf hindi.ttf
-              cp assets/hindi.ttf assets/NotoSansDevanagari-Regular.ttf
-              break
+          )
+
+          HINDI_OK=0
+          for url in "${HINDI_URLS[@]}"; do
+            echo "Trying Hindi font: $url"
+            if curl -fsSL --max-time 25 -o NotoSansDevanagari-Regular.ttf "$url"; then
+              BYTES=$(wc -c < NotoSansDevanagari-Regular.ttf 2>/dev/null || echo 0)
+              if [ "$BYTES" -gt 50000 ]; then
+                echo "Hindi font downloaded: $BYTES bytes"
+                HINDI_OK=1
+                break
+              fi
             fi
-            rm -f assets/hindi.ttf
+            rm -f NotoSansDevanagari-Regular.ttf
           done
 
-          for url in \
-            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf" \
-            "https://github.com/google/fonts/raw/main/ofl/notosans/static/NotoSans-Regular.ttf" \
+          if [ "$HINDI_OK" -eq 0 ]; then
+            SYS_HI=$(find /usr/share/fonts -iname "*Devanagari*.ttf" 2>/dev/null | head -n 1)
+            if [ -n "$SYS_HI" ]; then
+              cp "$SYS_HI" NotoSansDevanagari-Regular.ttf
+              HINDI_OK=1
+            fi
+          fi
+
+          if [ "$HINDI_OK" -eq 1 ] && [ -s NotoSansDevanagari-Regular.ttf ]; then
+            cp NotoSansDevanagari-Regular.ttf hindi.ttf
+            cp NotoSansDevanagari-Regular.ttf assets/NotoSansDevanagari-Regular.ttf
+            cp NotoSansDevanagari-Regular.ttf assets/hindi.ttf
+          fi
+
+          # 2. English + Digits (Latin) font
+          EN_URLS=(
+            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf"
+            "https://github.com/google/fonts/raw/main/ofl/notosans/static/NotoSans-Regular.ttf"
             "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosans/static/NotoSans-Regular.ttf"
-          do
-            if curl -fsSL --max-time 25 -o assets/english.ttf "$url" && [ "$(wc -c < assets/english.ttf 2>/dev/null || echo 0)" -gt 50000 ]; then
-              cp assets/english.ttf english.ttf
-              cp assets/english.ttf assets/NotoSansDevanagari-Regular.ttf
-              break
+          )
+
+          EN_OK=0
+          for url in "${EN_URLS[@]}"; do
+            echo "Trying English/Digits font: $url"
+            if curl -fsSL --max-time 25 -o NotoSans-Regular.ttf "$url"; then
+              BYTES=$(wc -c < NotoSans-Regular.ttf 2>/dev/null || echo 0)
+              if [ "$BYTES" -gt 50000 ]; then
+                echo "English/Digits font downloaded: $BYTES bytes"
+                EN_OK=1
+                break
+              fi
             fi
-            rm -f assets/english.ttf
+            rm -f NotoSans-Regular.ttf
           done
 
+          if [ "$EN_OK" -eq 0 ]; then
+            SYS_EN=$(find /usr/share/fonts -iname "*Roboto*Regular*.ttf" -o -iname "*NotoSans-Regular*.ttf" -o -iname "*.ttf" 2>/dev/null | head -n 1)
+            if [ -n "$SYS_EN" ]; then
+              cp "$SYS_EN" NotoSans-Regular.ttf
+              EN_OK=1
+            fi
+          fi
+
+          if [ "$EN_OK" -eq 1 ] && [ -s NotoSans-Regular.ttf ]; then
+            cp NotoSans-Regular.ttf english.ttf
+            cp NotoSans-Regular.ttf assets/NotoSans-Regular.ttf
+            cp NotoSans-Regular.ttf assets/english.ttf
+          fi
+
+          ls -lh NotoSansDevanagari-Regular.ttf hindi.ttf NotoSans-Regular.ttf english.ttf assets/ 2>/dev/null || true
+
+      - name: Inject GEMINI_API_KEY into APK assets
+        run: |
+          set -e
+          mkdir -p assets
           if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
             printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
+            echo "GEMINI_API_KEY injected into assets/gemini_key.txt"
           else
+            echo "WARNING: secrets.GEMINI_API_KEY is empty!"
             : > assets/gemini_key.txt
           fi
 
-      - name: Build Android APK
+      - name: Fix libtool m4 macros before Buildozer run
+        run: |
+          set -e
+          M4_DIR="/usr/share/aclocal"
+          mkdir -p "$M4_DIR"
+          ALT_M4_DIR="$(dirname "$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1)")"
+          if [ -n "$ALT_M4_DIR" ] && [ "$ALT_M4_DIR" != "." ]; then
+            for f in "$ALT_M4_DIR"/*.m4; do
+              [ -e "$f" ] && ln -sf "$f" "$M4_DIR/$(basename "$f")" || true
+            done
+          fi
+          rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
+
+      - name: Install Android SDK Build-Tools, AIDL & sdkmanager
+        run: |
+          set -e
+          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK_DIR/cmdline-tools" "$SDK_DIR/tools/bin"
+          if [ ! -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdtools.zip
+            unzip -q -o /tmp/cmdtools.zip -d "$SDK_DIR/cmdline-tools"
+            if [ -d "$SDK_DIR/cmdline-tools/cmdline-tools" ] && [ ! -d "$SDK_DIR/cmdline-tools/latest" ]; then
+              mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
+            fi
+          fi
+          if [ ! -x "$SDK_DIR/tools/bin/sdkmanager" ]; then
+            ln -sf "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "$SDK_DIR/tools/bin/sdkmanager"
+          fi
+          (yes || true) | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
+
+      - name: Build Android APK with Buildozer
         run: |
           set -e
           buildozer android debug

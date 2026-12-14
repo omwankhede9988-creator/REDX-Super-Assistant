@@ -97,6 +97,19 @@ class RedxBridge:
         except Exception:
             return ""
 
+    def _resolve_local_size(self, path_str):
+        p = str(path_str or "").strip()
+        if not p or p.startswith("content://"):
+            return 0
+        if p.startswith("file://"):
+            p = p[7:]
+        try:
+            if os.path.isfile(p):
+                return int(os.path.getsize(p) or 0)
+        except Exception:
+            pass
+        return 0
+
     def set_media(self, path="", name="", kind="", thumb_path="", attachments=None):
         try:
             atts = list(attachments) if isinstance(attachments, (list, tuple)) else []
@@ -107,13 +120,8 @@ class RedxBridge:
                     an = str(a.get("name") or "").strip()
                     ak = self._classify_kind(ap, an, a.get("kind", "")) or "photo"
                     sz_bytes = int(a.get("size_bytes", 0) or 0)
-                    if sz_bytes <= 0 and ap and not ap.startswith("content://"):
-                        try:
-                            real_p = ap[7:] if ap.startswith("file://") else ap
-                            if os.path.isfile(real_p):
-                                sz_bytes = os.path.getsize(real_p)
-                        except Exception:
-                            sz_bytes = 0
+                    if sz_bytes <= 0:
+                        sz_bytes = self._resolve_local_size(ap)
                     sz_lbl = str(a.get("size_label") or "") or self._format_size(sz_bytes)
                     norm_atts.append({
                         "kind": ak,
@@ -329,13 +337,8 @@ class RedxBridge:
                     an = str(a.get("name") or "").strip()
                     ak = self._classify_kind(ap, an, a.get("kind", "")) or "photo"
                     sz_bytes = int(a.get("size_bytes", 0) or 0)
-                    if sz_bytes <= 0 and ap and not ap.startswith("content://"):
-                        try:
-                            real_p = ap[7:] if ap.startswith("file://") else ap
-                            if os.path.isfile(real_p):
-                                sz_bytes = os.path.getsize(real_p)
-                        except Exception:
-                            sz_bytes = 0
+                    if sz_bytes <= 0:
+                        sz_bytes = self._resolve_local_size(ap)
                     sz_lbl = str(a.get("size_label") or "") or self._format_size(sz_bytes)
                     label = an or (ap.split("/")[-1].split("?")[0] if ap else ak)
                     item_rec = {
@@ -363,8 +366,8 @@ class RedxBridge:
                     "duration_label": "",
                     "resolution_label": "",
                     "frame_paths": [],
-                    "size_bytes": 0,
-                    "size_label": "",
+                    "size_bytes": self._resolve_local_size(m_path),
+                    "size_label": self._format_size(self._resolve_local_size(m_path)),
                 }
                 if rk == "video":
                     videos.append(rec)

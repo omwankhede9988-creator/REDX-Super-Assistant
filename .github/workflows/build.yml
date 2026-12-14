@@ -26,22 +26,12 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Cache Buildozer and Android SDK
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.buildozer
-            ~/.gradle
-          key: redx-buildozer-v3-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
-          restore-keys: |
-            redx-buildozer-v3-${{ runner.os }}-
-
       - name: Install system dependencies
         run: |
           set -e
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
-            build-essential git zip unzip curl ca-certificates \
+            git zip unzip curl ca-certificates \
             python3-pip python3-setuptools python3-wheel \
             autoconf automake libtool pkg-config cmake \
             libffi-dev libssl-dev zlib1g-dev libncurses-dev \
@@ -51,7 +41,7 @@ jobs:
         run: |
           set -e
           python -m pip install --upgrade pip wheel setuptools
-          python -m pip install "cython==0.29.36" buildozer
+          python -m pip install "cython<3.0" buildozer
 
       - name: Prepare assets and fonts
         run: |
@@ -84,7 +74,7 @@ jobs:
           do
             if curl -fsSL --max-time 25 -o assets/english.ttf "$url" && [ "$(wc -c < assets/english.ttf 2>/dev/null || echo 0)" -gt 50000 ]; then
               cp assets/english.ttf english.ttf
-              cp assets/english.ttf assets/NotoSans-Regular.ttf
+              cp assets/english.ttf assets/NotoSansDevanagari-Regular.ttf
               break
             fi
             rm -f assets/english.ttf
@@ -95,36 +85,6 @@ jobs:
           else
             : > assets/gemini_key.txt
           fi
-
-      - name: Clean old build folder and fix libtool macros
-        run: |
-          set -e
-          rm -rf .buildozer/android/platform/build-arm64-v8a
-          M4_DIR="/usr/share/aclocal"
-          mkdir -p "$M4_DIR"
-          ALT_M4_DIR="$(dirname "$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1)")"
-          if [ -n "$ALT_M4_DIR" ] && [ "$ALT_M4_DIR" != "." ]; then
-            for f in "$ALT_M4_DIR"/*.m4; do
-              [ -e "$f" ] && ln -sf "$f" "$M4_DIR/$(basename "$f")" || true
-            done
-          fi
-
-      - name: Install Android SDK components
-        run: |
-          set -e
-          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$SDK_DIR/cmdline-tools" "$SDK_DIR/tools/bin"
-          if [ ! -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
-            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdtools.zip
-            unzip -q -o /tmp/cmdtools.zip -d "$SDK_DIR/cmdline-tools"
-            if [ -d "$SDK_DIR/cmdline-tools/cmdline-tools" ] && [ ! -d "$SDK_DIR/cmdline-tools/latest" ]; then
-              mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
-            fi
-          fi
-          if [ ! -x "$SDK_DIR/tools/bin/sdkmanager" ]; then
-            ln -sf "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "$SDK_DIR/tools/bin/sdkmanager"
-          fi
-          (yes || true) | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
       - name: Build Android APK
         run: |

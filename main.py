@@ -53,7 +53,7 @@ except Exception:
 JOB_TIMEOUT_SEC = 240.0
 MAX_PHOTOS = 10
 MAX_VIDEOS = 6
-MAX_PREVIEW_FRAMES = 6
+MAX_PREVIEW_FRAMES = 4
 
 Window.clearcolor = (0.042, 0.046, 0.060, 1)
 Window.softinput_mode = "pan"
@@ -160,7 +160,7 @@ def _convert_image_to_standard_jpeg(src_path):
         h = int(getattr(opts, "outHeight", 0) or 0)
 
         sample = 1
-        while max(w // sample, h // sample) > 1600:
+        while max(w // sample, h // sample) > 1280:
             sample *= 2
 
         dec_opts = BitmapFactory.Options()
@@ -197,25 +197,19 @@ def _load_texture_reliable(image_path):
     if not _valid_local_image(image_path):
         return None
     real_p = image_path[7:] if str(image_path).startswith("file://") else image_path
-    candidates = [real_p]
-    std_p = _convert_image_to_standard_jpeg(real_p)
-    if std_p and std_p != real_p:
-        candidates.append(std_p)
+    try:
+        c_img = CoreImage(real_p, nocache=True)
+        if c_img is not None and getattr(c_img, "texture", None) is not None:
+            return c_img.texture
+    except Exception:
+        pass
 
-    for candidate in candidates:
-        if not candidate or not _valid_local_image(candidate):
-            continue
+    std_p = _convert_image_to_standard_jpeg(real_p)
+    if std_p and std_p != real_p and _valid_local_image(std_p):
         try:
-            c_img = CoreImage(candidate, nocache=True)
-            if c_img is not None and getattr(c_img, "texture", None) is not None:
-                return c_img.texture
-        except Exception:
-            pass
-        try:
-            tmp_img = Image(source=candidate, nocache=True)
-            _safe_call(tmp_img.reload)
-            if getattr(tmp_img, "texture", None) is not None:
-                return tmp_img.texture
+            c_img2 = CoreImage(std_p, nocache=True)
+            if c_img2 is not None and getattr(c_img2, "texture", None) is not None:
+                return c_img2.texture
         except Exception:
             pass
     return None
@@ -684,6 +678,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
     k = "video" if str(kind or "").lower() == "video" else "photo"
     known_sz = _query_media_size_bytes(ref_s)
 
+    # Do not copy huge videos into cache; keep direct URI/path for zero RAM overhead
     if k == "video":
         return ref_s, known_sz
 
@@ -735,9 +730,6 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
                         _safe_call(in_stream.close)
                     _trim_cache_dir(cache_dir, keep_latest=14)
                     if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
-                        std_jpg = _convert_image_to_standard_jpeg(out_path)
-                        if _valid_local_image(std_jpg):
-                            return std_jpg, os.path.getsize(std_jpg)
                         return out_path, os.path.getsize(out_path)
                     if os.path.exists(out_path):
                         _safe_call(os.remove, out_path)
@@ -747,7 +739,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
     return ref_s, known_sz
 
 
-def _extract_video_preview_frames(video_ref, display_name="video", max_frames=MAX_PREVIEW_FRAMES):
+def _extract_video_preview_frames(video_ref, display_name="video", max_frames=2):
     frames = []
     real_p = str(video_ref or "").strip()
     if real_p.startswith("file://"):
@@ -775,14 +767,7 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=MA
         total_sec = max(1, int(dur_ms // 1000))
 
         count = min(int(max_frames), total_sec)
-        sample_secs = []
-        if count <= 1:
-            sample_secs = [0]
-        else:
-            for i in range(count):
-                s_val = int((i * (total_sec - 1)) / float(count - 1))
-                if not sample_secs or s_val != sample_secs[-1]:
-                    sample_secs.append(s_val)
+        sample_secs = [0] if count <= 1 else [0, min(total_sec - 1, max(1, total_sec // 2))]
 
         thumb_dir = os.path.join(_app_dir(), "media_thumbs")
         os.makedirs(thumb_dir, exist_ok=True)
@@ -795,16 +780,14 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=MA
             bmp = None
             try:
                 if hasattr(retriever, "getScaledFrameAtTime"):
-                    bmp = retriever.getScaledFrameAtTime(seek_us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 270)
+                    bmp = retriever.getScaledFrameAtTime(seek_us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)
                 if bmp is None:
                     bmp = retriever.getFrameAtTime(seek_us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                if bmp is None:
-                    bmp = retriever.getFrameAtTime(seek_us)
                 if bmp is not None:
                     frame_out = os.path.join(thumb_dir, f"vf_{int(time.time() * 1000)}_{sec_idx}_{safe_nm}.jpg")
                     fos = FileOutputStream(frame_out)
                     try:
-                        bmp.compress(CompressFormat.JPEG, 75, fos)
+                        bmp.compress(CompressFormat.JPEG, 70, fos)
                         fos.flush()
                     finally:
                         _safe_call(fos.close)
@@ -815,7 +798,7 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=MA
                 if bmp is not None:
                     _safe_call(bmp.recycle)
 
-        _trim_cache_dir(thumb_dir, keep_latest=16)
+        _trim_cache_dir(thumb_dir, keep_latest=12)
     except Exception as e:
         _log_crash("EXTRACT_PREVIEW_FRAMES", e)
     finally:
@@ -877,7 +860,7 @@ def _inspect_video_full_access(video_ref, display_name="video"):
         if retriever is not None:
             _safe_call(retriever.release)
 
-    sec_list = _extract_video_preview_frames(real_p, display_name=display_name, max_frames=MAX_PREVIEW_FRAMES)
+    sec_list = _extract_video_preview_frames(real_p, display_name=display_name, max_frames=2)
     if sec_list:
         info["second_frames"] = sec_list
         info["frame_paths"] = [item["path"] for item in sec_list if _valid_local_image(item.get("path"))]
@@ -1098,7 +1081,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
 
     stage.bind(pos=_reset_zoom_center, size=_reset_zoom_center)
 
-    info_detail = f"{base_title}\n{meta_label or 'वीडियो तैयार'}\nनीचे 'वीडियो प्ले करें' दबाकर पूरा वीडियो चलाएँ" if is_vid else "फ़ोटो तैयार की जा रही है..."
+    info_detail = f"{base_title}\n{meta_label or 'वीडियो तैयार'}\nनीचे 'वीडियो प्ले करें' दबाकर पूरा वीडियो चलाएँ" if is_vid else f"{base_title}\nपिंच करके ज़ूम करें"
     banner_lbl = make_label(
         text=info_detail,
         font_size=13,
@@ -1121,7 +1104,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         if t is not None:
             img.texture = t
             img.opacity = 1
-            banner_lbl.opacity = 0
+            banner_lbl.opacity = 0 if is_vid else 0
         else:
             img.texture = None
             img.opacity = 0
@@ -1134,47 +1117,6 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
 
     status_lbl = make_label(text="", font_size=11, bold=True, color=(0.75, 0.92, 0.82, 1), halign="center", size_hint_y=None, height=dp(22))
     box.add_widget(status_lbl)
-
-    clip_items = []
-    for idx_sf, sf in enumerate(list(second_frames or [])):
-        if isinstance(sf, dict) and _valid_local_image(sf.get("path", "")):
-            sec_val = int(sf.get("sec", 0) or 0)
-            clip_items.append({
-                "path": sf["path"],
-                "label": _format_duration_human(sec_val * 1000) or f"Clip {idx_sf + 1}",
-                "seek_ms": sec_val * 1000,
-            })
-    if not clip_items:
-        for idx_f, fp in enumerate(list(frame_paths or [])):
-            if _valid_local_image(fp):
-                clip_items.append({
-                    "path": fp,
-                    "label": f"Clip {idx_f + 1}",
-                    "seek_ms": 0,
-                })
-
-    if is_vid and clip_items:
-        f_scroll = ScrollView(do_scroll_x=True, do_scroll_y=False, size_hint_y=None, height=dp(38), bar_width=dp(2))
-        f_row = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(36), spacing=dp(6))
-        f_row.bind(minimum_width=f_row.setter("width"))
-        for ci in clip_items:
-            fb = PillButton(
-                text=ci["label"],
-                width=68,
-                height=34,
-                bg=(0.14, 0.17, 0.25, 1),
-                border=(0.90, 0.28, 0.36, 0.70),
-                font_size=11,
-                radius=14,
-            )
-            fb.bind(
-                on_release=lambda b, p=ci["path"], s_lbl=ci["label"], sk=ci["seek_ms"]: _set_stage_image(
-                    p, sec_label=s_lbl, seek_ms=sk
-                )
-            )
-            f_row.add_widget(fb)
-        f_scroll.add_widget(f_row)
-        box.add_widget(f_scroll)
 
     pop = Popup(
         title="",
@@ -1720,17 +1662,11 @@ class TappablePhotoCard(BoxLayout):
             Color(0.35, 0.65, 0.98, 0.78)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
 
-        # opacity=0 by default so an unloaded Image never draws a solid white box
-        self._img_widget = Image(
-            source="",
-            texture=None,
-            color=(1, 1, 1, 1),
-            opacity=0,
-            allow_stretch=True,
-            keep_ratio=True,
-            size_hint=(1, 1),
-        )
-        self.add_widget(self._img_widget)
+        with self.canvas:
+            self._pic_col = Color(1, 1, 1, 0)
+            self._pic_rect = Rectangle(texture=None, pos=(0, 0), size=(0, 0))
+
+        self.add_widget(BoxLayout(size_hint=(1, 1)))
 
         fallback_txt = display_name or (os.path.basename(str(photo_path).split("?")[0]) if photo_path else "फ़ोटो")
         self._fallback_lbl = make_label(
@@ -1762,14 +1698,7 @@ class TappablePhotoCard(BoxLayout):
                     self._photo_path = mat_p
             self._tex = _load_texture_reliable(self._photo_path)
 
-        if self._tex is not None:
-            self._img_widget.color = (1, 1, 1, 1)
-            self._img_widget.texture = self._tex
-            self._img_widget.opacity = 1
-            self._fallback_lbl.opacity = 0
-        else:
-            self._img_widget.opacity = 0
-            self._fallback_lbl.opacity = 1
+        self._fallback_lbl.opacity = 0 if self._tex is not None else 1
 
         if self._tex is None and self._retries < 6:
             self._retries += 1
@@ -1783,11 +1712,21 @@ class TappablePhotoCard(BoxLayout):
             self._bg.size = self.size
             self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
             if self._tex is not None:
-                self._img_widget.color = (1, 1, 1, 1)
-                self._img_widget.texture = self._tex
-                self._img_widget.opacity = 1
+                ax, ay = self.x + dp(10), self.y + dp(32)
+                aw, ah = max(dp(10), self.width - dp(20)), max(dp(10), self.height - dp(42))
+                aspect = float(self._tex.width or 1) / float(self._tex.height or 1)
+                dw, dh = aw, aw / aspect
+                if dh > ah:
+                    dh = ah
+                    dw = dh * aspect
+                self._pic_col.rgba = (1, 1, 1, 1)
+                self._pic_rect.texture = self._tex
+                self._pic_rect.pos = (ax + (aw - dw) * 0.5, ay + (ah - dh) * 0.5)
+                self._pic_rect.size = (dw, dh)
             else:
-                self._img_widget.opacity = 0
+                self._pic_col.rgba = (1, 1, 1, 0)
+                self._pic_rect.texture = None
+                self._pic_rect.size = (0, 0)
         except Exception as e:
             _log_crash("PHOTO_CARD_SYNC", e)
 
@@ -1828,7 +1767,6 @@ class TappableVideoCard(BoxLayout):
         self._second_frames = list(second_frames or [])
         self._touch_down_pos = None
         self._tex = None
-        self._retries = 0
 
         meta_parts = [x for x in (duration_label, resolution_label, size_label) if x]
         self._meta_label = " • ".join(meta_parts)
@@ -1839,15 +1777,11 @@ class TappableVideoCard(BoxLayout):
             Color(0.95, 0.24, 0.34, 0.78)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
 
-        self._img_widget = Image(
-            texture=None,
-            color=(1, 1, 1, 1),
-            opacity=0,
-            allow_stretch=True,
-            keep_ratio=True,
-            size_hint=(1, 1),
-        )
-        self.add_widget(self._img_widget)
+        with self.canvas:
+            self._vid_col = Color(1, 1, 1, 0)
+            self._vid_rect = Rectangle(texture=None, pos=(0, 0), size=(0, 0))
+
+        self.add_widget(BoxLayout(size_hint=(1, 1)))
 
         base_nm = display_name or (os.path.basename(str(video_path).split("?")[0]) if video_path else "video.mp4")
         sub_txt = f"VIDEO • {base_nm} • {self._meta_label}" if self._meta_label else f"VIDEO • {base_nm}"
@@ -1864,8 +1798,6 @@ class TappableVideoCard(BoxLayout):
 
         self.bind(pos=self._sync_all, size=self._sync_all)
         self._load_and_draw_thumb()
-        Clock.schedule_once(lambda dt: self._load_and_draw_thumb(), 0.25)
-        Clock.schedule_once(lambda dt: self._load_and_draw_thumb(), 0.75)
 
     def _pick_thumb_candidate(self):
         cands = []
@@ -1885,27 +1817,10 @@ class TappableVideoCard(BoxLayout):
 
     def _load_and_draw_thumb(self, dt=0):
         cand = self._pick_thumb_candidate()
-        if not cand and self._retries < 3 and _has_media_ref(self._video_path):
-            self._retries += 1
-            def _bg_grab(v_ref=self._video_path, v_nm=self._display_name):
-                frames = _extract_video_preview_frames(v_ref, display_name=v_nm, max_frames=2)
-                if frames:
-                    def _apply_f(dt2, fl=frames):
-                        self._second_frames = fl
-                        self._frame_paths = [x["path"] for x in fl if _valid_local_image(x.get("path"))]
-                        if self._frame_paths:
-                            self._thumb_path = self._frame_paths[0]
-                        self._load_and_draw_thumb()
-                    Clock.schedule_once(_apply_f, 0)
-            threading.Thread(target=_bg_grab, daemon=True).start()
-
         if cand:
             tex = _load_texture_reliable(cand)
             if tex is not None:
                 self._tex = tex
-                self._img_widget.color = (1, 1, 1, 1)
-                self._img_widget.texture = tex
-                self._img_widget.opacity = 1
         self._sync_all()
 
     def _sync_all(self, *args):
@@ -1914,11 +1829,21 @@ class TappableVideoCard(BoxLayout):
             self._bg.size = self.size
             self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
             if self._tex is not None:
-                self._img_widget.color = (1, 1, 1, 1)
-                self._img_widget.texture = self._tex
-                self._img_widget.opacity = 1
+                ax, ay = self.x + dp(10), self.y + dp(32)
+                aw, ah = max(dp(10), self.width - dp(20)), max(dp(10), self.height - dp(42))
+                aspect = float(self._tex.width or 1) / float(self._tex.height or 1)
+                dw, dh = aw, aw / aspect
+                if dh > ah:
+                    dh = ah
+                    dw = dh * aspect
+                self._vid_col.rgba = (1, 1, 1, 1)
+                self._vid_rect.texture = self._tex
+                self._vid_rect.pos = (ax + (aw - dw) * 0.5, ay + (ah - dh) * 0.5)
+                self._vid_rect.size = (dw, dh)
             else:
-                self._img_widget.opacity = 0
+                self._vid_col.rgba = (1, 1, 1, 0)
+                self._vid_rect.texture = None
+                self._vid_rect.size = (0, 0)
         except Exception as e:
             _log_crash("VIDEO_CARD_SYNC", e)
 
@@ -2835,14 +2760,6 @@ class RedxScreen(FloatLayout):
         final_size = mat_size or int(size_bytes or 0) or _query_media_size_bytes(final_path)
 
         thumb_p = final_path if (norm_kind == "photo" and _valid_local_image(final_path)) else ""
-        dur_ms = 0
-        dur_lbl = ""
-        w_px = 0
-        h_px = 0
-        res_lbl = ""
-        frame_paths = []
-        second_frames = []
-
         item_entry = {
             "kind": norm_kind,
             "name": clean_n,
@@ -2850,18 +2767,19 @@ class RedxScreen(FloatLayout):
             "size_bytes": final_size,
             "size_label": _format_bytes_human(final_size),
             "thumb_path": thumb_p,
-            "duration_ms": dur_ms,
-            "duration_label": dur_lbl,
-            "width": w_px,
-            "height": h_px,
-            "resolution_label": res_lbl,
-            "frame_paths": frame_paths,
-            "second_frames": second_frames,
+            "duration_ms": 0,
+            "duration_label": "",
+            "width": 0,
+            "height": 0,
+            "resolution_label": "",
+            "frame_paths": [],
+            "second_frames": [],
         }
         self._pending_media.append(item_entry)
         self._refresh_attach_tray()
 
-        if norm_kind == "video":
+        # Lightweight metadata check only when file size is reasonable (< 150 MB)
+        if norm_kind == "video" and (final_size <= 0 or final_size <= 150 * 1024 * 1024):
             def _bg_inspect(entry_ref=item_entry, v_ref=final_path, v_name=clean_n):
                 v_info = _inspect_video_full_access(v_ref, display_name=v_name)
                 def _apply_info(dt):

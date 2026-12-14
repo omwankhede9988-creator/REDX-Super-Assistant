@@ -54,6 +54,7 @@ JOB_TIMEOUT_SEC = 240.0
 MAX_PHOTOS = 10
 MAX_VIDEOS = 6
 MAX_PREVIEW_FRAMES = 4
+MAX_PHOTO_CACHE_BYTES = 18 * 1024 * 1024
 
 Window.clearcolor = (0.042, 0.046, 0.060, 1)
 Window.softinput_mode = "pan"
@@ -128,7 +129,7 @@ def _log_crash(tag="REDX", exc=None):
         pass
 
 
-def _trim_cache_dir(dir_path, keep_latest=16):
+def _trim_cache_dir(dir_path, keep_latest=12):
     try:
         if not os.path.isdir(dir_path):
             return
@@ -185,7 +186,7 @@ def _convert_image_to_standard_jpeg(src_path):
             _safe_call(fos.close)
             _safe_call(bmp.recycle)
 
-        _trim_cache_dir(out_dir, keep_latest=16)
+        _trim_cache_dir(out_dir, keep_latest=12)
         if _valid_local_image(out_jpg):
             return out_jpg
     except Exception as e:
@@ -662,7 +663,7 @@ def _query_media_size_bytes(media_ref):
     return 0
 
 
-def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_copy_bytes=25 * 1024 * 1024):
+def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_copy_bytes=MAX_PHOTO_CACHE_BYTES):
     ref_s = str(media_ref or "").strip()
     if not ref_s:
         return "", 0
@@ -678,7 +679,11 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
     k = "video" if str(kind or "").lower() == "video" else "photo"
     known_sz = _query_media_size_bytes(ref_s)
 
+    # 2-3 घंटे या बड़े वीडियो के लिए कभी भी भारी कॉपी नहीं करेंगे—सीधे URI रखें
     if k == "video":
+        return ref_s, known_sz
+
+    if known_sz > max_copy_bytes:
         return ref_s, known_sz
 
     try:
@@ -700,6 +705,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
                 if in_stream:
                     j_buf = _make_java_byte_array(65536)
                     copied = 0
+                    too_big = False
                     try:
                         FileOutputStream = autoclass("java.io.FileOutputStream")
                         fos = FileOutputStream(out_path)
@@ -712,6 +718,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
                                     fos.write(j_buf, 0, int(n_read))
                                     copied += int(n_read)
                                     if copied > max_copy_bytes:
+                                        too_big = True
                                         break
                             else:
                                 while True:
@@ -721,13 +728,17 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
                                     fos.write(int(b_val))
                                     copied += 1
                                     if copied > max_copy_bytes:
+                                        too_big = True
                                         break
                             fos.flush()
                         finally:
                             _safe_call(fos.close)
                     finally:
                         _safe_call(in_stream.close)
-                    _trim_cache_dir(cache_dir, keep_latest=14)
+                    if too_big:
+                        _safe_call(os.remove, out_path)
+                        return ref_s, max(known_sz, copied)
+                    _trim_cache_dir(cache_dir, keep_latest=12)
                     if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
                         return out_path, os.path.getsize(out_path)
                     if os.path.exists(out_path):
@@ -736,6 +747,31 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
         _log_crash("MATERIALIZE_MEDIA", e)
 
     return ref_s, known_sz
+
+
+def _attach_retriever_datasource(retriever, real_p, act):
+    if real_p.startswith("content://"):
+        if not act:
+            return False
+        Uri = autoclass("android.net.Uri")
+        u_obj = Uri.parse(real_p)
+        try:
+            retriever.setDataSource(act.getApplicationContext(), u_obj)
+            return True
+        except Exception:
+            pfd = None
+            try:
+                pfd = act.getContentResolver().openFileDescriptor(u_obj, "r")
+                if pfd is not None:
+                    retriever.setDataSource(pfd.getFileDescriptor())
+                    return True
+            finally:
+                if pfd is not None:
+                    _safe_call(pfd.close)
+    elif os.path.isfile(real_p) and os.path.getsize(real_p) > 0:
+        retriever.setDataSource(real_p)
+        return True
+    return False
 
 
 def _extract_video_preview_frames(video_ref, display_name="video", max_frames=1):
@@ -750,23 +786,20 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=1)
     try:
         MediaMetadataRetriever = autoclass("android.media.MediaMetadataRetriever")
         retriever = MediaMetadataRetriever()
-        if real_p.startswith("content://"):
-            act = _get_android_activity()
-            if not act:
-                return frames
-            Uri = autoclass("android.net.Uri")
-            retriever.setDataSource(act.getApplicationContext(), Uri.parse(real_p))
-        elif os.path.isfile(real_p) and os.path.getsize(real_p) > 0:
-            retriever.setDataSource(real_p)
-        else:
+        act = _get_android_activity()
+        if not _attach_retriever_datasource(retriever, real_p, act):
             return frames
 
         dur_raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
         dur_ms = int(float(dur_raw)) if dur_raw else 0
         total_sec = max(1, int(dur_ms // 1000))
 
-        count = min(int(max_frames), total_sec)
-        sample_secs = [0] if count <= 1 else [0, min(total_sec - 1, max(1, total_sec // 2))]
+        # 0वें सेकंड में ब्लैक/की-फ्रेम की दिक्कत से बचने के लिए 0s, 1s, 5s में से पहला साफ फ्रेम लें
+        candidate_secs = [0]
+        if total_sec > 1:
+            candidate_secs.append(1)
+        if total_sec > 5:
+            candidate_secs.append(5)
 
         thumb_dir = os.path.join(_app_dir(), "media_thumbs")
         os.makedirs(thumb_dir, exist_ok=True)
@@ -774,7 +807,7 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=1)
         CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
         FileOutputStream = autoclass("java.io.FileOutputStream")
 
-        for sec_idx in sample_secs:
+        for sec_idx in candidate_secs:
             seek_us = sec_idx * 1_000_000
             bmp = None
             try:
@@ -793,6 +826,8 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=1)
                         _safe_call(bmp.recycle)
                     if _valid_local_image(frame_out):
                         frames.append({"sec": sec_idx, "path": frame_out})
+                        if len(frames) >= int(max_frames):
+                            break
             except Exception:
                 if bmp is not None:
                     _safe_call(bmp.recycle)
@@ -828,15 +863,8 @@ def _inspect_video_full_access(video_ref, display_name="video"):
     try:
         MediaMetadataRetriever = autoclass("android.media.MediaMetadataRetriever")
         retriever = MediaMetadataRetriever()
-        if real_p.startswith("content://"):
-            act = _get_android_activity()
-            if not act:
-                return info
-            Uri = autoclass("android.net.Uri")
-            retriever.setDataSource(act.getApplicationContext(), Uri.parse(real_p))
-        elif os.path.isfile(real_p) and os.path.getsize(real_p) > 0:
-            retriever.setDataSource(real_p)
-        else:
+        act = _get_android_activity()
+        if not _attach_retriever_datasource(retriever, real_p, act):
             return info
 
         dur_raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
@@ -1032,7 +1060,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
 
     box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(8), dp(8)])
     with box.canvas.before:
-        Color(0.015, 0.018, 0.028, 1)
+        Color(0.02, 0.024, 0.036, 1)
         box_bg = Rectangle(pos=box.pos, size=box.size)
     box.bind(pos=lambda inst, p: setattr(box_bg, "pos", p), size=lambda inst, s: setattr(box_bg, "size", s))
 
@@ -1043,7 +1071,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
 
     stage = FloatLayout(size_hint=(1, 1))
     with stage.canvas.before:
-        Color(0.02, 0.024, 0.036, 1)
+        Color(0.025, 0.030, 0.045, 1)
         stage_bg = Rectangle(pos=stage.pos, size=stage.size)
     stage.bind(pos=lambda inst, p: setattr(stage_bg, "pos", p), size=lambda inst, s: setattr(stage_bg, "size", s))
 
@@ -1056,7 +1084,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         scale_max=8.0,
         auto_bring_to_front=False,
     )
-    img = Image(
+    img_widget = Image(
         source="",
         texture=None,
         color=(1, 1, 1, 1),
@@ -1065,7 +1093,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         allow_stretch=True,
         keep_ratio=True,
     )
-    scatter.add_widget(img)
+    scatter.add_widget(img_widget)
     stage.add_widget(scatter)
 
     def _reset_zoom_center(*args):
@@ -1075,12 +1103,16 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         scatter.scale = 1.0
         scatter.size = (sw, sh)
         scatter.pos = (stage.x, stage.y)
-        img.size = (sw, sh)
-        img.pos = (0, 0)
+        img_widget.size = (sw, sh)
+        img_widget.pos = (0, 0)
 
     stage.bind(pos=_reset_zoom_center, size=_reset_zoom_center)
 
-    info_detail = f"{base_title}\n{meta_label or 'वीडियो तैयार'}\nनीचे 'वीडियो प्ले करें' दबाकर पूरा वीडियो चलाएँ" if is_vid else f"{base_title}\nपिंच करके ज़ूम करें"
+    info_detail = (
+        f"{base_title}\n{meta_label or 'पूरा वीडियो तैयार'}\nनीचे 'वीडियो प्ले करें' दबाकर पूरा वीडियो चलाएँ"
+        if is_vid
+        else f"{base_title}\nपिंच करके ज़ूम करें"
+    )
     banner_lbl = make_label(
         text=info_detail,
         font_size=13,
@@ -1101,12 +1133,12 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         _reset_zoom_center()
         t = _load_texture_reliable(cand_path) if cand_path else None
         if t is not None:
-            img.texture = t
-            img.opacity = 1
+            img_widget.texture = t
+            img_widget.opacity = 1
             banner_lbl.opacity = 0
         else:
-            img.texture = None
-            img.opacity = 0
+            img_widget.texture = None
+            img_widget.opacity = 0
             banner_lbl.opacity = 1
         _apply_mixed_label_text(hdr, f"{base_title} • {sec_label}" if sec_label else hdr_txt)
 
@@ -1123,7 +1155,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         content=box,
         size_hint=(0.96, 0.88),
         background="",
-        background_color=(0.015, 0.018, 0.028, 1),
+        background_color=(0.02, 0.024, 0.036, 1),
     )
 
     btn_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
@@ -1661,11 +1693,16 @@ class TappablePhotoCard(BoxLayout):
             Color(0.35, 0.65, 0.98, 0.78)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
 
-        with self.canvas:
-            self._pic_col = Color(1, 1, 1, 0)
-            self._pic_rect = Rectangle(texture=None, pos=(0, 0), size=(0, 0))
-
-        self.add_widget(BoxLayout(size_hint=(1, 1)))
+        self._img_view = Image(
+            source="",
+            texture=None,
+            color=(1, 1, 1, 1),
+            opacity=0,
+            size_hint=(1, 1),
+            allow_stretch=True,
+            keep_ratio=True,
+        )
+        self.add_widget(self._img_view)
 
         fallback_txt = display_name or (os.path.basename(str(photo_path).split("?")[0]) if photo_path else "फ़ोटो")
         self._fallback_lbl = make_label(
@@ -1697,11 +1734,16 @@ class TappablePhotoCard(BoxLayout):
                     self._photo_path = mat_p
             self._tex = _load_texture_reliable(self._photo_path)
 
-        self._fallback_lbl.opacity = 0 if self._tex is not None else 1
-
-        if self._tex is None and self._retries < 6:
-            self._retries += 1
-            Clock.schedule_once(self._load_and_draw_photo, 0.45)
+        if self._tex is not None:
+            self._img_view.texture = self._tex
+            self._img_view.opacity = 1
+            self._fallback_lbl.opacity = 0
+        else:
+            self._img_view.opacity = 0
+            self._fallback_lbl.opacity = 1
+            if self._retries < 6:
+                self._retries += 1
+                Clock.schedule_once(self._load_and_draw_photo, 0.45)
 
         self._sync_all()
 
@@ -1710,22 +1752,6 @@ class TappablePhotoCard(BoxLayout):
             self._bg.pos = self.pos
             self._bg.size = self.size
             self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
-            if self._tex is not None and self.width > dp(20) and self.height > dp(42):
-                ax, ay = self.x + dp(10), self.y + dp(32)
-                aw, ah = max(dp(10), self.width - dp(20)), max(dp(10), self.height - dp(42))
-                aspect = float(self._tex.width or 1) / float(self._tex.height or 1)
-                dw, dh = aw, aw / aspect
-                if dh > ah:
-                    dh = ah
-                    dw = dh * aspect
-                self._pic_col.rgba = (1, 1, 1, 1)
-                self._pic_rect.texture = self._tex
-                self._pic_rect.pos = (ax + (aw - dw) * 0.5, ay + (ah - dh) * 0.5)
-                self._pic_rect.size = (dw, dh)
-            else:
-                self._pic_col.rgba = (1, 1, 1, 0)
-                self._pic_rect.texture = None
-                self._pic_rect.size = (0, 0)
         except Exception as e:
             _log_crash("PHOTO_CARD_SYNC", e)
 
@@ -1777,11 +1803,16 @@ class TappableVideoCard(BoxLayout):
             Color(0.95, 0.24, 0.34, 0.78)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
 
-        with self.canvas:
-            self._vid_col = Color(1, 1, 1, 0)
-            self._vid_rect = Rectangle(texture=None, pos=(0, 0), size=(0, 0))
-
-        self.add_widget(BoxLayout(size_hint=(1, 1)))
+        self._vid_view = Image(
+            source="",
+            texture=None,
+            color=(1, 1, 1, 1),
+            opacity=0,
+            size_hint=(1, 1),
+            allow_stretch=True,
+            keep_ratio=True,
+        )
+        self.add_widget(self._vid_view)
 
         base_nm = display_name or (os.path.basename(str(video_path).split("?")[0]) if video_path else "video.mp4")
         sub_txt = f"VIDEO • {base_nm} • {self._meta_label}" if self._meta_label else f"VIDEO • {base_nm}"
@@ -1822,6 +1853,8 @@ class TappableVideoCard(BoxLayout):
             tex = _load_texture_reliable(cand)
             if tex is not None:
                 self._tex = tex
+                self._vid_view.texture = tex
+                self._vid_view.opacity = 1
                 self._sync_all()
                 return
 
@@ -1839,6 +1872,8 @@ class TappableVideoCard(BoxLayout):
                         tex = _load_texture_reliable(p)
                         if tex is not None:
                             self._tex = tex
+                            self._vid_view.texture = tex
+                            self._vid_view.opacity = 1
                         self._sync_all()
 
                     Clock.schedule_once(_apply_one, 0)
@@ -1852,22 +1887,6 @@ class TappableVideoCard(BoxLayout):
             self._bg.pos = self.pos
             self._bg.size = self.size
             self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
-            if self._tex is not None and self.width > dp(20) and self.height > dp(42):
-                ax, ay = self.x + dp(10), self.y + dp(32)
-                aw, ah = max(dp(10), self.width - dp(20)), max(dp(10), self.height - dp(42))
-                aspect = float(self._tex.width or 1) / float(self._tex.height or 1)
-                dw, dh = aw, aw / aspect
-                if dh > ah:
-                    dh = ah
-                    dw = dh * aspect
-                self._vid_col.rgba = (1, 1, 1, 1)
-                self._vid_rect.texture = self._tex
-                self._vid_rect.pos = (ax + (aw - dw) * 0.5, ay + (ah - dh) * 0.5)
-                self._vid_rect.size = (dw, dh)
-            else:
-                self._vid_col.rgba = (1, 1, 1, 0)
-                self._vid_rect.texture = None
-                self._vid_rect.size = (0, 0)
         except Exception as e:
             _log_crash("VIDEO_CARD_SYNC", e)
 
@@ -2802,7 +2821,7 @@ class RedxScreen(FloatLayout):
         self._pending_media.append(item_entry)
         self._refresh_attach_tray()
 
-        if norm_kind == "video" and (final_size <= 0 or final_size <= 150 * 1024 * 1024):
+        if norm_kind == "video":
             def _bg_inspect(entry_ref=item_entry, v_ref=final_path, v_name=clean_n):
                 v_info = _inspect_video_full_access(v_ref, display_name=v_name)
                 def _apply_info(dt):

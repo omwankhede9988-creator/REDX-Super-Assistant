@@ -197,7 +197,12 @@ def _load_texture_reliable(image_path):
     if not _valid_local_image(image_path):
         return None
     real_p = image_path[7:] if str(image_path).startswith("file://") else image_path
-    for candidate in (real_p, _convert_image_to_standard_jpeg(real_p)):
+    candidates = [real_p]
+    std_p = _convert_image_to_standard_jpeg(real_p)
+    if std_p and std_p != real_p:
+        candidates.append(std_p)
+
+    for candidate in candidates:
         if not candidate or not _valid_local_image(candidate):
             continue
         try:
@@ -594,6 +599,7 @@ def _friendly_media_name(raw_name, kind="photo", idx=1):
     raw_s = str(raw_name or "").strip()
     if raw_s.startswith("content://"):
         raw_s = raw_s.split("/")[-1].split("?")[0]
+    raw_s = re.sub(r"^(image|video)[:%3A]+", "", raw_s, flags=re.I)
     base_clean = _safe_call(RedxChip.clean_media_name, raw_s) or raw_s
     base_clean = re.sub(r"\.(jpg|jpeg|png|webp|mp4|mov|mkv|avi|3gp|webm|m4v)$", "", str(base_clean), flags=re.I).strip("._- ")
     if not base_clean or re.fullmatch(r"\d+", base_clean):
@@ -1069,6 +1075,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         auto_bring_to_front=False,
     )
     img = Image(
+        source="",
         texture=None,
         color=(1, 1, 1, 1),
         size_hint=(None, None),
@@ -1112,6 +1119,11 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
         t = _load_texture_reliable(cand_path) if cand_path else None
         if t is not None:
             img.texture = t
+            img.opacity = 1
+            banner_lbl.opacity = 0
+        elif cand_path and _valid_local_image(cand_path):
+            img.source = cand_path
+            _safe_call(img.reload)
             img.opacity = 1
             banner_lbl.opacity = 0
         else:
@@ -1704,6 +1716,7 @@ class TappablePhotoCard(BoxLayout):
         self._size_label = size_label
         self._touch_down_pos = None
         self._tex = None
+        self._source_set = False
         self._retries = 0
 
         with self.canvas.before:
@@ -1713,6 +1726,7 @@ class TappablePhotoCard(BoxLayout):
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1.2))
 
         self._img_widget = Image(
+            source="",
             texture=None,
             color=(1, 1, 1, 1),
             allow_stretch=True,
@@ -1723,7 +1737,7 @@ class TappablePhotoCard(BoxLayout):
 
         fallback_txt = display_name or (os.path.basename(str(photo_path).split("?")[0]) if photo_path else "फ़ोटो")
         self._fallback_lbl = make_label(
-            text=f"फ़ोटो: {fallback_txt}",
+            text=f"फ़ोटो लोड हो रही है: {fallback_txt}",
             font_size=11,
             bold=True,
             color=(0.78, 0.86, 0.98, 1),
@@ -1750,17 +1764,30 @@ class TappablePhotoCard(BoxLayout):
                 if _has_media_ref(mat_p):
                     self._photo_path = mat_p
             self._tex = _load_texture_reliable(self._photo_path)
+
         if self._tex is not None:
             self._img_widget.color = (1, 1, 1, 1)
             self._img_widget.texture = self._tex
             self._img_widget.opacity = 1
             self._fallback_lbl.opacity = 0
+        elif _valid_local_image(self._photo_path):
+            rp = self._photo_path[7:] if str(self._photo_path).startswith("file://") else self._photo_path
+            self._img_widget.color = (1, 1, 1, 1)
+            self._img_widget.source = rp
+            _safe_call(self._img_widget.reload)
+            self._img_widget.opacity = 1
+            self._source_set = True
+            if getattr(self._img_widget, "texture", None) is not None:
+                self._tex = self._img_widget.texture
+                self._fallback_lbl.opacity = 0
         else:
             self._img_widget.opacity = 0
             self._fallback_lbl.opacity = 1
-            if self._retries < 5:
-                self._retries += 1
-                Clock.schedule_once(self._load_and_draw_photo, 0.45)
+
+        if self._tex is None and self._retries < 6:
+            self._retries += 1
+            Clock.schedule_once(self._load_and_draw_photo, 0.45)
+
         self._sync_all()
 
     def _sync_all(self, *args):

@@ -32,7 +32,7 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
+          key: redx-buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml', '*.py') }}
           restore-keys: |
             redx-buildozer-${{ runner.os }}-
 
@@ -89,29 +89,30 @@ jobs:
           HINDI_OK=0
           for url in "${HINDI_URLS[@]}"; do
             echo "Trying Hindi font: $url"
-            if curl -fsSL --max-time 25 -o NotoSansDevanagari-Regular.ttf "$url"; then
-              BYTES=$(wc -c < NotoSansDevanagari-Regular.ttf 2>/dev/null || echo 0)
+            if curl -fsSL --max-time 25 -o /tmp/hi_font.ttf "$url"; then
+              BYTES=$(wc -c < /tmp/hi_font.ttf 2>/dev/null || echo 0)
               if [ "$BYTES" -gt 50000 ]; then
                 echo "Hindi font downloaded: $BYTES bytes"
                 HINDI_OK=1
                 break
               fi
             fi
-            rm -f NotoSansDevanagari-Regular.ttf
+            rm -f /tmp/hi_font.ttf
           done
 
           if [ "$HINDI_OK" -eq 0 ]; then
             SYS_HI=$(find /usr/share/fonts -iname "*Devanagari*.ttf" 2>/dev/null | head -n 1)
             if [ -n "$SYS_HI" ]; then
-              cp "$SYS_HI" NotoSansDevanagari-Regular.ttf
+              cp "$SYS_HI" /tmp/hi_font.ttf
               HINDI_OK=1
             fi
           fi
 
-          if [ "$HINDI_OK" -eq 1 ] && [ -s NotoSansDevanagari-Regular.ttf ]; then
-            cp NotoSansDevanagari-Regular.ttf hindi.ttf
-            cp NotoSansDevanagari-Regular.ttf assets/NotoSansDevanagari-Regular.ttf
-            cp NotoSansDevanagari-Regular.ttf assets/hindi.ttf
+          if [ "$HINDI_OK" -eq 1 ] && [ -s /tmp/hi_font.ttf ]; then
+            cp /tmp/hi_font.ttf NotoSansDevanagari-Regular.ttf
+            cp /tmp/hi_font.ttf hindi.ttf
+            cp /tmp/hi_font.ttf assets/NotoSansDevanagari-Regular.ttf
+            cp /tmp/hi_font.ttf assets/hindi.ttf
           fi
 
           # 2. English + Digits (Latin) font
@@ -124,29 +125,30 @@ jobs:
           EN_OK=0
           for url in "${EN_URLS[@]}"; do
             echo "Trying English/Digits font: $url"
-            if curl -fsSL --max-time 25 -o NotoSans-Regular.ttf "$url"; then
-              BYTES=$(wc -c < NotoSans-Regular.ttf 2>/dev/null || echo 0)
+            if curl -fsSL --max-time 25 -o /tmp/en_font.ttf "$url"; then
+              BYTES=$(wc -c < /tmp/en_font.ttf 2>/dev/null || echo 0)
               if [ "$BYTES" -gt 50000 ]; then
                 echo "English/Digits font downloaded: $BYTES bytes"
                 EN_OK=1
                 break
               fi
             fi
-            rm -f NotoSans-Regular.ttf
+            rm -f /tmp/en_font.ttf
           done
 
           if [ "$EN_OK" -eq 0 ]; then
             SYS_EN=$(find /usr/share/fonts -iname "*Roboto*Regular*.ttf" -o -iname "*NotoSans-Regular*.ttf" -o -iname "*.ttf" 2>/dev/null | head -n 1)
             if [ -n "$SYS_EN" ]; then
-              cp "$SYS_EN" NotoSans-Regular.ttf
+              cp "$SYS_EN" /tmp/en_font.ttf
               EN_OK=1
             fi
           fi
 
-          if [ "$EN_OK" -eq 1 ] && [ -s NotoSans-Regular.ttf ]; then
-            cp NotoSans-Regular.ttf english.ttf
-            cp NotoSans-Regular.ttf assets/NotoSans-Regular.ttf
-            cp NotoSans-Regular.ttf assets/english.ttf
+          if [ "$EN_OK" -eq 1 ] && [ -s /tmp/en_font.ttf ]; then
+            cp /tmp/en_font.ttf NotoSans-Regular.ttf
+            cp /tmp/en_font.ttf english.ttf
+            cp /tmp/en_font.ttf assets/NotoSans-Regular.ttf
+            cp /tmp/en_font.ttf assets/english.ttf
           fi
 
           ls -lh NotoSansDevanagari-Regular.ttf hindi.ttf NotoSans-Regular.ttf english.ttf assets/ 2>/dev/null || true
@@ -174,7 +176,7 @@ jobs:
               [ -e "$f" ] && ln -sf "$f" "$M4_DIR/$(basename "$f")" || true
             done
           fi
-          rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
+          rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi ~/.buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
 
       - name: Install Android SDK Build-Tools, AIDL & sdkmanager
         run: |

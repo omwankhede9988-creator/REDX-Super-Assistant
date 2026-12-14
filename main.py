@@ -171,6 +171,54 @@ def _build_redx_fresh_plan(prompt_text):
     return None
 
 
+def _format_plan_for_chat(plan_data: dict) -> str:
+    """
+    ताज़ा सीन प्लान को साफ़ और पढ़ने लायक टेक्स्ट में बदलता है।
+    """
+    if not isinstance(plan_data, dict) or not plan_data.get("ok"):
+        return ""
+    items = plan_data.get("packages") or plan_data.get("scenes") or []
+    if not items:
+        return ""
+
+    tot_scenes = len(items)
+    est_min = plan_data.get("estimated_minutes", 0)
+    lines = [f"REDX प्लान तैयार | सीन: {tot_scenes} | समय: {est_min} मि."]
+
+    for idx, sc in enumerate(items[:8], start=1):
+        sid = sc.get("scene_id", idx)
+        emo = str(sc.get("emotion") or "सहज")
+        dur_ms = int(sc.get("duration_ms") or 0)
+        sec_val = round(dur_ms / 1000.0, 1) if dur_ms > 0 else 0
+
+        aud_spec = sc.get("audio_track_spec") or sc.get("audio_decision") or {}
+        aud_mode = str(aud_spec.get("mode") or "clean_voice_only")
+
+        vis_spec = sc.get("visual_frame_spec") or sc.get("visual_and_bg") or {}
+        bg_mode = str(vis_spec.get("background_mode") or "माहौल के अनुसार बैकग्राउंड")
+
+        acts = sc.get("realistic_actions") or sc.get("action_cues") or []
+        act_txt = " / ".join([str(a) for a in acts[:2] if a]) or "स्वाभाविक भाव"
+
+        shifts = sc.get("voice_cues") or sc.get("voice_shifts") or []
+        shift_tones = []
+        for sh in shifts:
+            if isinstance(sh, dict):
+                tk = str(sh.get("tone_key") or "")
+                if tk and tk != "steady" and tk not in shift_tones:
+                    shift_tones.append(tk)
+        tone_txt = f" | तेवर: {', '.join(shift_tones[:3])}" if shift_tones else ""
+
+        lines.append(
+            f"#{sid} ({sec_val}s) [{emo}]{tone_txt} -> ऑडियो: {aud_mode} | हरकत: {act_txt} | BG: {bg_mode}"
+        )
+
+    if tot_scenes > 8:
+        lines.append(f"...और {tot_scenes - 8} सीन (पूरा प्लान redx_latest_plan.json में सेव है)")
+
+    return "\n".join(lines)
+
+
 def _trim_cache_dir(dir_path, keep_latest=12):
     try:
         if not os.path.isdir(dir_path):
@@ -462,8 +510,9 @@ def _strip_markdown_noise(text):
 
 def _ui_safe_text(text):
     raw = _strip_markdown_noise(str(text or ""))
-    for bad in ("\ufffd", "□", "▯", "☒", "✗", "✘", "×"):
+    for bad in ("\ufffd", "□", "▯", "☒", "✗", "✘", "×", "\u200b", "\u200c", "\u200d", "\ufeff"):
         raw = raw.replace(bad, "")
+    raw = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", raw)
     return _safe_call(RedxChip.sanitize_text, raw) or raw
 
 
@@ -2187,7 +2236,7 @@ class _FallbackBridge:
     def next_speech_chunk(self): return ""
     def stop_speech(self): self.is_paused = True
     def resume_speech(self): self.is_paused = False; return ""
-    def ask_brain(self, **kw): return "REDX तैयार है।"
+    def ask_brain(self, **kw): return ""
     def download_media_or_script(self, **kw): return ""
     def save_notes(self): pass
 
@@ -3233,9 +3282,11 @@ class RedxScreen(FloatLayout):
             m_atts = list(job.get("attachments") or [])
 
             def _worker():
-                res = "इनपुट मिल गया है। आगे क्या करना है?"
+                plan_obj = _safe_call(_build_redx_fresh_plan, brain_prompt)
+                plan_summary = _format_plan_for_chat(plan_obj) if plan_obj else ""
+
+                bridge_out = ""
                 try:
-                    _safe_call(_build_redx_fresh_plan, brain_prompt)
                     try:
                         out = self.bridge.ask_brain(
                             prompt=brain_prompt,
@@ -3253,10 +3304,21 @@ class RedxScreen(FloatLayout):
                             media_kind=m_kind,
                         )
                     if isinstance(out, str) and out.strip():
-                        res = out
+                        bridge_out = out.strip()
                 except Exception as e:
                     _log_crash("BRIDGE_ASK_BRAIN", e)
-                    res = "इनपुट मिल गया है। आगे क्या करना है?"
+
+                generic_stubs = {"redx तैयार है।", "redx तैयार है", "इनपुट मिल गया है। आगे क्या करना है?"}
+                is_generic = (not bridge_out) or (bridge_out.lower() in generic_stubs)
+
+                if plan_summary and is_generic:
+                    res = plan_summary
+                elif plan_summary and bridge_out and plan_summary not in bridge_out:
+                    res = f"{bridge_out}\n\n{plan_summary}"
+                elif bridge_out:
+                    res = bridge_out
+                else:
+                    res = "REDX तैयार है।"
 
                 def _on_main(dt, r=res, mp=m_path, mk=m_kind, jb=job, g=gen):
                     try:
@@ -3321,12 +3383,6 @@ class RedxScreen(FloatLayout):
                 "work_label": work_lbl,
                 "retries": 0,
             }
-
-            if not _is_network_available():
-                self._busy = True
-                _safe_call(self._show_thinking, work_lbl)
-                self._schedule_net_retry(job)
-                return
 
             self._run_job_thread(job)
         except Exception as e:

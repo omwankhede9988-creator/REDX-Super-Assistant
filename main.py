@@ -140,6 +140,152 @@ def _log_crash(tag="REDX", exc=None):
         pass
 
 
+def _normalize_hindi_text(text: str) -> str:
+    """
+    सामान्य देवनागरी/हिंदुस्तानी शब्दों और मात्राओं को साफ़ और पढ़ने लायक बनाता है।
+    """
+    t = str(text or "")
+    replacements = {
+        "रियलिस्टिक": "रियलिस्टिक",
+        "लिप-सिंक": "लिप-सिंक",
+        "लिपसिंक": "लिप-सिंक",
+        "गिलास": "गिलास",
+        "रिदम": "रिदम",
+        "हिसाब": "हिसाब",
+        "मि.": "मि.",
+        "दिल": "दिल",
+        "क्योंकि": "क्योंकि",
+        "क्या": "क्या",
+    }
+    for k, v in replacements.items():
+        t = t.replace(k, v)
+    return t
+
+
+def _understand_user_intent(prompt_text: str) -> dict:
+    """
+    यूज़र के इनपुट को खुद पढ़कर समझता है कि वह सवाल है, स्क्रिप्ट है, आइडिया/बदलाव है या सीधी बात।
+    """
+    raw = str(prompt_text or "").strip()
+    low = raw.lower()
+
+    is_question = (
+        "?" in raw
+        or "？" in raw
+        or any(
+            w in low
+            for w in (
+                "kya",
+                "kaise",
+                "kyun",
+                "kyu",
+                "kab",
+                "kaun",
+                "kahan",
+                "kitna",
+                "kitne",
+                "batao",
+                "bataiye",
+                "samjhao",
+                "kar sakte",
+                "kar sakta",
+                "क्या",
+                "कैसे",
+                "क्यों",
+                "कब",
+                "कौन",
+                "कहाँ",
+                "कितना",
+                "कितने",
+                "बताओ",
+                "बताइए",
+                "समझाओ",
+                "कर सकते",
+                "कर सकता",
+            )
+        )
+    )
+
+    lines = [ln.strip() for ln in re.split(r"[\n।.!?]+", raw) if ln.strip()]
+    is_script = len(raw) >= 95 or len(lines) >= 2
+
+    moods = []
+    if any(w in low for w in ("sad", "dard", "gam", "sannata", "udaas", "emotional", "सैड", "दर्द", "गम", "सन्नाटा", "उदास", "इमोशन")):
+        moods.append("गहरा इमोशन")
+    if any(w in low for w in ("mazak", "mazaak", "joke", "funny", "has", "comedy", "मज़ाक", "मजाक", "कॉमेडी", "हँसी", "हंसी")):
+        moods.append("अचानक पलटने वाला मज़ाक/कॉमेडी")
+    if any(w in low for w in ("roast", "sach", "seedha", "gusssa", "gussa", "रोस्ट", "सच", "सीधा", "गुस्सा", "तेवर")):
+        moods.append("तीखा/सीधा तेवर")
+    if any(w in low for w in ("gaana", "gana", "song", "dhun", "lyrics", "गाना", "धुन", "बोल", "गीत")):
+        moods.append("गाना व धुन")
+    if not moods:
+        moods.append("स्वाभाविक बातचीत")
+
+    actions = []
+    if any(w in low for w in ("paani", "pani", "glass", "peeta", "peena", "पानी", "गिलास", "पीता", "पीना")):
+        actions.append("पानी पीने की हरकत")
+    if any(w in low for w in ("khana", "khate", "nivala", "खाना", "खाते", "निवाला")):
+        actions.append("खाना खाने की हरकत")
+    if any(w in low for w in ("daant", "dant", "toot", "jhhatka", "jhatka", "दांत", "दाँत", "टूट", "झटका")):
+        actions.append("अचानक झटके की हरकत")
+    if any(w in low for w in ("pankha", "fan", "hawa", "kapde", "kursi", "पंखा", "हवा", "कपड़े", "कुर्सी")):
+        actions.append("कमरे व माहौल की हरकत")
+    if not actions:
+        actions.append("चेहरे के भाव व लिप-सिंक")
+
+    return {
+        "raw": raw,
+        "is_question": is_question,
+        "is_script": is_script,
+        "moods": moods,
+        "actions": actions,
+    }
+
+
+def _build_understanding_reply(intent: dict, plan_data: dict) -> str:
+    """
+    यूज़र ने जो कहा है उसे समझकर सीधा और सटीक जवाब बनाता है।
+    """
+    raw = str(intent.get("raw") or "").strip()
+    low = raw.lower()
+    is_q = bool(intent.get("is_question"))
+    is_sc = bool(intent.get("is_script"))
+    moods = intent.get("moods") or ["स्वाभाविक बातचीत"]
+    actions = intent.get("actions") or ["चेहरे के भाव व लिप-सिंक"]
+
+    tot_scenes = 0
+    est_min = 0
+    if isinstance(plan_data, dict):
+        items = plan_data.get("packages") or plan_data.get("scenes") or []
+        tot_scenes = len(items)
+        est_min = plan_data.get("estimated_minutes", 0)
+
+    if is_q and not is_sc:
+        if any(k in low for k in ("kya kar sakte", "kya kar sakta", "क्या कर सकते", "क्या कर सकता", "tum mere liye")):
+            return (
+                "मैं तुम्हारी हर बात और स्क्रिप्ट को समझकर उसके हिसाब से काम कर सकता हूँ—चाहे इमोशनल सीन हो, "
+                "अचानक पलटने वाला मज़ाक हो, रोस्ट/सीधा तेवर हो, गाना/धुन हो, या हरकतें व बैकग्राउंड। "
+                "तुम बस अपनी बात या स्क्रिप्ट दो, मैं उसी के मुताबिक सीन प्लान और आगे का रास्ता तैयार करूँगा।"
+            )
+        return (
+            f"मैंने तुम्हारी बात समझ ली: \"{raw}\"। "
+            f"इसमें {', '.join(moods)} का भाव और {', '.join(actions)} की पकड़ बन रही है। "
+            "बताओ इसे किस तरह आगे बढ़ाना या बदलना है?"
+        )
+
+    if is_sc:
+        return (
+            f"पूरी स्क्रिप्ट समझ ली गई है—कुल {tot_scenes} सीन (लगभग {est_min} मि.) का प्लान बना है। "
+            f"इसमें {', '.join(moods)} और {', '.join(actions)} को ध्यान में रखकर सीन बाँटे गए हैं।"
+        )
+
+    return (
+        f"बात समझ आ गई: \"{raw}\"। "
+        f"मूड/भाव: {', '.join(moods)} | हरकत/अंदाज़: {', '.join(actions)}। "
+        "अगर इसे किसी सीन या स्क्रिप्ट में ढालना है तो आगे बताओ।"
+    )
+
+
 def _build_redx_fresh_plan(prompt_text):
     """
     हर नई स्क्रिप्ट/प्रॉम्प्ट के लिए ताज़ा प्लान तैयार करता है।
@@ -171,14 +317,18 @@ def _build_redx_fresh_plan(prompt_text):
     return None
 
 
-def _format_plan_for_chat(plan_data: dict) -> str:
+def _format_plan_for_chat(plan_data: dict, intent: dict = None) -> str:
     """
     ताज़ा सीन प्लान को साफ़ और पढ़ने लायक टेक्स्ट में बदलता है।
     """
+    intent = intent or {}
     if not isinstance(plan_data, dict) or not plan_data.get("ok"):
         return ""
     items = plan_data.get("packages") or plan_data.get("scenes") or []
     if not items:
+        return ""
+
+    if intent.get("is_question") and not intent.get("is_script"):
         return ""
 
     tot_scenes = len(items)
@@ -187,18 +337,18 @@ def _format_plan_for_chat(plan_data: dict) -> str:
 
     for idx, sc in enumerate(items[:8], start=1):
         sid = sc.get("scene_id", idx)
-        emo = str(sc.get("emotion") or "सहज")
+        emo = _normalize_hindi_text(str(sc.get("emotion") or "सहज"))
         dur_ms = int(sc.get("duration_ms") or 0)
         sec_val = round(dur_ms / 1000.0, 1) if dur_ms > 0 else 0
 
         aud_spec = sc.get("audio_track_spec") or sc.get("audio_decision") or {}
-        aud_mode = str(aud_spec.get("mode") or "clean_voice_only")
+        aud_mode = _normalize_hindi_text(str(aud_spec.get("mode") or "clean_voice_only"))
 
         vis_spec = sc.get("visual_frame_spec") or sc.get("visual_and_bg") or {}
-        bg_mode = str(vis_spec.get("background_mode") or "माहौल के अनुसार बैकग्राउंड")
+        bg_mode = _normalize_hindi_text(str(vis_spec.get("background_mode") or "माहौल के अनुसार बैकग्राउंड"))
 
         acts = sc.get("realistic_actions") or sc.get("action_cues") or []
-        act_txt = " / ".join([str(a) for a in acts[:2] if a]) or "स्वाभाविक भाव"
+        act_txt = _normalize_hindi_text(" / ".join([str(a) for a in acts[:2] if a]) or "स्वाभाविक भाव")
 
         shifts = sc.get("voice_cues") or sc.get("voice_shifts") or []
         shift_tones = []
@@ -503,9 +653,8 @@ def _strip_markdown_noise(text):
     t = re.sub(r"\*+", "", t)
     t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)
     t = re.sub(r"`{1,3}", "", t)
-    t = re.sub(r"[,\;]+", " ", t)
     t = re.sub(r"[ \t]{2,}", " ", t)
-    return t.strip()
+    return _normalize_hindi_text(t).strip()
 
 
 def _ui_safe_text(text):
@@ -513,7 +662,7 @@ def _ui_safe_text(text):
     for bad in ("\ufffd", "□", "▯", "☒", "✗", "✘", "×", "\u200b", "\u200c", "\u200d", "\ufeff"):
         raw = raw.replace(bad, "")
     raw = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", raw)
-    return _safe_call(RedxChip.sanitize_text, raw) or raw
+    return _normalize_hindi_text(raw)
 
 
 def _to_mixed_markup(text):
@@ -3282,8 +3431,10 @@ class RedxScreen(FloatLayout):
             m_atts = list(job.get("attachments") or [])
 
             def _worker():
+                intent_info = _understand_user_intent(brain_prompt)
                 plan_obj = _safe_call(_build_redx_fresh_plan, brain_prompt)
-                plan_summary = _format_plan_for_chat(plan_obj) if plan_obj else ""
+                plan_summary = _format_plan_for_chat(plan_obj, intent=intent_info) if plan_obj else ""
+                smart_reply = _build_understanding_reply(intent_info, plan_obj or {})
 
                 bridge_out = ""
                 try:
@@ -3311,14 +3462,16 @@ class RedxScreen(FloatLayout):
                 generic_stubs = {"redx तैयार है।", "redx तैयार है", "इनपुट मिल गया है। आगे क्या करना है?"}
                 is_generic = (not bridge_out) or (bridge_out.lower() in generic_stubs)
 
-                if plan_summary and is_generic:
-                    res = plan_summary
-                elif plan_summary and bridge_out and plan_summary not in bridge_out:
-                    res = f"{bridge_out}\n\n{plan_summary}"
-                elif bridge_out:
-                    res = bridge_out
-                else:
-                    res = "REDX तैयार है।"
+                parts = []
+                if not is_generic and bridge_out:
+                    parts.append(bridge_out)
+                elif smart_reply:
+                    parts.append(smart_reply)
+
+                if plan_summary and plan_summary not in "\n".join(parts):
+                    parts.append(plan_summary)
+
+                res = "\n\n".join(parts).strip() or "REDX तैयार है।"
 
                 def _on_main(dt, r=res, mp=m_path, mk=m_kind, jb=job, g=gen):
                     try:

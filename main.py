@@ -50,7 +50,7 @@ except Exception:
     Permission = None
     HAS_ANDROID_PERMS = False
 
-JOB_TIMEOUT_SEC = 240.0
+JOB_TIMEOUT_SEC = 14400.0
 MAX_PHOTOS = 10
 MAX_VIDEOS = 6
 MAX_PREVIEW_FRAMES = 4
@@ -276,6 +276,8 @@ def _request_all_permissions_safe():
                 "READ_EXTERNAL_STORAGE",
                 "WRITE_EXTERNAL_STORAGE",
                 "POST_NOTIFICATIONS",
+                "VIBRATE",
+                "WAKE_LOCK",
             ):
                 p = getattr(Permission, attr, None)
                 if p:
@@ -287,6 +289,8 @@ def _request_all_permissions_safe():
                 "android.permission.READ_EXTERNAL_STORAGE",
                 "android.permission.WRITE_EXTERNAL_STORAGE",
                 "android.permission.POST_NOTIFICATIONS",
+                "android.permission.VIBRATE",
+                "android.permission.WAKE_LOCK",
             ]
         request_permissions(perms)
     except Exception:
@@ -610,7 +614,6 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
     k = "video" if str(kind or "").lower() == "video" else "photo"
     known_sz = _query_media_size_bytes(ref_s)
 
-    # 1-2 घंटे या बड़े वीडियो के लिए फ़ोन पर कोई भारी कॉपी नहीं—सीधे URI रखें
     if k == "video":
         return ref_s, known_sz
 
@@ -1187,7 +1190,7 @@ def _is_call_active(act=None):
 
 
 class AndroidNotificationHelper:
-    CHANNEL_ID = "redx_alert_sound_v1"
+    CHANNEL_ID = "redx_alert_sound_v2"
     ONGOING_ID = 7070
     NOTIF_ID = 7071
 
@@ -1214,8 +1217,12 @@ class AndroidNotificationHelper:
                     "REDX लाइव और अलर्ट",
                     NotificationManager.IMPORTANCE_HIGH,
                 )
-                channel.setDescription("REDX काम चालू और पूरा होने की सूचना")
+                channel.setDescription("REDX काम चालू और पूरा होने की कड़क सूचना")
                 channel.enableVibration(True)
+                try:
+                    channel.setVibrationPattern([0, 220, 120, 260, 120, 320])
+                except Exception:
+                    pass
                 try:
                     sound_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
                     attrs = (
@@ -1271,6 +1278,54 @@ class AndroidNotificationHelper:
             pi_flags |= PendingIntent.FLAG_IMMUTABLE
         return PendingIntent.getActivity(act, int(req_id), open_intent, pi_flags)
 
+    def _play_completion_sound_and_vibrate(self, act):
+        # 1. वाइब्रेशन
+        try:
+            Vibrator = autoclass("android.os.Vibrator")
+            Context = autoclass("android.content.Context")
+            BuildVersion = autoclass("android.os.Build$VERSION")
+            vib = act.getSystemService(Context.VIBRATOR_SERVICE)
+            if vib is not None:
+                if int(BuildVersion.SDK_INT) >= 26:
+                    VibrationEffect = autoclass("android.os.VibrationEffect")
+                    eff = VibrationEffect.createWaveform([0, 220, 120, 260, 120, 320], -1)
+                    vib.vibrate(eff)
+                else:
+                    vib.vibrate([0, 220, 120, 260, 120, 320], -1)
+        except Exception:
+            pass
+
+        # 2. कस्टम 'टुकुन' साउंड फ़ाइल (यदि मौजूद हो)
+        try:
+            base = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
+            for cand in (
+                os.path.join(base, "assets", "tuk.wav"),
+                os.path.join(base, "assets", "complete_tuk.wav"),
+                os.path.join(_app_dir(), "assets", "tuk.wav"),
+            ):
+                if os.path.isfile(cand) and os.path.getsize(cand) > 0:
+                    MediaPlayer = autoclass("android.media.MediaPlayer")
+                    mp = MediaPlayer()
+                    mp.setDataSource(cand)
+                    mp.prepare()
+                    mp.start()
+                    return
+        except Exception:
+            pass
+
+        # 3. डिफ़ॉल्ट नोटिफिकेशन / अलार्म साउंड
+        try:
+            RingtoneManager = autoclass("android.media.RingtoneManager")
+            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            if uri is None:
+                uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            if uri is not None:
+                rt = RingtoneManager.getRingtone(act.getApplicationContext(), uri)
+                if rt is not None:
+                    rt.play()
+        except Exception:
+            pass
+
     def show_ongoing_work(self, title="REDX", body="काम चालू है..."):
         act = self._get_activity()
         if not act:
@@ -1320,7 +1375,7 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-    def push_notification(self, title="REDX", body="काम पूरा हो गया है।", payload=""):
+    def push_notification(self, title="REDX", body="काम पूरा हो गया है।", payload="", play_alert=True):
         self.clear_ongoing_work()
         act = self._get_activity()
         if not act:
@@ -1365,6 +1420,9 @@ class AndroidNotificationHelper:
 
             notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
             nm.notify(nid, notif)
+
+            if play_alert:
+                self._play_completion_sound_and_vibrate(act)
         except Exception:
             pass
 
@@ -3293,6 +3351,7 @@ class RedxScreen(FloatLayout):
                 title="REDX",
                 body="काम पूरा हो गया है!" if can_dl else "REDX का काम पूरा हो गया है।",
                 payload=safe_reply[:160],
+                play_alert=True,
             )
         except Exception as e:
             _log_crash("FINISH_PROMPT", e)

@@ -28,6 +28,17 @@ from redx_bridge import RedxBridge
 from redx_chip import RedxChip
 
 try:
+    from redx_brain import RedxAllInOneBrain, CharacterIdentity
+except Exception:
+    RedxAllInOneBrain = None
+    CharacterIdentity = None
+
+try:
+    from redx_animator import RedxAnimatorPipeline
+except Exception:
+    RedxAnimatorPipeline = None
+
+try:
     from jnius import autoclass, PythonJavaClass, java_method
     from android import activity as android_activity
     HAS_ANDROID = True
@@ -127,6 +138,37 @@ def _log_crash(tag="REDX", exc=None):
                     pass
     except Exception:
         pass
+
+
+def _build_redx_fresh_plan(prompt_text):
+    """
+    हर नई स्क्रिप्ट/प्रॉम्प्ट के लिए ताज़ा प्लान तैयार करता है।
+    यदि redx_animator या redx_brain उपलब्ध है तो उससे प्लान लेकर सेव करता है।
+    """
+    txt = str(prompt_text or "").strip()
+    if not txt:
+        return None
+    try:
+        plan_data = None
+        if RedxAnimatorPipeline is not None:
+            anim = RedxAnimatorPipeline()
+            plan_data = anim.render_plan(txt)
+        elif RedxAllInOneBrain is not None:
+            ident = CharacterIdentity() if CharacterIdentity else None
+            brain = RedxAllInOneBrain(identity=ident)
+            plan_data = brain.think_and_plan(txt)
+
+        if isinstance(plan_data, dict) and plan_data.get("ok"):
+            try:
+                out_json = os.path.join(_app_dir(), "redx_latest_plan.json")
+                with open(out_json, "w", encoding="utf-8") as f:
+                    json.dump(plan_data, f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
+            return plan_data
+    except Exception as e:
+        _log_crash("REDX_FRESH_PLAN", e)
+    return None
 
 
 def _trim_cache_dir(dir_path, keep_latest=12):
@@ -1279,9 +1321,7 @@ class AndroidNotificationHelper:
         return PendingIntent.getActivity(act, int(req_id), open_intent, pi_flags)
 
     def _play_completion_sound_and_vibrate(self, act):
-        # 1. वाइब्रेशन
         try:
-            Vibrator = autoclass("android.os.Vibrator")
             Context = autoclass("android.content.Context")
             BuildVersion = autoclass("android.os.Build$VERSION")
             vib = act.getSystemService(Context.VIBRATOR_SERVICE)
@@ -1295,7 +1335,6 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-        # 2. कस्टम 'टुकुन' साउंड फ़ाइल (यदि मौजूद हो)
         try:
             base = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
             for cand in (
@@ -1313,7 +1352,6 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-        # 3. डिफ़ॉल्ट नोटिफिकेशन / अलार्म साउंड
         try:
             RingtoneManager = autoclass("android.media.RingtoneManager")
             uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -3197,6 +3235,7 @@ class RedxScreen(FloatLayout):
             def _worker():
                 res = "इनपुट मिल गया है। आगे क्या करना है?"
                 try:
+                    _safe_call(_build_redx_fresh_plan, brain_prompt)
                     try:
                         out = self.bridge.ask_brain(
                             prompt=brain_prompt,

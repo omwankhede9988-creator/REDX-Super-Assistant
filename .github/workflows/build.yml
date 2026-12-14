@@ -32,121 +32,74 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-buildozer-stable-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
+          key: redx-buildozer-v3-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
           restore-keys: |
-            redx-buildozer-stable-${{ runner.os }}-
+            redx-buildozer-v3-${{ runner.os }}-
 
-      - name: Install system dependencies for Buildozer & media tools
+      - name: Install system dependencies
         run: |
           set -e
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
-            git zip unzip curl ca-certificates \
+            build-essential git zip unzip curl ca-certificates \
             python3-pip python3-setuptools python3-wheel \
             autoconf automake libtool pkg-config cmake \
             libffi-dev libssl-dev zlib1g-dev libncurses-dev \
-            ffmpeg openjdk-17-jdk
+            openjdk-17-jdk
 
-      - name: Install Python build packages
+      - name: Install Python build tools
         run: |
           set -e
           python -m pip install --upgrade pip wheel setuptools
-          python -m pip install "cython<3.0" buildozer
+          python -m pip install "cython==0.29.36" buildozer
 
-      - name: Prepare REDX creator asset pack
+      - name: Prepare assets and fonts
         run: |
           set -e
-          mkdir -p redx_assets_pack/sfx redx_assets_pack/memes redx_assets_pack/scenes
+          mkdir -p assets redx_assets_pack/sfx redx_assets_pack/memes redx_assets_pack/scenes
+
           if ls redx_assets_pack/*.zip >/dev/null 2>&1; then
             for z in redx_assets_pack/*.zip; do
               unzip -o "$z" -d redx_assets_pack/
             done
           fi
-          ffmpeg -y -f lavfi -i sine=frequency=440:duration=1 redx_assets_pack/sfx/hit_440.wav >/dev/null 2>&1 || true
-          ffmpeg -y -f lavfi -i sine=frequency=880:duration=1 redx_assets_pack/sfx/alert_880.wav >/dev/null 2>&1 || true
 
-      - name: Download and prepare Hindi + English + Digits fonts
-        run: |
-          set -e
-          mkdir -p assets
-
-          HINDI_URLS=(
-            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf"
-            "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
+          for url in \
+            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf" \
+            "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf" \
             "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
-          )
-
-          HINDI_OK=0
-          for url in "${HINDI_URLS[@]}"; do
-            if curl -fsSL --max-time 25 -o NotoSansDevanagari-Regular.ttf "$url"; then
-              BYTES=$(wc -c < NotoSansDevanagari-Regular.ttf 2>/dev/null || echo 0)
-              if [ "$BYTES" -gt 50000 ]; then
-                HINDI_OK=1
-                break
-              fi
+          do
+            if curl -fsSL --max-time 25 -o assets/hindi.ttf "$url" && [ "$(wc -c < assets/hindi.ttf 2>/dev/null || echo 0)" -gt 50000 ]; then
+              cp assets/hindi.ttf hindi.ttf
+              cp assets/hindi.ttf assets/NotoSansDevanagari-Regular.ttf
+              break
             fi
-            rm -f NotoSansDevanagari-Regular.ttf
+            rm -f assets/hindi.ttf
           done
 
-          if [ "$HINDI_OK" -eq 0 ]; then
-            SYS_HI=$(find /usr/share/fonts -iname "*Devanagari*.ttf" 2>/dev/null | head -n 1)
-            if [ -n "$SYS_HI" ]; then
-              cp "$SYS_HI" NotoSansDevanagari-Regular.ttf
-              HINDI_OK=1
-            fi
-          fi
-
-          if [ "$HINDI_OK" -eq 1 ] && [ -s NotoSansDevanagari-Regular.ttf ]; then
-            cp NotoSansDevanagari-Regular.ttf hindi.ttf
-            cp NotoSansDevanagari-Regular.ttf assets/NotoSansDevanagari-Regular.ttf
-            cp NotoSansDevanagari-Regular.ttf assets/hindi.ttf
-          fi
-
-          EN_URLS=(
-            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf"
-            "https://github.com/google/fonts/raw/main/ofl/notosans/static/NotoSans-Regular.ttf"
+          for url in \
+            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf" \
+            "https://github.com/google/fonts/raw/main/ofl/notosans/static/NotoSans-Regular.ttf" \
             "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosans/static/NotoSans-Regular.ttf"
-          )
-
-          EN_OK=0
-          for url in "${EN_URLS[@]}"; do
-            if curl -fsSL --max-time 25 -o NotoSans-Regular.ttf "$url"; then
-              BYTES=$(wc -c < NotoSans-Regular.ttf 2>/dev/null || echo 0)
-              if [ "$BYTES" -gt 50000 ]; then
-                EN_OK=1
-                break
-              fi
+          do
+            if curl -fsSL --max-time 25 -o assets/english.ttf "$url" && [ "$(wc -c < assets/english.ttf 2>/dev/null || echo 0)" -gt 50000 ]; then
+              cp assets/english.ttf english.ttf
+              cp assets/english.ttf assets/NotoSans-Regular.ttf
+              break
             fi
-            rm -f NotoSans-Regular.ttf
+            rm -f assets/english.ttf
           done
 
-          if [ "$EN_OK" -eq 0 ]; then
-            SYS_EN=$(find /usr/share/fonts -iname "*Roboto*Regular*.ttf" -o -iname "*NotoSans-Regular*.ttf" -o -iname "*.ttf" 2>/dev/null | head -n 1)
-            if [ -n "$SYS_EN" ]; then
-              cp "$SYS_EN" NotoSans-Regular.ttf
-              EN_OK=1
-            fi
-          fi
-
-          if [ "$EN_OK" -eq 1 ] && [ -s NotoSans-Regular.ttf ]; then
-            cp NotoSans-Regular.ttf english.ttf
-            cp NotoSans-Regular.ttf assets/NotoSans-Regular.ttf
-            cp NotoSans-Regular.ttf assets/english.ttf
-          fi
-
-      - name: Inject GEMINI_API_KEY into APK assets
-        run: |
-          set -e
-          mkdir -p assets
           if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
             printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
           else
             : > assets/gemini_key.txt
           fi
 
-      - name: Fix libtool m4 macros and clean stale build folders
+      - name: Clean old build folder and fix libtool macros
         run: |
           set -e
+          rm -rf .buildozer/android/platform/build-arm64-v8a
           M4_DIR="/usr/share/aclocal"
           mkdir -p "$M4_DIR"
           ALT_M4_DIR="$(dirname "$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1)")"
@@ -155,9 +108,8 @@ jobs:
               [ -e "$f" ] && ln -sf "$f" "$M4_DIR/$(basename "$f")" || true
             done
           fi
-          rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
 
-      - name: Install Android SDK Build-Tools & platform
+      - name: Install Android SDK components
         run: |
           set -e
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
@@ -174,7 +126,7 @@ jobs:
           fi
           (yes || true) | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
-      - name: Build Android APK with Buildozer
+      - name: Build Android APK
         run: |
           set -e
           buildozer android debug

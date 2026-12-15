@@ -12,12 +12,18 @@ class RedxChip:
     _MULTI_NL_RE = re.compile(r"\n{3,}")
 
     @classmethod
-    def sanitize_text(cls, text):
+    def sanitize_text(cls, text, max_chars=None):
         if text is None:
             return ""
         s = str(text)
         if not s:
             return ""
+        if max_chars is not None:
+            try:
+                cap = max(1, int(max_chars))
+                s = s[:cap]
+            except Exception:
+                pass
         try:
             s = unicodedata.normalize("NFC", s)
         except Exception:
@@ -31,6 +37,10 @@ class RedxChip:
         out = "\n".join(lines)
         out = cls._MULTI_NL_RE.sub("\n\n", out)
         return out.strip()
+
+    @classmethod
+    def limit_input(cls, text):
+        return cls.sanitize_text(text, max_chars=cls.MAX_INPUT_CHARS)
 
     @classmethod
     def clip_safe(cls, text, max_chars=None):
@@ -59,11 +69,15 @@ class RedxChip:
             pass
         if s.startswith("content://") or s.startswith("file://"):
             tail = s.split("/")[-1].split("?")[0]
-            tail = re.sub(r"^(?:primary|raw|document|image|video)%3a", "", tail, flags=re.IGNORECASE)
+            tail = re.sub(r"^(?:primary|raw|document|image|video)%3[aA]", "", tail)
             tail = re.sub(r"^(?:primary|raw|document|image|video):", "", tail, flags=re.IGNORECASE)
             if tail:
                 s = tail
         else:
             s = s.split("/")[-1].split("\\")[-1].split("?")[0]
         s = cls._MULTI_SPACE_RE.sub(" ", s).strip()
-        return cls.clip_safe(s, max_len).strip()
+        try:
+            cap = max(1, int(max_len))
+        except Exception:
+            cap = 120
+        return cls.clip_safe(s, cap)[:cap].strip()

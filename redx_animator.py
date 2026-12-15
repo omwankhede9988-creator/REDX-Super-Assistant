@@ -1,115 +1,128 @@
 from dataclasses import dataclass, asdict
-from typing import Any, Dict, List, Optional
-
-try:
-    from redx_bridge import RedxBridge
-except ImportError:
-    RedxBridge = None
+import json
+import os
+import re
+from typing import Any, Dict, List
 
 
 @dataclass
-class RenderedScenePackage:
-    step_no: int
+class AnimatedSceneFrame:
     scene_id: int
     start_ms: int
-    end_ms: int
     duration_ms: int
+    end_ms: int
+    timecode: str
+    speaker_mode: str
+    active_speakers: List[str]
     emotion: str
     reaction_mode: str
-    voice_cues: List[Dict[str, Any]]
-    audio_track_spec: Dict[str, Any]
-    visual_frame_spec: Dict[str, Any]
-    realistic_actions: List[str]
-    character_identity: Dict[str, str]
-    status: str = "ready"
+    bgm_behavior: str
+    audio_mode: str
+    bgm_enabled: bool
+    punch_cue: bool
+    visual_mode: str
+    transition_rule: str
+    action_cues: List[str]
+    main_character_lock: Dict[str, str]
+    script_segment: str
 
 
-class RedxAnimatorPipeline:
+class RedxAnimator:
     """
-    REDX ब्रिज के स्टेप्स से एनिमेशन व एडिटिंग पैकेज तैयार करने वाला चरण।
-    पूरी प्रक्रिया खत्म होने पर ही final_ready=True देता है ताकि बीच के अधूरे टुकड़े न जाएं
-    और अंतिम नोटिफिकेशन/डाउनलोड सही समय पर ट्रिगर हो सके।
+    REDX का एनिमेशन टाइमलाइन और एक्सपोर्ट/डाउनलोड मॉड्यूल।
     """
 
-    def __init__(self, bridge: Optional[Any] = None):
-        self.bridge = bridge or (RedxBridge() if RedxBridge else None)
+    def __init__(self, output_dir: str = "redx_exports"):
+        self.output_dir = output_dir
 
-    def render_plan(
-        self,
-        script_text: str,
-        custom_overrides: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        if not self.bridge:
+    def _safe_filename(self, title: str) -> str:
+        clean = re.sub(r"[^\w\u0900-\u097F\-]+", "_", str(title or "redx_episode").strip())
+        clean = clean.strip("_") or "redx_episode"
+        return clean[:50]
+
+    def build_timeline(self, brain_plan: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(brain_plan, dict) or not brain_plan.get("ok"):
             return {
                 "ok": False,
-                "final_ready": False,
-                "error": "redx_bridge मॉड्यूल उपलब्ध नहीं है। पहले redx_bridge.py रखें।",
-                "packages": [],
+                "error": brain_plan.get("error", "सीन प्लान उपलब्ध नहीं है।") if isinstance(brain_plan, dict) else "सीन प्लान उपलब्ध नहीं है।",
+                "frames": [],
             }
 
-        built = self.bridge.build_animation_pipeline(script_text, custom_overrides=custom_overrides)
-        if not built.get("ok"):
-            return {
-                "ok": False,
-                "final_ready": False,
-                "error": built.get("error", "ब्रिज पाइपलाइन तैयार नहीं हो सकी।"),
-                "packages": [],
-            }
+        raw_scenes: List[Dict[str, Any]] = list(brain_plan.get("scenes") or [])
+        base_lock: Dict[str, str] = dict(brain_plan.get("main_character_lock") or {})
+        frames: List[AnimatedSceneFrame] = []
 
-        steps: List[Dict[str, Any]] = built.get("steps", [])
-        packages: List[RenderedScenePackage] = []
+        for idx, sc in enumerate(raw_scenes, start=1):
+            audio_dec = dict(sc.get("audio_decision") or {})
+            vis_bg = dict(sc.get("visual_and_bg") or {})
+            scene_lock = dict(sc.get("main_character_lock") or base_lock)
 
-        for st in steps:
-            visual_info = dict(st.get("visual_plan", {}))
-            audio_info = dict(st.get("audio_plan", {}))
-            reaction_mode = str(st.get("reaction_mode") or "natural_expressive_reaction")
-
-            visual_frame_spec = {
-                "background_mode": visual_info.get("background_mode", "प्राकृतिक बैकग्राउंड"),
-                "transition_rule": visual_info.get("transition_rule", "सहज बदलाव"),
-                "duration_ms": st.get("duration_ms", 0),
-                "duration_sec": visual_info.get("page_duration_sec", 0.0),
-                "reaction_mode": reaction_mode,
-                "no_ai_label": True,
-            }
-
-            audio_track_spec = {
-                "mode": audio_info.get("mode", "clean_voice_only"),
-                "bgm_enabled": bool(audio_info.get("bgm_enabled", False)),
-                "song_enabled": bool(audio_info.get("song_enabled", False)),
-                "punch_cue": bool(audio_info.get("punch_cue", False)),
-                "reason": audio_info.get("reason", ""),
-            }
-
-            packages.append(
-                RenderedScenePackage(
-                    step_no=st["step_no"],
-                    scene_id=st["scene_id"],
-                    start_ms=st["start_ms"],
-                    end_ms=st["end_ms"],
-                    duration_ms=st["duration_ms"],
-                    emotion=st["emotion"],
-                    reaction_mode=reaction_mode,
-                    voice_cues=list(st.get("voice_plan", [])),
-                    audio_track_spec=audio_track_spec,
-                    visual_frame_spec=visual_frame_spec,
-                    realistic_actions=list(st.get("actions", [])),
-                    character_identity=dict(st.get("character_lock", {})),
-                    status="ready",
+            frames.append(
+                AnimatedSceneFrame(
+                    scene_id=int(sc.get("scene_id", idx)),
+                    start_ms=int(sc.get("start_ms", 0)),
+                    duration_ms=int(sc.get("duration_ms", 3200)),
+                    end_ms=int(sc.get("end_ms", 3200)),
+                    timecode=str(sc.get("timecode", "")),
+                    speaker_mode=str(sc.get("speaker_mode", "solo_lead")),
+                    active_speakers=list(sc.get("active_speakers") or ["मुख्य पात्र"]),
+                    emotion=str(sc.get("emotion", "शांत / सहज संवाद")),
+                    reaction_mode=str(sc.get("reaction_mode", "cinema_beat_a")),
+                    bgm_behavior=str(sc.get("bgm_active_behavior", "बीजीएम/माहौल के साथ स्वाभाविक हरकत व रिएक्शन")),
+                    audio_mode=str(audio_dec.get("mode", "clean_voice_only")),
+                    bgm_enabled=bool(audio_dec.get("bgm_enabled", False)),
+                    punch_cue=bool(audio_dec.get("punch_cue", False)),
+                    visual_mode=str(vis_bg.get("background_mode", "कहानी के संदर्भ के अनुसार बैकग्राउंड")),
+                    transition_rule=str(vis_bg.get("transition_rule", "सीन/स्थान बदलने पर ही बदलाव")),
+                    action_cues=list(sc.get("action_cues") or []),
+                    main_character_lock=scene_lock,
+                    script_segment=str(sc.get("script_segment", "")),
                 )
             )
 
-        all_ready = len(packages) > 0 and all(p.status == "ready" for p in packages)
+        return {
+            "ok": True,
+            "brand": brain_plan.get("brand", "REDX"),
+            "total_frames": len(frames),
+            "total_duration_ms": int(brain_plan.get("total_duration_ms", 0)),
+            "estimated_minutes": float(brain_plan.get("estimated_minutes", 0.0)),
+            "main_character_lock": base_lock,
+            "frames": [asdict(f) for f in frames],
+        }
+
+    def export_package(self, brain_plan: Dict[str, Any], project_name: str = "redx_episode") -> Dict[str, Any]:
+        timeline = self.build_timeline(brain_plan)
+        if not timeline.get("ok"):
+            return timeline
+
+        os.makedirs(self.output_dir, exist_ok=True)
+        base_name = self._safe_filename(project_name)
+        json_path = os.path.join(self.output_dir, f"{base_name}_timeline.json")
+        txt_path = os.path.join(self.output_dir, f"{base_name}_storyboard.txt")
+
+        with open(json_path, "w", encoding="utf-8") as jf:
+            json.dump(timeline, jf, ensure_ascii=False, indent=2)
+
+        lines: List[str] = [
+            f"REDX एनिमेशन टाइमलाइन: {project_name}",
+            f"कुल सीन: {timeline['total_frames']} | अनुमानित समय: {timeline['estimated_minutes']} मिनट",
+            f"मुख्य पात्र लॉक: {json.dumps(timeline['main_character_lock'], ensure_ascii=False)}",
+            "-" * 50,
+        ]
+        for fr in timeline["frames"]:
+            lines.append(f"सीन {fr['scene_id']} [{fr['timecode']}] | भाव: {fr['emotion']} | रिएक्शन: {fr['reaction_mode']}")
+            lines.append(f"बोलने वाले ({fr['speaker_mode']}): {', '.join(fr['active_speakers'])}")
+            lines.append(f"बीजीएम/रिएक्शन: {fr['bgm_behavior']} | ऑडियो: {fr['audio_mode']}")
+            lines.append(f"संवाद: {fr['script_segment']}")
+            lines.append("-" * 50)
+
+        with open(txt_path, "w", encoding="utf-8") as tf:
+            tf.write("\n".join(lines))
 
         return {
-            "ok": all_ready,
-            "brand": built.get("brand", "REDX"),
-            "final_ready": all_ready,
-            "total_packages": len(packages),
-            "total_duration_ms": built.get("total_duration_ms", 0),
-            "estimated_minutes": built.get("estimated_minutes", 0.0),
-            "target_minutes_range": built.get("target_minutes_range", [10, 20]),
-            "creative_direction": built.get("creative_direction", {}),
-            "follow_up_question": built.get("follow_up_question", ""),
-            "packages": [asdict(p) for p in packages],
+            "ok": True,
+            "json_file": json_path,
+            "storyboard_file": txt_path,
+            "total_frames": timeline["total_frames"],
+            "estimated_minutes": timeline["estimated_minutes"],
         }

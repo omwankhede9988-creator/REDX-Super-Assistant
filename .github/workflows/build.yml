@@ -101,7 +101,7 @@ jobs:
           done
 
           if [ "$HINDI_OK" -eq 0 ]; then
-            SYS_HI=$(find /usr/share/fonts -iname "*Devanagari*.ttf" 2>/dev/null | head -n 1)
+            SYS_HI=$(find /usr/share/fonts -iname "*Devanagari*.ttf" 2>/dev/null | head -n 1 || true)
             if [ -n "$SYS_HI" ]; then
               cp "$SYS_HI" /tmp/hi_font.ttf
               HINDI_OK=1
@@ -137,7 +137,7 @@ jobs:
           done
 
           if [ "$EN_OK" -eq 0 ]; then
-            SYS_EN=$(find /usr/share/fonts -iname "*Roboto*Regular*.ttf" -o -iname "*NotoSans-Regular*.ttf" -o -iname "*.ttf" 2>/dev/null | head -n 1)
+            SYS_EN=$(find /usr/share/fonts -iname "*Roboto*Regular*.ttf" -o -iname "*NotoSans-Regular*.ttf" -o -iname "*.ttf" 2>/dev/null | head -n 1 || true)
             if [ -n "$SYS_EN" ]; then
               cp "$SYS_EN" /tmp/en_font.ttf
               EN_OK=1
@@ -170,11 +170,14 @@ jobs:
           set -e
           M4_DIR="/usr/share/aclocal"
           mkdir -p "$M4_DIR"
-          ALT_M4_DIR="$(dirname "$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1)")"
-          if [ -n "$ALT_M4_DIR" ] && [ "$ALT_M4_DIR" != "." ]; then
-            for f in "$ALT_M4_DIR"/*.m4; do
-              [ -e "$f" ] && ln -sf "$f" "$M4_DIR/$(basename "$f")" || true
-            done
+          LTV_FILE="$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1 || true)"
+          if [ -n "$LTV_FILE" ]; then
+            ALT_M4_DIR="$(dirname "$LTV_FILE")"
+            if [ -n "$ALT_M4_DIR" ] && [ "$ALT_M4_DIR" != "." ]; then
+              for f in "$ALT_M4_DIR"/*.m4; do
+                [ -e "$f" ] && ln -sf "$f" "$M4_DIR/$(basename "$f")" || true
+              done
+            fi
           fi
           rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi ~/.buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
 

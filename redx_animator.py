@@ -15,6 +15,7 @@ class RenderedScenePackage:
     end_ms: int
     duration_ms: int
     emotion: str
+    reaction_mode: str
     voice_cues: List[Dict[str, Any]]
     audio_track_spec: Dict[str, Any]
     visual_frame_spec: Dict[str, Any]
@@ -61,12 +62,14 @@ class RedxAnimatorPipeline:
         for st in steps:
             visual_info = dict(st.get("visual_plan", {}))
             audio_info = dict(st.get("audio_plan", {}))
+            reaction_mode = str(st.get("reaction_mode") or "natural_expressive_reaction")
 
             visual_frame_spec = {
                 "background_mode": visual_info.get("background_mode", "प्राकृतिक बैकग्राउंड"),
                 "transition_rule": visual_info.get("transition_rule", "सहज बदलाव"),
                 "duration_ms": st.get("duration_ms", 0),
                 "duration_sec": visual_info.get("page_duration_sec", 0.0),
+                "reaction_mode": reaction_mode,
                 "no_ai_label": True,
             }
 
@@ -86,6 +89,7 @@ class RedxAnimatorPipeline:
                     end_ms=st["end_ms"],
                     duration_ms=st["duration_ms"],
                     emotion=st["emotion"],
+                    reaction_mode=reaction_mode,
                     voice_cues=list(st.get("voice_plan", [])),
                     audio_track_spec=audio_track_spec,
                     visual_frame_spec=visual_frame_spec,
@@ -104,5 +108,8 @@ class RedxAnimatorPipeline:
             "total_packages": len(packages),
             "total_duration_ms": built.get("total_duration_ms", 0),
             "estimated_minutes": built.get("estimated_minutes", 0.0),
+            "target_minutes_range": built.get("target_minutes_range", [10, 20]),
+            "creative_direction": built.get("creative_direction", {}),
+            "follow_up_question": built.get("follow_up_question", ""),
             "packages": [asdict(p) for p in packages],
         }

@@ -65,6 +65,11 @@ except Exception:
     RedxAnimatorPipeline = None
 
 try:
+    from redx_brand_director import RedxBrandDirectorEngine
+except Exception:
+    RedxBrandDirectorEngine = None
+
+try:
     from jnius import autoclass, PythonJavaClass, java_method
     from android import activity as android_activity
     HAS_ANDROID = True
@@ -369,7 +374,7 @@ def _build_understanding_reply(intent: dict, plan_data: dict, cast_mgr: CastAndS
     )
 
 
-def _build_redx_fresh_plan(prompt_text, cast_mgr: CastAndStyleManager = None, brain_obj=None):
+def _build_redx_fresh_plan(prompt_text, cast_mgr: CastAndStyleManager = None, brain_obj=None, director_obj=None):
     txt = str(prompt_text or "").strip()
     if not txt:
         return None
@@ -381,7 +386,32 @@ def _build_redx_fresh_plan(prompt_text, cast_mgr: CastAndStyleManager = None, br
             return remote_plan
 
         plan_data = None
-        if brain_obj is not None and hasattr(brain_obj, "build_scene_plan"):
+        if director_obj is not None and hasattr(director_obj, "direct_script"):
+            d_res = director_obj.direct_script(txt)
+            if isinstance(d_res, dict) and d_res.get("ok") and d_res.get("beats"):
+                sc_list = []
+                for b in d_res["beats"]:
+                    vm = b.get("visual_motion") or {}
+                    sc_list.append({
+                        "scene_id": b.get("beat_index", len(sc_list) + 1),
+                        "emotion": b.get("mood_label", "सीन/संवाद"),
+                        "duration_ms": b.get("duration_ms", 4000),
+                        "realistic_actions": [
+                            x for x in (vm.get("hair_motion"), vm.get("hand_and_body_motion")) if x
+                        ] or ["रिएक्शन व भाव"],
+                        "visual_frame_spec": {"background_mode": vm.get("background_shift") or "सीन के अनुसार माहौल"},
+                        "audio_track_spec": {"mode": (b.get("voice_direction") or {}).get("delivery") or "locked_voice_sync"},
+                    })
+                est_m = max(
+                    MIN_ANIMATION_MINUTES,
+                    min(MAX_ANIMATION_MINUTES, round(float(d_res.get("estimated_seconds") or 600) / 60.0, 1)),
+                )
+                plan_data = {
+                    "ok": True,
+                    "estimated_minutes": est_m,
+                    "scenes": sc_list,
+                }
+        elif brain_obj is not None and hasattr(brain_obj, "build_scene_plan"):
             raw_plan = brain_obj.build_scene_plan(txt)
             if isinstance(raw_plan, dict) and raw_plan.get("ok"):
                 sc_list = []
@@ -2299,6 +2329,12 @@ class RedxScreen(FloatLayout):
             _log_crash("BRAIN_INIT", e)
             self.brain = None
 
+        try:
+            self.director = RedxBrandDirectorEngine(state_file=os.path.join(_app_dir(), "redx_brand_state.json")) if callable(RedxBrandDirectorEngine) else None
+        except Exception as e:
+            _log_crash("DIRECTOR_INIT", e)
+            self.director = None
+
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
         self._backup_file = os.path.join(_app_dir(), "redx_full_backup.json")
         self._sessions = self._load_sessions()
@@ -2335,6 +2371,8 @@ class RedxScreen(FloatLayout):
             _safe_call(self.cast_mgr.lock_primary_photo, photo_ref)
         if self.brain is not None and hasattr(self.brain, "lock_photo"):
             _safe_call(self.brain.lock_photo, photo_ref)
+        if self.director is not None and hasattr(self.director, "lock_character"):
+            _safe_call(self.director.lock_character, "char_1", photo_ref=photo_ref)
         self._export_json_backup(silent=True)
         self._push_message(
             f"मुख्य पात्र ({display_name or 'photo.jpg'}) लॉक हो गया है। चेहरा, हुलिया और कपड़े तय रहेंगे।",
@@ -2351,6 +2389,8 @@ class RedxScreen(FloatLayout):
             }
             with open(self._backup_file, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False, indent=2)
+            if self.director is not None and hasattr(self.director, "backup_to_json"):
+                _safe_call(self.director.backup_to_json, os.path.join(_app_dir(), "redx_director_backup.json"))
             if not silent:
                 self._push_message(f"JSON बैकअप सेव हो गया है ({self._backup_file})।", is_user=False, speak=False, allow_download=False)
             return self._backup_file
@@ -2375,6 +2415,9 @@ class RedxScreen(FloatLayout):
                     self._sessions = data["sessions"][:12]
                     self._save_sessions()
                     self._load_session_into_feed(self._sessions[0]["id"])
+                dir_bak = os.path.join(_app_dir(), "redx_director_backup.json")
+                if self.director is not None and hasattr(self.director, "restore_from_json") and os.path.isfile(dir_bak):
+                    _safe_call(self.director.restore_from_json, dir_bak)
                 self._push_message("JSON बैकअप से किरदार लॉक और चैट डेटा रिस्टोर हो गया है।", is_user=False, speak=False, allow_download=False)
         except Exception as e:
             _log_crash("RESTORE_JSON_BACKUP", e)
@@ -2812,6 +2855,8 @@ class RedxScreen(FloatLayout):
                 _safe_call(self.brain.lock_photo, f_path)
             if self.cast_mgr is not None:
                 _safe_call(self.cast_mgr.lock_primary_photo, f_path)
+            if self.director is not None and hasattr(self.director, "lock_character"):
+                _safe_call(self.director.lock_character, "char_1", photo_ref=f_path)
         try:
             self.bridge.set_media(
                 path=f_path, name=first.get("name", ""), kind=f_kind,
@@ -3226,6 +3271,8 @@ class RedxScreen(FloatLayout):
                         _safe_call(self.brain.lock_photo, m_path)
                     if self.cast_mgr is not None:
                         _safe_call(self.cast_mgr.lock_primary_photo, m_path)
+                    if self.director is not None and hasattr(self.director, "lock_character"):
+                        _safe_call(self.director.lock_character, "char_1", photo_ref=m_path)
 
                 local_brain_reply = ""
                 if self.brain is not None and hasattr(self.brain, "reply"):
@@ -3237,7 +3284,7 @@ class RedxScreen(FloatLayout):
                         _log_crash("REDX_BRAIN_REPLY", e)
 
                 intent_info = _understand_user_intent(brain_prompt, cast_mgr=self.cast_mgr)
-                plan_obj = _safe_call(_build_redx_fresh_plan, brain_prompt, self.cast_mgr, self.brain)
+                plan_obj = _safe_call(_build_redx_fresh_plan, brain_prompt, self.cast_mgr, self.brain, self.director)
                 plan_summary = _format_plan_for_chat(plan_obj, intent=intent_info) if plan_obj else ""
                 smart_reply = local_brain_reply or _build_understanding_reply(intent_info, plan_obj or {}, cast_mgr=self.cast_mgr)
 

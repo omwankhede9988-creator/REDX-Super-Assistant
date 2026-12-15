@@ -5,9 +5,10 @@ from typing import Dict, List, Tuple
 
 @dataclass
 class CharacterIdentity:
-    name: str = "Main"
-    voice_root: str = "एक ही कैरेक्टर की मुख्य आवाज़"
-    outfit_lock: str = "तय कपड़े (बदलाव नहीं)"
+    name: str = "पात्र 1"
+    voice_root: str = "तय मुख्य आवाज़ (बदलाव नहीं)"
+    outfit_lock: str = "तय कपड़े व हुलिया (बदलाव नहीं)"
+    face_lock: str = "तय चेहरा व शक्ल (बदलाव नहीं)"
     style_lock: str = "REDX मानव-शैली (कोई AI लेबल या AI लुक नहीं)"
 
 
@@ -29,6 +30,7 @@ class ScenePlan:
     emotion: str
     intensity: str
     script_segment: str
+    reaction_mode: str = "natural_expression"
     voice_shifts: List[Dict[str, object]] = field(default_factory=list)
     audio_decision: Dict[str, object] = field(default_factory=dict)
     visual_and_bg: Dict[str, object] = field(default_factory=dict)
@@ -39,14 +41,37 @@ class ScenePlan:
 class RedxAllInOneBrain:
     """
     REDX का ऑल-इन-वन दिमाग।
-    हर नई स्क्रिप्ट को ताज़ा तरीके से पढ़कर मूड, आवाज़ के तेवर,
-    अचानक पलटने वाले मोड़, ज़रूरत पर BGM/गाना/पंच,
-    रियलिस्टिक हरकत और बैकग्राउंड लंबाई तय करता है।
+    - 2-3 मुख्य पात्रों की तय पहचान (कपड़े, हुलिया, चेहरा, आवाज़) बनाए रखता है।
+    - रिएक्शन (चपटा होना, झटका, गुस्सा, कॉमेडी, इमोशन) तय करता है।
+    - नई स्क्रिप्ट/आइडिया/बदलाव खुद सोचता है और हर जवाब में आगे बढ़ाने वाला सवाल पूछता है।
     """
 
     def __init__(self, identity: CharacterIdentity | None = None, base_wpm: float = 132.0):
-        self.identity = identity or CharacterIdentity()
         self.base_wpm = max(75.0, float(base_wpm))
+        self.cast: List[CharacterIdentity] = [
+            identity
+            or CharacterIdentity(
+                name="पात्र 1 (मुख्य)",
+                voice_root="तय आवाज़ 1 (एक जैसी)",
+                outfit_lock="तय कपड़े व हुलिया 1 (एक जैसा)",
+                face_lock="तय चेहरा 1 (रिएक्शन बदलेंगे, शक्ल वही)",
+            ),
+            CharacterIdentity(
+                name="पात्र 2 (साथी/प्रतिद्वंद्वी)",
+                voice_root="तय आवाज़ 2 (एक जैसी)",
+                outfit_lock="तय कपड़े व हुलिया 2 (एक जैसा)",
+                face_lock="तय चेहरा 2 (रिएक्शन बदलेंगे, शक्ल वही)",
+            ),
+            CharacterIdentity(
+                name="पात्र 3 (ट्विस्ट/रिएक्शन)",
+                voice_root="तय आवाज़ 3 (एक जैसी)",
+                outfit_lock="तय कपड़े व हुलिया 3 (एक जैसा)",
+                face_lock="तय चेहरा 3 (रिएक्शन बदलेंगे, शक्ल वही)",
+            ),
+        ]
+        self.identity = self.cast[0]
+        self.last_script_text: str = ""
+        self.revision_round: int = 0
 
     @staticmethod
     def _format_tc(ms: int) -> str:
@@ -54,6 +79,56 @@ class RedxAllInOneBrain:
         hrs, rem_sec = divmod(sec, 3600)
         mins, secs = divmod(rem_sec, 60)
         return f"{hrs:02d}:{mins:02d}:{secs:02d},{rem:03d}"
+
+    def _detect_reaction_mode(self, text: str, emotion: str) -> str:
+        low = text.lower()
+        if any(k in low for k in ["मुक्का", "चपटा", "पिचक", "टूट", "धक्का", "मार", "punch", "flat", "hit"]):
+            return "flatten_impact_and_recover"
+        if "फ़नी" in emotion or any(k in low for k in ["मज़ाक", "मजाक", "कॉमेडी", "हंसी", "पलट", "twist"]):
+            return "comedy_snap_reaction"
+        if "तीव्र" in emotion or any(k in low for k in ["गुस्सा", "गुस्से", "खतरनाक", "रोस्ट"]):
+            return "intense_flare_reaction"
+        if "सैड" in emotion or any(k in low for k in ["दर्द", "दुख", "उदास", "आंसू"]):
+            return "emotional_drop_reaction"
+        return "natural_expressive_reaction"
+
+    def _generate_fresh_script_ideas(self, prompt_text: str) -> Dict[str, object]:
+        raw = str(prompt_text or "").strip()
+        low = raw.lower()
+        is_change_req = any(
+            k in low
+            for k in [
+                "मजा नहीं", "मज़ा नहीं", "चेंज", "बदल", "नई स्क्रिप्ट", "खुद से",
+                "आइडिया", "नया", "twist", "change", "new",
+            ]
+        )
+        if is_change_req:
+            self.revision_round += 1
+
+        base_topic = self.last_script_text if (is_change_req and self.last_script_text and len(raw) < 70) else raw
+        if len(raw) >= 35:
+            self.last_script_text = raw[:1500]
+
+        round_no = max(1, self.revision_round)
+        ideas = [
+            f"आइडिया {round_no}A (अचानक पलटने वाला कॉमेडी ट्विस्ट): शांत दिख रहे पात्र की बात बीच में ही मज़ेदार मोड़ लेती है और सामने वाले का रिएक्शन पलट जाता है।",
+            f"आइडिया {round_no}B (इम्पैक्ट व रिएक्शन सीक्वेंस): मुक्के या झटके के तुरंत बाद पात्र का चेहरा/रिएक्शन बदलता है, फिर तय अंदाज़ में ज़ोरदार पंच आता है।",
+            f"आइडिया {round_no}C (सीन-दर-सीन 10–20 मिनट विस्तार): रोज़मर्रा के माहौल से शुरू होकर घटना को अलग-अलग मोड़ों और संवादों में आगे बढ़ाया जाता है।",
+        ]
+
+        if any(k in low for k in ["गाना", "गीत", "लिरिक्स", "धुन", "सैड", "दर्द", "इमोशन"]):
+            next_question = "इस स्क्रिप्ट/आइडिया में मुख्य मोड़ इमोशनल/गीत वाला रखूँ या बीच में कोई ऐसा कॉमेडी ट्विस्ट डालूँ जो माहौल बदल दे?"
+        elif any(k in low for k in ["मुक्का", "चपटा", "रोस्ट", "कॉमेडी", "मज़ाक", "मजाक"]):
+            next_question = "रिएक्शन और पंच को किस मोड़ पर सबसे तेज़ रखना है—शुरुआत में, बीच के ट्विस्ट पर, या क्लाइमैक्स में?"
+        else:
+            next_question = "इस नए आइडिया में 2–3 तय पात्रों के बीच पहला बड़ा मोड़ या रिएक्शन किस तरह का रखूँ?"
+
+        return {
+            "revision_round": round_no,
+            "topic_focus": base_topic[:120] if base_topic else "नया एनिमेशन कॉन्सेप्ट",
+            "new_ideas": ideas,
+            "follow_up_question": next_question,
+        }
 
     def _split_script(self, script_text: str) -> List[str]:
         cleaned = re.sub(r"\s+", " ", str(script_text or "").strip())
@@ -83,9 +158,9 @@ class RedxAllInOneBrain:
             return "सैड / गहरा इमोशन", "गहरा", 108.0
         if any(k in low for k in ["प्यार", "मोहब्बत", "इश्क़", "लव", "दिल", "वादा", "नज़दीक"]):
             return "लव स्टोरी / नर्म भाव", "मध्यम-नर्म", 118.0
-        if any(k in low for k in ["मज़ाक", "हंसी", "कॉमेडी", "फ़नी", "चुटकुला", "पागल", "पंच", "खिल्ली"]):
+        if any(k in low for k in ["मज़ाक", "मजाक", "हंसी", "कॉमेडी", "फ़नी", "चुटकुला", "पागल", "पंच", "खिल्ली"]):
             return "फ़नी / कॉमेडी", "तेज़-चंचल", 148.0
-        if any(k in low for k in ["गुस्सा", "गुस्से", "झल्लाहट", "तल्ख़", "क्यों", "बर्दाश्त", "खतरनाक"]):
+        if any(k in low for k in ["गुस्सा", "गुस्से", "झल्लाहट", "तल्ख़", "क्यों", "बर्दाश्त", "खतरनाक", "मुक्का", "चपटा"]):
             return "तीव्र / तल्ख़ भाव", "तेज़-सख्त", 138.0
         return "शांत / सहज संवाद", "सामान्य", self.base_wpm
 
@@ -107,7 +182,7 @@ class RedxAllInOneBrain:
             if any(k in low for k in ["कैसे बोलूं", "अब मैं", "हे!", "अरे!", "क्या!", "पलट", "अचानक"]):
                 tone_key = "flip_twist"
                 tone_label = "अचानक पलटने वाला / चौंकाने वाला तेवर"
-            elif any(k in low for k in ["गुस्सा", "क्यों", "नहीं", "खतरनाक", "बंद", "सुनो"]) or "!" in seg:
+            elif any(k in low for k in ["गुस्सा", "क्यों", "नहीं", "खतरनाक", "बंद", "सुनो", "मुक्का"]) or "!" in seg:
                 tone_key = "loud"
                 tone_label = "ज़ोरदार / कड़क आवाज़"
             elif any(k in low for k in ["धीमे", "धीरे", "आंसू", "दर्द", "अकेला", "याद", "दिल"]):
@@ -116,7 +191,7 @@ class RedxAllInOneBrain:
             elif any(k in low for k in ["प्यार", "इश्क़", "लव", "नर्म", "सॉफ्ट", "मीठा"]):
                 tone_key = "tender"
                 tone_label = "नर्म / रोमांटिक आवाज़"
-            elif any(k in low for k in ["मज़ाक", "हंसी", "फ़नी", "कॉमेडी", "चुटकुला", "मज़ा"]):
+            elif any(k in low for k in ["मज़ाक", "मजाक", "हंसी", "फ़नी", "कॉमेडी", "चुटकुला", "मज़ा", "चपटा"]):
                 tone_key = "comedy"
                 tone_label = "कॉमेडी / पंच वाली आवाज़"
             elif any(k in low for k in ["रफ़", "सड़क", "अकड़", "जो होगा", "सीधा"]):
@@ -147,7 +222,7 @@ class RedxAllInOneBrain:
     def _decide_audio_need(self, text: str, emotion: str) -> Dict[str, object]:
         low = text.lower()
         need_song = "गाना" in emotion or any(k in low for k in ["गाना", "गीत", "लिरिक्स", "धुन"])
-        need_punch = any(k in low for k in ["पंच", "दांत टूटे", "दांत टूट", "टूट", "धक्का", "चोट", "अरे!", "हे!"])
+        need_punch = any(k in low for k in ["पंच", "दांत टूटे", "दांत टूट", "टूट", "धक्का", "चोट", "मुक्का", "चपटा", "अरे!", "हे!"])
         need_bgm = need_song or need_punch or any(
             k in emotion for k in ["सैड", "लव स्टोरी", "फ़नी", "तीव्र"]
         )
@@ -181,18 +256,16 @@ class RedxAllInOneBrain:
 
     def _decide_actions_and_bg(self, text: str, emotion: str, duration_ms: int) -> Tuple[List[str], Dict[str, object]]:
         low = text.lower()
-        actions: List[str] = ["रियलिस्टिक चेहरे के भाव व लिप-सिंक"]
+        actions: List[str] = ["तय पात्रों के चेहरे के भाव व लिप-सिंक (शक्ल/कपड़े/आवाज़ वही)"]
 
+        if any(k in low for k in ["मुक्का", "चपटा", "पिचक", "टूट", "punch", "flat"]):
+            actions.append("चेहरे पर रिएक्शन (चपटा होना/झटका/रिकवरी) — पात्र की पहचान वही")
         if any(k in low for k in ["पानी पिए", "पानी पी", "गिलास", "पीता", "पीती"]):
-            actions.append("रियलिस्टिक पानी पीने की हरकत (गिलास उठाना, घूँट, गले की हलचल)")
+            actions.append("पानी पीने की हरकत (गिलास उठाना, घूँट, गले की हलचल)")
         if any(k in low for k in ["खाना खाए", "खाना खा", "रोटी", "निवाला", "चबा"]):
-            actions.append("रियलिस्टिक खाना खाने की हरकत (निवाला, चबाने की गति, मुद्रा)")
-        if any(k in low for k in ["दांत टूटे", "दांत टूट", "दाँत टूटे", "दाँत टूट"]):
-            actions.append("दांत टूटने का तीव्र रियलिस्टिक रिएक्शन व दर्द/चौंक का भाव")
+            actions.append("खाना खाने की हरकत (निवाला, चबाने की गति, मुद्रा)")
         if any(k in low for k in ["पंखा", "पंखे", "कमरा", "गर्मी"]):
-            actions.append("कमरे का माहौल व पंखे की रियलिस्टिक गति")
-        if any(k in low for k in ["कपड़े", "कपड़े", "शर्ट", "हुलिया"]):
-            actions.append("तय कपड़ों व रियलिस्टिक सिलवट/मोशन के साथ निरंतरता")
+            actions.append("कमरे का माहौल व पंखे की गति")
         if any(k in low for k in ["चल", "दौड़", "जा", "आ", "उठ", "बैठ"]):
             actions.append("शरीर की स्वाभाविक चाल व मुद्रा परिवर्तन")
 
@@ -222,12 +295,15 @@ class RedxAllInOneBrain:
         if not chunks:
             return {"ok": False, "error": "स्क्रिप्ट खाली है।", "scenes": []}
 
+        creative = self._generate_fresh_script_ideas(script_text)
         scenes: List[ScenePlan] = []
         cursor_ms = 0
         lock_dict = asdict(self.identity)
+        cast_dicts = [asdict(c) for c in self.cast[:3]]
 
         for idx, seg in enumerate(chunks, start=1):
             emotion, intensity, wpm = self._detect_emotion_and_pace(seg)
+            reaction_mode = self._detect_reaction_mode(seg, emotion)
             words = max(1, len(seg.split()))
             dur_ms = max(3200, int(round((words / wpm) * 60_000)))
             end_ms = cursor_ms + dur_ms
@@ -246,6 +322,7 @@ class RedxAllInOneBrain:
                     emotion=emotion,
                     intensity=intensity,
                     script_segment=seg,
+                    reaction_mode=reaction_mode,
                     voice_shifts=shifts,
                     audio_decision=audio_dec,
                     visual_and_bg=bg_info,
@@ -269,6 +346,10 @@ class RedxAllInOneBrain:
             "total_scenes": len(scenes),
             "total_duration_ms": cursor_ms,
             "estimated_minutes": round(cursor_ms / 60_000.0, 2),
+            "target_minutes_range": [10, 20],
             "character_lock": lock_dict,
+            "main_cast": cast_dicts,
+            "creative_direction": creative,
+            "follow_up_question": creative["follow_up_question"],
             "scenes": [asdict(s) for s in scenes],
         }

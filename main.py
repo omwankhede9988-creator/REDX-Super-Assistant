@@ -5,6 +5,7 @@ import re
 import threading
 import time
 import traceback
+
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
@@ -24,8 +25,26 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.utils import escape_markup
 
-from redx_bridge import RedxBridge
-from redx_chip import RedxChip
+try:
+    from redx_bridge import RedxBridge
+except Exception:
+    RedxBridge = None
+
+try:
+    from redx_chip import RedxChip
+except Exception:
+    class RedxChip:
+        MAX_RENDER_CHARS = 3500
+        MAX_INPUT_CHARS = 4000
+
+        @staticmethod
+        def clip_safe(val, limit=3500):
+            s = str(val or "")
+            return s[:limit]
+
+        @staticmethod
+        def clean_media_name(name):
+            return re.sub(r"[^A-Za-z0-9._-]", "_", str(name or ""))
 
 try:
     from redx_brain import RedxBrain, CharacterLock, SceneBlock
@@ -138,7 +157,7 @@ def _log_crash(tag="REDX", exc=None):
         if not tb or tb.strip() == "NoneType: None":
             tb = str(exc or "Unknown error")
         entry = f"\n=== [{tag}] {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n{tb}\n"
-        for d in (_app_dir(), os.getcwd(), "."):
+        for d in (_app_dir(), "/sdcard/REDX", "/sdcard/Download", os.getcwd(), "."):
             if d:
                 try:
                     os.makedirs(d, exist_ok=True)
@@ -639,8 +658,8 @@ def _find_english_font():
     return _find_first_font(candidates)
 
 
-HINDI_FONT = _find_hindi_font()
-ENGLISH_FONT = _find_english_font()
+HINDI_FONT = _safe_call(_find_hindi_font)
+ENGLISH_FONT = _safe_call(_find_english_font)
 
 HINDI_FONT_NAME = "Roboto"
 ENGLISH_FONT_NAME = "Roboto"
@@ -1656,7 +1675,6 @@ class HindiSpeaker:
         self._timer = None
         self._listener = None
         self._init_listener = None
-        self._setup()
 
     def _on_tts_ready(self, status):
         try:
@@ -2215,21 +2233,39 @@ class RedxScreen(FloatLayout):
         self._last_spoken_chunk = ""
         self._retry_timer = None
         self._queued_job = None
-        self.cast_mgr = CastAndStyleManager()
-        self.brain = RedxBrain() if callable(RedxBrain) else None
+        self._active_session_id = f"chat_{int(time.time() * 1000)}"
+
+        try:
+            self.cast_mgr = CastAndStyleManager()
+        except Exception as e:
+            _log_crash("CAST_INIT", e)
+            self.cast_mgr = None
+
+        try:
+            self.brain = RedxBrain() if callable(RedxBrain) else None
+        except Exception as e:
+            _log_crash("BRAIN_INIT", e)
+            self.brain = None
+
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
         self._sessions = self._load_sessions()
         self.notif = AndroidNotificationHelper()
+
         try:
-            self.bridge = RedxBridge(app_dir=_app_dir())
+            if callable(RedxBridge):
+                self.bridge = RedxBridge(app_dir=_app_dir())
+            else:
+                self.bridge = _FallbackBridge()
         except Exception as e:
             _log_crash("BRIDGE_INIT", e)
             self.bridge = _FallbackBridge()
+
         try:
             self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech)
         except Exception as e:
             _log_crash("SPEAKER_INIT", e)
             self.speaker = _FallbackSpeaker()
+
         self._build()
         self._bind_system()
         if fresh_start:
@@ -3064,7 +3100,8 @@ class RedxScreen(FloatLayout):
             m_atts = list(job.get("attachments") or [])
 
             def _worker():
-                _safe_call(self.cast_mgr.sync_from_text, brain_prompt)
+                if self.cast_mgr is not None:
+                    _safe_call(self.cast_mgr.sync_from_text, brain_prompt)
                 if m_path and m_kind == "photo" and self.brain is not None and hasattr(self.brain, "lock_photo"):
                     _safe_call(self.brain.lock_photo, m_path)
 

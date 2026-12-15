@@ -8,13 +8,11 @@ import urllib.request
 def build_ssl_context(verify=True):
     if not verify:
         try:
-            ctx = ssl._create_unverified_context()
-            return ctx
+            return ssl._create_unverified_context()
         except Exception:
             return None
     try:
-        ctx = ssl.create_default_context()
-        return ctx
+        return ssl.create_default_context()
     except Exception:
         try:
             return ssl._create_unverified_context()
@@ -22,28 +20,42 @@ def build_ssl_context(verify=True):
             return None
 
 
-def post_json_with_retry(url, payload, timeout=45, max_attempts=2, ssl_ctx=None):
+def post_json_with_retry(url, payload, timeout=45, max_attempts=2, ssl_ctx=None, extra_headers=None):
     target_url = str(url or "").strip()
-    if not target_url:
+    if not target_url or not target_url.lower().startswith(("http://", "https://")):
         return None, "INVALID_URL"
 
-    attempts = max(1, int(max_attempts or 1))
-    req_timeout = max(3.0, float(timeout or 45))
+    try:
+        attempts = max(1, int(max_attempts or 1))
+    except Exception:
+        attempts = 2
+
+    try:
+        req_timeout = max(3.0, float(timeout or 45))
+    except Exception:
+        req_timeout = 45.0
+
     ctx = ssl_ctx if ssl_ctx is not None else build_ssl_context(verify=True)
     body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
     last_status = "SOFT_NET_UNSTABLE"
+
+    headers = {
+        "Content-Type": "application/json; charset=utf-8",
+        "Accept": "application/json",
+        "User-Agent": "REDX-Pro/5.0",
+        "Connection": "close",
+    }
+    if isinstance(extra_headers, dict):
+        for k, v in extra_headers.items():
+            if k and v is not None:
+                headers[str(k)] = str(v)
 
     for attempt in range(attempts):
         try:
             req = urllib.request.Request(
                 target_url,
                 data=body,
-                headers={
-                    "Content-Type": "application/json; charset=utf-8",
-                    "Accept": "application/json",
-                    "User-Agent": "REDX-Pro/5.0",
-                    "Connection": "close",
-                },
+                headers=headers,
                 method="POST",
             )
             urlopen_kwargs = {"timeout": req_timeout}
@@ -75,14 +87,15 @@ def post_json_with_retry(url, payload, timeout=45, max_attempts=2, ssl_ctx=None)
 
         except urllib.error.URLError as e:
             reason = str(getattr(e, "reason", e) or "URLError").strip()
-            last_status = reason or "URLError"
+            last_status = f"SOFT_NET_UNSTABLE:{reason}" if reason else "SOFT_NET_UNSTABLE"
             if attempt < attempts - 1:
                 time.sleep(0.8 * (attempt + 1))
                 continue
             return None, last_status
 
         except Exception as e:
-            last_status = str(e).strip() or "SOFT_NET_UNSTABLE"
+            err_text = str(e).strip()
+            last_status = f"SOFT_NET_UNSTABLE:{err_text}" if err_text else "SOFT_NET_UNSTABLE"
             if attempt < attempts - 1:
                 time.sleep(0.8 * (attempt + 1))
                 continue

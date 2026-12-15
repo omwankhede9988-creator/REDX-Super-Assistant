@@ -105,7 +105,7 @@ class SceneBlock:
 
 class RedxBrain:
     """
-    REDX का स्मार्ट कोर दिमाग:
+    REDX का कोर दिमाग:
     संदर्भ, मोड़/ट्विस्ट, किरदार के रिएक्शन, स्मूथ हरकतें और बीजीएम को जोड़कर काम करता है।
     """
 
@@ -272,31 +272,58 @@ class RedxBrain:
             "scenes": scenes,
         }
 
+    def _is_question_like(self, text: str) -> bool:
+        t = str(text or "").strip().lower()
+        if "?" in t or "？" in t:
+            return True
+        q_tokens = (
+            "क्या", "कैसे", "क्यों", "कब", "कौन", "कहाँ", "कितना", "कितने",
+            "बताओ", "बताइए", "समझाओ", "kya", "kaise", "kyun", "kyu", "kab",
+            "kaun", "kahan", "kitna", "batao", "samjhao",
+        )
+        return any(tok in t for tok in q_tokens)
+
     def reply(self, text: str) -> str:
         raw = str(text or "").strip()
         if not raw:
-            return "स्क्रिप्ट या सीन दो ओम, मैं उसी के हिसाब से भाव, हरकत और बीजीएम सेट करता हूँ।"
+            return "स्क्रिप्ट या सीन दो ओम, उसी हिसाब से आगे बढ़ाते हैं।"
 
         first_info = self._understand_beat(raw, index=1)
         plan = self.build_scene_plan(raw)
+        scene_count = len(plan.get("scenes") or [])
         recent = [str(h.get("input") or "").strip() for h in self.history[-5:]]
         is_repeat = raw in recent
 
         self.history.append({"input": raw[:600], "emotion": first_info["emotion"], "ts": int(time.time())})
         self._save_memory()
 
+        has_lock = bool(self.locked_photo)
+        lock_note = "लॉक फ़ोटो के पात्र को कायम रखते हुए" if has_lock else "मुख्य पात्र के हुलिए और कपड़ों को एक जैसा रखते हुए"
+
         if first_info["twist"] or is_repeat:
+            variants = [
+                f"पुराना अंदाज़ छोड़कर नया मोड़ लेते हैं। {lock_note} '{first_info['reaction']}' और '{first_info['bgm_cue']}' के साथ {scene_count} सीन का नया फ्लो तैयार है।",
+                f"इस बार सीन का रुख बदला है—{lock_note} '{first_info['voice_tone']}' और '{first_info['motion_cue']}' पर फोकस रखा है। अब बताओ, अगला सीन किस तरफ ले जाना है?",
+            ]
+            return variants[len(self.history) % len(variants)]
+
+        if self._is_question_like(raw) and len(raw) < 120:
             return (
-                f"नई दिशा और फ्रेश मोड़ के साथ तैयार: \"{raw}\"। "
-                f"भाव: {first_info['emotion']} | आवाज़: {first_info['voice_tone']} | "
-                f"हरकत: {first_info['motion_cue']} ({first_info['smooth_curve']}) | "
-                f"रिएक्शन: {first_info['reaction']} | बीजीएम: {first_info['bgm_cue']} | "
-                f"कुल सीन: {len(plan['scenes'])}।"
+                f"सीधी बात यह है कि '{raw}' के लिए {lock_note} सीन को '{first_info['emotion']}' के हिसाब से रखा गया है, "
+                f"जिसमें आवाज़ '{first_info['voice_tone']}' और हरकत '{first_info['motion_cue']}' रहेगी। "
+                f"चाहो तो इसे और गहरा या ज़्यादा मज़ेदार मोड़ दे सकते हैं।"
             )
 
-        return (
-            f"\"{raw}\" के लिए समझ बन गई—भाव: {first_info['emotion']} | "
-            f"आवाज़: {first_info['voice_tone']} | हरकत: {first_info['motion_cue']} "
-            f"({first_info['smooth_curve']}) | रिएक्शन: {first_info['reaction']} | "
-            f"बीजीएम: {first_info['bgm_cue']} | कुल सीन: {len(plan['scenes'])}।"
-        )
+        if "अगला सीन तैयार करें" in raw and has_lock:
+            return (
+                f"लॉक किए गए पात्र के साथ अगला सीन '{first_info['emotion']}' में सेट है—"
+                f"आवाज़ '{first_info['voice_tone']}', {first_info['motion_cue']} और {first_info['bgm_cue']} के साथ। "
+                f"स्क्रिप्ट की अगली लाइन दोगे तो सीन और साफ़ बैठ जाएगा।"
+            )
+
+        templates = [
+            f"इस हिस्से को '{first_info['emotion']}' के साथ {lock_note} ढाला गया है। {first_info['reaction']} होगा और {first_info['motion_cue']} जुड़ेगा ({scene_count} सीन तैयार)।",
+            f"स्क्रिप्ट का यह हिस्सा '{first_info['voice_tone']}' और '{first_info['bgm_cue']}' के साथ जमेगा। {lock_note} {first_info['reaction']} रखा गया है।",
+            f"सीन तैयार है: {first_info['motion_cue']} के साथ '{first_info['emotion']}' का असर रहेगा और माहौल {lock_note} संतुलित रहेगा।",
+        ]
+        return templates[len(self.history) % len(templates)]

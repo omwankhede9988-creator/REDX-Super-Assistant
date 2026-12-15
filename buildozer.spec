@@ -25,7 +25,7 @@ source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
 version = 1.0.0
 
 # (list) Application requirements
-requirements = python3,kivy,jnius,pillow,android,certifi,openssl
+requirements = python3,kivy,jnius,pillow,android,certifi
 
 # (str) Presplash of the application
 #presplash.filename = %(source.dir)s/data/presplash.png
@@ -41,7 +41,7 @@ orientation = portrait
 fullscreen = 0
 
 # (list) Permissions
-android.permissions = INTERNET,POST_NOTIFICATIONS,RECORD_AUDIO,WAKE_LOCK,VIBRATE,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO,READ_SMS,SEND_SMS
+android.permissions = INTERNET,POST_NOTIFICATIONS,RECORD_AUDIO,WAKE_LOCK,VIBRATE,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO
 
 # (int) Target Android API, should be as high as possible.
 android.api = 33

@@ -41,9 +41,9 @@ class ScenePlan:
 class RedxAllInOneBrain:
     """
     REDX का ऑल-इन-वन दिमाग।
-    - 2-3 मुख्य पात्रों की तय पहचान (कपड़े, हुलिया, चेहरा, आवाज़) बनाए रखता है।
-    - रिएक्शन (चपटा होना, झटका, गुस्सा, कॉमेडी, इमोशन) तय करता है।
-    - नई स्क्रिप्ट/आइडिया/बदलाव खुद सोचता है और हर जवाब में आगे बढ़ाने वाला सवाल पूछता है।
+    - हर सवाल/बात का सटीक जवाब देता है और खुद से नया स्क्रिप्ट/एनिमेशन आइडिया सोचता है।
+    - 2-3 तय मुख्य पात्रों की पहचान (कपड़े, हुलिया, चेहरा, आवाज़) और रिएक्शन लॉक रखता है।
+    - 10-20 मिनट की एनिमेशन प्लानिंग और सीन टाइमिंग संभालता है।
     """
 
     def __init__(self, identity: CharacterIdentity | None = None, base_wpm: float = 132.0):
@@ -72,6 +72,7 @@ class RedxAllInOneBrain:
         self.identity = self.cast[0]
         self.last_script_text: str = ""
         self.revision_round: int = 0
+        self.turn_count: int = 0
 
     @staticmethod
     def _format_tc(ms: int) -> str:
@@ -95,40 +96,87 @@ class RedxAllInOneBrain:
     def _generate_fresh_script_ideas(self, prompt_text: str) -> Dict[str, object]:
         raw = str(prompt_text or "").strip()
         low = raw.lower()
+        self.turn_count += 1
+
         is_change_req = any(
             k in low
             for k in [
                 "मजा नहीं", "मज़ा नहीं", "चेंज", "बदल", "नई स्क्रिप्ट", "खुद से",
-                "आइडिया", "नया", "twist", "change", "new",
+                "आइडिया", "नया", "twist", "change", "new", "बोर",
             ]
         )
         if is_change_req:
             self.revision_round += 1
 
-        base_topic = self.last_script_text if (is_change_req and self.last_script_text and len(raw) < 70) else raw
-        if len(raw) >= 35:
-            self.last_script_text = raw[:1500]
+        base_topic = self.last_script_text if (is_change_req and self.last_script_text and len(raw) < 75) else raw
+        if len(raw) >= 30:
+            self.last_script_text = raw[:1800]
 
-        round_no = max(1, self.revision_round)
-        ideas = [
-            f"आइडिया {round_no}A (अचानक पलटने वाला कॉमेडी ट्विस्ट): शांत दिख रहे पात्र की बात बीच में ही मज़ेदार मोड़ लेती है और सामने वाले का रिएक्शन पलट जाता है।",
-            f"आइडिया {round_no}B (इम्पैक्ट व रिएक्शन सीक्वेंस): मुक्के या झटके के तुरंत बाद पात्र का चेहरा/रिएक्शन बदलता है, फिर तय अंदाज़ में ज़ोरदार पंच आता है।",
-            f"आइडिया {round_no}C (सीन-दर-सीन 10–20 मिनट विस्तार): रोज़मर्रा के माहौल से शुरू होकर घटना को अलग-अलग मोड़ों और संवादों में आगे बढ़ाया जाता है।",
-        ]
+        round_no = max(1, self.revision_round + (self.turn_count // 3))
+        variant = round_no % 3
 
-        if any(k in low for k in ["गाना", "गीत", "लिरिक्स", "धुन", "सैड", "दर्द", "इमोशन"]):
-            next_question = "इस स्क्रिप्ट/आइडिया में मुख्य मोड़ इमोशनल/गीत वाला रखूँ या बीच में कोई ऐसा कॉमेडी ट्विस्ट डालूँ जो माहौल बदल दे?"
-        elif any(k in low for k in ["मुक्का", "चपटा", "रोस्ट", "कॉमेडी", "मज़ाक", "मजाक"]):
-            next_question = "रिएक्शन और पंच को किस मोड़ पर सबसे तेज़ रखना है—शुरुआत में, बीच के ट्विस्ट पर, या क्लाइमैक्स में?"
+        if variant == 1:
+            ideas = [
+                "ट्विस्ट आइडिया: शांत दिख रहा पात्र 1 पहली नजर में भोला लगता है, लेकिन बीच सीन में ऐसा पलटवार करता है कि पात्र 2 का अंदाज़ा ही गलत साबित हो जाता है।",
+                "इम्पैक्ट आइडिया: झटके या मुक्के के तुरंत बाद पात्र का रिएक्शन नाटकीय रूप से बदलता है और फिर तय अंदाज़ में तीखा कॉमेडी पंच आता है।",
+            ]
+        elif variant == 2:
+            ideas = [
+                "मोड़ आइडिया: सामान्य बातचीत अचानक एक उलटे हालात में बदलती है, जहाँ पात्र 3 की एंट्री से पूरा सीन नए ट्रैक पर चला जाता है।",
+                "सीन विस्तार आइडिया: घटना को छोटे-छोटे तगड़े सीन्स में बाँटकर 10–20 मिनट की रफ़्तार से बिल्ड-अप, ट्विस्ट और क्लाइमैक्स तैयार किया जाता है।",
+            ]
         else:
-            next_question = "इस नए आइडिया में 2–3 तय पात्रों के बीच पहला बड़ा मोड़ या रिएक्शन किस तरह का रखूँ?"
+            ideas = [
+                "असली अनुभव ट्विस्ट: रोज़मर्रा या कामकाज की किसी जानी-पहचानी स्थिति से शुरू होकर एक मज़ेदार/चौंकाने वाले मोड़ पर बात पलटती है।",
+                "रिएक्शन चेन आइडिया: एक छोटे से सवाल या हरकत से शुरू होकर तीनों तय पात्रों के रिएक्शन की चेन बनती है जो आखिर में बड़ा पंच देती है।",
+            ]
+
+        if any(k in low for k in ["गाना", "गीत", "लिरिक्स", "धुन", "सैड", "दर्द", "इमोशन", "उदास"]):
+            next_question = "इस हिस्से का मुख्य भाव गहरा इमोशनल/गीत वाला रखूँ या बीच में कोई ऐसा ट्विस्ट डालूँ जो माहौल को अचानक बदल दे?"
+        elif any(k in low for k in ["मुक्का", "चपटा", "रोस्ट", "कॉमेडी", "मज़ाक", "मजाक", "पंच"]):
+            next_question = "सबसे बड़ा रिएक्शन और पंच किस जगह रखना है—शुरुआत के हुक में, बीच के ट्विस्ट पर, या आखिर में?"
+        elif low in {"hi", "hello", "hey", "नमस्ते", "हाय", "yy"} or len(raw) <= 4:
+            next_question = "आज किस टॉपिक या कहानी पर नया एनिमेशन/स्क्रिप्ट आइडिया बनाऊँ—कॉमेडी, इमोशनल, या तगड़े ट्विस्ट वाला?"
+        else:
+            next_question = "इस कॉन्सेप्ट को 10–20 मिनट के एनिमेशन में ले जाने के लिए पहला बड़ा सीन कहाँ से शुरू करूँ?"
 
         return {
             "revision_round": round_no,
-            "topic_focus": base_topic[:120] if base_topic else "नया एनिमेशन कॉन्सेप्ट",
+            "topic_focus": base_topic[:140] if base_topic else "नया एनिमेशन कॉन्सेप्ट",
             "new_ideas": ideas,
             "follow_up_question": next_question,
         }
+
+    def answer_directly(self, prompt_text: str) -> str:
+        raw = str(prompt_text or "").strip()
+        low = raw.lower()
+        creative = self._generate_fresh_script_ideas(raw)
+        ideas = creative.get("new_ideas") or []
+        question = creative.get("follow_up_question") or "आगे इसमें क्या मोड़ या बदलाव चाहते हो?"
+
+        if not raw:
+            return f"बताओ ओम, आज किस स्क्रिप्ट या एनिमेशन पर काम करें?\nसवाल: {question}"
+
+        if low in {"hi", "hello", "hey", "नमस्ते", "हाय", "yy"} or len(raw) <= 3:
+            return (
+                f"मैं तैयार हूँ। 2–3 तय पात्रों (कपड़े, हुलिया, चेहरा, आवाज़ लॉक) और बदलते रिएक्शन्स के साथ "
+                f"नई स्क्रिप्ट व एनिमेशन आइडिया बना सकता हूँ।\n"
+                f"सवाल: {question}"
+            )
+
+        if any(w in low for w in ["क्या करना है", "क्या देना है", "कैसे", "क्यों", "कब", "कौन", "kya karna", "kaise"]):
+            return (
+                f"सीधी बात: तुम अपना आइडिया, सीन, या कोई बदलाव बताओ—मैं उसी हिसाब से नया कॉन्सेप्ट, "
+                f"पात्रों के रिएक्शन और 10–20 मिनट का सीन प्लान तैयार करूँगा।\n"
+                f"नया आइडिया: {ideas[0]}\n"
+                f"सवाल: {question}"
+            )
+
+        lines = [f"समझ गया—\"{raw[:110]}\" पर नया एनिमेशन व स्क्रिप्ट दिशा तैयार है:"]
+        for idx, idea in enumerate(ideas[:2], start=1):
+            lines.append(f"{idx}. {idea}")
+        lines.append(f"सवाल: {question}")
+        return "\n".join(lines)
 
     def _split_script(self, script_text: str) -> List[str]:
         cleaned = re.sub(r"\s+", " ", str(script_text or "").strip())

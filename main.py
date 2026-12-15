@@ -28,6 +28,13 @@ from redx_bridge import RedxBridge
 from redx_chip import RedxChip
 
 try:
+    from redx_brain import RedxBrain, CharacterLock, SceneBlock
+except Exception:
+    RedxBrain = None
+    CharacterLock = None
+    SceneBlock = None
+
+try:
     from redx_brain import RedxAllInOneBrain, CharacterIdentity
 except Exception:
     RedxAllInOneBrain = None
@@ -145,7 +152,7 @@ def _log_crash(tag="REDX", exc=None):
 
 def _normalize_hindi_text(text: str) -> str:
     t = str(text or "")
-    t = t.replace("रियलिस्टिक", "रियलिस्टिक").replace("लिपसिंक", "लिप-सिंक")
+    t = t.replace("लिपसिंक", "लिप-सिंक")
     return re.sub(r"\n{3,}", "\n\n", t)
 
 
@@ -207,7 +214,6 @@ class CastAndStyleManager:
         raw = str(text or "").strip()
         if not raw:
             return
-        # यदि यूज़र ने स्पष्ट रूप से पात्र या बदलाव का ज़िक्र किया है
         if any(k in raw.lower() for k in ("मजा नहीं", "मज़ा नहीं", "चेंज", "बदल", "नई स्क्रिप्ट", "script", "कैरेक्टर", "character")):
             self.state["revision_count"] = int(self.state.get("revision_count") or 0) + 1
         if len(raw) >= 40:
@@ -313,13 +319,35 @@ def _build_understanding_reply(intent: dict, plan_data: dict, cast_mgr: CastAndS
     )
 
 
-def _build_redx_fresh_plan(prompt_text, cast_mgr: CastAndStyleManager = None):
+def _build_redx_fresh_plan(prompt_text, cast_mgr: CastAndStyleManager = None, brain_obj=None):
     txt = str(prompt_text or "").strip()
     if not txt:
         return None
     try:
         plan_data = None
-        if RedxAnimatorPipeline is not None:
+        if brain_obj is not None and hasattr(brain_obj, "build_scene_plan"):
+            raw_plan = brain_obj.build_scene_plan(txt)
+            if isinstance(raw_plan, dict) and raw_plan.get("ok"):
+                sc_list = []
+                for item in raw_plan.get("scenes") or []:
+                    sc_list.append({
+                        "scene_id": item.get("scene_number", len(sc_list) + 1),
+                        "emotion": item.get("category", "सीन/संवाद"),
+                        "duration_ms": item.get("duration_ms", 4000),
+                        "realistic_actions": [item.get("reaction_style", "रिएक्शन व भाव")],
+                        "visual_frame_spec": {"background_mode": item.get("bgm_reaction", "सीन के अनुसार माहौल")},
+                        "audio_track_spec": {"mode": item.get("speaker_mode", "solo")},
+                    })
+                est_m = max(
+                    MIN_ANIMATION_MINUTES,
+                    min(MAX_ANIMATION_MINUTES, float(raw_plan.get("estimated_minutes") or MIN_ANIMATION_MINUTES)),
+                )
+                plan_data = {
+                    "ok": True,
+                    "estimated_minutes": est_m,
+                    "scenes": sc_list,
+                }
+        elif RedxAnimatorPipeline is not None:
             anim = RedxAnimatorPipeline()
             plan_data = anim.render_plan(txt)
         elif RedxAllInOneBrain is not None:
@@ -328,7 +356,6 @@ def _build_redx_fresh_plan(prompt_text, cast_mgr: CastAndStyleManager = None):
             plan_data = brain.think_and_plan(txt)
 
         if not (isinstance(plan_data, dict) and plan_data.get("ok")):
-            # यदि एक्सटर्नल मॉड्यूल उपलब्ध न हो या प्लान खाली हो, तब भी कम से कम एक व्यवस्थित प्लान दें
             est_m = max(MIN_ANIMATION_MINUTES, min(MAX_ANIMATION_MINUTES, max(MIN_ANIMATION_MINUTES, len(txt) // 60 or MIN_ANIMATION_MINUTES)))
             plan_data = {
                 "ok": True,
@@ -2189,6 +2216,7 @@ class RedxScreen(FloatLayout):
         self._retry_timer = None
         self._queued_job = None
         self.cast_mgr = CastAndStyleManager()
+        self.brain = RedxBrain() if callable(RedxBrain) else None
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
         self._sessions = self._load_sessions()
         self.notif = AndroidNotificationHelper()
@@ -2628,6 +2656,8 @@ class RedxScreen(FloatLayout):
         first = atts_copy[0]
         f_kind = "video" if first.get("kind") == "video" else "photo"
         f_path = first.get("path", "")
+        if f_kind == "photo" and self.brain is not None and hasattr(self.brain, "lock_photo"):
+            _safe_call(self.brain.lock_photo, f_path)
         try:
             self.bridge.set_media(
                 path=f_path, name=first.get("name", ""), kind=f_kind,
@@ -3035,10 +3065,22 @@ class RedxScreen(FloatLayout):
 
             def _worker():
                 _safe_call(self.cast_mgr.sync_from_text, brain_prompt)
+                if m_path and m_kind == "photo" and self.brain is not None and hasattr(self.brain, "lock_photo"):
+                    _safe_call(self.brain.lock_photo, m_path)
+
+                local_brain_reply = ""
+                if self.brain is not None and hasattr(self.brain, "reply"):
+                    try:
+                        cand_r = self.brain.reply(brain_prompt)
+                        if isinstance(cand_r, str) and cand_r.strip():
+                            local_brain_reply = cand_r.strip()
+                    except Exception as e:
+                        _log_crash("REDX_BRAIN_REPLY", e)
+
                 intent_info = _understand_user_intent(brain_prompt, cast_mgr=self.cast_mgr)
-                plan_obj = _safe_call(_build_redx_fresh_plan, brain_prompt, self.cast_mgr)
+                plan_obj = _safe_call(_build_redx_fresh_plan, brain_prompt, self.cast_mgr, self.brain)
                 plan_summary = _format_plan_for_chat(plan_obj, intent=intent_info) if plan_obj else ""
-                smart_reply = _build_understanding_reply(intent_info, plan_obj or {}, cast_mgr=self.cast_mgr)
+                smart_reply = local_brain_reply or _build_understanding_reply(intent_info, plan_obj or {}, cast_mgr=self.cast_mgr)
 
                 bridge_out = ""
                 try:
@@ -3056,15 +3098,14 @@ class RedxScreen(FloatLayout):
                 except Exception as e:
                     _log_crash("BRIDGE_ASK_BRAIN", e)
 
-                generic_stubs = {"redx तैयार है।", "redx तैयार है", "इनपुट मिल गया है। आगे क्या करना है?"}
-                is_generic = (not bridge_out) or (bridge_out.lower() in generic_stubs)
+                generic_stubs = {"redx तैयार है।", "redx तैयार है", "इनपुट मिल गया है। आगे क्या करना है?", "मीडिया"}
+                is_generic = (not bridge_out) or (bridge_out.strip().lower() in generic_stubs)
 
                 parts = []
-                if not is_generic and bridge_out:
-                    parts.append(bridge_out)
-                elif smart_reply:
+                if smart_reply:
                     parts.append(smart_reply)
-
+                if not is_generic and bridge_out and bridge_out not in "\n".join(parts):
+                    parts.append(bridge_out)
                 if plan_summary and plan_summary not in "\n".join(parts):
                     parts.append(plan_summary)
 
@@ -3113,7 +3154,7 @@ class RedxScreen(FloatLayout):
                 )
 
             formatted_clean = _build_explicit_command_prompt(clean) if clean else ""
-            brain_prompt = formatted_clean if formatted_clean else ("मीडिया" if has_visual else "")
+            brain_prompt = formatted_clean if formatted_clean else (f"मुख्य पात्र की फ़ोटो ({m_name}) के लिए अगला सीन तैयार करें" if has_visual else "")
             work_lbl = f"{m_name} पर काम चालू है..." if m_name else "REDX काम चालू है..."
 
             job = {

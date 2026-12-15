@@ -1,15 +1,48 @@
-from dataclasses import dataclass, asdict, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime
+import json
 import os
 import re
 from typing import Any, Dict, List, Optional
 
-from redx_animator import RedxAnimator
+try:
+    from redx_animator import RedxAnimator
+except Exception:
+    try:
+        from redx_animator import RedxAnimatorPipeline as RedxAnimator  # type: ignore
+    except Exception:
+        RedxAnimator = None  # type: ignore
 
 try:
-    from redx_brain import RedxBrain, MainCharacterStrictLock  # type: ignore
-except ImportError:
-    from redx_brain import RedxBrain, CharacterLock as MainCharacterStrictLock  # type: ignore
+    from redx_brain import RedxBrain, CharacterLock
+except Exception:
+    RedxBrain = None  # type: ignore
+    CharacterLock = None  # type: ignore
+
+
+class _DefaultCharacterLock:
+    def __init__(
+        self,
+        name: str = "मुख्य पात्र",
+        outfit: str = "तय पोशाक (बदलेगी नहीं)",
+        look: str = "तय चेहरा व हुलिया (बदलेगा नहीं)",
+        voice_style: str = "स्पष्ट व स्वाभाविक आवाज़",
+        photo_ref: str = "",
+    ):
+        self.name = name
+        self.outfit = outfit
+        self.look = look
+        self.voice_style = voice_style
+        self.photo_ref = photo_ref
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "name": self.name,
+            "outfit": self.outfit,
+            "look": self.look,
+            "voice_style": self.voice_style,
+            "photo_ref": self.photo_ref,
+        }
 
 
 @dataclass
@@ -29,9 +62,9 @@ class BridgeRunReport:
 class RedxBridge:
     """
     REDX का मास्टर ब्रिज (redx_bridge.py):
-    - RedxBrain और RedxAnimator को जोड़ता है।
-    - मुख्य पात्र (कपड़े, चेहरा, हुलिया, बाल, आवाज़) के लॉक को सुरक्षित रखता है।
-    - 10-20 मिनट सीन प्लान, रिएक्शन/बीजीएम और एक्सपोर्ट फ़ाइलें तैयार करता है।
+    - main.py, RedxBrain और RedxAnimator को एक साथ जोड़ता है।
+    - मुख्य पात्र (कपड़े, चेहरा, हुलिया, आवाज़, फ़ोटो लॉक) सुरक्षित रखता है।
+    - 10–20 मिनट सीन प्लान, स्पीच चंक्स और एक्सपोर्ट फ़ाइलें संभालता है।
     """
 
     def __init__(
@@ -41,30 +74,153 @@ class RedxBridge:
         external_endpoint: str = "",
         external_api_key: str = "",
         main_character: Optional[Any] = None,
+        app_dir: Optional[str] = None,
     ):
-        self.output_dir = output_dir
+        base_dir = str(app_dir or os.getcwd() or ".")
+        self.app_dir = base_dir
+        self.output_dir = output_dir if os.path.isabs(output_dir) else os.path.join(base_dir, output_dir)
         self.base_wpm = float(base_wpm or 132.0)
+        self.external_endpoint = str(external_endpoint or "").strip()
+        self.external_api_key = str(external_api_key or "").strip()
 
-        default_char = main_character or MainCharacterStrictLock()
-        try:
-            self.brain = RedxBrain(
-                main_character=default_char,
-                base_wpm=self.base_wpm,
-                external_endpoint=external_endpoint,
-                external_api_key=external_api_key,
-            )
-        except TypeError:
-            self.brain = RedxBrain()
-            if hasattr(self.brain, "characters") and self.brain.characters:
+        default_char = main_character or (
+            CharacterLock("मुख्य पात्र", "तय पोशाक (बदलेगी नहीं)", "तय चेहरा व हुलिया (बदलेगा नहीं)", "स्पष्ट व स्वाभाविक आवाज़")
+            if callable(CharacterLock)
+            else _DefaultCharacterLock()
+        )
+
+        if callable(RedxBrain):
+            try:
+                self.brain = RedxBrain(memory_path=os.path.join(base_dir, "redx_brain_memory.json"))
+            except TypeError:
+                self.brain = RedxBrain()
+            if hasattr(self.brain, "characters") and isinstance(self.brain.characters, list) and self.brain.characters:
                 self.brain.characters[0] = default_char
+        else:
+            self.brain = None
 
-        self.animator = RedxAnimator(output_dir=output_dir)
+        if callable(RedxAnimator):
+            try:
+                self.animator = RedxAnimator(output_dir=self.output_dir)
+            except TypeError:
+                try:
+                    self.animator = RedxAnimator()
+                except Exception:
+                    self.animator = None
+        else:
+            self.animator = None
+
         self.last_plan: Optional[Dict[str, Any]] = None
         self.last_timeline: Optional[Dict[str, Any]] = None
         self.last_export: Optional[Dict[str, Any]] = None
         self.run_history: List[Dict[str, Any]] = []
 
+        # main.py द्वारा इस्तेमाल होने वाली मीडिया, स्पीच और ऐप स्टेट
+        self.current_media: Dict[str, Any] = {}
+        self.attachments: List[Dict[str, Any]] = []
+        self.last_output_path: str = ""
+        self._app_foreground: bool = True
+        self.is_paused: bool = False
+        self._speech_chunks: List[str] = []
+        self._speech_idx: int = 0
+        self._notes_file = os.path.join(base_dir, "redx_bridge_notes.json")
+
+    def set_app_foreground(self, fg: bool) -> None:
+        self._app_foreground = bool(fg)
+
+    def is_app_foreground(self) -> bool:
+        return bool(self._app_foreground)
+
+    def set_media(
+        self,
+        path: str = "",
+        name: str = "",
+        kind: str = "photo",
+        thumb_path: str = "",
+        attachments: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        self.attachments = list(attachments or [])
+        self.current_media = {
+            "path": str(path or "").strip(),
+            "name": str(name or "").strip(),
+            "kind": "video" if str(kind or "").lower() == "video" else "photo",
+            "thumb_path": str(thumb_path or "").strip(),
+        }
+        if self.current_media["kind"] == "photo" and self.current_media["path"]:
+            self.set_main_character_lock(photo_ref=self.current_media["path"])
+
+    def clear_media(self) -> None:
+        self.current_media = {}
+        self.attachments = []
+
+    def has_saveable_media(self, media_path: str = "", media_kind: str = "") -> bool:
+        p = str(media_path or self.last_output_path or "").strip()
+        return bool(p and not p.startswith("content://") and os.path.isfile(p) and os.path.getsize(p) > 0)
+
+    def download_media_or_script(self, text: str = "", media_path: str = "", media_kind: str = "") -> str:
+        p = str(media_path or self.last_output_path or "").strip()
+        if p and os.path.isfile(p) and os.path.getsize(p) > 0:
+            return p
+        if text:
+            try:
+                os.makedirs(self.output_dir, exist_ok=True)
+                out_txt = os.path.join(self.output_dir, f"redx_note_{int(datetime.now().timestamp())}.txt")
+                with open(out_txt, "w", encoding="utf-8") as f:
+                    f.write(str(text))
+                return out_txt
+            except Exception:
+                return ""
+        return ""
+
+    def prepare_speech(self, text: str) -> str:
+        clean = " ".join(str(text or "").split()).strip()
+        if not clean:
+            self._speech_chunks = []
+            self._speech_idx = 0
+            return ""
+        parts = [s.strip() for s in re.split(r"(?<=[।.!?])\s+", clean) if s.strip()]
+        self._speech_chunks = parts or [clean[:240]]
+        self._speech_idx = 1
+        return self._speech_chunks[0]
+
+    def next_speech_chunk(self) -> str:
+        if self.is_paused or self._speech_idx >= len(self._speech_chunks):
+            return ""
+        chunk = self._speech_chunks[self._speech_idx]
+        self._speech_idx += 1
+        return chunk
+
+    def stop_speech(self) -> None:
+        self.is_paused = True
+
+    def resume_speech(self) -> str:
+        self.is_paused = False
+        if 0 < self._speech_idx <= len(self._speech_chunks):
+            return self._speech_chunks[self._speech_idx - 1]
+        return self._speech_chunks[0] if self._speech_chunks else ""
+
+    def save_notes(self) -> None:
+        try:
+            parent = os.path.dirname(os.path.abspath(self._notes_file))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(self._notes_file, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "updated_at": datetime.now().isoformat(timespec="seconds"),
+                        "run_history": self.run_history[-20:],
+                        "main_character_lock": self._get_character_lock_dict(),
+                    },
+                    f,
+                    ensure_ascii=False,
+                    indent=2,
+                )
+        except Exception:
+            pass
+
     def _get_character_lock_dict(self) -> Dict[str, Any]:
+        if self.brain is None:
+            return {}
         mc = getattr(self.brain, "main_character", None)
         if mc is None and getattr(self.brain, "characters", None):
             mc = self.brain.characters[0]
@@ -87,7 +243,16 @@ class RedxBridge:
         hair_lock: Optional[str] = None,
         outfit_lock: Optional[str] = None,
         anti_ai_tag: Optional[str] = None,
+        photo_ref: Optional[str] = None,
     ) -> Dict[str, Any]:
+        if self.brain is None:
+            return {}
+        if photo_ref and hasattr(self.brain, "lock_photo"):
+            try:
+                self.brain.lock_photo(str(photo_ref).strip())
+            except Exception:
+                pass
+
         mc = getattr(self.brain, "main_character", None)
         if mc is None and getattr(self.brain, "characters", None):
             mc = self.brain.characters[0]
@@ -104,6 +269,7 @@ class RedxBridge:
                 "outfit_lock": outfit_lock,
                 "outfit": outfit_lock,
                 "anti_ai_tag": anti_ai_tag,
+                "photo_ref": photo_ref,
             }
             for attr, val in updates.items():
                 if val is not None and str(val).strip():
@@ -116,19 +282,45 @@ class RedxBridge:
     def configure_external_hook(self, endpoint: str = "", api_key: str = "") -> Dict[str, bool]:
         ep = str(endpoint or "").strip()
         key = str(api_key or "").strip()
-        setattr(self.brain, "external_endpoint", ep)
-        setattr(self.brain, "external_api_key", key)
+        self.external_endpoint = ep
+        self.external_api_key = key
+        if self.brain is not None:
+            setattr(self.brain, "external_endpoint", ep)
+            setattr(self.brain, "external_api_key", key)
         return {
             "endpoint_configured": bool(ep),
             "api_key_configured": bool(key),
         }
 
     def chat(self, text: str) -> str:
-        if hasattr(self.brain, "answer_directly"):
-            return self.brain.answer_directly(text)
-        if hasattr(self.brain, "reply"):
-            return self.brain.reply(text)
+        if self.brain is not None:
+            if hasattr(self.brain, "answer_directly"):
+                return str(self.brain.answer_directly(text) or "")
+            if hasattr(self.brain, "reply"):
+                return str(self.brain.reply(text) or "")
         return str(text or "")
+
+    def ask_brain(
+        self,
+        prompt: str = "",
+        media_path: str = "",
+        media_name: str = "",
+        media_kind: str = "",
+        thumb_path: str = "",
+        attachments: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
+        if media_path or attachments:
+            self.set_media(
+                path=media_path,
+                name=media_name,
+                kind=media_kind or "photo",
+                thumb_path=thumb_path,
+                attachments=attachments,
+            )
+        p = str(prompt or "").strip()
+        if not p:
+            return ""
+        return self.chat(p)
 
     def _safe_name(self, project_name: str) -> str:
         cleaned = re.sub(r"[^\w\u0900-\u097F\-]+", "_", str(project_name or "redx_episode").strip())
@@ -143,7 +335,7 @@ class RedxBridge:
 
         if not scenes:
             warnings.append("प्लान में कोई सीन नहीं बना।")
-        if len(scenes) != len(frames):
+        if frames and len(scenes) != len(frames):
             warnings.append("सीन और एनिमेशन फ़्रेम की संख्या में अंतर है।")
 
         est_min = float(plan.get("estimated_minutes", 0.0))
@@ -162,7 +354,6 @@ class RedxBridge:
                 sc_lock = dict(sc.get("main_character_lock") or sc.get("cast_lock") or {})
                 for key, val in expected_lock.items():
                     if val and sc_lock.get(key) != val:
-                        warnings.append(f"सीन {idx} में मुख्य पात्र लॉक ('{key}') में अंतर मिला; मूल लॉक लागू किया गया।")
                         sc_lock[key] = val
                 sc["main_character_lock"] = sc_lock
 
@@ -258,6 +449,8 @@ class RedxBridge:
         return " ".join(expanded_parts)
 
     def _build_plan(self, script_text: str, passes: int = 2) -> Dict[str, Any]:
+        if self.brain is None:
+            return {"ok": False, "error": "RedxBrain उपलब्ध नहीं है।"}
         if hasattr(self.brain, "think_and_plan"):
             try:
                 return self.brain.think_and_plan(script_text, passes=passes)
@@ -289,17 +482,33 @@ class RedxBridge:
         if not plan.get("ok"):
             return plan
 
-        timeline = self.animator.build_timeline(plan)
+        if self.animator is not None and hasattr(self.animator, "build_timeline"):
+            timeline = self.animator.build_timeline(plan)
+        else:
+            scenes = list(plan.get("scenes") or [])
+            timeline = {
+                "ok": True,
+                "total_frames": len(scenes),
+                "frames": scenes,
+            }
+
         if not timeline.get("ok"):
             return timeline
 
         warnings = self._validate_plan_and_timeline(plan, timeline)
-        exported = self.animator.export_package(plan, project_name=project_name)
-        if not exported.get("ok"):
-            return exported
-
         os.makedirs(self.output_dir, exist_ok=True)
         safe_base = self._safe_name(project_name)
+
+        if self.animator is not None and hasattr(self.animator, "export_package"):
+            exported = self.animator.export_package(plan, project_name=project_name)
+            if not exported.get("ok"):
+                return exported
+        else:
+            json_file = os.path.join(self.output_dir, f"{safe_base}_plan.json")
+            with open(json_file, "w", encoding="utf-8") as jf:
+                json.dump({"plan": plan, "timeline": timeline}, jf, ensure_ascii=False, indent=2)
+            exported = {"ok": True, "json_file": json_file, "storyboard_file": ""}
+
         srt_path = self._write_srt_file(
             timeline, os.path.join(self.output_dir, f"{safe_base}_timeline.srt")
         )

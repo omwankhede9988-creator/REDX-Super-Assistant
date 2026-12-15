@@ -1,15 +1,17 @@
 from dataclasses import dataclass, field, asdict
+import hashlib
 import re
 from typing import Dict, List, Tuple
 
 
 @dataclass
-class CharacterIdentity:
-    name: str = "पात्र 1"
-    voice_root: str = "तय मुख्य आवाज़ (बदलाव नहीं)"
-    outfit_lock: str = "तय कपड़े व हुलिया (बदलाव नहीं)"
-    face_lock: str = "तय चेहरा व शक्ल (बदलाव नहीं)"
-    style_lock: str = "REDX मानव-शैली (कोई AI लेबल या AI लुक नहीं)"
+class MainCharacterLock:
+    name: str = "मुख्य पात्र"
+    voice_lock: str = "तय आवाज़ (हमेशा एक जैसी)"
+    look_lock: str = "तय हुलिया (हमेशा एक जैसा)"
+    hair_lock: str = "तय बाल (हमेशा एक जैसे)"
+    outfit_lock: str = "तय कपड़े (हमेशा एक जैसे)"
+    style_lock: str = "मानव-शैली (कोई AI लेबल या AI लुक नहीं)"
 
 
 @dataclass
@@ -30,50 +32,36 @@ class ScenePlan:
     emotion: str
     intensity: str
     script_segment: str
-    reaction_mode: str = "natural_expression"
+    reaction_mode: str = "varied_reaction"
     voice_shifts: List[Dict[str, object]] = field(default_factory=list)
     audio_decision: Dict[str, object] = field(default_factory=dict)
     visual_and_bg: Dict[str, object] = field(default_factory=dict)
     action_cues: List[str] = field(default_factory=list)
-    character_lock: Dict[str, str] = field(default_factory=dict)
+    main_character_lock: Dict[str, str] = field(default_factory=dict)
 
 
-class RedxAllInOneBrain:
+class RedxBrain:
     """
-    REDX का अपना 100% ऑफ़लाइन दिमाग (बिना किसी बाहरी API के)।
-    - बातचीत की याददाश्त (memory) के साथ हर बार नया आइडिया/जवाब/सवाल बनाता है।
-    - सामान्य बातचीत और स्क्रिप्ट/सीन प्लान को अलग रखता है।
-    - 2-3 तय पात्रों (कपड़े, हुलिया, चेहरा, आवाज़ लॉक) व रिएक्शन और 10-20 मिनट प्लान संभालता है।
+    REDX का ऑफ़लाइन दिमाग (बाहरी मॉडल/एंडपॉइंट हुक के साथ खुला)।
+    - सिर्फ़ मुख्य पात्र (आवाज़, हुलिया, बाल, कपड़े) लॉक रखता है।
+    - इनपुट के शब्दों और टर्न के हिसाब से रिएक्शन वेरिएशन व सवाल बनाता है।
     """
 
-    def __init__(self, identity: CharacterIdentity | None = None, base_wpm: float = 132.0):
+    def __init__(
+        self,
+        main_character: MainCharacterLock | None = None,
+        base_wpm: float = 132.0,
+        external_endpoint: str = "",
+        external_api_key: str = "",
+    ):
         self.base_wpm = max(75.0, float(base_wpm))
-        self.cast: List[CharacterIdentity] = [
-            identity
-            or CharacterIdentity(
-                name="पात्र 1 (मुख्य)",
-                voice_root="तय आवाज़ 1 (एक जैसी)",
-                outfit_lock="तय कपड़े व हुलिया 1 (एक जैसा)",
-                face_lock="तय चेहरा 1 (रिएक्शन बदलेंगे, शक्ल वही)",
-            ),
-            CharacterIdentity(
-                name="पात्र 2 (साथी/प्रतिद्वंद्वी)",
-                voice_root="तय आवाज़ 2 (एक जैसी)",
-                outfit_lock="तय कपड़े व हुलिया 2 (एक जैसा)",
-                face_lock="तय चेहरा 2 (रिएक्शन बदलेंगे, शक्ल वही)",
-            ),
-            CharacterIdentity(
-                name="पात्र 3 (ट्विस्ट/रिएक्शन)",
-                voice_root="तय आवाज़ 3 (एक जैसी)",
-                outfit_lock="तय कपड़े व हुलिया 3 (एक जैसा)",
-                face_lock="तय चेहरा 3 (रिएक्शन बदलेंगे, शक्ल वही)",
-            ),
-        ]
-        self.identity = self.cast[0]
-        self.last_script_text: str = ""
+        self.main_character = main_character or MainCharacterLock()
+        self.external_endpoint = external_endpoint.strip()
+        self.external_api_key = external_api_key.strip()
         self.memory_history: List[str] = []
-        self.revision_round: int = 0
+        self.last_script_text: str = ""
         self.turn_count: int = 0
+        self.last_question: str = ""
 
     @staticmethod
     def _format_tc(ms: int) -> str:
@@ -84,129 +72,96 @@ class RedxAllInOneBrain:
 
     def _remember(self, text: str) -> None:
         cleaned = re.sub(r"\s+", " ", str(text or "").strip())
-        if not cleaned:
-            return
-        self.memory_history.append(cleaned[:240])
-        if len(self.memory_history) > 12:
+        if cleaned:
+            self.memory_history.append(cleaned[:220])
             self.memory_history = self.memory_history[-12:]
 
-    def _detect_reaction_mode(self, text: str, emotion: str) -> str:
-        low = text.lower()
-        if any(k in low for k in ["मुक्का", "चपटा", "पिचक", "टूट", "धक्का", "मार", "punch", "flat", "hit"]):
-            return "flatten_impact_and_recover"
-        if "फ़नी" in emotion or any(k in low for k in ["मज़ाक", "मजाक", "कॉमेडी", "हंसी", "पलट", "twist"]):
-            return "comedy_snap_reaction"
-        if "तीव्र" in emotion or any(k in low for k in ["गुस्सा", "गुस्से", "खतरनाक", "रोस्ट"]):
-            return "intense_flare_reaction"
-        if "सैड" in emotion or any(k in low for k in ["दर्द", "दुख", "उदास", "आंसू"]):
-            return "emotional_drop_reaction"
-        return "natural_expressive_reaction"
+    def _pick_varied(self, options: List[str], seed_text: str) -> str:
+        digest = int(hashlib.md5(f"{self.turn_count}:{seed_text}".encode("utf-8")).hexdigest(), 16)
+        choice = options[digest % len(options)]
+        if choice == self.last_question and len(options) > 1:
+            choice = options[(digest + 1) % len(options)]
+        self.last_question = choice
+        return choice
 
-    def _build_dynamic_question(self, raw: str, low: str, round_no: int) -> str:
-        prev_hint = self.memory_history[-2] if len(self.memory_history) >= 2 else ""
-        if low in {"hi", "hello", "hey", "नमस्ते", "हाय", "yy"} or len(raw) <= 3:
-            questions = [
-                "आज किस चीज़ पर दिमाग चलाना है—कोई नई स्क्रिप्ट, एनिमेशन का ट्विस्ट, या किसी सीन को पलटना है?",
-                "अभी किस मूड का सीन या आइडिया बनाना है—ज़ोरदार कॉमेडी पंच, गहरा इमोशन, या अचानक पलटने वाला मोड़?",
-                "शुरुआत किस बात से करें—किसी असली अनुभव की कहानी से या सीधा किसी तगड़े रिएक्शन सीन से?",
+    def _extract_focus_phrase(self, text: str) -> str:
+        words = [w for w in re.findall(r"[\w\u0900-\u097F]+", text) if len(w) > 1]
+        if not words:
+            return "यह सीन"
+        return " ".join(words[-4:])
+
+    def _build_dynamic_question(self, raw: str, low: str) -> str:
+        focus = self._extract_focus_phrase(raw)
+        prev = self.memory_history[-2] if len(self.memory_history) >= 2 else ""
+
+        if any(k in low for k in ["सैड", "दुख", "उदास", "दर्द", "रोना", "इमोशन"]):
+            opts = [
+                f"\"{focus}\" वाले भाव को शांत रखकर आगे ले जाना है या बीच में कोई ऐसा पल लाना है जो माहौल बदल दे?",
+                f"इस उदासी या दर्द के बीच मुख्य पात्र का अगला रिएक्शन धीमा रखें या अचानक किसी बात पर चौंका दें?",
             ]
-            return questions[(round_no + self.turn_count) % len(questions)]
+            return self._pick_varied(opts, raw)
 
-        if any(k in low for k in ["गाना", "गीत", "लिरिक्स", "धुन", "सैड", "दर्द", "इमोशन", "उदास"]):
-            return "इस भाव को आखिर तक गहरा ही रखना है या बीच में कोई ऐसा मोड़ लाना है जो माहौल को अचानक बदल दे?"
+        if any(k in low for k in ["हंसी", "मज़ाक", "मजाक", "कॉमेडी", "फ़नी", "पंच", "मुक्का", "चपटा"]):
+            opts = [
+                f"\"{focus}\" के तुरंत बाद पंच कहाँ मारना है—उसी पल में या थोड़ा रुककर पलटाव के साथ?",
+                f"इस मज़ाक या झटके के बाद सामने वाले का उल्टा रिएक्शन किस तरह मोड़ें?",
+            ]
+            return self._pick_varied(opts, raw)
 
-        if any(k in low for k in ["मुक्का", "चपटा", "रोस्ट", "कॉमेडी", "मज़ाक", "मजाक", "पंच", "रिएक्शन"]):
-            return "सबसे बड़ा रिएक्शन और पंच किस पल पर रखना है—शुरुआत के हुक में, बीच के पलटाव में, या सीन के आखिर में?"
+        if any(k in low for k in ["स्क्रिप्ट", "सीन", "एनिमेशन", "बनाओ", "आइडिया", "मोड़", "ट्विस्ट"]):
+            opts = [
+                f"\"{focus}\" को 10–20 मिनट के फ़्लो में ले जाने के लिए अगला सीन कहाँ जोड़ें?",
+                f"इस हिस्से के बाद मुख्य पात्र किस नए हालात या चुनौती में कदम रखे?",
+            ]
+            return self._pick_varied(opts, raw)
 
-        if prev_hint and len(prev_hint) > 12:
-            short_prev = prev_prev = prev_hint[:45]
-            return f"पिछली बात (\"{short_prev}\") को आगे बढ़ाते हुए इस हिस्से में पहला बड़ा बदलाव या मोड़ कहाँ डालें?"
+        if prev and prev != raw:
+            opts = [
+                f"\"{focus}\" वाली बात को आगे बढ़ाते हुए इसमें कौन-सा नया मोड़ जोड़ना चाहते हो?",
+                f"इस लाइन के बाद अगला कदम क्या रखें—संवाद आगे बढ़ाएँ या सीधा एक्शन/रिएक्शन लाएँ?",
+            ]
+            return self._pick_varied(opts, raw + prev)
 
-        return "इस आइडिया को 10–20 मिनट के एनिमेशन तक ले जाने के लिए पहला सीन कहाँ से शुरू करें?"
+        opts = [
+            f"\"{focus}\" पर आगे किस दिशा में बढ़ना है—कहानी का अगला मोड़ क्या हो?",
+            f"इस बात को आगे ले जाते हुए अगला सीन किस भाव या घटना से शुरू करें?",
+        ]
+        return self._pick_varied(opts, raw)
 
-    def _generate_fresh_script_ideas(self, prompt_text: str) -> Dict[str, object]:
+    def _detect_reaction_mode(self, text: str, emotion: str, idx: int) -> str:
+        low = text.lower()
+        if any(k in low for k in ["मुक्का", "चपटा", "पिचक", "टूट", "धक्का", "मार"]):
+            modes = ["impact_snap_1", "impact_snap_2", "impact_snap_3"]
+        elif "फ़नी" in emotion or any(k in low for k in ["मज़ाक", "मजाक", "कॉमेडी", "हंसी", "पंच"]):
+            modes = ["comedy_beat_a", "comedy_beat_b", "comedy_beat_c"]
+        elif "तीव्र" in emotion or any(k in low for k in ["गुस्सा", "गुस्से", "खतरनाक"]):
+            modes = ["intense_shift_a", "intense_shift_b", "intense_shift_c"]
+        elif "सैड" in emotion or any(k in low for k in ["दर्द", "दुख", "उदास", "आंसू"]):
+            modes = ["sad_wave_a", "sad_wave_b", "sad_wave_c"]
+        else:
+            modes = ["natural_beat_a", "natural_beat_b", "natural_beat_c"]
+        return modes[(idx + self.turn_count) % len(modes)]
+
+    def answer_directly(self, prompt_text: str) -> str:
         raw = str(prompt_text or "").strip()
         low = raw.lower()
         self.turn_count += 1
         self._remember(raw)
 
-        is_change_req = any(
-            k in low
-            for k in [
-                "मजा नहीं", "मज़ा नहीं", "चेंज", "बदल", "नई स्क्रिप्ट", "खुद से",
-                "आइडिया", "नया", "twist", "change", "new", "बोर", "बेस्ट",
-            ]
-        )
-        if is_change_req:
-            self.revision_round += 1
+        if not raw:
+            q = self._build_dynamic_question("नया सीन", "सीन")
+            return f"बताओ, किस सीन या स्क्रिप्ट पर आगे बढ़ना है?\n{q}"
 
-        base_topic = self.last_script_text if (is_change_req and self.last_script_text and len(raw) < 75) else raw
+        if low in {"hi", "hello", "hey", "नमस्ते", "हाय", "yy"} or len(raw) <= 3:
+            q = self._build_dynamic_question(raw, low)
+            return f"मैं तैयार हूँ—मुख्य पात्र लॉक है और जवाब/सीन तुम्हारे इनपुट के हिसाब से ढलेंगे।\n{q}"
+
         if len(raw) >= 25:
             self.last_script_text = raw[:1800]
 
-        round_no = max(1, self.revision_round + (self.turn_count // 2))
-        variant = round_no % 4
-
-        if variant == 1:
-            ideas = [
-                "पलटाव आइडिया: जो पात्र सबसे शांत और सीधा दिखता है, वह बीच सीन में ऐसा जवाब या हरकत करता है कि सामने वाले का पूरा अंदाज़ा उलट जाता है।",
-                "रिएक्शन आइडिया: झटके या मुक्के के तुरंत बाद पात्र का चेहरा/रिएक्शन नाटकीय रूप से बदलता है और फिर तय अंदाज़ में तीखा पंच लगता है।",
-            ]
-        elif variant == 2:
-            ideas = [
-                "मोड़ आइडिया: सामान्य सी दिखने वाली बातचीत अचानक एक नए हालात में मुड़ती है, जहाँ तीसरे पात्र की एंट्री से खेल बदल जाता है।",
-                "सीन विस्तार आइडिया: कहानी को छोटे-छोटे असरदार सीन्स में जोड़कर 10–20 मिनट की टाइमलाइन के हिसाब से बिल्ड-अप, ट्विस्ट और क्लाइमैक्स तैयार किया जाता है।",
-            ]
-        elif variant == 3:
-            ideas = [
-                "असली अनुभव ट्विस्ट: रोज़मर्रा या कामकाज की जानी-पहचानी स्थिति से शुरू होकर एक चौंकाने वाले मोड़ पर बात पलटती है।",
-                "रिएक्शन चेन आइडिया: एक छोटे से सवाल या हरकत से शुरू होकर तय पात्रों के रिएक्शन की चेन बनती है जो आखिर में बड़ा पंच देती है।",
-            ]
-        else:
-            ideas = [
-                "उल्टा दांव आइडिया: सामने वाला जिसे कमज़ोर या आसान समझता है, वही सबसे पहले बाज़ी पलटता है और रिएक्शन की नई लहर शुरू होती है।",
-                "पेस और पंच आइडिया: धीमे संवाद के बीच अचानक तेज़ कट और रिएक्शन लाकर सीन की पकड़ मज़बूत रखी जाती है।",
-            ]
-
-        next_question = self._build_dynamic_question(raw, low, round_no)
-
-        return {
-            "revision_round": round_no,
-            "topic_focus": base_topic[:140] if base_topic else "नया एनिमेशन कॉन्सेप्ट",
-            "new_ideas": ideas,
-            "follow_up_question": next_question,
-        }
-
-    def answer_directly(self, prompt_text: str) -> str:
-        raw = str(prompt_text or "").strip()
-        low = raw.lower()
-        creative = self._generate_fresh_script_ideas(raw)
-        ideas = creative.get("new_ideas") or []
-        question = creative.get("follow_up_question") or "आगे इसमें क्या मोड़ या बदलाव चाहते हो?"
-
-        if not raw:
-            return f"बताओ ओम, आज किस स्क्रिप्ट या एनिमेशन पर काम करें?\nसवाल: {question}"
-
-        if low in {"hi", "hello", "hey", "नमस्ते", "हाय", "yy"} or len(raw) <= 3:
-            return (
-                f"मैं तैयार हूँ। बिना किसी बाहरी API के, अपने ही दिमाग से—2–3 तय पात्रों (कपड़े, हुलिया, चेहरा, आवाज़ लॉक), "
-                f"बदलते रिएक्शन्स और 10–20 मिनट के सीन प्लान के साथ काम कर सकता हूँ।\n"
-                f"सवाल: {question}"
-            )
-
-        if any(w in low for w in ["क्या करना है", "क्या देना है", "कैसे", "क्यों", "कब", "कौन", "kya karna", "kaise"]):
-            return (
-                f"सीधी बात: तुम अपना आइडिया, सीन, या कोई बदलाव बताओ—मैं उसी हिसाब से नया कॉन्सेप्ट, "
-                f"पात्रों के रिएक्शन और 10–20 मिनट का सीन प्लान तैयार करूँगा।\n"
-                f"नया आइडिया: {ideas[0]}\n"
-                f"सवाल: {question}"
-            )
-
-        lines = [f"समझ गया—\"{raw[:110]}\" पर नया एनिमेशन व स्क्रिप्ट दिशा तैयार है:"]
-        for idx, idea in enumerate(ideas[:2], start=1):
-            lines.append(f"{idx}. {idea}")
-        lines.append(f"सवाल: {question}")
-        return "\n".join(lines)
+        q = self._build_dynamic_question(raw, low)
+        focus = self._extract_focus_phrase(raw)
+        return f"\"{focus}\" के हिसाब से आगे का मोड़ और रिएक्शन तैयार किया जा सकता है।\n{q}"
 
     def _split_script(self, script_text: str) -> List[str]:
         cleaned = re.sub(r"\s+", " ", str(script_text or "").strip())
@@ -234,11 +189,11 @@ class RedxAllInOneBrain:
             return "गाना / रिदम", "उच्च", 124.0
         if any(k in low for k in ["आंसू", "रोना", "दुख", "दर्द", "अकेला", "उदास", "याद", "धोखा", "चोट"]):
             return "सैड / गहरा इमोशन", "गहरा", 108.0
-        if any(k in low for k in ["प्यार", "मोहब्बत", "इश्क़", "लव", "दिल", "वादा", "नज़दीक"]):
+        if any(k in low for k in ["प्यार", "मोहब्बत", "इश्क़", "लव", "दिल", "वादा"]):
             return "लव स्टोरी / नर्म भाव", "मध्यम-नर्म", 118.0
-        if any(k in low for k in ["मज़ाक", "मजाक", "हंसी", "कॉमेडी", "फ़नी", "चुटकुला", "पागल", "पंच", "खिल्ली"]):
+        if any(k in low for k in ["मज़ाक", "मजाक", "हंसी", "कॉमेडी", "फ़नी", "चुटकुला", "पंच", "खिल्ली"]):
             return "फ़नी / कॉमेडी", "तेज़-चंचल", 148.0
-        if any(k in low for k in ["गुस्सा", "गुस्से", "झल्लाहट", "तल्ख़", "क्यों", "बर्दाश्त", "खतरनाक", "मुक्का", "चपटा"]):
+        if any(k in low for k in ["गुस्सा", "गुस्से", "झल्लाहट", "तल्ख़", "खतरनाक", "मुक्का", "चपटा"]):
             return "तीव्र / तल्ख़ भाव", "तेज़-सख्त", 138.0
         return "शांत / सहज संवाद", "सामान्य", self.base_wpm
 
@@ -255,26 +210,23 @@ class RedxAllInOneBrain:
                 continue
             low = seg.lower()
             tone_key = "steady"
-            tone_label = "तय आवाज़ का सहज तेवर"
+            tone_label = "तय मुख्य आवाज़ का सहज तेवर"
 
             if any(k in low for k in ["कैसे बोलूं", "अब मैं", "हे!", "अरे!", "क्या!", "पलट", "अचानक"]):
                 tone_key = "flip_twist"
-                tone_label = "अचानक पलटने वाला / चौंकाने वाला तेवर"
-            elif any(k in low for k in ["गुस्सा", "क्यों", "नहीं", "खतरनाक", "बंद", "सुनो", "मुक्का"]) or "!" in seg:
+                tone_label = "अचानक पलटने वाला तेवर"
+            elif any(k in low for k in ["गुस्सा", "क्यों", "नहीं", "खतरनाक", "मुक्का"]) or "!" in seg:
                 tone_key = "loud"
-                tone_label = "ज़ोरदार / कड़क आवाज़"
+                tone_label = "ज़ोरदार / कड़क तेवर"
             elif any(k in low for k in ["धीमे", "धीरे", "आंसू", "दर्द", "अकेला", "याद", "दिल"]):
                 tone_key = "soft_slow"
-                tone_label = "धीमी / दबी हुई भावुक आवाज़"
-            elif any(k in low for k in ["प्यार", "इश्क़", "लव", "नर्म", "सॉफ्ट", "मीठा"]):
+                tone_label = "धीमी / भावुक आवाज़"
+            elif any(k in low for k in ["प्यार", "इश्क़", "लव", "नर्म", "मीठा"]):
                 tone_key = "tender"
-                tone_label = "नर्म / रोमांटिक आवाज़"
-            elif any(k in low for k in ["मज़ाक", "मजाक", "हंसी", "फ़नी", "कॉमेडी", "चुटकुला", "मज़ा", "चपटा"]):
+                tone_label = "नर्म / सहज आवाज़"
+            elif any(k in low for k in ["मज़ाक", "मजाक", "हंसी", "फ़नी", "कॉमेडी", "पंच", "चपटा"]):
                 tone_key = "comedy"
-                tone_label = "कॉमेडी / पंच वाली आवाज़"
-            elif any(k in low for k in ["रफ़", "सड़क", "अकड़", "जो होगा", "सीधा"]):
-                tone_key = "rough"
-                tone_label = "रफ़ / बेपरवाह आवाज़"
+                tone_label = "पंच / मज़ाकिया तेवर"
 
             shifts.append(
                 VoiceShift(
@@ -291,7 +243,7 @@ class RedxAllInOneBrain:
                 VoiceShift(
                     at_ms=start_ms,
                     tone_key="steady",
-                    tone_label="तय आवाज़ का सहज तेवर",
+                    tone_label="तय मुख्य आवाज़ का सहज तेवर",
                     trigger_phrase=text[:60],
                 )
             )
@@ -300,88 +252,70 @@ class RedxAllInOneBrain:
     def _decide_audio_need(self, text: str, emotion: str) -> Dict[str, object]:
         low = text.lower()
         need_song = "गाना" in emotion or any(k in low for k in ["गाना", "गीत", "लिरिक्स", "धुन"])
-        need_punch = any(k in low for k in ["पंच", "दांत टूटे", "दांत टूट", "टूट", "धक्का", "चोट", "मुक्का", "चपटा", "अरे!", "हे!"])
-        need_bgm = need_song or need_punch or any(
-            k in emotion for k in ["सैड", "लव स्टोरी", "फ़नी", "तीव्र"]
-        )
+        need_punch = any(k in low for k in ["पंच", "टूट", "धक्का", "चोट", "मुक्का", "चपटा", "अरे!", "हे!"])
+        need_bgm = need_song or need_punch or any(k in emotion for k in ["सैड", "लव स्टोरी", "फ़नी", "तीव्र"])
 
         if need_song:
-            mode = "song_track"
-            reason = "गाने/लिरिक्स का पल — मुख्य गाना व बीट तालमेल ज़रूरी"
-        elif "सैड" in emotion:
-            mode = "sad_bgm_soft"
-            reason = "गहरा सैड भाव — धीमा सैड BGM संवाद से नीचे"
-        elif "लव स्टोरी" in emotion:
-            mode = "love_bgm_tender"
-            reason = "लव/रोमांटिक पल — नर्म बैकग्राउंड धुन"
-        elif "फ़नी" in emotion:
-            mode = "comedy_cue_light"
-            reason = "कॉमेडी/पंच पल — हल्का साउंड-क्यू व टाइमिंग"
-        elif "तीव्र" in emotion or need_punch:
-            mode = "tense_punch_cue"
-            reason = "तीव्र मोड़/पंच — सटीक इम्पैक्ट क्यू"
-        else:
-            mode = "clean_voice_only"
-            reason = "शांत/सामान्य संवाद — बिना BGM/गाने ठूंसे साफ़ आवाज़"
-
-        return {
-            "mode": mode,
-            "bgm_enabled": bool(need_bgm),
-            "song_enabled": bool(need_song),
-            "punch_cue": bool(need_punch),
-            "reason": reason,
-        }
+            return {"mode": "song_track", "bgm_enabled": True, "song_enabled": True, "punch_cue": need_punch}
+        if "सैड" in emotion:
+            return {"mode": "sad_bgm_soft", "bgm_enabled": True, "song_enabled": False, "punch_cue": need_punch}
+        if "लव स्टोरी" in emotion:
+            return {"mode": "love_bgm_tender", "bgm_enabled": True, "song_enabled": False, "punch_cue": need_punch}
+        if "फ़नी" in emotion:
+            return {"mode": "comedy_cue_light", "bgm_enabled": True, "song_enabled": False, "punch_cue": True}
+        if "तीव्र" in emotion or need_punch:
+            return {"mode": "tense_punch_cue", "bgm_enabled": True, "song_enabled": False, "punch_cue": True}
+        return {"mode": "clean_voice_only", "bgm_enabled": False, "song_enabled": False, "punch_cue": False}
 
     def _decide_actions_and_bg(self, text: str, emotion: str, duration_ms: int) -> Tuple[List[str], Dict[str, object]]:
         low = text.lower()
-        actions: List[str] = ["तय पात्रों के चेहरे के भाव व लिप-सिंक (शक्ल/कपड़े/आवाज़ वही)"]
+        actions: List[str] = ["मुख्य पात्र की आवाज़, हुलिया, बाल व कपड़े लॉक रखते हुए लिप-सिंक व भाव"]
 
-        if any(k in low for k in ["मुक्का", "चपटा", "पिचक", "टूट", "punch", "flat"]):
-            actions.append("चेहरे पर रिएक्शन (चपटा होना/झटका/रिकवरी) — पात्र की पहचान वही")
-        if any(k in low for k in ["पानी पिए", "पानी पी", "गिलास", "पीता", "पीती"]):
-            actions.append("पानी पीने की हरकत (गिलास उठाना, घूँट, गले की हलचल)")
-        if any(k in low for k in ["खाना खाए", "खाना खा", "रोटी", "निवाला", "चबा"]):
-            actions.append("खाना खाने की हरकत (निवाला, चबाने की गति, मुद्रा)")
-        if any(k in low for k in ["पंखा", "पंखे", "कमरा", "गर्मी"]):
-            actions.append("कमरे का माहौल व पंखे की गति")
+        if any(k in low for k in ["मुक्का", "चपटा", "पिचक", "टूट"]):
+            actions.append("इम्पैक्ट/रिएक्शन बदलाव — मुख्य पात्र की पहचान वही")
+        if any(k in low for k in ["पानी पिए", "पानी पी", "गिलास"]):
+            actions.append("पानी पीने की स्वाभाविक हरकत")
+        if any(k in low for k in ["खाना खाए", "खाना खा", "रोटी", "निवाला"]):
+            actions.append("खाना खाने की स्वाभाविक हरकत")
         if any(k in low for k in ["चल", "दौड़", "जा", "आ", "उठ", "बैठ"]):
-            actions.append("शरीर की स्वाभाविक चाल व मुद्रा परिवर्तन")
+            actions.append("शरीर की चाल व मुद्रा में बदलाव")
 
         if "गाना" in emotion:
-            bg_type = "गाने के बोल व बीट के हिसाब से बदलता बैकग्राउंड/पेज"
-            transition = "बीट/लाइन मोड़ पर तालमेल के साथ बदलाव"
+            bg_type = "गाने के बोल व बीट के हिसाब से बदलता सीन/बैकग्राउंड"
+            transition = "बीट व लाइन मोड़ के साथ"
         elif "सैड" in emotion or "लव स्टोरी" in emotion:
-            bg_type = "भावना के अनुरूप गहरा या नर्म माहौल वाला बैकग्राउंड"
-            transition = "धीमा व स्मूथ बदलाव"
+            bg_type = "भाव के अनुसार गहरा या नर्म माहौल"
+            transition = "धीमा बदलाव"
         elif "फ़नी" in emotion:
-            bg_type = "कॉमेडी पंच के मुताबिक सक्रिय बैकग्राउंड/रिएक्शन फ्रेम"
-            transition = "पंच टाइमिंग पर सटीक कट"
+            bg_type = "पंच व रिएक्शन टाइमिंग के अनुसार सीन"
+            transition = "टाइमिंग कट"
         else:
-            bg_type = "कहानी के माहौल के अनुरूप स्थिर/प्राकृतिक बैकग्राउंड"
-            transition = "तभी बदलें जब सीन या स्थान का अर्थ बदले"
+            bg_type = "कहानी के संदर्भ के अनुसार बैकग्राउंड"
+            transition = "सीन/स्थान बदलने पर ही बदलाव"
 
-        visual_bg = {
+        return actions, {
             "background_mode": bg_type,
             "transition_rule": transition,
             "page_duration_ms": duration_ms,
             "page_duration_sec": round(duration_ms / 1000.0, 2),
         }
-        return actions, visual_bg
 
     def think_and_plan(self, script_text: str) -> Dict[str, object]:
         chunks = self._split_script(script_text)
         if not chunks:
             return {"ok": False, "error": "स्क्रिप्ट खाली है।", "scenes": []}
 
-        creative = self._generate_fresh_script_ideas(script_text)
+        self.turn_count += 1
+        self._remember(script_text)
+        self.last_script_text = str(script_text).strip()[:1800]
+
         scenes: List[ScenePlan] = []
         cursor_ms = 0
-        lock_dict = asdict(self.identity)
-        cast_dicts = [asdict(c) for c in self.cast[:3]]
+        lock_dict = asdict(self.main_character)
 
         for idx, seg in enumerate(chunks, start=1):
             emotion, intensity, wpm = self._detect_emotion_and_pace(seg)
-            reaction_mode = self._detect_reaction_mode(seg, emotion)
+            reaction_mode = self._detect_reaction_mode(seg, emotion, idx)
             words = max(1, len(seg.split()))
             dur_ms = max(3200, int(round((words / wpm) * 60_000)))
             end_ms = cursor_ms + dur_ms
@@ -405,18 +339,16 @@ class RedxAllInOneBrain:
                     audio_decision=audio_dec,
                     visual_and_bg=bg_info,
                     action_cues=actions,
-                    character_lock=dict(lock_dict),
+                    main_character_lock=dict(lock_dict),
                 )
             )
             cursor_ms = end_ms
 
         for i in range(1, len(scenes)):
             if scenes[i].start_ms != scenes[i - 1].end_ms:
-                return {
-                    "ok": False,
-                    "error": f"सीन {scenes[i].scene_id} पर टाइमकोड निरंतरता टूटी है।",
-                    "scenes": [],
-                }
+                return {"ok": False, "error": "टाइमकोड निरंतरता टूटी है।", "scenes": []}
+
+        next_q = self._build_dynamic_question(script_text, str(script_text).lower())
 
         return {
             "ok": True,
@@ -425,9 +357,7 @@ class RedxAllInOneBrain:
             "total_duration_ms": cursor_ms,
             "estimated_minutes": round(cursor_ms / 60_000.0, 2),
             "target_minutes_range": [10, 20],
-            "character_lock": lock_dict,
-            "main_cast": cast_dicts,
-            "creative_direction": creative,
-            "follow_up_question": creative["follow_up_question"],
+            "main_character_lock": lock_dict,
+            "follow_up_question": next_q,
             "scenes": [asdict(s) for s in scenes],
         }

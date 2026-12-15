@@ -96,7 +96,7 @@ MIN_ANIMATION_MINUTES = 10
 MAX_ANIMATION_MINUTES = 20
 MAX_MAIN_CHARACTERS = 3
 
-Window.clearcolor = (0.042, 0.046, 0.060, 1)
+Window.clearcolor = (0.020, 0.022, 0.030, 1)
 Window.softinput_mode = "pan"
 
 
@@ -177,7 +177,8 @@ def _normalize_hindi_text(text: str) -> str:
 
 class CastAndStyleManager:
     """
-    2-3 मुख्य पात्रों की तय पहचान (कपड़े, हुलिया, चेहरा, आवाज़) और बदलते रिएक्शन को संभालता है।
+    मुख्य पात्रों (1-3) की तय पहचान (कपड़े, हुलिया, चेहरा, आवाज़, लॉक फ़ोटो)
+    और बदलते रिएक्शन/बैकग्राउंड/मूड नियमों को संभालता है।
     """
     def __init__(self, file_path=None):
         self.file_path = file_path or os.path.join(_app_dir(), "redx_cast_lock.json")
@@ -192,6 +193,7 @@ class CastAndStyleManager:
                     "outfit": "तय पोशाक (बदलेगी नहीं)",
                     "look": "तय हुलिया व चेहरा (बदलेगा नहीं)",
                     "voice": "तय आवाज़ व पिच (बदलेगी नहीं)",
+                    "photo_ref": "",
                 },
                 {
                     "slot": 2,
@@ -199,11 +201,13 @@ class CastAndStyleManager:
                     "outfit": "तय पोशाक (बदलेगी नहीं)",
                     "look": "तय हुलिया व चेहरा (बदलेगा नहीं)",
                     "voice": "तय आवाज़ व पिच (बदलेगी नहीं)",
+                    "photo_ref": "",
                 },
             ],
             "reaction_rules": [
                 "मुक्का या टक्कर लगने पर चेहरा पिचकना/चपटा होना, आँखें बाहर आना और तुरंत रिकवरी",
-                "गुस्से, हैरानी, कॉमेडी और इमोशन के हिसाब से चेहरे व शरीर के भाव बदलना",
+                "बालों का लहराना/हाथ फेरना और गुस्से, हैरानी, कॉमेडी व इमोशन के हिसाब से भाव बदलना",
+                "ख्यालों/सपनों में बैकग्राउंड का शिफ़्ट और मूड के अनुसार आवाज़ की पिच व स्पीड बदलना",
             ],
             "last_script": "",
             "revision_count": 0,
@@ -229,6 +233,15 @@ class CastAndStyleManager:
         except Exception as e:
             _log_crash("SAVE_CAST_STATE", e)
 
+    def lock_primary_photo(self, photo_ref: str):
+        ref = str(photo_ref or "").strip()
+        if not ref:
+            return
+        cast = self.state.get("locked_cast") or []
+        if cast:
+            cast[0]["photo_ref"] = ref
+            self.save()
+
     def sync_from_text(self, text: str):
         raw = str(text or "").strip()
         if not raw:
@@ -238,6 +251,24 @@ class CastAndStyleManager:
         if len(raw) >= 40:
             self.state["last_script"] = raw[:2000]
         self.save()
+
+
+def _load_remote_scene_plan_if_available():
+    """
+    GitHub / रिमोट वर्कफ़्लो से आए redx_scene_plan.json या redx_latest_plan.json को पढ़ता है।
+    """
+    for fname in ("redx_scene_plan.json", "redx_latest_plan.json"):
+        for base_d in (_app_dir(), os.getcwd(), "."):
+            fp = os.path.join(base_d, fname)
+            try:
+                if os.path.isfile(fp) and os.path.getsize(fp) > 0:
+                    with open(fp, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, dict) and (data.get("scenes") or data.get("beats") or data.get("packages")):
+                        return data
+            except Exception:
+                pass
+    return None
 
 
 def _understand_user_intent(prompt_text: str, cast_mgr: CastAndStyleManager = None) -> dict:
@@ -284,8 +315,8 @@ def _understand_user_intent(prompt_text: str, cast_mgr: CastAndStyleManager = No
     actions = []
     if any(w in low for w in ("मुक्का", "चपटा", "झटका", "punch", "flat", "hit")):
         actions.append("चेहरे का रिएक्शन (चपटा होना/झटका)")
-    if any(w in low for w in ("पानी", "गिलास", "खाना", "निवाला", "पंखा", "हवा")):
-        actions.append("माहौल व हरकतें")
+    if any(w in low for w in ("पानी", "गिलास", "खाना", "निवाला", "पंखा", "हवा", "बाल")):
+        actions.append("बालों/हाथ की हरकत व माहौल शिफ़्ट")
     if not actions:
         actions.append("चेहरे के भाव, लिप-सिंक और हरकतें")
 
@@ -316,13 +347,13 @@ def _build_understanding_reply(intent: dict, plan_data: dict, cast_mgr: CastAndS
         return (
             f"तुम्हारी बात समझ ली: \"{raw}\"। "
             f"मैं {cast_cnt} मुख्य पात्रों की एक जैसी पहचान (कपड़े, हुलिया, चेहरा, आवाज़) और बदलते रिएक्शन्स के साथ "
-            f"10–20 मिनट तक के एनिमेशन प्लान और डाउनलोड फ्लो पर काम कर सकता हूँ। बताओ आगे क्या करना है?"
+            f"GitHub रिमोट डायरेक्टर प्लान, 10–20 मिनट तक के एनिमेशन फ्लो और JSON बैकअप पर काम कर सकता हूँ।"
         )
 
     tot_scenes = 0
     est_min = MIN_ANIMATION_MINUTES
     if isinstance(plan_data, dict):
-        items = plan_data.get("packages") or plan_data.get("scenes") or []
+        items = plan_data.get("packages") or plan_data.get("scenes") or plan_data.get("beats") or []
         tot_scenes = len(items)
         raw_min = float(plan_data.get("estimated_minutes") or MIN_ANIMATION_MINUTES)
         est_min = max(MIN_ANIMATION_MINUTES, min(MAX_ANIMATION_MINUTES, round(raw_min, 1)))
@@ -343,6 +374,12 @@ def _build_redx_fresh_plan(prompt_text, cast_mgr: CastAndStyleManager = None, br
     if not txt:
         return None
     try:
+        remote_plan = _load_remote_scene_plan_if_available()
+        if isinstance(remote_plan, dict):
+            cast_payload = cast_mgr.state if cast_mgr else {}
+            remote_plan["cast_lock"] = cast_payload
+            return remote_plan
+
         plan_data = None
         if brain_obj is not None and hasattr(brain_obj, "build_scene_plan"):
             raw_plan = brain_obj.build_scene_plan(txt)
@@ -407,9 +444,9 @@ def _build_redx_fresh_plan(prompt_text, cast_mgr: CastAndStyleManager = None, br
 
 def _format_plan_for_chat(plan_data: dict, intent: dict = None) -> str:
     intent = intent or {}
-    if not isinstance(plan_data, dict) or not plan_data.get("ok"):
+    if not isinstance(plan_data, dict):
         return ""
-    items = plan_data.get("packages") or plan_data.get("scenes") or []
+    items = plan_data.get("packages") or plan_data.get("scenes") or plan_data.get("beats") or []
     if not items:
         return ""
     if intent.get("is_question") and not intent.get("is_script"):
@@ -421,19 +458,19 @@ def _format_plan_for_chat(plan_data: dict, intent: dict = None) -> str:
 
     for idx, sc in enumerate(items[:8], start=1):
         sid = sc.get("scene_id", idx)
-        emo = _normalize_hindi_text(str(sc.get("emotion") or "सहज"))
+        emo = _normalize_hindi_text(str(sc.get("emotion") or sc.get("mood") or "सहज"))
         dur_ms = int(sc.get("duration_ms") or 0)
         sec_val = round(dur_ms / 1000.0, 1) if dur_ms > 0 else 0
         aud_spec = sc.get("audio_track_spec") or sc.get("audio_decision") or {}
-        aud_mode = _normalize_hindi_text(str(aud_spec.get("mode") or "locked_voice_sync"))
+        aud_mode = _normalize_hindi_text(str(aud_spec.get("mode") or sc.get("voice_style") or "locked_voice_sync"))
         vis_spec = sc.get("visual_frame_spec") or sc.get("visual_and_bg") or {}
-        bg_mode = _normalize_hindi_text(str(vis_spec.get("background_mode") or "माहौल के अनुसार बैकग्राउंड"))
-        acts = sc.get("realistic_actions") or sc.get("action_cues") or []
+        bg_mode = _normalize_hindi_text(str(vis_spec.get("background_mode") or sc.get("background_shift") or "माहौल के अनुसार बैकग्राउंड"))
+        acts = sc.get("realistic_actions") or sc.get("action_cues") or ([sc.get("hair_hand_motion")] if sc.get("hair_hand_motion") else [])
         act_txt = _normalize_hindi_text(" / ".join([str(a) for a in acts[:2] if a]) or "रिएक्शन व भाव")
         lines.append(f"#{sid} ({sec_val}s) [{emo}] -> ऑडियो: {aud_mode} | हरकत: {act_txt} | BG: {bg_mode}")
 
     if tot_scenes > 8:
-        lines.append(f"...और {tot_scenes - 8} सीन (पूरा प्लान redx_latest_plan.json में सेव है)")
+        lines.append(f"...और {tot_scenes - 8} सीन (पूरा प्लान JSON में सेव है)")
     return "\n".join(lines)
 
 
@@ -1229,7 +1266,7 @@ def _open_video_player_external(video_path, seek_ms=0, status_lbl=None):
         return False
 
 
-def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thumb_path="", meta_label="", frame_paths=None, second_frames=None):
+def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thumb_path="", meta_label="", frame_paths=None, second_frames=None, on_lock_photo=None):
     is_vid = _is_video_ref(media_path, media_kind)
     raw_ref = str(media_path or "").strip()
     real_p = raw_ref[7:] if raw_ref.startswith("file://") else raw_ref
@@ -1331,11 +1368,19 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     btn_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
     if not is_vid:
         reset_z_btn = PillButton(
-            text="Reset Zoom", width=102, height=38,
+            text="Reset Zoom", width=96, height=38,
             bg=(0.14, 0.18, 0.28, 1), border=(0.45, 0.70, 0.98, 0.75), font_size=11, radius=16,
         )
         reset_z_btn.bind(on_release=lambda b: _reset_zoom_center())
         btn_row.add_widget(reset_z_btn)
+
+        if callable(on_lock_photo) and _has_media_ref(photo_candidate or raw_ref):
+            lock_btn = PillButton(
+                text="किरदार लॉक", width=102, height=38,
+                bg=(0.62, 0.09, 0.15, 1), border=(1.0, 0.28, 0.36, 0.80), font_size=11, radius=16,
+            )
+            lock_btn.bind(on_release=lambda b: (on_lock_photo(photo_candidate or raw_ref, base_title), _safe_call(pop.dismiss)))
+            btn_row.add_widget(lock_btn)
 
     if is_vid and _has_media_ref(play_target):
         play_btn = PillButton(
@@ -1807,11 +1852,12 @@ class CopyableBubbleLabel(Label):
 
 
 class TappablePhotoCard(BoxLayout):
-    def __init__(self, photo_path="", display_name="", size_label="", height_dp=210, **kwargs):
+    def __init__(self, photo_path="", display_name="", size_label="", height_dp=210, on_lock_photo=None, **kwargs):
         super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._photo_path = photo_path
         self._display_name = display_name
         self._size_label = size_label
+        self._on_lock_photo = on_lock_photo
         self._touch_down_pos = None
         self._tex = None
         self._retries = 0
@@ -1830,7 +1876,7 @@ class TappablePhotoCard(BoxLayout):
 
         fallback_txt = display_name or (os.path.basename(str(photo_path).split("?")[0]) if photo_path else "फ़ोटो")
         self._fallback_lbl = make_label(
-            text=f"फ़ाइल: {fallback_txt} (खोलने के लिए टैप करें)", font_size=11, bold=True,
+            text=f"फ़ाइल: {fallback_txt} (खोलने/लॉक करने के लिए टैप करें)", font_size=11, bold=True,
             color=(0.78, 0.86, 0.98, 1), halign="center", size_hint_y=None, height=dp(24),
         )
         self.add_widget(self._fallback_lbl)
@@ -1883,7 +1929,10 @@ class TappablePhotoCard(BoxLayout):
             dy = abs(touch.y - self._touch_down_pos[1])
             self._touch_down_pos = None
             if dx < dp(24) and dy < dp(24) and _has_media_ref(self._photo_path):
-                _safe_call(_open_media_inner_viewer, self._photo_path, "photo", self._display_name, self._photo_path, self._size_label)
+                _safe_call(
+                    _open_media_inner_viewer, self._photo_path, "photo", self._display_name,
+                    self._photo_path, self._size_label, None, None, self._on_lock_photo,
+                )
                 return True
         self._touch_down_pos = None
         return super().on_touch_up(touch)
@@ -2002,7 +2051,7 @@ class TappableVideoCard(BoxLayout):
                 _safe_call(
                     _open_media_inner_viewer, self._video_path, "video", self._display_name,
                     self._pick_thumb_candidate() or self._thumb_path, self._meta_label,
-                    self._frame_paths, self._second_frames,
+                    self._frame_paths, self._second_frames, None,
                 )
                 return True
         self._touch_down_pos = None
@@ -2013,7 +2062,7 @@ class MessageCard(BoxLayout):
     def __init__(
         self, text="", is_user=False, image_path="", media_kind="", media_name="",
         attachments=None, show_caption=False, allow_download=False, on_download=None,
-        on_more_media=None, **kwargs,
+        on_more_media=None, on_lock_photo=None, **kwargs,
     ):
         super().__init__(
             orientation="vertical", size_hint_y=None, height=dp(44),
@@ -2057,7 +2106,10 @@ class MessageCard(BoxLayout):
 
             if kind == "photo" and (p or th_p or nm):
                 effective_photo = p if _has_media_ref(p) else th_p
-                self.add_widget(TappablePhotoCard(photo_path=effective_photo, display_name=nm, size_label=sz_lbl, height_dp=196))
+                self.add_widget(TappablePhotoCard(
+                    photo_path=effective_photo, display_name=nm, size_label=sz_lbl,
+                    height_dp=204, on_lock_photo=on_lock_photo,
+                ))
                 has_visual = True
             elif kind == "video" and (p or nm):
                 self.add_widget(TappableVideoCard(
@@ -2248,6 +2300,7 @@ class RedxScreen(FloatLayout):
             self.brain = None
 
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
+        self._backup_file = os.path.join(_app_dir(), "redx_full_backup.json")
         self._sessions = self._load_sessions()
         self.notif = AndroidNotificationHelper()
 
@@ -2274,6 +2327,58 @@ class RedxScreen(FloatLayout):
             start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
             self._load_session_into_feed(start_id)
         Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.25)
+
+    def _lock_photo_character(self, photo_ref, display_name=""):
+        if not photo_ref:
+            return
+        if self.cast_mgr is not None:
+            _safe_call(self.cast_mgr.lock_primary_photo, photo_ref)
+        if self.brain is not None and hasattr(self.brain, "lock_photo"):
+            _safe_call(self.brain.lock_photo, photo_ref)
+        self._export_json_backup(silent=True)
+        self._push_message(
+            f"मुख्य पात्र ({display_name or 'photo.jpg'}) लॉक हो गया है। चेहरा, हुलिया और कपड़े तय रहेंगे।",
+            is_user=False, speak=False, allow_download=False,
+        )
+
+    def _export_json_backup(self, silent=False):
+        try:
+            payload = {
+                "app": "REDX",
+                "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "cast_lock": self.cast_mgr.state if self.cast_mgr else {},
+                "sessions": self._sessions[:12],
+            }
+            with open(self._backup_file, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+            if not silent:
+                self._push_message(f"JSON बैकअप सेव हो गया है ({self._backup_file})।", is_user=False, speak=False, allow_download=False)
+            return self._backup_file
+        except Exception as e:
+            _log_crash("EXPORT_JSON_BACKUP", e)
+            if not silent:
+                self._push_message("JSON बैकअप सेव करने में दिक्कत आई।", is_user=False, speak=False, allow_download=False)
+            return ""
+
+    def _restore_json_backup(self):
+        try:
+            if not os.path.isfile(self._backup_file):
+                self._push_message("कोई सेव किया हुआ JSON बैकअप नहीं मिला।", is_user=False, speak=False, allow_download=False)
+                return
+            with open(self._backup_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                if isinstance(data.get("cast_lock"), dict) and self.cast_mgr is not None:
+                    self.cast_mgr.state = data["cast_lock"]
+                    self.cast_mgr.save()
+                if isinstance(data.get("sessions"), list) and data["sessions"]:
+                    self._sessions = data["sessions"][:12]
+                    self._save_sessions()
+                    self._load_session_into_feed(self._sessions[0]["id"])
+                self._push_message("JSON बैकअप से किरदार लॉक और चैट डेटा रिस्टोर हो गया है।", is_user=False, speak=False, allow_download=False)
+        except Exception as e:
+            _log_crash("RESTORE_JSON_BACKUP", e)
+            self._push_message("JSON बैकअप रिस्टोर करने में दिक्कत आई।", is_user=False, speak=False, allow_download=False)
 
     def _split_speech_chunks(self, text):
         clean = " ".join(_ui_safe_text(text).split()).strip()
@@ -2376,7 +2481,7 @@ class RedxScreen(FloatLayout):
                                     ip = m.get("image_path", "") if _has_media_ref(m.get("image_path", "")) else ""
                                     mk = "video" if m.get("media_kind") == "video" else ("photo" if m.get("media_kind") == "photo" else "")
                                     msgs.append({
-                                        "text": _ui_safe_text(m.get("text", ""))[:320],
+                                        "text": _ui_safe_text(m.get("text", ""))[:1200],
                                         "is_user": bool(m.get("is_user", False)),
                                         "image_path": ip,
                                         "media_kind": mk,
@@ -2429,7 +2534,7 @@ class RedxScreen(FloatLayout):
 
     def _record_session_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=False, allow_download=False):
         s = self._get_current_session()
-        clean_t = _ui_safe_text(text)[:320]
+        clean_t = _ui_safe_text(text)[:1200]
         if is_user and clean_t:
             s["title"] = clean_t[:26]
             lines = list(s.get("lines") or [])
@@ -2517,11 +2622,20 @@ class RedxScreen(FloatLayout):
     def _open_history_drawer(self, btn=None):
         box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
         new_b = PillButton(text="+ नई चैट", height=38, bg=(0.55, 0.11, 0.17, 1), border=(1.0, 0.30, 0.38, 0.75), font_size=12, radius=16)
+
+        io_row = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(8))
+        bak_b = PillButton(text="JSON Backup", height=34, bg=(0.12, 0.20, 0.32, 1), border=(0.40, 0.65, 0.95, 0.65), font_size=11, radius=14)
+        bak_b.bind(on_release=lambda b: (self._export_json_backup(silent=False), _safe_call(pop.dismiss)))
+        res_b = PillButton(text="JSON Restore", height=34, bg=(0.14, 0.24, 0.18, 1), border=(0.35, 0.80, 0.50, 0.65), font_size=11, radius=14)
+        res_b.bind(on_release=lambda b: (self._restore_json_backup(), _safe_call(pop.dismiss)))
+        io_row.add_widget(bak_b)
+        io_row.add_widget(res_b)
+
         list_scroll = ScrollView(do_scroll_x=False, bar_width=dp(2))
         list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
         list_box.bind(minimum_height=list_box.setter("height"))
 
-        pop = Popup(title="सेव बातचीत", content=box, size_hint=(0.88, 0.76), background_color=(0.06, 0.07, 0.10, 1))
+        pop = Popup(title="REDX • सेव बातचीत व बैकअप", content=box, size_hint=(0.90, 0.78), background_color=(0.05, 0.06, 0.09, 1))
 
         def _refresh_list():
             list_box.clear_widgets()
@@ -2561,6 +2675,7 @@ class RedxScreen(FloatLayout):
 
         new_b.bind(on_release=lambda b: (self._start_new_chat(), _safe_call(pop.dismiss)))
         box.add_widget(new_b)
+        box.add_widget(io_row)
         _refresh_list()
         list_scroll.add_widget(list_box)
         box.add_widget(list_scroll)
@@ -2692,8 +2807,11 @@ class RedxScreen(FloatLayout):
         first = atts_copy[0]
         f_kind = "video" if first.get("kind") == "video" else "photo"
         f_path = first.get("path", "")
-        if f_kind == "photo" and self.brain is not None and hasattr(self.brain, "lock_photo"):
-            _safe_call(self.brain.lock_photo, f_path)
+        if f_kind == "photo":
+            if self.brain is not None and hasattr(self.brain, "lock_photo"):
+                _safe_call(self.brain.lock_photo, f_path)
+            if self.cast_mgr is not None:
+                _safe_call(self.cast_mgr.lock_primary_photo, f_path)
         try:
             self.bridge.set_media(
                 path=f_path, name=first.get("name", ""), kind=f_kind,
@@ -3041,7 +3159,8 @@ class RedxScreen(FloatLayout):
                 text=text, is_user=is_user, image_path=image_path,
                 media_kind=media_kind, media_name=media_name, attachments=attachments,
                 show_caption=show_caption, allow_download=safe_dl,
-                on_download=(self._download_item if safe_dl else None), on_more_media=None,
+                on_download=(self._download_item if safe_dl else None),
+                on_more_media=None, on_lock_photo=self._lock_photo_character,
             )
             row = SideChatRow(card=card, is_user=is_user)
             self.feed.add_widget(row)
@@ -3102,8 +3221,11 @@ class RedxScreen(FloatLayout):
             def _worker():
                 if self.cast_mgr is not None:
                     _safe_call(self.cast_mgr.sync_from_text, brain_prompt)
-                if m_path and m_kind == "photo" and self.brain is not None and hasattr(self.brain, "lock_photo"):
-                    _safe_call(self.brain.lock_photo, m_path)
+                if m_path and m_kind == "photo":
+                    if self.brain is not None and hasattr(self.brain, "lock_photo"):
+                        _safe_call(self.brain.lock_photo, m_path)
+                    if self.cast_mgr is not None:
+                        _safe_call(self.cast_mgr.lock_primary_photo, m_path)
 
                 local_brain_reply = ""
                 if self.brain is not None and hasattr(self.brain, "reply"):

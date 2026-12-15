@@ -49,7 +49,7 @@ class RedxChip:
         return cut.strip()
 
     @classmethod
-    def clean_media_name(cls, raw_name):
+    def clean_media_name(cls, raw_name, max_len=120):
         s = cls.sanitize_text(raw_name or "")
         if not s:
             return ""
@@ -66,4 +66,4 @@ class RedxChip:
         else:
             s = s.split("/")[-1].split("\\")[-1].split("?")[0]
         s = cls._MULTI_SPACE_RE.sub(" ", s).strip()
-        return cls.clip_safe(s, 120).strip()
+        return cls.clip_safe(s, max_len).strip()

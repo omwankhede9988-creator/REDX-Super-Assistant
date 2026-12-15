@@ -2,186 +2,294 @@ from dataclasses import dataclass, field, asdict
 import hashlib
 import os
 import re
-from typing import Dict, List
+from typing import Any, Dict, List
 
 
 @dataclass
-class MainCharacterLock:
+class CharacterLock:
     name: str = "मुख्य पात्र"
     photo_path: str = ""
-    voice: str = "लॉक (हमेशा एक जैसी)"
     face: str = "लॉक (हमेशा एक जैसा)"
     look: str = "लॉक (हमेशा एक जैसा)"
     hair: str = "लॉक (हमेशा एक जैसा)"
     outfit: str = "लॉक (हमेशा एक जैसा)"
+    voice: str = "लॉक (हमेशा एक जैसी)"
+    no_ai_look: bool = True
 
 
 @dataclass
-class SceneItem:
-    scene_no: int
+class SceneBlock:
+    scene_number: int
     start_ms: int
     duration_ms: int
     end_ms: int
     timecode: str
-    mood: str
+    category: str
     speaker_mode: str
     speakers: List[str]
-    reaction: str
+    reaction_style: str
     bgm_reaction: str
     line: str
-    character_lock: Dict[str, str] = field(default_factory=dict)
+    character_lock: Dict[str, Any] = field(default_factory=dict)
 
 
 class RedxBrain:
-    def __init__(self, wpm: float = 132.0):
-        self.wpm = max(80.0, float(wpm))
-        self.character = MainCharacterLock()
-        self.step = 0
-        self.last_msg = ""
+    def __init__(self, words_per_minute: float = 132.0):
+        self.wpm = max(70.0, float(words_per_minute))
+        self.character = CharacterLock()
+        self.turn: int = 0
+        self.recent_replies: List[str] = []
+        self.memory: List[Dict[str, str]] = []
+        self.last_plan: Dict[str, Any] = {}
 
     @staticmethod
-    def _tc(ms: int) -> str:
-        s, rem = divmod(max(0, int(ms)), 1000)
-        h, r = divmod(s, 3600)
-        m, sec = divmod(r, 60)
-        return f"{h:02d}:{m:02d}:{sec:02d},{rem:03d}"
+    def _clean(text: Any) -> str:
+        return re.sub(r"\s+", " ", str(text or "")).strip()
 
-    def _pick(self, items: List[str], key: str) -> str:
-        if not items:
+    @staticmethod
+    def _fmt_time(ms: int) -> str:
+        total_sec, millis = divmod(max(0, int(ms)), 1000)
+        hours, rem = divmod(total_sec, 3600)
+        minutes, seconds = divmod(rem, 60)
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+
+    def _choose_unique(self, candidates: List[str], seed: str) -> str:
+        if not candidates:
             return "आगे का सीन बताओ।"
-        idx = int(hashlib.md5(f"{self.step}:{key}".encode("utf-8")).hexdigest(), 16) % len(items)
-        out = items[idx]
-        if out == self.last_msg and len(items) > 1:
-            out = items[(idx + 1) % len(items)]
-        self.last_msg = out
-        return out
+        digest = hashlib.sha256(f"{self.turn}:{len(self.memory)}:{seed}".encode("utf-8")).hexdigest()
+        start_idx = int(digest, 16) % len(candidates)
+        for offset in range(len(candidates)):
+            choice = candidates[(start_idx + offset) % len(candidates)]
+            if choice not in self.recent_replies[-4:]:
+                self.recent_replies.append(choice)
+                self.recent_replies = self.recent_replies[-12:]
+                return choice
+        fallback = candidates[start_idx]
+        self.recent_replies.append(fallback)
+        self.recent_replies = self.recent_replies[-12:]
+        return fallback
 
-    def lock_photo(self, path: str) -> str:
+    def _key_phrase(self, text: str) -> str:
+        tokens = [t for t in re.findall(r"[\w\u0900-\u097F]+", text) if len(t) > 1]
+        if not tokens:
+            return text[:24]
+        return " ".join(tokens[-3:])
+
+    def lock_photo(self, photo_path: str, character_name: str = "") -> str:
         try:
-            self.step += 1
-            clean = str(path or "").strip()
-            self.character.photo_path = clean
-            name = os.path.basename(clean) if clean else "फोटो"
-            return f"{name} लॉक हो गई। चेहरा, बाल, कपड़े, हुलिया और आवाज़ अब नहीं बदलेंगे। अगली स्क्रिप्ट या सीन लिखो।"
+            self.turn += 1
+            clean_path = self._clean(photo_path)
+            if character_name and self._clean(character_name):
+                self.character.name = self._clean(character_name)
+            self.character.photo_path = clean_path
+            file_label = os.path.basename(clean_path) if clean_path else "चयनित फ़ोटो"
+            self.memory.append({"role": "lock", "text": file_label})
+            self.memory = self.memory[-25:]
+
+            options = [
+                f"\"{file_label}\" से {self.character.name} की फ़ोटो, चेहरा, बाल, कपड़े, हुलिया और आवाज़ लॉक कर दी गई है। अब इस पात्र के सीन या स्क्रिप्ट की शुरुआत बताओ।",
+                f"{self.character.name} का पूरा हुलिया, चेहरा, कपड़े, बाल और आवाज़ \"{file_label}\" के साथ पक्का लॉक है। आगे किस सीन में उतारना है?",
+                f"रेफ़रेंस \"{file_label}\" लॉक हो गया है—चेहरा और पहचान हर सीन में वही रहेगी। अब पात्र की पहली हरकत या लाइन क्या रखनी है?",
+            ]
+            return self._choose_unique(options, file_label)
         except Exception:
-            return "फोटो लॉक हो गई है। अब स्क्रिप्ट या सीन की लाइन लिखो।"
+            return "मुख्य पात्र की पहचान लॉक हो गई है। अब सीन या स्क्रिप्ट लिखो।"
 
-    def reply(self, text: str) -> str:
+    def update_character_lock(
+        self,
+        name: str = "",
+        face: str = "",
+        look: str = "",
+        hair: str = "",
+        outfit: str = "",
+        voice: str = "",
+    ) -> Dict[str, Any]:
         try:
-            self.step += 1
-            raw = re.sub(r"\s+", " ", str(text or "").strip())
-            if not raw:
-                return self._pick(
+            if name.strip():
+                self.character.name = self._clean(name)
+            if face.strip():
+                self.character.face = self._clean(face)
+            if look.strip():
+                self.character.look = self._clean(look)
+            if hair.strip():
+                self.character.hair = self._clean(hair)
+            if outfit.strip():
+                self.character.outfit = self._clean(outfit)
+            if voice.strip():
+                self.character.voice = self._clean(voice)
+        except Exception:
+            pass
+        return asdict(self.character)
+
+    def _detect_speaker_mode(self, line: str) -> tuple[str, List[str]]:
+        low = line.lower()
+        hero = self.character.name
+        if any(w in low for w in ["सब एक साथ", "सभी एक साथ", "एक साथ बोले", "chorus", "पूरी टीम", "सब बोले"]):
+            return "group_chorus", [hero, "बाकी सभी पात्र (एक साथ)"]
+        if any(w in low for w in ["दूसरा", "दूसरे", "सामने वाला", "साथी", "दोस्त", "विलेन", "भीड़", "बातचीत"]):
+            return "multi", [hero, "अन्य पात्र"]
+        return "solo", [hero]
+
+    def _classify_line(self, line: str, idx: int) -> tuple[str, str, str]:
+        low = line.lower()
+        if any(w in low for w in ["मुक्का", "चपटा", "थप्पड़", "मज़ाक", "मजाक", "पंच", "हंसी", "कॉमेडी", "धोखा", "पलटवार"]):
+            punch_reactions = ["punch_snap", "delayed_flip", "shock_double_take"]
+            return (
+                "कॉमेडी/इम्पैक्ट",
+                punch_reactions[(idx + self.turn) % len(punch_reactions)],
+                "बीजीएम/इम्पैक्ट बीट के साथ तेज़ रिएक्शन, आँखों/सिर की हरकत और पलटाव",
+            )
+        if any(w in low for w in ["दुख", "दर्द", "उदास", "आँसू", "आंसू", "रोना", "सैड", "धोखा मिला", "अकेला", "टूटा"]):
+            sad_reactions = ["heavy_pause", "slow_turn", "quiet_drop"]
+            return (
+                "इमोशनल/गंभीर",
+                sad_reactions[(idx + self.turn) % len(sad_reactions)],
+                "धीमे सैड बीजीएम के साथ भावुक मुद्रा, ठहराव और गहरा रिएक्शन",
+            )
+        if any(w in low for w in ["भाग", "दौड़", "कूद", "लड़ाई", "हमला", "खतरा", "चिल्ला", "गुस्सा"]):
+            action_reactions = ["sudden_dash", "guard_stance", "fierce_snap"]
+            return (
+                "एक्शन/तीव्र",
+                action_reactions[(idx + self.turn) % len(action_reactions)],
+                "तेज़ बीजीएम के साथ आक्रामक मुद्रा, तेज़ मूवमेंट और रिएक्शन",
+            )
+        neutral_reactions = ["natural_beat", "head_tilt", "focused_look"]
+        return (
+            "सीन/संवाद",
+            neutral_reactions[(idx + self.turn) % len(neutral_reactions)],
+            "बैकग्राउंड बीजीएम के साथ स्वाभाविक मुद्रा और सीन-के-अनुसार रिएक्शन",
+        )
+
+    def build_scene_plan(self, script_text: str) -> Dict[str, Any]:
+        try:
+            cleaned = self._clean(script_text)
+            if not cleaned:
+                return {"ok": False, "total_scenes": 0, "scenes": []}
+
+            raw_segments = [s.strip() for s in re.split(r"(?<=[।.!?])\s+|\n+", cleaned) if s.strip()]
+            if not raw_segments:
+                raw_segments = [cleaned]
+
+            lock_snapshot = asdict(self.character)
+            scenes: List[SceneBlock] = []
+            cursor_ms = 0
+
+            for idx, segment in enumerate(raw_segments, start=1):
+                word_count = max(1, len(segment.split()))
+                duration_ms = max(3000, int(round((word_count / self.wpm) * 60_000)))
+                end_ms = cursor_ms + duration_ms
+
+                speaker_mode, speakers = self._detect_speaker_mode(segment)
+                category, reaction_style, bgm_reaction = self._classify_line(segment, idx)
+
+                scenes.append(
+                    SceneBlock(
+                        scene_number=idx,
+                        start_ms=cursor_ms,
+                        duration_ms=duration_ms,
+                        end_ms=end_ms,
+                        timecode=f"{self._fmt_time(cursor_ms)} --> {self._fmt_time(end_ms)}",
+                        category=category,
+                        speaker_mode=speaker_mode,
+                        speakers=speakers,
+                        reaction_style=reaction_style,
+                        bgm_reaction=bgm_reaction,
+                        line=segment,
+                        character_lock=dict(lock_snapshot),
+                    )
+                )
+                cursor_ms = end_ms
+
+            plan = {
+                "ok": True,
+                "character_lock": lock_snapshot,
+                "total_scenes": len(scenes),
+                "total_duration_ms": cursor_ms,
+                "estimated_minutes": round(cursor_ms / 60_000.0, 2),
+                "scenes": [asdict(sc) for sc in scenes],
+            }
+            self.last_plan = plan
+            return plan
+        except Exception:
+            return {"ok": False, "total_scenes": 0, "scenes": []}
+
+    def reply(self, user_text: str) -> str:
+        try:
+            self.turn += 1
+            cleaned = self._clean(user_text)
+            if not cleaned:
+                return self._choose_unique(
                     [
-                        "सीन की लाइन लिखो, आगे का मोड़ निकालता हूँ।",
-                        "स्क्रिप्ट डालो—पात्रों की टाइमिंग और रिएक्शन तय करते हैं।",
+                        "सीन की कोई लाइन या विचार लिखो—उसी से आगे का मोड़ निकालते हैं।",
+                        "जो सीन बनाना है उसकी पहली बात लिखो, रिएक्शन और टाइमिंग वहीं से बनेंगे।",
+                        "मुख्य पात्र को किस हालात में डालना है, वह एक लाइन में लिखो।",
                     ],
-                    "empty",
+                    "empty_input",
                 )
 
-            words = [w for w in re.findall(r"[\w\u0900-\u097F]+", raw) if len(w) > 1]
-            focus = " ".join(words[-3:]) if words else raw[:20]
-            low = raw.lower()
+            self.memory.append({"role": "user", "text": cleaned[:240]})
+            self.memory = self.memory[-25:]
 
-            if any(k in low for k in ["मुक्का", "चपटा", "मज़ाक", "मजाक", "कॉमेडी", "हंसी", "पंच"]):
-                return self._pick(
-                    [
-                        f"\"{focus}\" पर पंच सीधा मारें या हल्का रुककर पलटाव के साथ?",
-                        f"\"{focus}\" के रिएक्शन को किस मोड़ पर घुमाएँ—तुरंत पलटवार या चौंकाने वाला भाव?",
-                    ],
-                    raw,
-                )
+            phrase = self._key_phrase(cleaned)
+            low = cleaned.lower()
 
-            if any(k in low for k in ["दुख", "दर्द", "उदास", "इमोशन", "रोना", "सैड"]):
-                return self._pick(
-                    [
-                        f"\"{focus}\" के भाव को धीमा रखें या बीच में कोई मोड़ डालें?",
-                        f"\"{focus}\" में बीजीएम और रिएक्शन को किस अंदाज़ में साधना है?",
-                    ],
-                    raw,
-                )
-
-            if len(raw.split()) >= 12:
-                plan = self.build_scenes(raw)
+            # पूरी या बड़ी स्क्रिप्ट आने पर सीधा सीन प्लान तैयार करना
+            if len(cleaned.split()) >= 14 or cleaned.count("।") >= 2:
+                plan = self.build_scene_plan(cleaned)
                 if plan.get("ok"):
-                    return (
-                        f"{plan['total_scenes']} सीन (~{plan['minutes']} मिनट) तैयार हैं। "
-                        f"कैरेक्टर लॉक है, बोलने का क्रम और बीजीएम-रिएक्शन तय हैं। किस सीन में बदलाव करना है?"
+                    total_sc = plan.get("total_scenes", 0)
+                    mins = plan.get("estimated_minutes", 0.0)
+                    first_sc = plan["scenes"][0] if plan.get("scenes") else {}
+                    first_mode = first_sc.get("speaker_mode", "solo")
+                    first_bgm = first_sc.get("bgm_reaction", "")
+                    return self._choose_unique(
+                        [
+                            f"{total_sc} सीन (~{mins} मिनट) का प्लान तैयार है—{self.character.name} लॉक है, शुरुआती मोड `{first_mode}` है और {first_bgm} तय हुआ है। किस सीन को बदलना या खींचना है?",
+                            f"स्क्रिप्ट से {total_sc} सीन (~{mins} मिनट) निकल आए हैं। पात्र की पहचान लॉक है और बीजीएम-रिएक्शन सेट हो गए हैं—आगे किस सीन में नया मोड़ डालना है?",
+                        ],
+                        cleaned,
                     )
 
-            return self._pick(
+            # कॉमेडी / पंच / झटका
+            if any(w in low for w in ["मुक्का", "चपटा", "थप्पड़", "मज़ाक", "मजाक", "पंच", "हंसी", "कॉमेडी", "पलटवार"]):
+                return self._choose_unique(
+                    [
+                        f"\"{phrase}\" पर पंच तुरंत मारें या एक पल रुककर उल्टा पलटवार कराएँ?",
+                        f"\"{phrase}\" के बाद सामने वाले और {self.character.name} का रिएक्शन किस तरह टकराना चाहिए?",
+                        f"\"{phrase}\" को हल्का रखें या बीजीएम के साथ बड़ा झटका दें?",
+                    ],
+                    cleaned,
+                )
+
+            # इमोशनल / दुख / दर्द
+            if any(w in low for w in ["दुख", "दर्द", "उदास", "आँसू", "आंसू", "रोना", "सैड", "अकेला"]):
+                return self._choose_unique(
+                    [
+                        f"\"{phrase}\" को खामोशी और धीमे बीजीएम के साथ रखें या बीच में कोई तीखा मोड़ लाएँ?",
+                        f"\"{phrase}\" में {self.character.name} अंदर से टूटा हुआ दिखे या भीतर ही भीतर सख़्त होता जाए?",
+                        f"\"{phrase}\" के बाद अगला सीन भावना को और गहरा करे या कोई नया सच सामने लाए?",
+                    ],
+                    cleaned,
+                )
+
+            # एक साथ बोलना / समूह
+            if any(w in low for w in ["सब एक साथ", "सभी एक साथ", "chorus", "भीड़", "सब बोले"]):
+                return self._choose_unique(
+                    [
+                        f"\"{phrase}\" पर सब एक साथ बोलें तो आवाज़ की लय तेज रखें या एकदम ठहरी हुई?",
+                        f"\"{phrase}\" में समूह के साथ {self.character.name} का अलग रिएक्शन कैसे दिखाना है?",
+                    ],
+                    cleaned,
+                )
+
+            # सामान्य आगे बढ़ने का मोड़
+            return self._choose_unique(
                 [
-                    f"\"{focus}\" से आगे का सीन किस तरफ़ ले चलें?",
-                    f"\"{focus}\" पर अगला एक्शन या मोड़ क्या रखना है?",
+                    f"\"{phrase}\" के ठीक बाद सीन किस मोड़ पर जाए—संवाद आगे बढ़े या सीधा एक्शन/रिएक्शन आए?",
+                    f"\"{phrase}\" को लेकर {self.character.name} का अगला कदम क्या होना चाहिए?",
+                    f"\"{phrase}\" से अगला सीन जोड़ते हुए माहौल को किस दिशा में मोड़ना है?",
                 ],
-                raw,
+                cleaned,
             )
         except Exception:
-            return "सीन नोट कर लिया है। अगला संवाद या मोड़ बताओ।"
-
-    def build_scenes(self, script_text: str) -> Dict[str, object]:
-        try:
-            clean = re.sub(r"\s+", " ", str(script_text or "").strip())
-            if not clean:
-                return {"ok": False, "scenes": []}
-
-            parts = [p.strip() for p in re.split(r"(?<=[।.!?])\s+", clean) if p.strip()] or [clean]
-            lock_data = asdict(self.character)
-            scenes: List[SceneItem] = []
-            cur = 0
-
-            for idx, line in enumerate(parts, start=1):
-                low = line.lower()
-                if any(k in low for k in ["सब एक साथ", "सभी एक साथ", "chorus"]):
-                    mode = "group_chorus"
-                    speakers = [self.character.name, "बाकी पात्र (एक साथ)"]
-                elif any(k in low for k in ["दूसरे", "सामने वाला", "साथी", "भीड़"]):
-                    mode = "multi"
-                    speakers = [self.character.name, "अन्य पात्र"]
-                else:
-                    mode = "solo"
-                    speakers = [self.character.name]
-
-                if any(k in low for k in ["दुख", "दर्द", "उदास", "रोना"]):
-                    mood = "इमोशनल"
-                    reacts = ["sad_drop", "sad_turn", "sad_pause"]
-                    bgm_act = "सैड बीजीएम के साथ भावुक रिएक्शन"
-                elif any(k in low for k in ["मज़ाक", "मजाक", "हंसी", "कॉमेडी", "पंच", "मुक्का", "चपटा"]):
-                    mood = "कॉमेडी/इम्पैक्ट"
-                    reacts = ["punch_hit", "flip_move", "double_take"]
-                    bgm_act = "बीजीएम/पंच के साथ तेज़ रिएक्शन व हरकत"
-                else:
-                    mood = "सीन"
-                    reacts = ["beat_1", "beat_2", "beat_3"]
-                    bgm_act = "बीजीएम/माहौल के साथ जीवंत रिएक्शन"
-
-                dur = max(3200, int(round((max(1, len(line.split())) / self.wpm) * 60_000)))
-                end = cur + dur
-                scenes.append(
-                    SceneItem(
-                        scene_no=idx,
-                        start_ms=cur,
-                        duration_ms=dur,
-                        end_ms=end,
-                        timecode=f"{self._tc(cur)} --> {self._tc(end)}",
-                        mood=mood,
-                        speaker_mode=mode,
-                        speakers=speakers,
-                        reaction=reacts[(idx + self.step) % len(reacts)],
-                        bgm_reaction=bgm_act,
-                        line=line,
-                        character_lock=dict(lock_data),
-                    )
-                )
-                cur = end
-
-            return {
-                "ok": True,
-                "total_scenes": len(scenes),
-                "duration_ms": cur,
-                "minutes": round(cur / 60_000.0, 2),
-                "character_lock": lock_data,
-                "scenes": [asdict(s) for s in scenes],
-            }
-        except Exception:
-            return {"ok": False, "scenes": []}
+            return "सीन की बात पकड़ ली है—अगला मोड़ या लाइन बताओ।"

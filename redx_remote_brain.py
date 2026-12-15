@@ -226,6 +226,25 @@ class RedxBrandDirectorEngine:
         self.projects_log: List[Dict[str, Any]] = []
         self.load_state()
 
+    def _parse_characters(self, raw_chars: Any, fallback_photo: str = "") -> List[CharacterIdentity]:
+        loaded: List[CharacterIdentity] = []
+        if isinstance(raw_chars, list) and raw_chars:
+            for i, item in enumerate(raw_chars[:3], start=1):
+                if isinstance(item, dict):
+                    loaded.append(
+                        CharacterIdentity(
+                            char_id=str(item.get("char_id") or f"char_{i}"),
+                            name=str(item.get("name") or f"किरदार {i}"),
+                            role=str(item.get("role") or "पात्र"),
+                            locked_photo_ref=str(item.get("locked_photo_ref") or fallback_photo),
+                            face_lock=str(item.get("face_lock") or "एक ही चेहरा व मूल पहचान"),
+                            outfit_lock=str(item.get("outfit_lock") or "तय पोशाक व रंग-संयोजन"),
+                            hair_lock=str(item.get("hair_lock") or "स्वाभाविक बाल"),
+                            voice_base=str(item.get("voice_base") or "किरदार की अपनी मूल आवाज़"),
+                        )
+                    )
+        return loaded
+
     def load_state(self) -> None:
         try:
             if self.state_file and os.path.exists(self.state_file):
@@ -234,25 +253,9 @@ class RedxBrandDirectorEngine:
                 if isinstance(data, dict):
                     self.master_photo_ref = str(data.get("master_photo_ref") or "")
                     self.projects_log = list(data.get("projects_log") or [])[-300:]
-                    raw_chars = data.get("characters")
-                    if isinstance(raw_chars, list) and raw_chars:
-                        loaded: List[CharacterIdentity] = []
-                        for i, item in enumerate(raw_chars, start=1):
-                            if isinstance(item, dict):
-                                loaded.append(
-                                    CharacterIdentity(
-                                        char_id=str(item.get("char_id") or f"char_{i}"),
-                                        name=str(item.get("name") or f"किरदार {i}"),
-                                        role=str(item.get("role") or "पात्र"),
-                                        locked_photo_ref=str(item.get("locked_photo_ref") or self.master_photo_ref),
-                                        face_lock=str(item.get("face_lock") or "एक ही चेहरा व मूल पहचान"),
-                                        outfit_lock=str(item.get("outfit_lock") or "तय पोशाक व रंग-संयोजन"),
-                                        hair_lock=str(item.get("hair_lock") or "स्वाभाविक बाल"),
-                                        voice_base=str(item.get("voice_base") or "किरदार की अपनी मूल आवाज़"),
-                                    )
-                                )
-                        if loaded:
-                            self.characters = loaded
+                    loaded = self._parse_characters(data.get("characters"), self.master_photo_ref)
+                    if loaded:
+                        self.characters = loaded
         except Exception:
             pass
 
@@ -268,7 +271,7 @@ class RedxBrandDirectorEngine:
                     {
                         "updated_at": int(time.time()),
                         "master_photo_ref": self.master_photo_ref,
-                        "characters": [c.to_dict() for c in self.characters],
+                        "characters": [c.to_dict() for c in self.characters[:3]],
                         "projects_log": self.projects_log[-300:],
                     },
                     f,
@@ -318,7 +321,6 @@ class RedxBrandDirectorEngine:
             )
         )
 
-        # ख्यालों / ड्रीम / अचानक बैकग्राउंड शिफ़्ट की पहचान
         if any(k in low for k in ("ख्याल", "सपना", "सोच में", "खो गया", "खो गई", "यादों में", "फ्लैशबैक", "dream", "imagination")):
             scene_mode = "dream_or_thought_shift"
             bg_shift = "तुरंत बैकग्राउंड शिफ़्ट: असल जगह से ख्यालों/यादों की दुनिया में सहज बदलाव"
@@ -335,7 +337,6 @@ class RedxBrandDirectorEngine:
             lighting = "संतुलित व जीवंत प्रकाश"
             camera = "स्वाभाविक मीडियम/क्लोज़-अप फ्रेमिंग"
 
-        # मूड और भाव
         if any(k in low for k in ("चिल्ला", "गुस्सा", "आग", "टक्कर", "मार", "चपटा", "मुक्का", "shout", "scream", "angry")):
             return {
                 "genre": "intense_action_emotion",
@@ -532,9 +533,24 @@ class RedxBrandDirectorEngine:
             "master_photo_ref": self.master_photo_ref,
             "beat_count": len(beats),
             "estimated_seconds": round(total_ms / 1000.0, 2),
-            "characters": [c.to_dict() for c in self.characters],
+            "characters": [c.to_dict() for c in self.characters[:3]],
             "beats": [b.to_dict() for b in beats],
         }
+
+    def reply(self, text: str) -> str:
+        raw = str(text or "").strip()
+        if not raw:
+            return "सीन या स्क्रिप्ट दो ओम, मैं मूड, रिएक्शन, बाल/हाथ की हरकत और बीजीएम के साथ डायरेक्शन तैयार करता हूँ।"
+        res = self.direct_script(raw, max_beats=12)
+        if not res.get("ok") or not res.get("beats"):
+            return str(res.get("error") or "डायरेक्शन तैयार नहीं हो सका।")
+        first = res["beats"][0]
+        vm = first.get("visual_motion") or {}
+        return (
+            f"डायरेक्शन तैयार: \"{first.get('line')}\" | मूड: {first.get('mood_label')} | "
+            f"हरकत: {vm.get('hair_motion')} व {vm.get('hand_and_body_motion')} | "
+            f"बीजीएम: {vm.get('bgm_cue')} | कुल बीट्स: {res.get('beat_count')}।"
+        )
 
     def backup_to_json(self, file_path: str) -> Dict[str, Any]:
         try:
@@ -544,7 +560,7 @@ class RedxBrandDirectorEngine:
             data = {
                 "exported_at": int(time.time()),
                 "master_photo_ref": self.master_photo_ref,
-                "characters": [c.to_dict() for c in self.characters],
+                "characters": [c.to_dict() for c in self.characters[:3]],
                 "projects_log": self.projects_log[-300:],
             }
             with open(file_path, "w", encoding="utf-8") as f:
@@ -563,7 +579,10 @@ class RedxBrandDirectorEngine:
                 return {"ok": False, "error": "अमान्य बैकअप फ़ाइल।"}
             self.master_photo_ref = str(data.get("master_photo_ref") or self.master_photo_ref)
             self.projects_log = list(data.get("projects_log") or [])[-300:]
+            loaded = self._parse_characters(data.get("characters"), self.master_photo_ref)
+            if loaded:
+                self.characters = loaded
             self.save_state()
-            return {"ok": True, "master_photo_ref": self.master_photo_ref}
+            return {"ok": True, "master_photo_ref": self.master_photo_ref, "characters": [c.to_dict() for c in self.characters]}
         except Exception as e:
             return {"ok": False, "error": str(e)}

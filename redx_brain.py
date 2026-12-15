@@ -5,11 +5,12 @@ import time
 
 
 class CharacterLock:
-    def __init__(self, name="मुख्य पात्र", outfit="", look="", voice_style=""):
+    def __init__(self, name="मुख्य पात्र", outfit="", look="", voice_style="", photo_ref=""):
         self.name = name
         self.outfit = outfit
         self.look = look
         self.voice_style = voice_style
+        self.photo_ref = photo_ref
 
     def to_dict(self):
         return {
@@ -17,7 +18,19 @@ class CharacterLock:
             "outfit": self.outfit,
             "look": self.look,
             "voice_style": self.voice_style,
+            "photo_ref": self.photo_ref,
         }
+
+    @classmethod
+    def from_dict(cls, d: dict):
+        d = d if isinstance(d, dict) else {}
+        return cls(
+            name=str(d.get("name") or "मुख्य पात्र"),
+            outfit=str(d.get("outfit") or "तय पोशाक (बदलेगी नहीं)"),
+            look=str(d.get("look") or "तय चेहरा व हुलिया (बदलेगा नहीं)"),
+            voice_style=str(d.get("voice_style") or "तय आवाज़ व पिच (बदलेगी नहीं)"),
+            photo_ref=str(d.get("photo_ref") or ""),
+        )
 
 
 class SceneBlock:
@@ -32,6 +45,9 @@ class SceneBlock:
         smooth_curve,
         bgm_cue,
         duration_ms=4500,
+        start_ms=0,
+        end_ms=4500,
+        voice_tone="स्पष्ट व स्वाभाविक आवाज़",
     ):
         self.scene_number = scene_number
         self.beat = beat
@@ -42,18 +58,48 @@ class SceneBlock:
         self.smooth_curve = smooth_curve
         self.bgm_cue = bgm_cue
         self.duration_ms = duration_ms
+        self.start_ms = start_ms
+        self.end_ms = end_ms
+        self.voice_tone = voice_tone
+
+    def _format_tc(self):
+        s_sec = max(0, int(self.start_ms) // 1000)
+        e_sec = max(s_sec, int(self.end_ms) // 1000)
+        return f"{s_sec // 60:02d}:{s_sec % 60:02d} - {e_sec // 60:02d}:{e_sec % 60:02d}"
 
     def to_dict(self):
         return {
             "scene_number": self.scene_number,
+            "scene_id": self.scene_number,
             "beat": self.beat,
+            "script_segment": self.beat,
             "speaker": self.speaker,
+            "speaker_mode": "solo_lead",
+            "active_speakers": [self.speaker],
             "emotion": self.emotion,
+            "category": self.emotion,
             "reaction": self.reaction,
+            "reaction_style": self.reaction,
             "motion_cue": self.motion_cue,
+            "action_cues": [self.motion_cue, self.reaction],
             "smooth_curve": self.smooth_curve,
             "bgm_cue": self.bgm_cue,
+            "bgm_reaction": self.bgm_cue,
+            "bgm_active_behavior": f"{self.bgm_cue} | {self.reaction}",
+            "voice_tone": self.voice_tone,
             "duration_ms": self.duration_ms,
+            "start_ms": self.start_ms,
+            "end_ms": self.end_ms,
+            "timecode": self._format_tc(),
+            "audio_decision": {
+                "mode": "locked_voice_sync",
+                "bgm_enabled": True,
+                "punch_cue": "झटका" in self.emotion or "टकराव" in self.emotion,
+            },
+            "visual_and_bg": {
+                "background_mode": "सीन के अनुसार माहौल",
+                "transition_rule": "सीन/स्थान बदलने पर ही बदलाव",
+            },
         }
 
 
@@ -67,8 +113,8 @@ class RedxBrain:
         self.memory_path = memory_path or "redx_brain_memory.json"
         self.locked_photo = ""
         self.characters = [
-            CharacterLock("पात्र 1", "तय पोशाक", "तय चेहरा व हुलिया", "स्वाभाविक व स्पष्ट आवाज़"),
-            CharacterLock("पात्र 2", "तय पोशाक", "तय चेहरा व हुलिया", "तीखा व बदलता भाव"),
+            CharacterLock("पात्र 1", "तय पोशाक (बदलेगी नहीं)", "तय चेहरा व हुलिया (बदलेगा नहीं)", "स्वाभाविक व स्पष्ट आवाज़"),
+            CharacterLock("पात्र 2", "तय पोशाक (बदलेगी नहीं)", "तय चेहरा व हुलिया (बदलेगा नहीं)", "तीखा व बदलता भाव"),
         ]
         self.history = []
         self._load_memory()
@@ -81,6 +127,9 @@ class RedxBrain:
                 if isinstance(data, dict):
                     self.locked_photo = str(data.get("locked_photo") or "")
                     self.history = list(data.get("history") or [])[-40:]
+                    raw_chars = list(data.get("characters") or [])[:3]
+                    if raw_chars:
+                        self.characters = [CharacterLock.from_dict(c) for c in raw_chars]
         except Exception:
             pass
 
@@ -95,7 +144,7 @@ class RedxBrain:
                 json.dump(
                     {
                         "locked_photo": self.locked_photo,
-                        "characters": [c.to_dict() for c in self.characters],
+                        "characters": [c.to_dict() for c in self.characters[:3]],
                         "history": self.history[-40:],
                         "updated_at": int(time.time()),
                     },
@@ -110,13 +159,14 @@ class RedxBrain:
         p = str(photo_path or "").strip()
         if p:
             self.locked_photo = p
+            if self.characters:
+                self.characters[0].photo_ref = p
             self._save_memory()
 
     def _understand_beat(self, line_text: str, index: int = 1) -> dict:
         raw = str(line_text or "").strip()
         low = raw.lower()
 
-        # नियम 1: मोड़/बदलाव की पहचान
         twist = any(
             k in low
             for k in (
@@ -125,7 +175,6 @@ class RedxBrain:
             )
         )
 
-        # नियम 2: स्मूथ हरकत (बाल, हाथ, शरीर, भाव)
         if any(k in low for k in ("बाल लहरा", "हवा", "लहरा", "hair", "wind")):
             motion_cue = "बालों का स्मूथ लहराव व सिर की हल्की गति"
             smooth_curve = "sine_wave_smooth"
@@ -139,7 +188,6 @@ class RedxBrain:
             motion_cue = "चेहरे के भाव, आँखों की गति और लिप-सिंक का सहज तालमेल"
             smooth_curve = "ease_in_out_quad"
 
-        # भाव, रिएक्शन व बीजीएम
         if any(k in low for k in ("मुक्का", "चपटा", "मार", "टक्कर", "झटका", "गुस्सा", "रोस्ट", "punch", "hit")):
             emotion = "तीखा टकराव व झटका"
             reaction = "अचानक रिएक्शन, तीखा भाव और तुरंत रिकवरी"
@@ -162,9 +210,12 @@ class RedxBrain:
             voice_tone = "स्पष्ट व स्वाभाविक आवाज़"
 
         duration_ms = max(3500, min(9000, len(raw) * 90 + 2500))
+        char_names = [c.name for c in self.characters[:3]] or ["पात्र 1", "पात्र 2"]
+        speaker_name = char_names[(index - 1) % len(char_names)]
+
         return {
             "beat": raw,
-            "speaker": "पात्र 1" if index % 2 == 1 else "पात्र 2",
+            "speaker": speaker_name,
             "emotion": emotion,
             "reaction": reaction,
             "motion_cue": motion_cue,
@@ -185,7 +236,10 @@ class RedxBrain:
         total_ms = 0
         for idx, b in enumerate(beats[:12], start=1):
             info = self._understand_beat(b, index=idx)
-            total_ms += info["duration_ms"]
+            st_ms = total_ms
+            dur_ms = info["duration_ms"]
+            en_ms = st_ms + dur_ms
+            total_ms = en_ms
             scenes.append(
                 SceneBlock(
                     scene_number=idx,
@@ -196,14 +250,25 @@ class RedxBrain:
                     motion_cue=info["motion_cue"],
                     smooth_curve=info["smooth_curve"],
                     bgm_cue=info["bgm_cue"],
-                    duration_ms=info["duration_ms"],
+                    duration_ms=dur_ms,
+                    start_ms=st_ms,
+                    end_ms=en_ms,
+                    voice_tone=info["voice_tone"],
                 ).to_dict()
             )
 
         est_minutes = max(10.0, min(20.0, round(total_ms / 60000.0 + 10.0, 1)))
+        cast_lock = {
+            "locked_photo": self.locked_photo,
+            "characters": [c.to_dict() for c in self.characters[:3]],
+        }
         return {
             "ok": True,
+            "brand": "REDX",
             "estimated_minutes": est_minutes,
+            "total_duration_ms": total_ms,
+            "cast_lock": cast_lock,
+            "main_character_lock": cast_lock,
             "scenes": scenes,
         }
 

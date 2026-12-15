@@ -1,12 +1,15 @@
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, is_dataclass
 from datetime import datetime
-import json
 import os
 import re
 from typing import Any, Dict, List, Optional
 
-from redx_brain import RedxBrain, MainCharacterStrictLock
 from redx_animator import RedxAnimator
+
+try:
+    from redx_brain import RedxBrain, MainCharacterStrictLock  # type: ignore
+except ImportError:
+    from redx_brain import RedxBrain, CharacterLock as MainCharacterStrictLock  # type: ignore
 
 
 @dataclass
@@ -17,7 +20,7 @@ class BridgeRunReport:
     total_scenes: int
     estimated_minutes: float
     target_minutes_range: List[int]
-    main_character_lock: Dict[str, str]
+    main_character_lock: Dict[str, Any]
     exported_files: Dict[str, str]
     warnings: List[str]
     follow_up_question: str
@@ -27,9 +30,8 @@ class RedxBridge:
     """
     REDX का मास्टर ब्रिज (redx_bridge.py):
     - RedxBrain और RedxAnimator को जोड़ता है।
-    - मुख्य पात्र (कपड़े, चेहरा, हुलिया, बाल, आवाज़) के लॉक को हर स्तर पर सुरक्षित रखता है।
-    - 10-20 मिनट सीन प्लान, मल्टी-पास सुधार, पात्रों की बोलने की टाइमिंग और बीजीएम-रिएक्शन का समन्वय करता है।
-    - JSON, Storyboard TXT, SRT टाइमलाइन और Summary रिपोर्ट एक्सपोर्ट/डाउनलोड करता है।
+    - मुख्य पात्र (कपड़े, चेहरा, हुलिया, बाल, आवाज़) के लॉक को सुरक्षित रखता है।
+    - 10-20 मिनट सीन प्लान, रिएक्शन/बीजीएम और एक्सपोर्ट फ़ाइलें तैयार करता है।
     """
 
     def __init__(
@@ -38,20 +40,43 @@ class RedxBridge:
         base_wpm: float = 132.0,
         external_endpoint: str = "",
         external_api_key: str = "",
-        main_character: Optional[MainCharacterStrictLock] = None,
+        main_character: Optional[Any] = None,
     ):
         self.output_dir = output_dir
-        self.brain = RedxBrain(
-            main_character=main_character or MainCharacterStrictLock(),
-            base_wpm=base_wpm,
-            external_endpoint=external_endpoint,
-            external_api_key=external_api_key,
-        )
+        self.base_wpm = float(base_wpm or 132.0)
+
+        default_char = main_character or MainCharacterStrictLock()
+        try:
+            self.brain = RedxBrain(
+                main_character=default_char,
+                base_wpm=self.base_wpm,
+                external_endpoint=external_endpoint,
+                external_api_key=external_api_key,
+            )
+        except TypeError:
+            self.brain = RedxBrain()
+            if hasattr(self.brain, "characters") and self.brain.characters:
+                self.brain.characters[0] = default_char
+
         self.animator = RedxAnimator(output_dir=output_dir)
         self.last_plan: Optional[Dict[str, Any]] = None
         self.last_timeline: Optional[Dict[str, Any]] = None
         self.last_export: Optional[Dict[str, Any]] = None
         self.run_history: List[Dict[str, Any]] = []
+
+    def _get_character_lock_dict(self) -> Dict[str, Any]:
+        mc = getattr(self.brain, "main_character", None)
+        if mc is None and getattr(self.brain, "characters", None):
+            mc = self.brain.characters[0]
+        if mc is None:
+            return {}
+        if isinstance(mc, dict):
+            return dict(mc)
+        if hasattr(mc, "to_dict"):
+            return dict(mc.to_dict())
+        if is_dataclass(mc):
+            return asdict(mc)
+        return dict(getattr(mc, "__dict__", {}))
 
     def set_main_character_lock(
         self,
@@ -62,34 +87,48 @@ class RedxBridge:
         hair_lock: Optional[str] = None,
         outfit_lock: Optional[str] = None,
         anti_ai_tag: Optional[str] = None,
-    ) -> Dict[str, str]:
-        mc = self.brain.main_character
-        if name is not None and name.strip():
-            mc.name = name.strip()
-        if voice_lock is not None and voice_lock.strip():
-            mc.voice_lock = voice_lock.strip()
-        if face_lock is not None and face_lock.strip():
-            mc.face_lock = face_lock.strip()
-        if look_lock is not None and look_lock.strip():
-            mc.look_lock = look_lock.strip()
-        if hair_lock is not None and hair_lock.strip():
-            mc.hair_lock = hair_lock.strip()
-        if outfit_lock is not None and outfit_lock.strip():
-            mc.outfit_lock = outfit_lock.strip()
-        if anti_ai_tag is not None and anti_ai_tag.strip():
-            mc.anti_ai_tag = anti_ai_tag.strip()
-        return asdict(mc)
+    ) -> Dict[str, Any]:
+        mc = getattr(self.brain, "main_character", None)
+        if mc is None and getattr(self.brain, "characters", None):
+            mc = self.brain.characters[0]
+
+        if mc is not None:
+            updates = {
+                "name": name,
+                "voice_lock": voice_lock,
+                "voice_style": voice_lock,
+                "face_lock": face_lock,
+                "look_lock": look_lock,
+                "look": look_lock,
+                "hair_lock": hair_lock,
+                "outfit_lock": outfit_lock,
+                "outfit": outfit_lock,
+                "anti_ai_tag": anti_ai_tag,
+            }
+            for attr, val in updates.items():
+                if val is not None and str(val).strip():
+                    if isinstance(mc, dict):
+                        mc[attr] = str(val).strip()
+                    elif hasattr(mc, attr):
+                        setattr(mc, attr, str(val).strip())
+        return self._get_character_lock_dict()
 
     def configure_external_hook(self, endpoint: str = "", api_key: str = "") -> Dict[str, bool]:
-        self.brain.external_endpoint = str(endpoint or "").strip()
-        self.brain.external_api_key = str(api_key or "").strip()
+        ep = str(endpoint or "").strip()
+        key = str(api_key or "").strip()
+        setattr(self.brain, "external_endpoint", ep)
+        setattr(self.brain, "external_api_key", key)
         return {
-            "endpoint_configured": bool(self.brain.external_endpoint),
-            "api_key_configured": bool(self.brain.external_api_key),
+            "endpoint_configured": bool(ep),
+            "api_key_configured": bool(key),
         }
 
     def chat(self, text: str) -> str:
-        return self.brain.answer_directly(text)
+        if hasattr(self.brain, "answer_directly"):
+            return self.brain.answer_directly(text)
+        if hasattr(self.brain, "reply"):
+            return self.brain.reply(text)
+        return str(text or "")
 
     def _safe_name(self, project_name: str) -> str:
         cleaned = re.sub(r"[^\w\u0900-\u097F\-]+", "_", str(project_name or "redx_episode").strip())
@@ -117,14 +156,15 @@ class RedxBridge:
                 f"वर्तमान अनुमानित समय {est_min} मिनट है (20 मिनट सीमा के भीतर रखने के लिए सीन संक्षिप्त किए जा सकते हैं)।"
             )
 
-        expected_lock = asdict(self.brain.main_character)
-        for idx, sc in enumerate(scenes, start=1):
-            sc_lock = dict(sc.get("main_character_lock") or {})
-            for key, val in expected_lock.items():
-                if sc_lock.get(key) != val:
-                    warnings.append(f"सीन {idx} में मुख्य पात्र लॉक ('{key}') में अंतर मिला; मूल लॉक लागू किया गया।")
-                    sc_lock[key] = val
-            sc["main_character_lock"] = sc_lock
+        expected_lock = self._get_character_lock_dict()
+        if expected_lock:
+            for idx, sc in enumerate(scenes, start=1):
+                sc_lock = dict(sc.get("main_character_lock") or sc.get("cast_lock") or {})
+                for key, val in expected_lock.items():
+                    if val and sc_lock.get(key) != val:
+                        warnings.append(f"सीन {idx} में मुख्य पात्र लॉक ('{key}') में अंतर मिला; मूल लॉक लागू किया गया।")
+                        sc_lock[key] = val
+                sc["main_character_lock"] = sc_lock
 
         return warnings
 
@@ -149,7 +189,7 @@ class RedxBridge:
         warnings: List[str],
         summary_path: str,
     ) -> str:
-        lock_info = plan.get("main_character_lock") or {}
+        lock_info = plan.get("main_character_lock") or self._get_character_lock_dict()
         lines: List[str] = [
             f"REDX प्रोजेक्ट रिपोर्ट: {project_name}",
             f"तैयार समय: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
@@ -158,8 +198,9 @@ class RedxBridge:
             "",
             "--- मुख्य पात्र लॉक ---",
         ]
-        for k, v in lock_info.items():
-            lines.append(f"- {k}: {v}")
+        if isinstance(lock_info, dict):
+            for k, v in lock_info.items():
+                lines.append(f"- {k}: {v}")
 
         lines.append("")
         lines.append("--- सीन व बीजीएम/रिएक्शन झलक ---")
@@ -182,15 +223,12 @@ class RedxBridge:
         return summary_path
 
     def expand_script_for_duration(self, script_text: str, target_minutes: float = 15.0) -> str:
-        """
-        दी गई स्क्रिप्ट को लक्ष्य समय (10–20 मिनट के दायरे में) के हिसाब से सीन-दर-सीन विस्तारित करने के लिए
-        संरचित स्क्रिप्ट टेक्स्ट तैयार करता है, ताकि think_and_plan() को विस्तृत सीन मिल सकें।
-        """
         raw = re.sub(r"\s+", " ", str(script_text or "").strip())
         if not raw:
             return ""
+        wpm = float(getattr(self.brain, "base_wpm", self.base_wpm) or 132.0)
         clamped_min = max(10.0, min(20.0, float(target_minutes)))
-        target_words = int(clamped_min * self.brain.base_wpm)
+        target_words = int(clamped_min * wpm)
         current_words = len(raw.split())
 
         if current_words >= target_words:
@@ -219,6 +257,20 @@ class RedxBridge:
 
         return " ".join(expanded_parts)
 
+    def _build_plan(self, script_text: str, passes: int = 2) -> Dict[str, Any]:
+        if hasattr(self.brain, "think_and_plan"):
+            try:
+                return self.brain.think_and_plan(script_text, passes=passes)
+            except TypeError:
+                return self.brain.think_and_plan(script_text)
+        if hasattr(self.brain, "build_scene_plan"):
+            plan = self.brain.build_scene_plan(script_text)
+            if isinstance(plan, dict):
+                plan.setdefault("improvement_passes", passes)
+                plan.setdefault("main_character_lock", self._get_character_lock_dict())
+            return plan
+        return {"ok": False, "error": "प्लान बनाने का मेथड नहीं मिला।"}
+
     def run_all(
         self,
         script_text: str,
@@ -233,7 +285,7 @@ class RedxBridge:
         if target_minutes is not None:
             working_script = self.expand_script_for_duration(working_script, target_minutes=target_minutes)
 
-        plan = self.brain.think_and_plan(working_script, passes=passes)
+        plan = self._build_plan(working_script, passes=passes)
         if not plan.get("ok"):
             return plan
 
@@ -273,7 +325,7 @@ class RedxBridge:
             total_scenes=int(timeline.get("total_frames", 0)),
             estimated_minutes=float(plan.get("estimated_minutes", 0.0)),
             target_minutes_range=list(plan.get("target_minutes_range") or [10, 20]),
-            main_character_lock=dict(plan.get("main_character_lock") or {}),
+            main_character_lock=dict(plan.get("main_character_lock") or self._get_character_lock_dict()),
             exported_files=files_map,
             warnings=warnings,
             follow_up_question=str(plan.get("follow_up_question") or ""),

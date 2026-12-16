@@ -26,6 +26,21 @@ from kivy.uix.textinput import TextInput
 from kivy.utils import escape_markup
 
 try:
+    from redx_brain import A1RedixBrain, VOICE_PROFILES, LockedCharacter
+except Exception:
+    A1RedixBrain = None
+    VOICE_PROFILES = {
+        "main_lead": {
+            "label": "मेन लीड वॉइस (मक्खन व दमदार)",
+            "language_code": "hi-IN",
+            "voice_name": "hi-IN-Wavenet-D",
+            "speaking_rate": 1.0,
+            "pitch": 0.0,
+        }
+    }
+    LockedCharacter = None
+
+try:
     from redx_bridge import RedxBridge
 except Exception:
     RedxBridge = None
@@ -45,29 +60,6 @@ except Exception:
         @staticmethod
         def clean_media_name(name):
             return re.sub(r"[^A-Za-z0-9._-]", "_", str(name or ""))
-
-try:
-    from redx_brain import RedxBrain, CharacterLock, SceneBlock
-except Exception:
-    RedxBrain = None
-    CharacterLock = None
-    SceneBlock = None
-
-try:
-    from redx_brain import RedxAllInOneBrain, CharacterIdentity
-except Exception:
-    RedxAllInOneBrain = None
-    CharacterIdentity = None
-
-try:
-    from redx_animator import RedxAnimatorPipeline
-except Exception:
-    RedxAnimatorPipeline = None
-
-try:
-    from redx_brand_director import RedxBrandDirectorEngine
-except Exception:
-    RedxBrandDirectorEngine = None
 
 try:
     from jnius import autoclass, PythonJavaClass, java_method
@@ -97,8 +89,6 @@ MAX_PHOTOS = 10
 MAX_VIDEOS = 6
 MAX_PREVIEW_FRAMES = 4
 MAX_PHOTO_CACHE_BYTES = 20 * 1024 * 1024
-MIN_ANIMATION_MINUTES = 10
-MAX_ANIMATION_MINUTES = 20
 MAX_MAIN_CHARACTERS = 3
 
 Window.clearcolor = (0.020, 0.022, 0.030, 1)
@@ -156,6 +146,42 @@ def _app_dir():
         return "."
 
 
+def _read_secret_file(filename: str) -> str:
+    candidates = [
+        os.path.join(_app_dir(), "assets", filename),
+        os.path.join(os.getcwd(), "assets", filename),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", filename) if "__file__" in globals() else "",
+        os.path.join("assets", filename),
+    ]
+    for p in candidates:
+        try:
+            if p and os.path.isfile(p):
+                with open(p, "r", encoding="utf-8") as f:
+                    val = f.read().strip()
+                if val:
+                    return val
+        except Exception:
+            pass
+    return ""
+
+
+def _resolve_runtime_config() -> dict:
+    gemini_key = str(os.environ.get("GEMINI_API_KEY") or "").strip() or _read_secret_file("gemini_key.txt")
+    tts_key = (
+        str(os.environ.get("GOOGLE_TTS_API_KEY") or "").strip()
+        or _read_secret_file("google_tts_key.txt")
+        or gemini_key
+    )
+    endpoint = str(os.environ.get("REDX_LLM_ENDPOINT") or "").strip() or _read_secret_file("server_endpoint.txt")
+    model = str(os.environ.get("REDX_GEMINI_MODEL") or "").strip() or "gemini-2.5-flash"
+    return {
+        "api_key": gemini_key,
+        "tts_api_key": tts_key,
+        "endpoint": endpoint,
+        "model": model,
+    }
+
+
 def _log_crash(tag="REDX", exc=None):
     try:
         tb = traceback.format_exc() if exc is None else "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
@@ -183,39 +209,42 @@ def _normalize_hindi_text(text: str) -> str:
 class CastAndStyleManager:
     """
     मुख्य पात्रों (1-3) की तय पहचान (कपड़े, हुलिया, चेहरा, आवाज़, लॉक फ़ोटो)
-    और बदलते रिएक्शन/बैकग्राउंड/मूड नियमों को संभालता है।
+    को बिना बदले सुरक्षित रखता है।
     """
     def __init__(self, file_path=None):
-        self.file_path = file_path or os.path.join(_app_dir(), "redx_cast_lock.json")
+        self.file_path = file_path or os.path.join(_app_dir(), "a1_redix_cast_lock.json")
         self.state = self._load()
 
     def _default_state(self):
         return {
+            "project": "A1 Redix",
             "locked_cast": [
                 {
                     "slot": 1,
                     "name": "मुख्य पात्र 1",
-                    "outfit": "तय पोशाक (बदलेगी नहीं)",
-                    "look": "तय हुलिया व चेहरा (बदलेगा नहीं)",
-                    "voice": "तय आवाज़ व पिच (बदलेगी नहीं)",
+                    "outfit": "फिक्स पोशाक (बिल्कुल नहीं बदलेगी)",
+                    "look": "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)",
+                    "voice": "main_lead",
                     "photo_ref": "",
                 },
                 {
                     "slot": 2,
-                    "name": "मुख्य पात्र 2",
-                    "outfit": "तय पोशाक (बदलेगी नहीं)",
-                    "look": "तय हुलिया व चेहरा (बदलेगा नहीं)",
-                    "voice": "तय आवाज़ व पिच (बदलेगी नहीं)",
+                    "name": "पात्र 2",
+                    "outfit": "फिक्स पोशाक (बिल्कुल नहीं बदलेगी)",
+                    "look": "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)",
+                    "voice": "girl_sweet",
+                    "photo_ref": "",
+                },
+                {
+                    "slot": 3,
+                    "name": "पात्र 3",
+                    "outfit": "फिक्स पोशाक (बिल्कुल नहीं बदलेगी)",
+                    "look": "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)",
+                    "voice": "hero_deep",
                     "photo_ref": "",
                 },
             ],
-            "reaction_rules": [
-                "मुक्का या टक्कर लगने पर चेहरा पिचकना/चपटा होना, आँखें बाहर आना और तुरंत रिकवरी",
-                "बालों का लहराना/हाथ फेरना और गुस्से, हैरानी, कॉमेडी व इमोशन के हिसाब से भाव बदलना",
-                "ख्यालों/सपनों में बैकग्राउंड का शिफ़्ट और मूड के अनुसार आवाज़ की पिच व स्पीड बदलना",
-            ],
             "last_script": "",
-            "revision_count": 0,
         }
 
     def _load(self):
@@ -232,7 +261,9 @@ class CastAndStyleManager:
 
     def save(self):
         try:
-            os.makedirs(os.path.dirname(self.file_path), exist_ok=True)
+            parent = os.path.dirname(os.path.abspath(self.file_path))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
             with open(self.file_path, "w", encoding="utf-8") as f:
                 json.dump(self.state, f, ensure_ascii=False, indent=2)
         except Exception as e:
@@ -249,259 +280,9 @@ class CastAndStyleManager:
 
     def sync_from_text(self, text: str):
         raw = str(text or "").strip()
-        if not raw:
-            return
-        if any(k in raw.lower() for k in ("मजा नहीं", "मज़ा नहीं", "चेंज", "बदल", "नई स्क्रिप्ट", "script", "कैरेक्टर", "character")):
-            self.state["revision_count"] = int(self.state.get("revision_count") or 0) + 1
         if len(raw) >= 40:
-            self.state["last_script"] = raw[:2000]
-        self.save()
-
-
-def _load_remote_scene_plan_if_available():
-    """
-    GitHub / रिमोट वर्कफ़्लो से आए redx_scene_plan.json या redx_latest_plan.json को पढ़ता है।
-    """
-    for fname in ("redx_scene_plan.json", "redx_latest_plan.json"):
-        for base_d in (_app_dir(), os.getcwd(), "."):
-            fp = os.path.join(base_d, fname)
-            try:
-                if os.path.isfile(fp) and os.path.getsize(fp) > 0:
-                    with open(fp, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                    if isinstance(data, dict) and (data.get("scenes") or data.get("beats") or data.get("packages")):
-                        return data
-            except Exception:
-                pass
-    return None
-
-
-def _understand_user_intent(prompt_text: str, cast_mgr: CastAndStyleManager = None) -> dict:
-    raw = str(prompt_text or "").strip()
-    low = raw.lower()
-
-    is_question = (
-        "?" in raw
-        or "？" in raw
-        or any(
-            w in low
-            for w in (
-                "kya", "kaise", "kyun", "kyu", "kab", "kaun", "kahan",
-                "kitna", "kitne", "batao", "bataiye", "samjhao", "kar sakte",
-                "क्या", "कैसे", "क्यों", "कब", "कौन", "कहाँ", "कितना", "कितने",
-                "बताओ", "बताइए", "समझाओ", "कर सकते",
-            )
-        )
-    )
-
-    is_redo_or_twist = any(
-        w in low
-        for w in (
-            "मजा नहीं", "मज़ा नहीं", "चेंज", "बदलाव", "बदल दो", "नई स्क्रिप्ट",
-            "खुद से", "twist", "revise", "change", "new script", "bore",
-        )
-    )
-
-    lines = [ln.strip() for ln in re.split(r"[\n।.!?]+", raw) if ln.strip()]
-    is_script = len(raw) >= 80 or len(lines) >= 2 or is_redo_or_twist
-
-    moods = []
-    if any(w in low for w in ("sad", "dard", "gam", "udaas", "emotional", "सैड", "दर्द", "गम", "उदास", "इमोशन")):
-        moods.append("गहरा इमोशन")
-    if any(w in low for w in ("mazak", "mazaak", "joke", "funny", "comedy", "मज़ाक", "मजाक", "कॉमेडी", "हंसी", "चपटा")):
-        moods.append("अचानक पलटने वाला मज़ाक व रिएक्शन")
-    if any(w in low for w in ("roast", "sach", "seedha", "gussa", "रोस्ट", "सच", "सीधा", "गुस्सा", "मुक्का")):
-        moods.append("तीखा तेवर व एक्शन")
-    if any(w in low for w in ("gaana", "gana", "song", "dhun", "lyrics", "गाना", "धुन", "बोल", "गीत")):
-        moods.append("गाना व धुन")
-    if not moods:
-        moods.append("स्वाभाविक बातचीत व रिएक्शन")
-
-    actions = []
-    if any(w in low for w in ("मुक्का", "चपटा", "झटका", "punch", "flat", "hit")):
-        actions.append("चेहरे का रिएक्शन (चपटा होना/झटका)")
-    if any(w in low for w in ("पानी", "गिलास", "खाना", "निवाला", "पंखा", "हवा", "बाल")):
-        actions.append("बालों/हाथ की हरकत व माहौल शिफ़्ट")
-    if not actions:
-        actions.append("चेहरे के भाव, लिप-सिंक और हरकतें")
-
-    return {
-        "raw": raw,
-        "is_question": is_question,
-        "is_script": is_script,
-        "is_redo_or_twist": is_redo_or_twist,
-        "moods": moods,
-        "actions": actions,
-    }
-
-
-def _build_understanding_reply(intent: dict, plan_data: dict, cast_mgr: CastAndStyleManager = None) -> str:
-    raw = str(intent.get("raw") or "").strip()
-    moods = intent.get("moods") or ["स्वाभाविक बातचीत व रिएक्शन"]
-    actions = intent.get("actions") or ["चेहरे के भाव, लिप-सिंक और हरकतें"]
-
-    cast_cnt = len((cast_mgr.state.get("locked_cast") if cast_mgr else []) or [])
-    if intent.get("is_redo_or_twist"):
-        return (
-            f"समझ गया कि पुरानी चीज़ में मज़ा नहीं आया—मैं रटी-रटाई लाइन दोहराने के बजाय "
-            f"नया मोड़ और फ्रेश स्क्रिप्ट/सीन तैयार कर रहा हूँ। {cast_cnt} मुख्य पात्रों के कपड़े, "
-            f"हुलिया, चेहरा और आवाज़ एक जैसी रखते हुए {', '.join(moods)} और {', '.join(actions)} शामिल किए गए हैं।"
-        )
-
-    if intent.get("is_question") and not intent.get("is_script"):
-        return (
-            f"तुम्हारी बात समझ ली: \"{raw}\"। "
-            f"मैं {cast_cnt} मुख्य पात्रों की एक जैसी पहचान (कपड़े, हुलिया, चेहरा, आवाज़) और बदलते रिएक्शन्स के साथ "
-            f"GitHub रिमोट डायरेक्टर प्लान, 10–20 मिनट तक के एनिमेशन फ्लो और JSON बैकअप पर काम कर सकता हूँ।"
-        )
-
-    tot_scenes = 0
-    est_min = MIN_ANIMATION_MINUTES
-    if isinstance(plan_data, dict):
-        items = plan_data.get("packages") or plan_data.get("scenes") or plan_data.get("beats") or []
-        tot_scenes = len(items)
-        raw_min = float(plan_data.get("estimated_minutes") or MIN_ANIMATION_MINUTES)
-        est_min = max(MIN_ANIMATION_MINUTES, min(MAX_ANIMATION_MINUTES, round(raw_min, 1)))
-
-    if intent.get("is_script"):
-        return (
-            f"स्क्रिप्ट और बदलाव समझ लिए गए हैं—कुल {tot_scenes} सीन (लगभग {est_min} मि. रेंज का प्लान) तैयार है। "
-            f"{cast_cnt} मुख्य पात्रों की शक्ल, कपड़े और आवाज़ एक जैसी रखकर {', '.join(moods)} व {', '.join(actions)} सेट किए गए हैं।"
-        )
-
-    return (
-        f"बात समझ आ गई: \"{raw}\" | भाव: {', '.join(moods)} | हरकत: {', '.join(actions)}।"
-    )
-
-
-def _build_redx_fresh_plan(prompt_text, cast_mgr: CastAndStyleManager = None, brain_obj=None, director_obj=None):
-    txt = str(prompt_text or "").strip()
-    if not txt:
-        return None
-    try:
-        remote_plan = _load_remote_scene_plan_if_available()
-        if isinstance(remote_plan, dict):
-            cast_payload = cast_mgr.state if cast_mgr else {}
-            remote_plan["cast_lock"] = cast_payload
-            return remote_plan
-
-        plan_data = None
-        if director_obj is not None and hasattr(director_obj, "direct_script"):
-            d_res = director_obj.direct_script(txt)
-            if isinstance(d_res, dict) and d_res.get("ok") and d_res.get("beats"):
-                sc_list = []
-                for b in d_res["beats"]:
-                    vm = b.get("visual_motion") or {}
-                    sc_list.append({
-                        "scene_id": b.get("beat_index", len(sc_list) + 1),
-                        "emotion": b.get("mood_label", "सीन/संवाद"),
-                        "duration_ms": b.get("duration_ms", 4000),
-                        "realistic_actions": [
-                            x for x in (vm.get("hair_motion"), vm.get("hand_and_body_motion")) if x
-                        ] or ["रिएक्शन व भाव"],
-                        "visual_frame_spec": {"background_mode": vm.get("background_shift") or "सीन के अनुसार माहौल"},
-                        "audio_track_spec": {"mode": (b.get("voice_direction") or {}).get("delivery") or "locked_voice_sync"},
-                    })
-                est_m = max(
-                    MIN_ANIMATION_MINUTES,
-                    min(MAX_ANIMATION_MINUTES, round(float(d_res.get("estimated_seconds") or 600) / 60.0, 1)),
-                )
-                plan_data = {
-                    "ok": True,
-                    "estimated_minutes": est_m,
-                    "scenes": sc_list,
-                }
-        elif brain_obj is not None and hasattr(brain_obj, "build_scene_plan"):
-            raw_plan = brain_obj.build_scene_plan(txt)
-            if isinstance(raw_plan, dict) and raw_plan.get("ok"):
-                sc_list = []
-                for item in raw_plan.get("scenes") or []:
-                    sc_list.append({
-                        "scene_id": item.get("scene_number", len(sc_list) + 1),
-                        "emotion": item.get("category", "सीन/संवाद"),
-                        "duration_ms": item.get("duration_ms", 4000),
-                        "realistic_actions": [item.get("reaction_style", "रिएक्शन व भाव")],
-                        "visual_frame_spec": {"background_mode": item.get("bgm_reaction", "सीन के अनुसार माहौल")},
-                        "audio_track_spec": {"mode": item.get("speaker_mode", "solo")},
-                    })
-                est_m = max(
-                    MIN_ANIMATION_MINUTES,
-                    min(MAX_ANIMATION_MINUTES, float(raw_plan.get("estimated_minutes") or MIN_ANIMATION_MINUTES)),
-                )
-                plan_data = {
-                    "ok": True,
-                    "estimated_minutes": est_m,
-                    "scenes": sc_list,
-                }
-        elif RedxAnimatorPipeline is not None:
-            anim = RedxAnimatorPipeline()
-            plan_data = anim.render_plan(txt)
-        elif RedxAllInOneBrain is not None:
-            ident = CharacterIdentity() if CharacterIdentity else None
-            brain = RedxAllInOneBrain(identity=ident)
-            plan_data = brain.think_and_plan(txt)
-
-        if not (isinstance(plan_data, dict) and plan_data.get("ok")):
-            est_m = max(MIN_ANIMATION_MINUTES, min(MAX_ANIMATION_MINUTES, max(MIN_ANIMATION_MINUTES, len(txt) // 60 or MIN_ANIMATION_MINUTES)))
-            plan_data = {
-                "ok": True,
-                "estimated_minutes": est_m,
-                "scenes": [
-                    {
-                        "scene_id": 1,
-                        "emotion": "शुरुआती सेटअप व रिएक्शन",
-                        "duration_ms": 12000,
-                        "realistic_actions": ["पात्रों की तय पहचान व रिएक्शन"],
-                        "visual_frame_spec": {"background_mode": "सीन के अनुसार माहौल"},
-                        "audio_track_spec": {"mode": "locked_voice_sync"},
-                    }
-                ],
-            }
-
-        cast_payload = cast_mgr.state if cast_mgr else {}
-        plan_data["cast_lock"] = cast_payload
-        try:
-            out_json = os.path.join(_app_dir(), "redx_latest_plan.json")
-            with open(out_json, "w", encoding="utf-8") as f:
-                json.dump(plan_data, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
-        return plan_data
-    except Exception as e:
-        _log_crash("REDX_FRESH_PLAN", e)
-    return None
-
-
-def _format_plan_for_chat(plan_data: dict, intent: dict = None) -> str:
-    intent = intent or {}
-    if not isinstance(plan_data, dict):
-        return ""
-    items = plan_data.get("packages") or plan_data.get("scenes") or plan_data.get("beats") or []
-    if not items:
-        return ""
-    if intent.get("is_question") and not intent.get("is_script"):
-        return ""
-
-    tot_scenes = len(items)
-    est_min = plan_data.get("estimated_minutes", MIN_ANIMATION_MINUTES)
-    lines = [f"REDX प्लान तैयार | सीन: {tot_scenes} | समय: {est_min} मि. ({MIN_ANIMATION_MINUTES}-{MAX_ANIMATION_MINUTES} मि. सपोर्ट)"]
-
-    for idx, sc in enumerate(items[:8], start=1):
-        sid = sc.get("scene_id", idx)
-        emo = _normalize_hindi_text(str(sc.get("emotion") or sc.get("mood") or "सहज"))
-        dur_ms = int(sc.get("duration_ms") or 0)
-        sec_val = round(dur_ms / 1000.0, 1) if dur_ms > 0 else 0
-        aud_spec = sc.get("audio_track_spec") or sc.get("audio_decision") or {}
-        aud_mode = _normalize_hindi_text(str(aud_spec.get("mode") or sc.get("voice_style") or "locked_voice_sync"))
-        vis_spec = sc.get("visual_frame_spec") or sc.get("visual_and_bg") or {}
-        bg_mode = _normalize_hindi_text(str(vis_spec.get("background_mode") or sc.get("background_shift") or "माहौल के अनुसार बैकग्राउंड"))
-        acts = sc.get("realistic_actions") or sc.get("action_cues") or ([sc.get("hair_hand_motion")] if sc.get("hair_hand_motion") else [])
-        act_txt = _normalize_hindi_text(" / ".join([str(a) for a in acts[:2] if a]) or "रिएक्शन व भाव")
-        lines.append(f"#{sid} ({sec_val}s) [{emo}] -> ऑडियो: {aud_mode} | हरकत: {act_txt} | BG: {bg_mode}")
-
-    if tot_scenes > 8:
-        lines.append(f"...और {tot_scenes - 8} सीन (पूरा प्लान JSON में सेव है)")
-    return "\n".join(lines)
+            self.state["last_script"] = raw[:4000]
+            self.save()
 
 
 def _trim_cache_dir(dir_path, keep_latest=12):
@@ -2151,7 +1932,7 @@ class MessageCard(BoxLayout):
 
         clean = _ui_safe_text(_safe_call(RedxChip.clip_safe, text, RedxChip.MAX_RENDER_CHARS) or text)
         if not clean and not has_visual:
-            clean = "REDX"
+            clean = "A1 Redix"
 
         if clean and (bool(show_caption) or not has_visual):
             lines_est = max(1, sum(max(1, math.ceil(len(ln) / 26.0)) for ln in clean.split("\n")))
@@ -2175,6 +1956,7 @@ class MessageCard(BoxLayout):
             txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(30), ts[1] + dp(8))), self._recompute_height()))
             self.add_widget(txt_lbl)
 
+        # डाउनलोड का बटन केवल तभी दिखेगा जब एनिमेशन या थंबनेल वाकई बनकर तैयार हो (allow_download=True)
         can_download = (
             (not is_user)
             and bool(allow_download)
@@ -2184,14 +1966,14 @@ class MessageCard(BoxLayout):
         )
         if can_download:
             dl_btn = PillButton(
-                text="Gallery में सेव करें", width=148, height=34,
+                text="डाउनलोड / Gallery में सेव", width=168, height=34,
                 bg=(0.13, 0.24, 0.42, 1), border=(0.35, 0.65, 0.98, 0.65), font_size=11, radius=17,
             )
 
             def _do_dl(btn):
                 try:
                     saved = on_download(clean, primary_media_path, primary_media_kind)
-                    btn.set_label("Saved" if saved else "Gallery में सेव करें")
+                    btn.set_label("Saved" if saved else "डाउनलोड / Gallery में सेव")
                 except Exception:
                     pass
 
@@ -2222,7 +2004,7 @@ class MessageCard(BoxLayout):
 
 
 class ThinkingRow(BoxLayout):
-    def __init__(self, work_label="REDX काम चालू है...", **kwargs):
+    def __init__(self, work_label="A1 Redix काम चालू है...", **kwargs):
         super().__init__(orientation="horizontal", size_hint_y=None, height=dp(38), padding=[dp(10), dp(2)], spacing=dp(6), **kwargs)
         self.dots = FloatingDots()
         self.add_widget(self.dots)
@@ -2287,6 +2069,7 @@ class _FallbackBridge:
     def next_speech_chunk(self): return ""
     def stop_speech(self): self.is_paused = True
     def resume_speech(self): self.is_paused = False; return ""
+    def ask(self, text): return ""
     def ask_brain(self, **kw): return ""
     def download_media_or_script(self, **kw): return ""
     def save_notes(self): pass
@@ -2316,6 +2099,7 @@ class RedxScreen(FloatLayout):
         self._retry_timer = None
         self._queued_job = None
         self._active_session_id = f"chat_{int(time.time() * 1000)}"
+        self._runtime_cfg = _resolve_runtime_config()
 
         try:
             self.cast_mgr = CastAndStyleManager()
@@ -2324,16 +2108,20 @@ class RedxScreen(FloatLayout):
             self.cast_mgr = None
 
         try:
-            self.brain = RedxBrain() if callable(RedxBrain) else None
+            if callable(A1RedixBrain):
+                self.brain = A1RedixBrain(
+                    memory_path=os.path.join(_app_dir(), "a1_redix_memory.json"),
+                    api_key=self._runtime_cfg["api_key"],
+                    tts_api_key=self._runtime_cfg["tts_api_key"],
+                    model=self._runtime_cfg["model"],
+                    endpoint=self._runtime_cfg["endpoint"],
+                    audio_dir=os.path.join(_app_dir(), "a1_redix_audio"),
+                )
+            else:
+                self.brain = None
         except Exception as e:
             _log_crash("BRAIN_INIT", e)
             self.brain = None
-
-        try:
-            self.director = RedxBrandDirectorEngine(state_file=os.path.join(_app_dir(), "redx_brand_state.json")) if callable(RedxBrandDirectorEngine) else None
-        except Exception as e:
-            _log_crash("DIRECTOR_INIT", e)
-            self.director = None
 
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
         self._backup_file = os.path.join(_app_dir(), "redx_full_backup.json")
@@ -2342,7 +2130,12 @@ class RedxScreen(FloatLayout):
 
         try:
             if callable(RedxBridge):
-                self.bridge = RedxBridge(app_dir=_app_dir())
+                self.bridge = RedxBridge(
+                    brain=self.brain,
+                    memory_path=os.path.join(_app_dir(), "a1_redix_bridge_state.json"),
+                    media_dir=os.path.join(_app_dir(), "a1_redix_media"),
+                    audio_dir=os.path.join(_app_dir(), "a1_redix_audio"),
+                )
             else:
                 self.bridge = _FallbackBridge()
         except Exception as e:
@@ -2371,26 +2164,24 @@ class RedxScreen(FloatLayout):
             _safe_call(self.cast_mgr.lock_primary_photo, photo_ref)
         if self.brain is not None and hasattr(self.brain, "lock_photo"):
             _safe_call(self.brain.lock_photo, photo_ref)
-        if self.director is not None and hasattr(self.director, "lock_character"):
-            _safe_call(self.director.lock_character, "char_1", photo_ref=photo_ref)
+        if self.bridge is not None and hasattr(self.bridge, "lock_photo"):
+            _safe_call(self.bridge.lock_photo, photo_ref)
         self._export_json_backup(silent=True)
         self._push_message(
-            f"मुख्य पात्र ({display_name or 'photo.jpg'}) लॉक हो गया है। चेहरा, हुलिया और कपड़े तय रहेंगे।",
+            f"पात्र फ़ोटो ({display_name or 'photo.jpg'}) लॉक हो गई। कपड़े और हुलिया तय रहेंगे।",
             is_user=False, speak=False, allow_download=False,
         )
 
     def _export_json_backup(self, silent=False):
         try:
             payload = {
-                "app": "REDX",
+                "app": "A1 Redix",
                 "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "cast_lock": self.cast_mgr.state if self.cast_mgr else {},
                 "sessions": self._sessions[:12],
             }
             with open(self._backup_file, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False, indent=2)
-            if self.director is not None and hasattr(self.director, "backup_to_json"):
-                _safe_call(self.director.backup_to_json, os.path.join(_app_dir(), "redx_director_backup.json"))
             if not silent:
                 self._push_message(f"JSON बैकअप सेव हो गया है ({self._backup_file})।", is_user=False, speak=False, allow_download=False)
             return self._backup_file
@@ -2415,10 +2206,7 @@ class RedxScreen(FloatLayout):
                     self._sessions = data["sessions"][:12]
                     self._save_sessions()
                     self._load_session_into_feed(self._sessions[0]["id"])
-                dir_bak = os.path.join(_app_dir(), "redx_director_backup.json")
-                if self.director is not None and hasattr(self.director, "restore_from_json") and os.path.isfile(dir_bak):
-                    _safe_call(self.director.restore_from_json, dir_bak)
-                self._push_message("JSON बैकअप से किरदार लॉक और चैट डेटा रिस्टोर हो गया है।", is_user=False, speak=False, allow_download=False)
+                self._push_message("JSON बैकअप रिस्टोर हो गया है।", is_user=False, speak=False, allow_download=False)
         except Exception as e:
             _log_crash("RESTORE_JSON_BACKUP", e)
             self._push_message("JSON बैकअप रिस्टोर करने में दिक्कत आई।", is_user=False, speak=False, allow_download=False)
@@ -2547,7 +2335,7 @@ class RedxScreen(FloatLayout):
             "id": f"chat_{int(time.time())}",
             "title": "नई चैट",
             "lines": [],
-            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
+            "messages": [{"text": "A1 Redix तैयार है।", "is_user": False}],
         }]
 
     def _save_sessions(self):
@@ -2624,7 +2412,7 @@ class RedxScreen(FloatLayout):
         self._active_session_id = session_id
         self.feed.clear_widgets()
         s = self._get_current_session()
-        msgs = s.get("messages") or [{"text": "REDX तैयार है।", "is_user": False}]
+        msgs = s.get("messages") or [{"text": "A1 Redix तैयार है।", "is_user": False}]
         for m in msgs:
             is_u = bool(m.get("is_user", False))
             self._push_message(
@@ -2644,7 +2432,7 @@ class RedxScreen(FloatLayout):
         self._active_session_id = new_id
         self._sessions.insert(0, {
             "id": new_id, "title": "नई चैट", "lines": [],
-            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
+            "messages": [{"text": "A1 Redix तैयार है।", "is_user": False}],
         })
         self._sessions = self._sessions[:12]
         self._save_sessions()
@@ -2655,7 +2443,7 @@ class RedxScreen(FloatLayout):
         if not remaining:
             remaining = [{
                 "id": f"chat_{int(time.time() * 1000)}", "title": "नई चैट", "lines": [],
-                "messages": [{"text": "REDX तैयार है।", "is_user": False}],
+                "messages": [{"text": "A1 Redix तैयार है।", "is_user": False}],
             }]
         self._sessions = remaining[:12]
         self._save_sessions()
@@ -2678,7 +2466,7 @@ class RedxScreen(FloatLayout):
         list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
         list_box.bind(minimum_height=list_box.setter("height"))
 
-        pop = Popup(title="REDX • सेव बातचीत व बैकअप", content=box, size_hint=(0.90, 0.78), background_color=(0.05, 0.06, 0.09, 1))
+        pop = Popup(title="A1 Redix • सेव बातचीत व बैकअप", content=box, size_hint=(0.90, 0.78), background_color=(0.05, 0.06, 0.09, 1))
 
         def _refresh_list():
             list_box.clear_widgets()
@@ -2764,7 +2552,7 @@ class RedxScreen(FloatLayout):
         _safe_call(self.feed.do_layout)
         _safe_call(setattr, self.scroll, "scroll_y", 0)
 
-    def _show_thinking(self, work_label="REDX काम चालू है..."):
+    def _show_thinking(self, work_label="A1 Redix काम चालू है..."):
         self._hide_thinking()
         row = ThinkingRow(work_label=work_label)
         self._thinking_row = row
@@ -2855,8 +2643,8 @@ class RedxScreen(FloatLayout):
                 _safe_call(self.brain.lock_photo, f_path)
             if self.cast_mgr is not None:
                 _safe_call(self.cast_mgr.lock_primary_photo, f_path)
-            if self.director is not None and hasattr(self.director, "lock_character"):
-                _safe_call(self.director.lock_character, "char_1", photo_ref=f_path)
+            if self.bridge is not None and hasattr(self.bridge, "lock_photo"):
+                _safe_call(self.bridge.lock_photo, f_path)
         try:
             self.bridge.set_media(
                 path=f_path, name=first.get("name", ""), kind=f_kind,
@@ -3187,7 +2975,7 @@ class RedxScreen(FloatLayout):
             if _same_media_ref(output_media_path, a.get("path", "")):
                 return False
         try:
-            if not self.bridge.has_saveable_media(media_path=output_media_path, media_kind=media_kind):
+            if hasattr(self.bridge, "has_saveable_media") and not self.bridge.has_saveable_media(media_path=output_media_path, media_kind=media_kind):
                 return False
         except Exception:
             return False
@@ -3248,7 +3036,7 @@ class RedxScreen(FloatLayout):
             self._job_gen += 1
             gen = self._job_gen
             self._busy = True
-            work_lbl = str(job.get("work_label") or "REDX काम चालू है...")
+            work_lbl = str(job.get("work_label") or "A1 Redix काम चालू है...")
             _safe_call(self._show_thinking, work_lbl)
             self._clear_job_timeout()
             self._job_timeout_ev = Clock.schedule_once(
@@ -3260,64 +3048,49 @@ class RedxScreen(FloatLayout):
             m_path = str(job.get("m_path") or "")
             m_name = str(job.get("m_name") or "")
             m_kind = str(job.get("m_kind") or "")
-            m_thumb = str(job.get("m_thumb") or "")
-            m_atts = list(job.get("attachments") or [])
+            has_text = bool(brain_prompt.strip())
 
             def _worker():
-                if self.cast_mgr is not None:
+                if self.cast_mgr is not None and has_text:
                     _safe_call(self.cast_mgr.sync_from_text, brain_prompt)
                 if m_path and m_kind == "photo":
                     if self.brain is not None and hasattr(self.brain, "lock_photo"):
                         _safe_call(self.brain.lock_photo, m_path)
                     if self.cast_mgr is not None:
                         _safe_call(self.cast_mgr.lock_primary_photo, m_path)
-                    if self.director is not None and hasattr(self.director, "lock_character"):
-                        _safe_call(self.director.lock_character, "char_1", photo_ref=m_path)
+                    if self.bridge is not None and hasattr(self.bridge, "lock_photo"):
+                        _safe_call(self.bridge.lock_photo, m_path)
 
-                local_brain_reply = ""
-                if self.brain is not None and hasattr(self.brain, "reply"):
-                    try:
-                        cand_r = self.brain.reply(brain_prompt)
-                        if isinstance(cand_r, str) and cand_r.strip():
-                            local_brain_reply = cand_r.strip()
-                    except Exception as e:
-                        _log_crash("REDX_BRAIN_REPLY", e)
+                reply_text = ""
+                if has_text:
+                    if self.bridge is not None and hasattr(self.bridge, "ask"):
+                        try:
+                            cand_b = self.bridge.ask(brain_prompt)
+                            if isinstance(cand_b, str) and cand_b.strip():
+                                reply_text = cand_b.strip()
+                        except Exception as e:
+                            _log_crash("BRIDGE_ASK", e)
 
-                intent_info = _understand_user_intent(brain_prompt, cast_mgr=self.cast_mgr)
-                plan_obj = _safe_call(_build_redx_fresh_plan, brain_prompt, self.cast_mgr, self.brain, self.director)
-                plan_summary = _format_plan_for_chat(plan_obj, intent=intent_info) if plan_obj else ""
-                smart_reply = local_brain_reply or _build_understanding_reply(intent_info, plan_obj or {}, cast_mgr=self.cast_mgr)
+                    if not reply_text and self.brain is not None and hasattr(self.brain, "reply"):
+                        try:
+                            cand_r = self.brain.reply(brain_prompt)
+                            if isinstance(cand_r, str) and cand_r.strip():
+                                reply_text = cand_r.strip()
+                        except Exception as e:
+                            _log_crash("BRAIN_REPLY", e)
 
-                bridge_out = ""
-                try:
-                    try:
-                        out = self.bridge.ask_brain(
-                            prompt=brain_prompt, media_path=m_path, media_name=m_name,
-                            media_kind=m_kind, thumb_path=m_thumb, attachments=m_atts,
-                        )
-                    except TypeError:
-                        out = self.bridge.ask_brain(
-                            prompt=brain_prompt, media_path=m_path, media_name=m_name, media_kind=m_kind,
-                        )
-                    if isinstance(out, str) and out.strip():
-                        bridge_out = out.strip()
-                except Exception as e:
-                    _log_crash("BRIDGE_ASK_BRAIN", e)
+                    if not reply_text:
+                        reply_text = f"तुमने कहा: \"{brain_prompt}\""
+                else:
+                    # केवल फ़ोटो/मीडिया भेजा गया है—बिना मांगे एनिमेशन/स्क्रिप्ट नहीं थोपी जाएगी
+                    if m_kind == "photo":
+                        reply_text = f"फ़ोटो ({m_name or 'photo.jpg'}) जुड़ गई और किरदार लॉक हो गया।"
+                    elif m_kind == "video":
+                        reply_text = f"वीडियो ({m_name or 'video.mp4'}) जुड़ गया।"
+                    else:
+                        reply_text = "फ़ाइल जुड़ गई।"
 
-                generic_stubs = {"redx तैयार है।", "redx तैयार है", "इनपुट मिल गया है। आगे क्या करना है?", "मीडिया"}
-                is_generic = (not bridge_out) or (bridge_out.strip().lower() in generic_stubs)
-
-                parts = []
-                if smart_reply:
-                    parts.append(smart_reply)
-                if not is_generic and bridge_out and bridge_out not in "\n".join(parts):
-                    parts.append(bridge_out)
-                if plan_summary and plan_summary not in "\n".join(parts):
-                    parts.append(plan_summary)
-
-                res = "\n\n".join(parts).strip() or "REDX तैयार है।"
-
-                def _on_main(dt, r=res, mp=m_path, mk=m_kind, jb=job, g=gen):
+                def _on_main(dt, r=reply_text, mp=m_path, mk=m_kind, jb=job, g=gen):
                     try:
                         self._finish_prompt(r, mp, mk, jb, g)
                     except Exception as e:
@@ -3350,7 +3123,6 @@ class RedxScreen(FloatLayout):
             m_name = first_att.get("name", "")
             m_path = first_att.get("path", "")
             m_thumb = first_att.get("thumb_path", "") if m_kind == "video" else ""
-            has_visual = any(x.get("kind") in ("photo", "video") and _has_media_ref(x.get("path", "")) for x in atts)
 
             if clean or atts:
                 self._push_message(
@@ -3359,9 +3131,8 @@ class RedxScreen(FloatLayout):
                     speak=False, allow_download=False,
                 )
 
-            formatted_clean = _build_explicit_command_prompt(clean) if clean else ""
-            brain_prompt = formatted_clean if formatted_clean else (f"मुख्य पात्र की फ़ोटो ({m_name}) के लिए अगला सीन तैयार करें" if has_visual else "")
-            work_lbl = f"{m_name} पर काम चालू है..." if m_name else "REDX काम चालू है..."
+            brain_prompt = _build_explicit_command_prompt(clean) if clean else ""
+            work_lbl = f"{m_name} पर काम चालू है..." if m_name else "A1 Redix काम चालू है..."
 
             job = {
                 "brain_prompt": brain_prompt, "m_path": m_path, "m_name": m_name,
@@ -3382,7 +3153,7 @@ class RedxScreen(FloatLayout):
             _safe_call(self.notif.clear_ongoing_work)
             self._busy = False
 
-            safe_reply = str(reply or "").strip() or "REDX तैयार है।"
+            safe_reply = str(reply or "").strip() or "A1 Redix तैयार है।"
             if len(safe_reply) > 3500:
                 safe_reply = safe_reply[:3500]
 

@@ -65,7 +65,7 @@ class LockedCharacter:
         self.name = name
         self.outfit = outfit
         self.look = look
-        self.voice_key = voice_key
+        self.voice_key = voice_key if voice_key in VOICE_PROFILES else "main_lead"
         self.photo_ref = photo_ref
 
     def to_dict(self):
@@ -80,11 +80,12 @@ class LockedCharacter:
     @classmethod
     def from_dict(cls, d: dict):
         d = d if isinstance(d, dict) else {}
+        vk = str(d.get("voice_key") or "main_lead")
         return cls(
             name=str(d.get("name") or "मुख्य पात्र"),
             outfit="फिक्स पोशाक (बिल्कुल नहीं बदलेगी)",
             look="फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)",
-            voice_key=str(d.get("voice_key") or "main_lead"),
+            voice_key=vk if vk in VOICE_PROFILES else "main_lead",
             photo_ref=str(d.get("photo_ref") or ""),
         )
 
@@ -167,7 +168,7 @@ class GoogleTTSStudio:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=45) as resp:
+            with urllib.request.urlopen(req, timeout=25) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
             b64_audio = str((data or {}).get("audioContent") or "").strip()
             if not b64_audio:
@@ -244,6 +245,7 @@ class A1RedixBrain:
     - सामान्य बातचीत या फ़ोटो भेजने पर खुद से एनिमेशन-एनिमेशन नहीं करता।
     - केवल तभी एनिमेशन पर बात/काम करता है जब यूज़र खुद स्क्रिप्ट दे या एनिमेशन का ज़िक्र करे।
     - कपड़े और हुलिया लॉक रखता है, तथा Google TTS वॉइस प्रोफाइल्स का इस्तेमाल करता है।
+    - भारी एनिमेशन काम को GitHub वर्कफ़्लो (यदि कॉन्फ़िगर हो) से जोड़ने का हुक रखता है।
     """
 
     def __init__(
@@ -255,6 +257,10 @@ class A1RedixBrain:
         endpoint: str = "",
         main_voice_key: str = "main_lead",
         audio_dir: str = "a1_redix_audio",
+        github_repo: str = "",
+        github_workflow: str = "",
+        github_token: str = "",
+        github_ref: str = "main",
     ):
         self.project_name = "A1 Redix"
         self.memory_path = memory_path or "a1_redix_memory.json"
@@ -262,10 +268,16 @@ class A1RedixBrain:
         self.model = str(model or os.environ.get("REDX_GEMINI_MODEL") or "gemini-2.5-flash").strip()
         self.endpoint = str(endpoint or os.environ.get("REDX_LLM_ENDPOINT") or "").strip()
 
+        self.github_repo = str(github_repo or os.environ.get("REDX_GITHUB_REPO") or "").strip()
+        self.github_workflow = str(github_workflow or os.environ.get("REDX_GITHUB_WORKFLOW") or "").strip()
+        self.github_token = str(github_token or os.environ.get("REDX_GITHUB_TOKEN") or "").strip()
+        self.github_ref = str(github_ref or os.environ.get("REDX_GITHUB_REF") or "main").strip()
+
         self.locked_photo = ""
         self.active_script = ""
         self.pending_script = ""
         self.awaiting_confirm = False
+        self.last_error = ""
 
         self.characters = [
             LockedCharacter("मुख्य पात्र 1", voice_key=main_voice_key if main_voice_key in VOICE_PROFILES else "main_lead"),
@@ -368,6 +380,63 @@ class A1RedixBrain:
                 self.tts.default_profile = voice_key
             self._save_memory()
 
+    def dispatch_github_animation(self, script_text: str, voice_key: str) -> str:
+        """
+        यदि GitHub repo/workflow/token कॉन्फ़िगर है, तो workflow_dispatch भेजता है;
+        अन्यथा स्क्रिप्ट/जॉब को लोकल क्यू फ़ाइल में सेव करके बताता है कि GitHub पर चलाने के लिए तैयार है।
+        """
+        job_payload = {
+            "project": self.project_name,
+            "ref": self.github_ref,
+            "voice_key": voice_key,
+            "locked_photo": self.locked_photo,
+            "script": script_text,
+            "created_at": int(time.time()),
+        }
+        queue_dir = os.path.dirname(os.path.abspath(self.memory_path)) if self.memory_path else "."
+        os.makedirs(queue_dir, exist_ok=True)
+        queue_file = os.path.join(queue_dir, "github_animation_job.json")
+        try:
+            with open(queue_file, "w", encoding="utf-8") as f:
+                json.dump(job_payload, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+        if self.github_repo and self.github_workflow and self.github_token:
+            url = (
+                f"https://api.github.com/repos/{self.github_repo}"
+                f"/actions/workflows/{self.github_workflow}/dispatches"
+            )
+            body = json.dumps(
+                {
+                    "ref": self.github_ref,
+                    "inputs": {
+                        "voice_key": voice_key,
+                        "script_preview": script_text[:800],
+                    },
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {self.github_token}",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    if resp.status in (200, 201, 204):
+                        return f"GitHub Workflow ट्रिगर हो गया ({self.github_repo})."
+            except Exception as exc:
+                self.last_error = f"GitHub dispatch error: {exc}"
+                return f"GitHub जॉब क्यू में सेव है; ट्रिगर एरर: {exc}"
+
+        return f"GitHub एनिमेशन जॉब क्यू में तैयार है ({queue_file})."
+
     def _is_casual_chat(self, low: str) -> bool:
         casual = {
             "hi", "hii", "hiii", "hello", "hey", "namaste", "नमस्ते", "हाय", "हेलो",
@@ -403,6 +472,7 @@ class A1RedixBrain:
 
         main_voice = self.characters[0].voice_key if self.characters else "main_lead"
         tts_out = self.tts.synthesize_script(script_text, profile_key=main_voice)
+        gh_msg = self.dispatch_github_animation(script_text, main_voice)
 
         llm_text = self._call_llm(
             f"A1 Redix प्रोजेक्ट के लिए इस स्क्रिप्ट पर स्वाभाविक, जीवंत और बिना बनावटी AI झलक के एनिमेशन डायरेक्शन दो. "
@@ -412,7 +482,7 @@ class A1RedixBrain:
 
         status = (
             f"A1 Redix एनिमेशन तैयार | आवाज़ प्रोफ़ाइल: {main_voice} | "
-            f"Google TTS ऑडियो: {tts_out.get('generated_count', 0)}/{tts_out.get('total_parts', 0)} ({self.tts.output_dir})।"
+            f"Google TTS ऑडियो: {tts_out.get('generated_count', 0)}/{tts_out.get('total_parts', 0)} ({self.tts.output_dir}) | {gh_msg}"
         )
         return f"{llm_text}\n\n{status}" if llm_text else status
 
@@ -429,7 +499,9 @@ class A1RedixBrain:
         )
 
     def _call_llm(self, prompt: str, animation_active: bool) -> str:
+        self.last_error = ""
         if not self.api_key and not self.endpoint:
+            self.last_error = "Gemini API key या endpoint सेट नहीं है।"
             return ""
 
         contents = []
@@ -461,7 +533,7 @@ class A1RedixBrain:
 
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=25) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
             if isinstance(data, dict):
                 if isinstance(data.get("reply"), str) and data["reply"].strip():
@@ -474,7 +546,8 @@ class A1RedixBrain:
                     txt = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text")).strip()
                     if txt:
                         return txt
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, Exception):
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, Exception) as exc:
+            self.last_error = str(exc)
             return ""
         return ""
 
@@ -487,6 +560,8 @@ class A1RedixBrain:
         if any(p in low for p in ("naam kya", "नाम क्या", "who are you", "what is your name")):
             return "यह A1 Redix का दिमाग है।"
 
+        if self.last_error:
+            return f"तुमने कहा: \"{raw}\" — (API नोट: {self.last_error})"
         return f"तुमने कहा: \"{raw}\" — सीधा जवाब यही है।"
 
     def reply(self, text: str) -> str:

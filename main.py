@@ -466,6 +466,76 @@ def _is_animation_or_script_request(prompt: str) -> bool:
     return any(k in q for k in anim_keywords)
 
 
+def _find_first_font(candidates):
+    for p in candidates:
+        try:
+            if p and os.path.exists(p) and os.path.getsize(p) > 25000:
+                return p
+        except Exception:
+            pass
+    return None
+
+
+def _find_hindi_font():
+    base = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
+    cwd = os.getcwd()
+    app_d = _app_dir()
+    candidates = [
+        "hindi.ttf", "NotoSansDevanagari-Regular.ttf",
+        "assets/hindi.ttf", "assets/NotoSansDevanagari-Regular.ttf",
+        os.path.join(base, "hindi.ttf"), os.path.join(base, "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(app_d, "hindi.ttf"), os.path.join(app_d, "NotoSansDevanagari-Regular.ttf"),
+        os.path.join(cwd, "hindi.ttf"), os.path.join(cwd, "NotoSansDevanagari-Regular.ttf"),
+        "/system/fonts/NotoSansDevanagari-Regular.ttf",
+        "/system/fonts/DroidSansDevanagari-Regular.ttf",
+    ]
+    return _find_first_font(candidates)
+
+
+def _find_english_font():
+    base = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
+    cwd = os.getcwd()
+    app_d = _app_dir()
+    candidates = [
+        "english.ttf", "NotoSans-Regular.ttf", "Roboto-Regular.ttf",
+        os.path.join(base, "english.ttf"), os.path.join(base, "NotoSans-Regular.ttf"),
+        os.path.join(app_d, "english.ttf"), os.path.join(app_d, "NotoSans-Regular.ttf"),
+        os.path.join(cwd, "english.ttf"), os.path.join(cwd, "NotoSans-Regular.ttf"),
+        "/system/fonts/Roboto-Regular.ttf",
+        "/system/fonts/NotoSans-Regular.ttf",
+    ]
+    return _find_first_font(candidates)
+
+
+HINDI_FONT = _safe_call(_find_hindi_font)
+ENGLISH_FONT = _safe_call(_find_english_font)
+
+HINDI_FONT_NAME = "Roboto"
+ENGLISH_FONT_NAME = "Roboto"
+FONT_READY = False
+
+if HINDI_FONT:
+    try:
+        LabelBase.register(name="RedxHindi", fn_regular=HINDI_FONT)
+        HINDI_FONT_NAME = "RedxHindi"
+        FONT_READY = True
+    except Exception:
+        HINDI_FONT_NAME = "Roboto"
+
+if ENGLISH_FONT:
+    try:
+        LabelBase.register(name="RedxEnglish", fn_regular=ENGLISH_FONT)
+        ENGLISH_FONT_NAME = "RedxEnglish"
+        FONT_READY = True
+    except Exception:
+        ENGLISH_FONT_NAME = "Roboto"
+
+if HINDI_FONT_NAME == "RedxHindi" and ENGLISH_FONT_NAME == "Roboto":
+    ENGLISH_FONT_NAME = "RedxHindi"
+elif ENGLISH_FONT_NAME == "RedxEnglish" and HINDI_FONT_NAME == "Roboto":
+    HINDI_FONT_NAME = "RedxEnglish"
+
+
 def render_animation_frames(out_dir, title="REDX Scene", scenes=None, width=720, height=1280):
     """हर सीन के लिए PNG फ़्रेम बनाता है और बनाई गई फ़ाइलों की सूची लौटाता है।"""
     os.makedirs(out_dir, exist_ok=True)
@@ -967,6 +1037,33 @@ def _get_android_activity():
         return None
 
 
+def _request_media_permissions_if_needed(act):
+    if not (HAS_ANDROID and autoclass and act):
+        return
+    try:
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        sdk = int(BuildVersion.SDK_INT)
+        perms = []
+        if sdk >= 33:
+            perms = ["android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO"]
+        elif sdk >= 23:
+            perms = ["android.permission.READ_EXTERNAL_STORAGE"]
+        if not perms:
+            return
+
+        ContextCompat = autoclass("androidx.core.content.ContextCompat")
+        ActivityCompat = autoclass("androidx.core.app.ActivityCompat")
+        PkgManager = autoclass("android.content.pm.PackageManager")
+        missing = []
+        for p in perms:
+            if ContextCompat.checkSelfPermission(act, p) != PkgManager.PERMISSION_GRANTED:
+                missing.append(p)
+        if missing:
+            ActivityCompat.requestPermissions(act, missing, 9935)
+    except Exception as e:
+        _log_crash("REQ_MEDIA_PERMS", e)
+
+
 def _make_java_byte_array(size=32768):
     if not (HAS_ANDROID and autoclass):
         return None
@@ -989,76 +1086,6 @@ def append_voice_to_input(text_input, spoken_text, separator=" "):
 
 def _build_explicit_command_prompt(text):
     return " ".join(str(text or "").split()).strip()
-
-
-def _find_first_font(candidates):
-    for p in candidates:
-        try:
-            if p and os.path.exists(p) and os.path.getsize(p) > 25000:
-                return p
-        except Exception:
-            pass
-    return None
-
-
-def _find_hindi_font():
-    base = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
-    cwd = os.getcwd()
-    app_d = _app_dir()
-    candidates = [
-        "hindi.ttf", "NotoSansDevanagari-Regular.ttf",
-        "assets/hindi.ttf", "assets/NotoSansDevanagari-Regular.ttf",
-        os.path.join(base, "hindi.ttf"), os.path.join(base, "NotoSansDevanagari-Regular.ttf"),
-        os.path.join(app_d, "hindi.ttf"), os.path.join(app_d, "NotoSansDevanagari-Regular.ttf"),
-        os.path.join(cwd, "hindi.ttf"), os.path.join(cwd, "NotoSansDevanagari-Regular.ttf"),
-        "/system/fonts/NotoSansDevanagari-Regular.ttf",
-        "/system/fonts/DroidSansDevanagari-Regular.ttf",
-    ]
-    return _find_first_font(candidates)
-
-
-def _find_english_font():
-    base = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
-    cwd = os.getcwd()
-    app_d = _app_dir()
-    candidates = [
-        "english.ttf", "NotoSans-Regular.ttf", "Roboto-Regular.ttf",
-        os.path.join(base, "english.ttf"), os.path.join(base, "NotoSans-Regular.ttf"),
-        os.path.join(app_d, "english.ttf"), os.path.join(app_d, "NotoSans-Regular.ttf"),
-        os.path.join(cwd, "english.ttf"), os.path.join(cwd, "NotoSans-Regular.ttf"),
-        "/system/fonts/Roboto-Regular.ttf",
-        "/system/fonts/NotoSans-Regular.ttf",
-    ]
-    return _find_first_font(candidates)
-
-
-HINDI_FONT = _safe_call(_find_hindi_font)
-ENGLISH_FONT = _safe_call(_find_english_font)
-
-HINDI_FONT_NAME = "Roboto"
-ENGLISH_FONT_NAME = "Roboto"
-FONT_READY = False
-
-if HINDI_FONT:
-    try:
-        LabelBase.register(name="RedxHindi", fn_regular=HINDI_FONT)
-        HINDI_FONT_NAME = "RedxHindi"
-        FONT_READY = True
-    except Exception:
-        HINDI_FONT_NAME = "Roboto"
-
-if ENGLISH_FONT:
-    try:
-        LabelBase.register(name="RedxEnglish", fn_regular=ENGLISH_FONT)
-        ENGLISH_FONT_NAME = "RedxEnglish"
-        FONT_READY = True
-    except Exception:
-        ENGLISH_FONT_NAME = "Roboto"
-
-if HINDI_FONT_NAME == "RedxHindi" and ENGLISH_FONT_NAME == "Roboto":
-    ENGLISH_FONT_NAME = "RedxHindi"
-elif ENGLISH_FONT_NAME == "RedxEnglish" and HINDI_FONT_NAME == "Roboto":
-    HINDI_FONT_NAME = "RedxEnglish"
 
 
 def _to_mixed_markup(text):
@@ -2025,6 +2052,7 @@ class HindiSpeaker:
     def __init__(self, on_done_chunk=None):
         self._tts = None
         self._ready = False
+        self._initializing = False
         self._pending_msg = ""
         self._pending_auto_next = True
         self._on_done_chunk = on_done_chunk
@@ -2032,17 +2060,26 @@ class HindiSpeaker:
         self._listener = None
         self._init_listener = None
         self._lock = threading.Lock()
-        self._speak_count = 0
+        self._utt_seq = 0
+
+    def _apply_language(self, tts_obj):
+        TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+        Locale = autoclass("java.util.Locale")
+        for loc in (Locale("hi", "IN"), Locale("hi"), Locale.getDefault(), Locale.US):
+            res = _safe_call(tts_obj.setLanguage, loc)
+            if res not in (None, TextToSpeech.LANG_MISSING_DATA, TextToSpeech.LANG_NOT_SUPPORTED):
+                return True
+        return False
 
     def _on_tts_ready(self, status):
         with self._lock:
+            self._initializing = False
             try:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                Locale = autoclass("java.util.Locale")
                 if status == TextToSpeech.SUCCESS and self._tts is not None:
-                    res = _safe_call(self._tts.setLanguage, Locale("hi", "IN"))
-                    if res in (TextToSpeech.LANG_MISSING_DATA, TextToSpeech.LANG_NOT_SUPPORTED):
-                        _safe_call(self._tts.setLanguage, Locale.getDefault())
+                    self._apply_language(self._tts)
+                    _safe_call(self._tts.setSpeechRate, 1.0)
+                    _safe_call(self._tts.setPitch, 1.0)
                     if _TtsUtteranceListener is not None and callable(self._on_done_chunk):
                         try:
                             self._listener = _TtsUtteranceListener(self._on_done_chunk)
@@ -2064,22 +2101,47 @@ class HindiSpeaker:
     def _setup(self):
         if not (HAS_ANDROID and autoclass):
             return
+        if self._initializing or (self._tts is not None and self._ready):
+            return
         try:
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             ctx = _get_android_activity()
             if not ctx:
                 return
             app_ctx = ctx.getApplicationContext() if hasattr(ctx, "getApplicationContext") else ctx
+            self._initializing = True
+            self._ready = False
             if _TtsInitListener is not None:
                 self._init_listener = _TtsInitListener(self._on_tts_ready)
                 self._tts = TextToSpeech(app_ctx, self._init_listener)
             else:
                 self._tts = TextToSpeech(app_ctx, None)
+                self._initializing = False
                 self._ready = True
         except Exception as e:
             _log_crash("TTS_SETUP", e)
+            self._initializing = False
             self._tts = None
             self._ready = False
+
+    def _dispatch_native_speak(self, tts_obj, msg):
+        TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        self._utt_seq += 1
+        uid = f"redx_utt_{self._utt_seq}_{int(time.time() * 1000)}"
+        if int(BuildVersion.SDK_INT) >= 21:
+            try:
+                tts_obj.speak(msg, TextToSpeech.QUEUE_ADD, None, uid)
+                return
+            except Exception:
+                pass
+        try:
+            HashMap = autoclass("java.util.HashMap")
+            params = HashMap()
+            params.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uid)
+            tts_obj.speak(msg, TextToSpeech.QUEUE_ADD, params)
+        except Exception:
+            _safe_call(tts_obj.speak, msg, 1, None)
 
     def speak_chunk(self, text, auto_next=True):
         with self._lock:
@@ -2093,36 +2155,31 @@ class HindiSpeaker:
                 return
 
             if HAS_ANDROID and autoclass:
-                self._speak_count += 1
-                if self._tts is None or self._speak_count % 4 == 0:
-                    old_tts = self._tts
-                    self._tts = None
-                    self._ready = False
-                    if old_tts is not None:
-                        threading.Thread(
-                            target=lambda t=old_tts: (_safe_call(t.stop), _safe_call(t.shutdown)),
-                            daemon=True,
-                        ).start()
+                if self._tts is None:
+                    self._setup()
+                elif not self._ready and not self._initializing:
                     self._setup()
 
-            if not self._ready and self._tts is not None:
+            if (not self._ready) and (self._tts is not None or self._initializing):
                 self._pending_msg = msg
                 self._pending_auto_next = bool(auto_next)
                 if auto_next and callable(self._on_done_chunk):
-                    est_seconds = max(2.4, min(14.0, len(msg) / 13.0))
+                    est_seconds = max(2.6, min(14.0, len(msg) / 12.5))
                     self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
                 return
 
             if self._ready and self._tts is not None:
                 try:
-                    TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                    self._tts.speak(msg, TextToSpeech.QUEUE_ADD, None, f"redx_{int(time.time() * 1000)}")
+                    self._dispatch_native_speak(self._tts, msg)
                 except Exception as e:
                     _log_crash("TTS_SPEAK", e)
-                    _safe_call(self._tts.speak, msg, 1, None)
+                    self._ready = False
+                    self._pending_msg = msg
+                    self._pending_auto_next = bool(auto_next)
+                    self._setup()
 
             if auto_next and callable(self._on_done_chunk):
-                est_seconds = max(2.4, min(14.0, len(msg) / 13.0))
+                est_seconds = max(2.6, min(14.0, len(msg) / 12.5))
                 self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
 
     def stop(self):
@@ -2139,6 +2196,7 @@ class HindiSpeaker:
         with self._lock:
             self._pending_msg = ""
             self._ready = False
+            self._initializing = False
             if self._timer:
                 _safe_call(self._timer.cancel)
                 self._timer = None
@@ -2629,7 +2687,7 @@ class RedxScreen(FloatLayout):
             start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
             self._load_session_into_feed(start_id)
 
-        Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.25)
+        Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.20)
         Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.45)
 
     def _init_runtime_services(self):
@@ -2732,6 +2790,7 @@ class RedxScreen(FloatLayout):
 
         try:
             self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech)
+            _safe_call(self.speaker._setup)
         except Exception as e:
             _log_crash("SPEAKER_INIT", e)
             self.speaker = _FallbackSpeaker()
@@ -3447,14 +3506,28 @@ class RedxScreen(FloatLayout):
             if not act:
                 self._push_message("Android Activity नहीं मिली।", is_user=False, speak=False, allow_download=False)
                 return
+
+            _request_media_permissions_if_needed(act)
+
             Intent = autoclass("android.content.Intent")
             open_doc_intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             open_doc_intent.addCategory(Intent.CATEGORY_OPENABLE)
-            open_doc_intent.setType("*/*")
-            open_doc_intent.putExtra(Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
-            open_doc_intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, True)
-            open_doc_intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            act.startActivityForResult(open_doc_intent, self._req_media)
+            open_doc_intent.setType("image/*")
+            _safe_call(open_doc_intent.putExtra, Intent.EXTRA_ALLOW_MULTIPLE, True)
+            _safe_call(open_doc_intent.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+            try:
+                String = autoclass("java.lang.String")
+                Array = autoclass("java.lang.reflect.Array")
+                mime_arr = Array.newInstance(String, 2)
+                Array.set(mime_arr, 0, "image/*")
+                Array.set(mime_arr, 1, "video/*")
+                open_doc_intent.setType("*/*")
+                open_doc_intent.putExtra(Intent.EXTRA_MIME_TYPES, mime_arr)
+            except Exception:
+                open_doc_intent.setType("image/*")
+
+            act.startActivityForResult(open_doc_intent, int(self._req_media))
         except Exception as e:
             _log_crash("PICK_MEDIA", e)
             self._push_message(f"गैलरी खोलने में समस्या: {e}", is_user=False, speak=False, allow_download=False)
@@ -3481,7 +3554,7 @@ class RedxScreen(FloatLayout):
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
             intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX...")
-            act.startActivityForResult(intent, self._req_mic)
+            act.startActivityForResult(intent, int(self._req_mic))
         except Exception as e:
             _log_crash("START_MIC", e)
 
@@ -3570,11 +3643,12 @@ class RedxScreen(FloatLayout):
             if r_code == self._req_media and s_code == -1 and intent is not None:
                 uri_strs = self._extract_uris_from_intent(intent)
                 if uri_strs:
-                    Clock.schedule_once(lambda dt, lst=list(uri_strs): self._process_picked_uris_deferred(lst), 0.22)
+                    copied_list = [str(x) for x in uri_strs]
+                    Clock.schedule_once(lambda dt, lst=copied_list: self._process_picked_uris_deferred(lst), 0.16)
                 else:
                     Clock.schedule_once(
                         lambda dt: self._push_message("कोई फ़ोटो या वीडियो नहीं मिला।", is_user=False, speak=False, allow_download=False),
-                        0.22,
+                        0.16,
                     )
             elif r_code == self._req_mic and s_code == -1 and intent is not None and HAS_ANDROID and autoclass:
                 RecognizerIntent = autoclass("android.speech.RecognizerIntent")

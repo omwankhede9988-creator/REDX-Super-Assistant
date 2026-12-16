@@ -19,6 +19,7 @@ from kivy.core.image import Image as CoreImage
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
 from kivy.graphics import Color, Ellipse, Fbo, Line, Rectangle, RoundedRectangle
+from kivy.graphics.texture import Texture
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -118,7 +119,7 @@ JOB_TIMEOUT_SEC = 14400.0
 MAX_PHOTOS = 10
 MAX_VIDEOS = 6
 MAX_PREVIEW_FRAMES = 4
-MAX_PHOTO_CACHE_BYTES = 16 * 1024 * 1024
+MAX_PHOTO_CACHE_BYTES = 24 * 1024 * 1024
 MAX_MAIN_CHARACTERS = 3
 
 Window.clearcolor = (0.020, 0.022, 0.030, 1)
@@ -549,37 +550,42 @@ def render_animation_frames(out_dir, title="REDX Scene", scenes=None, width=720,
     scene_list = list(scenes or [])
     if not scene_list:
         scene_list = [
-            f"{title} - दृश्य 1",
-            f"{title} - दृश्य 2",
-            f"{title} - दृश्य 3",
+            f"{title} - दृश्य 1: हाई-इम्पैक्ट ओपनिंग",
+            f"{title} - दृश्य 2: टर्निंग पॉइंट व इमोशन",
+            f"{title} - दृश्य 3: दमदार क्लाइमेक्स",
         ]
 
     created_frames = []
     palettes = [
-        ((0.08, 0.09, 0.16, 1), (0.95, 0.24, 0.34, 1)),
-        ((0.06, 0.12, 0.18, 1), (0.25, 0.72, 0.98, 1)),
-        ((0.14, 0.07, 0.12, 1), (1.00, 0.62, 0.20, 1)),
+        ((0.06, 0.07, 0.14, 1), (0.98, 0.22, 0.34, 1), (0.20, 0.78, 0.98, 0.35)),
+        ((0.05, 0.11, 0.17, 1), (0.25, 0.82, 0.98, 1), (0.98, 0.55, 0.18, 0.35)),
+        ((0.13, 0.06, 0.12, 1), (1.00, 0.58, 0.18, 1), (0.95, 0.20, 0.32, 0.35)),
     ]
 
     for idx, sc_text in enumerate(scene_list[:12], start=1):
-        bg_col, acc_col = palettes[(idx - 1) % len(palettes)]
+        bg_col, acc_col, glow_col = palettes[(idx - 1) % len(palettes)]
         fbo = Fbo(size=(width, height), with_stencilbuffer=False)
         with fbo:
             Color(*bg_col)
             Rectangle(pos=(0, 0), size=(width, height))
+            Color(*glow_col)
+            Ellipse(pos=(width * 0.5 - 160, height * 0.54), size=(320, 320))
             Color(*acc_col)
-            Line(rectangle=(28, 28, width - 56, height - 56), width=4)
-            Ellipse(pos=(width * 0.5 - 90, height * 0.58), size=(180, 180))
+            Line(rectangle=(24, 24, width - 48, height - 48), width=4)
+            Line(circle=(width * 0.5, height * 0.63, 95), width=3)
+            # Stylized character silhouette (head + shoulders)
+            Ellipse(pos=(width * 0.5 - 48, height * 0.66), size=(96, 96))
+            RoundedRectangle(pos=(width * 0.5 - 92, height * 0.53), size=(184, 120), radius=[36])
 
-        safe_sc = _ui_safe_text(sc_text)[:140] or f"दृश्य {idx}"
+        safe_sc = _ui_safe_text(sc_text)[:150] or f"दृश्य {idx}"
         lbl_kw = {
-            "text": f"REDX | {idx}/{len(scene_list)}\n\n{safe_sc}",
-            "size": (width - 96, 360),
-            "pos": (48, height * 0.22),
+            "text": f"REDX ANIMATION | SCENE {idx}/{len(scene_list)}\n\n{safe_sc}",
+            "size": (width - 84, 380),
+            "pos": (42, height * 0.16),
             "halign": "center",
             "valign": "middle",
-            "color": (0.98, 0.98, 1.0, 1),
-            "font_size": 34,
+            "color": (0.99, 0.99, 1.0, 1),
+            "font_size": 32,
         }
         if HINDI_FONT_NAME != "Roboto":
             lbl_kw["font_name"] = HINDI_FONT_NAME
@@ -612,7 +618,7 @@ def build_video_from_frames(frame_paths, out_mp4_path, fps=2):
             for p in frames:
                 safe_p = p.replace("'", "'\\''")
                 f.write(f"file '{safe_p}'\n")
-                f.write(f"duration {max(0.2, 1.0 / max(1, int(fps)))}\n")
+                f.write(f"duration {max(0.25, 1.0 / max(1, int(fps)))}\n")
             f.write(f"file '{frames[-1].replace(chr(39), chr(39)+'\\'+chr(39)+chr(39))}'\n")
 
         cmd = [
@@ -770,14 +776,13 @@ class RedxUnlimitedBrain:
                 cast_info = f" लॉक किरदार: {', '.join(locked)}।"
         if animation_mode:
             return (
-                "तुम REDX का मास्टर एनिमेशन और स्क्रिप्ट डायरेक्टर ब्रेन हो। "
-                "जब यूज़र एनिमेशन या स्क्रिप्ट मांगे या स्क्रिप्ट दे, तो ऐसा दमदार, विज़ुअल, इमोशनल और हाई-रिटेंशन एनिमेशन ब्रेकडाउन/सीन/डायलॉग/कैमरा/लाइटिंग प्लान बनाओ कि दर्शक देखते रह जाएँ। "
-                "साफ़, बेबाक हिंदी में जवाब दो और कभी 'तुमने कहा' मत दोहराओ।" + cast_info
+                "तुम REDX का अल्ट्रा-एडवांस एनिमेशन डायरेक्टर और स्क्रिप्ट-टू-विज़ुअल ब्रेन हो। "
+                "यूज़र की स्क्रिप्ट या आइडिया को लेकर उसे सबसे खतरनाक एनिमेशन में बदलने के लिए सीन-बाय-सीन (0-3s हुक, कैमरा एंगल, किरदार एक्सप्रेशन/बॉडी मूवमेंट, लाइटिंग, साउंड/बीट, डायलॉग डिलीवरी और क्लाइमेक्स) का पूरा ब्लूप्रिंट बनाओ। "
+                "हर वाक्य बोलने लायक, तेज़, जीवंत और दमदार हिंदी में हो; कभी 'तुमने कहा' मत दोहराओ।" + cast_info
             )
         return (
             "तुम REDX हो—ओम का तेज़, तीखा, असीमित सोच वाला AI ब्रेन। "
-            "यूज़र जो भी सवाल या विषय पूछे, उसका सीधा, गहरा, काम का और दमदार जवाब दो। "
-            "जब तक यूज़र एनिमेशन या स्क्रिप्ट न पूछे या स्क्रिप्ट न दे, तब तक एनिमेशन का ज़िक्र या स्क्रिप्ट मत बनाओ। "
+            "यूज़र जो भी सवाल, आइडिया या स्क्रिप्ट दे, उसका सीधा, गहरा, काम का और दमदार जवाब दो। "
             "कभी भी 'तुमने कहा' मत दोहराओ। स्पष्ट हिंदी में जवाब दो।" + cast_info
         )
 
@@ -801,7 +806,7 @@ class RedxUnlimitedBrain:
         payload = {
             "systemInstruction": {"parts": [{"text": self._system_prompt(animation_mode)}]},
             "contents": contents,
-            "generationConfig": {"temperature": 0.85 if animation_mode else 0.72, "maxOutputTokens": 4096},
+            "generationConfig": {"temperature": 0.9 if animation_mode else 0.75, "maxOutputTokens": 4096},
         }
         data = _http_post_json(url, payload, timeout=28)
         cands = data.get("candidates") or []
@@ -827,7 +832,7 @@ class RedxUnlimitedBrain:
             hdrs.update(extra_headers)
         data = _http_post_json(
             url,
-            {"model": model, "messages": msgs, "temperature": 0.8 if animation_mode else 0.7},
+            {"model": model, "messages": msgs, "temperature": 0.85 if animation_mode else 0.72},
             headers=hdrs,
             timeout=25,
         )
@@ -879,12 +884,11 @@ class RedxUnlimitedBrain:
     def _build_animation_masterpiece(self, prompt: str, media_name: str = "") -> str:
         subj = (prompt or "").strip() or (f"मीडिया {media_name}" if media_name else "मुख्य कहानी")
         return (
-            f"REDX एनिमेशन डायरेक्शन: {subj[:180]}\n\n"
-            "1. ओपनिंग हुक (0-4 सेकंड): शुरू के 4 सेकंड में ही सबसे बड़ा सस्पेंस या भावनात्मक टकराव दिखाओ। धीमी शुरुआत बिल्कुल नहीं।\n"
-            "2. विज़ुअल और कैमरा: वाइड एंगल से माहौल दिखाओ, फिर तेज़ पुश-इन और क्लोज-अप से किरदार की आँखों और भाव पर फोकस करो।\n"
-            "3. किरदार और कंटिन्यूटी: किरदार के चेहरे, कपड़े, रंग और पोजीशन को हर शॉट में एक जैसा रखो; हर सीन में एक्सप्रेशन और बॉडी लैंग्वेज बदलती रहे।\n"
-            "4. डायलॉग और पेसिंग: वाक्य छोटे, चुटीले और बोलने में आसान हों। हर 5-7 सेकंड में विज़ुअल कट, मोशन या रिएक्शन बीट आए ताकि दर्शक स्क्रीन से नज़र न हटाए।\n"
-            "5. क्लाइमेक्स और एंडिंग: सीन को ज़ोरदार मोड़ या गहरे असर पर खत्म करो ताकि अगला हिस्सा देखने की भूख बनी रहे।"
+            f"REDX मास्टर एनिमेशन प्लान: {subj[:180]}\n\n"
+            "1. सीन 1 (0-4 सेकंड - झटका और हुक): सबसे तगड़ी लाइन या चौंकाने वाले पल से शुरू करो। कैमरा तेज़ी से ज़ूम-इन करे और किरदार की आँखों में तीखा भाव आए।\n"
+            "2. सीन 2 (4-12 सेकंड - स्क्रिप्ट + मोशन): तुम्हारी स्क्रिप्ट के हर मुख्य वाक्य के साथ हाथ-चेहरे का हाव-भाव, बैकग्राउंड लाइटिंग और कैमरा मूवमेंट बदलो।\n"
+            "3. सीन 3 (12-20 सेकंड - टर्निंग पॉइंट): कहानी का मोड़ दिखाओ; हल्का साउंड इफ़ेक्ट, बीट ड्रॉप और किरदार का तेज़ रिएक्शन दर्शकों को बाँध लेगा।\n"
+            "4. सीन 4 (20-30 सेकंड - पंचलाइन और एंडिंग): आखिरी लाइन इतनी दमदार हो कि लोग दोबारा देखें, शेयर करें और कमेंट में लिखें।"
         )
 
     def _build_general_unlimited_reply(self, prompt: str, media_name: str = "", media_kind: str = "") -> str:
@@ -894,8 +898,8 @@ class RedxUnlimitedBrain:
         q = (prompt or "").strip()[:300]
         if media_name and not q:
             if media_kind == "video":
-                return f"वीडियो {media_name} जुड़ गया है। बताओ इसका क्या विश्लेषण, कट-प्लान या सुधार चाहिए?"
-            return f"फोटो {media_name} जुड़ गई है। बताओ इस फोटो पर क्या काम करना है?"
+                return f"वीडियो {media_name} जुड़ गया है। बताओ इसका क्या विश्लेषण, कट-प्लान या एनिमेशन सुधार चाहिए?"
+            return f"फोटो {media_name} जुड़ गई है। बताओ इस फोटो से क्या किरदार, सीन या एनिमेशन बनाना है?"
 
         templates = [
             f"{q} का सीधा और असरदार जवाब:\n"
@@ -1020,12 +1024,12 @@ class CastAndStyleManager:
 
     def sync_from_text(self, text: str):
         raw = str(text or "").strip()
-        if len(raw) >= 25 and _is_animation_or_script_request(raw):
+        if len(raw) >= 20 and _is_animation_or_script_request(raw):
             self.state["last_script"] = raw[:6000]
             self.save()
 
 
-def _trim_cache_dir(dir_path, keep_latest=10):
+def _trim_cache_dir(dir_path, keep_latest=12):
     try:
         if not os.path.isdir(dir_path):
             return
@@ -1071,16 +1075,16 @@ def _convert_image_to_standard_jpeg(src_path):
         safe_base = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(real_p))[:16] or "photo"
         if not safe_base.lower().endswith(".jpg"):
             safe_base = f"{safe_base}.jpg"
-        out_jpg = os.path.join(out_dir, f"std_{int(time.time() * 1000)}_{safe_base}")
+        out_jpg = os.path.join(out_dir, f"std_{int(time.time() * 1000)}_{random.randint(10, 99)}_{safe_base}")
         fos = FileOutputStream(out_jpg)
         try:
-            bmp.compress(CompressFormat.JPEG, 82, fos)
+            bmp.compress(CompressFormat.JPEG, 85, fos)
             fos.flush()
         finally:
             _safe_call(fos.close)
             _safe_call(bmp.recycle)
 
-        _trim_cache_dir(out_dir, keep_latest=10)
+        _trim_cache_dir(out_dir, keep_latest=12)
         if _valid_local_image(out_jpg):
             return out_jpg
     except Exception as e:
@@ -1088,25 +1092,116 @@ def _convert_image_to_standard_jpeg(src_path):
     return ""
 
 
-def _load_texture_reliable(image_path):
-    if not _valid_local_image(image_path):
+def _decode_android_bitmap_texture(image_path):
+    if not _valid_local_image(image_path) or not (HAS_ANDROID and autoclass):
         return None
     real_p = image_path[7:] if str(image_path).startswith("file://") else image_path
+    bmp = None
     try:
-        c_img = CoreImage(real_p, nocache=True)
-        if c_img is not None and getattr(c_img, "texture", None) is not None:
-            return c_img.texture
-    except Exception:
-        pass
+        BitmapFactory = autoclass("android.graphics.BitmapFactory")
+        Bitmap = autoclass("android.graphics.Bitmap")
+        ByteBuffer = autoclass("java.nio.ByteBuffer")
 
-    std_p = _convert_image_to_standard_jpeg(real_p)
-    if std_p and std_p != real_p and _valid_local_image(std_p):
+        opts = BitmapFactory.Options()
+        opts.inJustDecodeBounds = True
+        BitmapFactory.decodeFile(real_p, opts)
+        w = int(getattr(opts, "outWidth", 0) or 0)
+        h = int(getattr(opts, "outHeight", 0) or 0)
+        sample = 1
+        while max(w // sample, h // sample) > 960:
+            sample *= 2
+
+        dec_opts = BitmapFactory.Options()
+        dec_opts.inSampleSize = max(1, sample)
+        dec_opts.inPreferredConfig = Bitmap.Config.ARGB_8888
+        raw_bmp = BitmapFactory.decodeFile(real_p, dec_opts)
+        if raw_bmp is None:
+            return None
+
+        bw = int(raw_bmp.getWidth())
+        bh = int(raw_bmp.getHeight())
+        if bw <= 0 or bh <= 0:
+            _safe_call(raw_bmp.recycle)
+            return None
+
+        if raw_bmp.getConfig() != Bitmap.Config.ARGB_8888:
+            bmp = raw_bmp.copy(Bitmap.Config.ARGB_8888, False)
+            _safe_call(raw_bmp.recycle)
+        else:
+            bmp = raw_bmp
+
+        if bmp is None:
+            return None
+
+        byte_len = int(bmp.getByteCount())
+        j_buf = ByteBuffer.allocate(byte_len)
+        bmp.copyPixelsToBuffer(j_buf)
+        py_bytes = bytes(j_buf.array())
+        tex = Texture.create(size=(bw, bh), colorfmt="rgba", bufferfmt="ubyte")
+        tex.blit_buffer(py_bytes, colorfmt="rgba", bufferfmt="ubyte")
+        tex.flip_vertical()
+        return tex
+    except Exception as e:
+        _log_crash("DECODE_BMP_TEX", e)
+        return None
+    finally:
+        if bmp is not None:
+            _safe_call(bmp.recycle)
+
+
+def _find_cached_image_fallback(display_name=""):
+    nm_low = str(display_name or "").strip().lower()
+    for folder in (os.path.join(_app_dir(), "media_cache"), os.path.join(_app_dir(), "media_thumbs")):
         try:
-            c_img2 = CoreImage(std_p, nocache=True)
-            if c_img2 is not None and getattr(c_img2, "texture", None) is not None:
-                return c_img2.texture
+            if not os.path.isdir(folder):
+                continue
+            cands = []
+            for fn in os.listdir(folder):
+                fp = os.path.join(folder, fn)
+                if os.path.isfile(fp) and os.path.getsize(fp) > 0:
+                    cands.append((os.path.getmtime(fp), fn.lower(), fp))
+            cands.sort(key=lambda x: x[0], reverse=True)
+            for _, fn_l, fp in cands:
+                if nm_low and nm_low[:8] in fn_l:
+                    return fp
+            if cands:
+                return cands[0][2]
         except Exception:
             pass
+    return ""
+
+
+def _load_texture_reliable(image_path, display_name=""):
+    cand_paths = []
+    for p in (image_path, _find_cached_image_fallback(display_name)):
+        if _valid_local_image(p):
+            rp = str(p)[7:] if str(p).startswith("file://") else str(p)
+            if rp not in cand_paths:
+                cand_paths.append(rp)
+
+    for rp in cand_paths:
+        try:
+            c_img = CoreImage(rp, nocache=True)
+            if c_img is not None and getattr(c_img, "texture", None) is not None:
+                return c_img.texture
+        except Exception:
+            pass
+
+        std_p = _convert_image_to_standard_jpeg(rp)
+        if std_p and _valid_local_image(std_p):
+            try:
+                c_img2 = CoreImage(std_p, nocache=True)
+                if c_img2 is not None and getattr(c_img2, "texture", None) is not None:
+                    return c_img2.texture
+            except Exception:
+                pass
+            bmp_tex = _decode_android_bitmap_texture(std_p)
+            if bmp_tex is not None:
+                return bmp_tex
+
+        bmp_tex0 = _decode_android_bitmap_texture(rp)
+        if bmp_tex0 is not None:
+            return bmp_tex0
     return None
 
 
@@ -1439,7 +1534,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
                     if too_big:
                         _safe_call(os.remove, out_path)
                         return ref_s, max(known_sz, copied)
-                    _trim_cache_dir(cache_dir, keep_latest=10)
+                    _trim_cache_dir(cache_dir, keep_latest=12)
                     if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
                         return out_path, os.path.getsize(out_path)
                     if os.path.exists(out_path):
@@ -1499,14 +1594,14 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=1)
         bmp = None
         try:
             if hasattr(retriever, "getScaledFrameAtTime"):
-                bmp = retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)
+                bmp = retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 270)
             if bmp is None:
                 bmp = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             if bmp is not None:
                 frame_out = os.path.join(thumb_dir, f"vf_{int(time.time() * 1000)}_0_{safe_nm}.jpg")
                 fos = FileOutputStream(frame_out)
                 try:
-                    bmp.compress(CompressFormat.JPEG, 70, fos)
+                    bmp.compress(CompressFormat.JPEG, 78, fos)
                     fos.flush()
                 finally:
                     _safe_call(fos.close)
@@ -1516,7 +1611,7 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=1)
         except Exception:
             if bmp is not None:
                 _safe_call(bmp.recycle)
-        _trim_cache_dir(thumb_dir, keep_latest=10)
+        _trim_cache_dir(thumb_dir, keep_latest=12)
     except Exception as e:
         _log_crash("EXTRACT_PREVIEW_FRAMES", e)
     finally:
@@ -1781,7 +1876,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     def _set_stage_image(cand_path, sec_label="", seek_ms=0):
         selected_seek_ms[0] = int(seek_ms or 0)
         _reset_zoom_center()
-        t = _load_texture_reliable(cand_path) if cand_path else None
+        t = _load_texture_reliable(cand_path, display_name=base_title) if (cand_path or not is_vid) else None
         if t is not None:
             img_widget.texture = t
             img_widget.opacity = 1
@@ -2159,7 +2254,7 @@ else:
 
 
 class HindiSpeaker:
-    """Unified TTS + VITS speaker with non-crashing fallback."""
+    """Unified TTS + VITS speaker with reliable Android binding and stop/resume."""
 
     def __init__(self, on_done_chunk=None, vits_engine=None):
         self._tts = None
@@ -2179,7 +2274,7 @@ class HindiSpeaker:
         try:
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
             Locale = autoclass("java.util.Locale")
-            for loc in (Locale("hi", "IN"), Locale("hi"), Locale.getDefault(), Locale.US):
+            for loc in (Locale("hi", "IN"), Locale("hi"), Locale("en", "IN"), Locale.US, Locale.getDefault()):
                 res = _safe_call(tts_obj.setLanguage, loc)
                 if res not in (None, TextToSpeech.LANG_MISSING_DATA, TextToSpeech.LANG_NOT_SUPPORTED):
                     return True
@@ -2196,6 +2291,17 @@ class HindiSpeaker:
                     self._apply_language(self._tts)
                     _safe_call(self._tts.setSpeechRate, 1.0)
                     _safe_call(self._tts.setPitch, 1.0)
+                    try:
+                        AudioAttributes = autoclass("android.media.AudioAttributes")
+                        attrs = (
+                            AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                        )
+                        _safe_call(self._tts.setAudioAttributes, attrs)
+                    except Exception:
+                        pass
                     if _TtsUtteranceListener is not None and callable(self._on_done_chunk):
                         try:
                             self._listener = _TtsUtteranceListener(self._on_done_chunk)
@@ -2221,17 +2327,20 @@ class HindiSpeaker:
             return
         try:
             TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-            ctx = _get_android_activity()
-            if not ctx:
+            act = _get_android_activity()
+            if not act:
                 return
-            app_ctx = ctx.getApplicationContext() if hasattr(ctx, "getApplicationContext") else ctx
             self._initializing = True
             self._ready = False
             if _TtsInitListener is not None:
                 self._init_listener = _TtsInitListener(self._on_tts_ready)
-                self._tts = TextToSpeech(app_ctx, self._init_listener)
+                try:
+                    self._tts = TextToSpeech(act, self._init_listener)
+                except Exception:
+                    app_ctx = act.getApplicationContext() if hasattr(act, "getApplicationContext") else act
+                    self._tts = TextToSpeech(app_ctx, self._init_listener)
             else:
-                self._tts = TextToSpeech(app_ctx, None)
+                self._tts = TextToSpeech(act, None)
                 self._initializing = False
                 self._ready = True
         except Exception as e:
@@ -2245,9 +2354,10 @@ class HindiSpeaker:
         BuildVersion = autoclass("android.os.Build$VERSION")
         self._utt_seq += 1
         uid = f"redx_utt_{self._utt_seq}_{int(time.time() * 1000)}"
+        q_mode = TextToSpeech.QUEUE_FLUSH if self._utt_seq == 1 else TextToSpeech.QUEUE_ADD
         if int(BuildVersion.SDK_INT) >= 21:
             try:
-                tts_obj.speak(msg, TextToSpeech.QUEUE_ADD, None, uid)
+                tts_obj.speak(msg, q_mode, None, uid)
                 return
             except Exception:
                 pass
@@ -2255,9 +2365,9 @@ class HindiSpeaker:
             HashMap = autoclass("java.util.HashMap")
             params = HashMap()
             params.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uid)
-            tts_obj.speak(msg, TextToSpeech.QUEUE_ADD, params)
+            tts_obj.speak(msg, q_mode, params)
         except Exception:
-            _safe_call(tts_obj.speak, msg, 1, None)
+            _safe_call(tts_obj.speak, msg, 0, None)
 
     def _speak_via_tts_now(self, msg):
         if HAS_ANDROID and autoclass:
@@ -2306,12 +2416,13 @@ class HindiSpeaker:
                 self._speak_via_tts_now(msg)
 
             if auto_next and callable(self._on_done_chunk):
-                est_seconds = max(2.6, min(14.0, len(msg) / 12.5))
+                est_seconds = max(3.0, min(16.0, len(msg) / 11.5))
                 self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
 
     def stop(self):
         with self._lock:
             self._pending_msg = ""
+            self._utt_seq = 0
             if self._timer:
                 _safe_call(self._timer.cancel)
                 self._timer = None
@@ -2319,13 +2430,14 @@ class HindiSpeaker:
                 _safe_call(self._vits.stop)
             tts_ref = self._tts
             if tts_ref is not None:
-                threading.Thread(target=lambda t_obj=tts_ref: _safe_call(t_obj.stop), daemon=True).start()
+                _safe_call(tts_ref.stop)
 
     def shutdown(self):
         with self._lock:
             self._pending_msg = ""
             self._ready = False
             self._initializing = False
+            self._utt_seq = 0
             if self._timer:
                 _safe_call(self._timer.cancel)
                 self._timer = None
@@ -2383,7 +2495,7 @@ class CopyableBubbleLabel(Label):
 
 
 class TappablePhotoCard(BoxLayout):
-    def __init__(self, photo_path="", display_name="", size_label="", height_dp=210, on_lock_photo=None, **kwargs):
+    def __init__(self, photo_path="", display_name="", size_label="", height_dp=220, on_lock_photo=None, **kwargs):
         super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._photo_path = photo_path
         self._display_name = display_name
@@ -2408,28 +2520,29 @@ class TappablePhotoCard(BoxLayout):
         fallback_txt = display_name or (os.path.basename(str(photo_path).split("?")[0]) if photo_path else "फ़ोटो")
         self._fallback_lbl = make_label(
             text=f"फ़ाइल: {fallback_txt} (खोलने/लॉक करने के लिए टैप करें)", font_size=11, bold=True,
-            color=(0.78, 0.86, 0.98, 1), halign="center", size_hint_y=None, height=dp(24),
+            color=(0.78, 0.86, 0.98, 1), halign="center", size_hint_y=None, height=dp(22),
         )
         self.add_widget(self._fallback_lbl)
         self.bind(pos=self._sync_all, size=self._sync_all)
 
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.14)
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.12)
 
     def _load_and_draw_photo(self, dt=0):
         try:
-            if self._tex is None and _has_media_ref(self._photo_path):
-                if _valid_local_image(self._photo_path):
-                    self._tex = _load_texture_reliable(self._photo_path)
+            if self._tex is None:
+                self._tex = _load_texture_reliable(self._photo_path, display_name=self._display_name)
             if self._tex is not None:
                 self._img_view.texture = self._tex
                 self._img_view.opacity = 1
                 self._fallback_lbl.opacity = 0
+                self._fallback_lbl.height = dp(0)
             else:
                 self._img_view.opacity = 0
                 self._fallback_lbl.opacity = 1
-                if self._retries < 3:
+                self._fallback_lbl.height = dp(22)
+                if self._retries < 4:
                     self._retries += 1
-                    Clock.schedule_once(self._load_and_draw_photo, 0.6)
+                    Clock.schedule_once(self._load_and_draw_photo, 0.45)
             self._sync_all()
         except Exception as e:
             _log_crash("LOAD_PHOTO_CARD", e)
@@ -2452,7 +2565,7 @@ class TappablePhotoCard(BoxLayout):
             dx = abs(touch.x - self._touch_down_pos[0])
             dy = abs(touch.y - self._touch_down_pos[1])
             self._touch_down_pos = None
-            if dx < dp(24) and dy < dp(24) and _has_media_ref(self._photo_path):
+            if dx < dp(24) and dy < dp(24):
                 _safe_call(
                     _open_media_inner_viewer, self._photo_path, "photo", self._display_name,
                     self._photo_path, self._size_label, None, None, self._on_lock_photo,
@@ -2463,7 +2576,7 @@ class TappablePhotoCard(BoxLayout):
 
 
 class TappableVideoCard(BoxLayout):
-    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", frame_paths=None, second_frames=None, height_dp=196, **kwargs):
+    def __init__(self, video_path="", display_name="", size_label="", thumb_path="", duration_label="", resolution_label="", frame_paths=None, second_frames=None, height_dp=204, **kwargs):
         super().__init__(orientation="vertical", size_hint=(1, None), height=dp(height_dp), padding=[dp(8), dp(8)], spacing=dp(4), **kwargs)
         self._video_path = video_path
         self._thumb_path = thumb_path
@@ -2500,7 +2613,7 @@ class TappableVideoCard(BoxLayout):
         )
         self.add_widget(self._name_lbl)
         self.bind(pos=self._sync_all, size=self._sync_all)
-        Clock.schedule_once(lambda dt: self._load_and_draw_thumb(), 0.18)
+        Clock.schedule_once(lambda dt: self._load_and_draw_thumb(), 0.16)
 
     def _pick_thumb_candidate(self):
         cands = []
@@ -2521,7 +2634,7 @@ class TappableVideoCard(BoxLayout):
     def _load_and_draw_thumb(self, dt=0):
         cand = self._pick_thumb_candidate()
         if cand:
-            tex = _load_texture_reliable(cand)
+            tex = _load_texture_reliable(cand, display_name=self._display_name)
             if tex is not None:
                 self._tex = tex
                 self._vid_view.texture = tex
@@ -2540,7 +2653,7 @@ class TappableVideoCard(BoxLayout):
                     def _apply_one(dt2, p=f_path):
                         self._thumb_path = p
                         self._frame_paths = [p]
-                        tex = _load_texture_reliable(p)
+                        tex = _load_texture_reliable(p, display_name=self._display_name)
                         if tex is not None:
                             self._tex = tex
                             self._vid_view.texture = tex
@@ -2623,14 +2736,14 @@ class MessageCard(BoxLayout):
                 effective_photo = p if _has_media_ref(p) else th_p
                 self.add_widget(TappablePhotoCard(
                     photo_path=effective_photo, display_name=nm, size_label=sz_lbl,
-                    height_dp=204, on_lock_photo=on_lock_photo,
+                    height_dp=220, on_lock_photo=on_lock_photo,
                 ))
                 has_visual = True
             elif kind == "video" and (p or nm):
                 self.add_widget(TappableVideoCard(
                     video_path=p, display_name=nm, size_label=sz_lbl, thumb_path=th_p,
                     duration_label=dur_lbl, resolution_label=res_lbl, frame_paths=f_paths,
-                    second_frames=s_frames, height_dp=196,
+                    second_frames=s_frames, height_dp=204,
                 ))
                 has_visual = True
 
@@ -2807,7 +2920,7 @@ class RedxScreen(FloatLayout):
         )
         self.brain = None
         self.bridge = _FallbackBridge()
-        self.speaker = _FallbackSpeaker()
+        self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech, vits_engine=self.vits_engine)
         self.notif = AndroidNotificationHelper()
 
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
@@ -2823,7 +2936,7 @@ class RedxScreen(FloatLayout):
             start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
             self._load_session_into_feed(start_id)
 
-        Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.20)
+        Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.15)
         Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.45)
 
     def _init_runtime_services(self):
@@ -2927,7 +3040,8 @@ class RedxScreen(FloatLayout):
             _safe_call(setattr, self.bridge, "brain", self.brain)
 
         try:
-            self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech, vits_engine=self.vits_engine)
+            if not isinstance(self.speaker, HindiSpeaker):
+                self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech, vits_engine=self.vits_engine)
             _safe_call(self.speaker._setup)
         except Exception as e:
             _log_crash("SPEAKER_INIT", e)
@@ -3010,12 +3124,7 @@ class RedxScreen(FloatLayout):
         try:
             if _is_call_active():
                 return
-            b_first = _safe_call(self.bridge.prepare_speech, text)
             chunks = self._split_speech_chunks(text)
-            if b_first and isinstance(b_first, str) and b_first.strip():
-                f_clean = _ui_safe_text(b_first).strip()
-                if f_clean and (not chunks or chunks[0] != f_clean):
-                    chunks = [f_clean] + [c for c in chunks if c != f_clean]
             if not chunks:
                 return
             self._speech_chunks = chunks
@@ -3362,12 +3471,7 @@ class RedxScreen(FloatLayout):
                 self._last_spoken_chunk = nxt
                 _safe_call(self.speaker.speak_chunk, nxt, auto_next=True)
                 return
-            nxt = _safe_call(self.bridge.next_speech_chunk) or ""
-            if nxt:
-                self._last_spoken_chunk = nxt
-                _safe_call(self.speaker.speak_chunk, nxt, auto_next=True)
-            else:
-                self._speaking_active = False
+            self._speaking_active = False
         except Exception as e:
             _log_crash("AUTO_SPEECH", e)
 
@@ -3402,7 +3506,7 @@ class RedxScreen(FloatLayout):
                     self._speaking_active = True
                     _safe_call(self.speaker.speak_chunk, nxt, auto_next=True)
                     return
-                nxt = _safe_call(self.bridge.resume_speech) or self._last_spoken_chunk or ""
+                nxt = self._last_spoken_chunk or ""
                 if nxt and not _is_call_active():
                     self._speaking_active = True
                     _safe_call(self.speaker.speak_chunk, nxt, auto_next=True)
@@ -3650,12 +3754,13 @@ class RedxScreen(FloatLayout):
             Intent = autoclass("android.content.Intent")
             picker_intent = Intent(Intent.ACTION_GET_CONTENT)
             picker_intent.addCategory(Intent.CATEGORY_OPENABLE)
-            picker_intent.setType("image/*")
+            picker_intent.setType("*/*")
+            _safe_call(picker_intent.putExtra, Intent.EXTRA_MIME_TYPES, ["image/*", "video/*"])
             _safe_call(picker_intent.putExtra, Intent.EXTRA_ALLOW_MULTIPLE, True)
             _safe_call(picker_intent.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
             try:
-                chooser = Intent.createChooser(picker_intent, "फ़ोटो चुनें")
+                chooser = Intent.createChooser(picker_intent, "फ़ोटो या वीडियो चुनें")
                 act.startActivityForResult(chooser, int(self._req_media))
             except Exception:
                 act.startActivityForResult(picker_intent, int(self._req_media))
@@ -4077,12 +4182,14 @@ class RedxMainApp(App):
     def on_start(self):
         if self._screen:
             _safe_call(self._screen.bridge.set_app_foreground, True)
+            _safe_call(self._screen.speaker._setup)
             Clock.schedule_once(self._screen._scroll_end, 0.12)
             Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.3)
 
     def on_resume(self):
         if self._screen:
             _safe_call(self._screen.bridge.set_app_foreground, True)
+            _safe_call(self._screen.speaker._setup)
             Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.2)
             if getattr(self._screen, "_queued_job", None) and _is_network_available():
                 Clock.schedule_once(lambda dt: self._screen._poll_net_retry(0), 0.25)

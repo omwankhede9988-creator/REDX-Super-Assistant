@@ -2,9 +2,11 @@ import json
 import math
 import os
 import re
+import ssl
 import threading
 import time
 import traceback
+from urllib import request as urllib_request
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -24,6 +26,11 @@ from kivy.uix.scatterlayout import ScatterLayout
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.utils import escape_markup
+
+try:
+    import certifi
+except Exception:
+    certifi = None
 
 try:
     from redx_brain import A1RedixBrain, VOICE_PROFILES, LockedCharacter
@@ -186,6 +193,91 @@ def _candidate_roots():
         if d and d not in roots:
             roots.append(d)
     return roots
+
+
+def _configure_ssl_environment():
+    ca_candidates = []
+    if certifi is not None:
+        _safe_call(lambda: ca_candidates.append(certifi.where()))
+    for env_k in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+        ev = str(os.environ.get(env_k) or "").strip()
+        if ev:
+            ca_candidates.append(ev)
+    for p in (
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/ssl/certs/ca-bundle.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/system/etc/security/cacerts",
+    ):
+        if os.path.exists(p):
+            ca_candidates.append(p)
+
+    for ca in ca_candidates:
+        if ca and os.path.isfile(ca):
+            os.environ.setdefault("SSL_CERT_FILE", ca)
+            os.environ.setdefault("REQUESTS_CA_BUNDLE", ca)
+            break
+        if ca and os.path.isdir(ca):
+            os.environ.setdefault("SSL_CERT_DIR", ca)
+            break
+
+
+def _build_ssl_context():
+    _configure_ssl_environment()
+    ca_file = ""
+    ca_dir = ""
+    if certifi is not None:
+        c_path = _safe_call(certifi.where)
+        if c_path and os.path.isfile(c_path):
+            ca_file = c_path
+    if not ca_file:
+        for env_k in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+            ev = str(os.environ.get(env_k) or "").strip()
+            if ev and os.path.isfile(ev):
+                ca_file = ev
+                break
+    for d_cand in ("/system/etc/security/cacerts", "/etc/ssl/certs"):
+        if os.path.isdir(d_cand):
+            ca_dir = d_cand
+            break
+
+    try:
+        ctx = ssl.create_default_context()
+        if ca_file:
+            ctx.load_verify_locations(cafile=ca_file)
+        elif ca_dir:
+            ctx.load_verify_locations(capath=ca_dir)
+        return ctx
+    except Exception:
+        try:
+            ctx2 = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx2.check_hostname = False
+            ctx2.verify_mode = ssl.CERT_NONE
+            return ctx2
+        except Exception:
+            return None
+
+
+_SSL_CTX = _build_ssl_context()
+
+
+def _http_post_json(url: str, payload: dict, headers: dict = None, timeout: int = 25) -> dict:
+    req_headers = {"Content-Type": "application/json"}
+    if isinstance(headers, dict):
+        req_headers.update(headers)
+    data_bytes = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
+    req = urllib_request.Request(url=url, data=data_bytes, headers=req_headers, method="POST")
+    try:
+        with urllib_request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return json.loads(raw) if raw else {}
+    except Exception as e:
+        if "CERTIFICATE_VERIFY_FAILED" in str(e) or "ssl" in str(e).lower():
+            unverified = ssl._create_unverified_context()
+            with urllib_request.urlopen(req, timeout=timeout, context=unverified) as resp2:
+                raw2 = resp2.read().decode("utf-8", errors="replace")
+                return json.loads(raw2) if raw2 else {}
+        raise
 
 
 def _read_secret_file(filename: str) -> str:
@@ -601,6 +693,7 @@ def _find_english_font():
         "english.ttf", "NotoSans-Regular.ttf", "Roboto-Regular.ttf",
         os.path.join(base, "english.ttf"), os.path.join(base, "NotoSans-Regular.ttf"),
         os.path.join(app_d, "english.ttf"), os.path.join(app_d, "NotoSans-Regular.ttf"),
+        os.path.join(cwd, "english.ttf"), os.path.join(cwd, "NotoSans-Regular.ttf"),
         "/system/fonts/Roboto-Regular.ttf",
         "/system/fonts/NotoSans-Regular.ttf",
     ]
@@ -649,9 +742,20 @@ def _strip_markdown_noise(text):
 
 def _ui_safe_text(text):
     raw = _strip_markdown_noise(str(text or ""))
-    for bad in ("\ufffd", "□", "▯", "☒", "✗", "✘", "×", "\u200b", "\u200c", "\u200d", "\ufeff"):
-        raw = raw.replace(bad, "")
+    # ऐसे सिंबल/कैरेक्टर हटाएँ जो English फ़ॉन्ट में डब्बा (☐) बनते हैं
+    for bad in (
+        "\ufffd", "□", "▯", "☒", "✗", "✘", "×", "•", "↳", "—", "–",
+        "\u200b", "\u200c", "\u200d", "\ufeff",
+    ):
+        if bad == "—":
+            raw = raw.replace(bad, "-")
+        elif bad == "•":
+            raw = raw.replace(bad, "|")
+        else:
+            raw = raw.replace(bad, "")
     raw = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", raw)
+    # Non-ASCII non-Devanagari symbols outside basic Latin/punctuation जो डब्बा बना सकते हैं
+    raw = re.sub(r"[^\u0020-\u007E\u0900-\u097F\n]", "", raw)
     return _normalize_hindi_text(raw)
 
 
@@ -1183,7 +1287,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     box.bind(pos=lambda inst, p: setattr(box_bg, "pos", p), size=lambda inst, s: setattr(box_bg, "size", s))
 
     base_title = display_name or (os.path.basename(str(real_p).split("?")[0]) if real_p else ("वीडियो" if is_vid else "फ़ोटो"))
-    hdr_txt = f"{base_title} • {meta_label}" if meta_label else base_title
+    hdr_txt = f"{base_title} | {meta_label}" if meta_label else base_title
     hdr = make_label(text=hdr_txt, font_size=12, bold=True, color=(1.0, 0.92, 0.92, 1), halign="center", size_hint_y=None, height=dp(30))
     box.add_widget(hdr)
 
@@ -1247,7 +1351,7 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
             img_widget.texture = None
             img_widget.opacity = 0
             banner_lbl.opacity = 1
-        _apply_mixed_label_text(hdr, f"{base_title} • {sec_label}" if sec_label else hdr_txt)
+        _apply_mixed_label_text(hdr, f"{base_title} | {sec_label}" if sec_label else hdr_txt)
 
     _set_stage_image(photo_candidate, seek_ms=0)
     Clock.schedule_once(lambda dt: _reset_zoom_center(), 0.05)
@@ -1577,8 +1681,11 @@ if HAS_ANDROID and autoclass:
 
         @java_method("(I)V")
         def onInit(self, status):
-            if callable(self._on_ready):
-                Clock.schedule_once(lambda dt, st=status: self._on_ready(st), 0)
+            try:
+                if callable(self._on_ready):
+                    Clock.schedule_once(lambda dt, st=status: self._on_ready(st), 0)
+            except Exception:
+                pass
 
     class _TtsUtteranceListener(PythonJavaClass):
         __javainterfaces__ = ["android/speech/tts/UtteranceProgressListener"]
@@ -1594,13 +1701,19 @@ if HAS_ANDROID and autoclass:
 
         @java_method("(Ljava/lang/String;)V")
         def onDone(self, utteranceId):
-            if callable(self._callback):
-                Clock.schedule_once(lambda dt: self._callback(), 0)
+            try:
+                if callable(self._callback):
+                    Clock.schedule_once(lambda dt: self._callback(), 0)
+            except Exception:
+                pass
 
         @java_method("(Ljava/lang/String;)V")
         def onError(self, utteranceId):
-            if callable(self._callback):
-                Clock.schedule_once(lambda dt: self._callback(), 0)
+            try:
+                if callable(self._callback):
+                    Clock.schedule_once(lambda dt: self._callback(), 0)
+            except Exception:
+                pass
 else:
     _TtsInitListener = None
     _TtsUtteranceListener = None
@@ -1616,31 +1729,34 @@ class HindiSpeaker:
         self._timer = None
         self._listener = None
         self._init_listener = None
+        self._lock = threading.Lock()
 
     def _on_tts_ready(self, status):
-        try:
-            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-            Locale = autoclass("java.util.Locale")
-            if status == TextToSpeech.SUCCESS and self._tts is not None:
-                res = _safe_call(self._tts.setLanguage, Locale("hi", "IN"))
-                if res in (TextToSpeech.LANG_MISSING_DATA, TextToSpeech.LANG_NOT_SUPPORTED):
-                    _safe_call(self._tts.setLanguage, Locale.getDefault())
-                if _TtsUtteranceListener is not None and callable(self._on_done_chunk):
-                    try:
-                        self._listener = _TtsUtteranceListener(self._on_done_chunk)
-                        self._tts.setOnUtteranceProgressListener(self._listener)
-                    except Exception:
-                        self._listener = None
-                self._ready = True
-                if self._pending_msg:
-                    msg = self._pending_msg
-                    auto_n = self._pending_auto_next
-                    self._pending_msg = ""
-                    self.speak_chunk(msg, auto_next=auto_n)
-            else:
+        with self._lock:
+            try:
+                TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+                Locale = autoclass("java.util.Locale")
+                if status == TextToSpeech.SUCCESS and self._tts is not None:
+                    res = _safe_call(self._tts.setLanguage, Locale("hi", "IN"))
+                    if res in (TextToSpeech.LANG_MISSING_DATA, TextToSpeech.LANG_NOT_SUPPORTED):
+                        _safe_call(self._tts.setLanguage, Locale.getDefault())
+                    if _TtsUtteranceListener is not None and callable(self._on_done_chunk):
+                        try:
+                            self._listener = _TtsUtteranceListener(self._on_done_chunk)
+                            self._tts.setOnUtteranceProgressListener(self._listener)
+                        except Exception:
+                            self._listener = None
+                    self._ready = True
+                    if self._pending_msg:
+                        msg = self._pending_msg
+                        auto_n = self._pending_auto_next
+                        self._pending_msg = ""
+                        Clock.schedule_once(lambda dt, m=msg, an=auto_n: self.speak_chunk(m, auto_next=an), 0.02)
+                else:
+                    self._ready = False
+            except Exception as e:
+                _log_crash("TTS_ON_INIT", e)
                 self._ready = False
-        except Exception:
-            self._ready = False
 
     def _setup(self):
         if not (HAS_ANDROID and autoclass):
@@ -1650,59 +1766,74 @@ class HindiSpeaker:
             ctx = _get_android_activity()
             if not ctx:
                 return
+            app_ctx = ctx.getApplicationContext() if hasattr(ctx, "getApplicationContext") else ctx
             if _TtsInitListener is not None:
                 self._init_listener = _TtsInitListener(self._on_tts_ready)
-                self._tts = TextToSpeech(ctx, self._init_listener)
+                self._tts = TextToSpeech(app_ctx, self._init_listener)
             else:
-                self._tts = TextToSpeech(ctx, None)
+                self._tts = TextToSpeech(app_ctx, None)
                 self._ready = True
-        except Exception:
+        except Exception as e:
+            _log_crash("TTS_SETUP", e)
             self._tts = None
             self._ready = False
 
     def speak_chunk(self, text, auto_next=True):
-        if self._timer:
-            _safe_call(self._timer.cancel)
-            self._timer = None
-        if _is_call_active():
-            return
-        msg = " ".join(_ui_safe_text(text).split()).strip()
-        if not msg:
-            return
-        if self._tts is None:
-            self._setup()
-        if not self._ready and self._tts is not None:
-            self._pending_msg = msg[:1200]
-            self._pending_auto_next = bool(auto_next)
+        with self._lock:
+            if self._timer:
+                _safe_call(self._timer.cancel)
+                self._timer = None
+            if _is_call_active():
+                return
+            msg = " ".join(_ui_safe_text(text).split()).strip()
+            if not msg:
+                return
+            if self._tts is None:
+                self._setup()
+            if not self._ready and self._tts is not None:
+                self._pending_msg = msg[:1200]
+                self._pending_auto_next = bool(auto_next)
+                if auto_next and callable(self._on_done_chunk):
+                    est_seconds = max(2.4, min(14.0, len(msg) / 13.0))
+                    self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
+                return
+            if self._ready and self._tts is not None:
+                try:
+                    TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+                    self._tts.speak(msg[:1200], TextToSpeech.QUEUE_ADD, None, f"redx_{int(time.time() * 1000)}")
+                except Exception as e:
+                    _log_crash("TTS_SPEAK", e)
+                    _safe_call(self._tts.speak, msg[:1200], 1, None)
             if auto_next and callable(self._on_done_chunk):
-                est_seconds = max(2.2, min(14.0, len(msg) / 14.0))
+                est_seconds = max(2.4, min(14.0, len(msg) / 13.0))
                 self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
-            return
-        if self._ready and self._tts is not None:
-            try:
-                TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                self._tts.speak(msg[:1200], TextToSpeech.QUEUE_ADD, None, f"redx_{int(time.time() * 1000)}")
-            except Exception:
-                _safe_call(self._tts.speak, msg[:1200], 1, None)
-        if auto_next and callable(self._on_done_chunk):
-            est_seconds = max(2.2, min(14.0, len(msg) / 14.0))
-            self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
 
     def stop(self):
-        self._pending_msg = ""
-        if self._timer:
-            _safe_call(self._timer.cancel)
-            self._timer = None
-        if self._tts is not None:
-            _safe_call(self._tts.stop)
+        with self._lock:
+            self._pending_msg = ""
+            if self._timer:
+                _safe_call(self._timer.cancel)
+                self._timer = None
+            tts_ref = self._tts
+            if tts_ref is not None:
+                def _bg_stop(t_obj=tts_ref):
+                    _safe_call(t_obj.stop)
+                threading.Thread(target=_bg_stop, daemon=True).start()
 
     def shutdown(self):
-        self.stop()
-        if self._tts is not None:
-            _safe_call(self._tts.stop)
-            _safe_call(self._tts.shutdown)
-            self._tts = None
+        with self._lock:
+            self._pending_msg = ""
             self._ready = False
+            if self._timer:
+                _safe_call(self._timer.cancel)
+                self._timer = None
+            tts_ref = self._tts
+            self._tts = None
+            if tts_ref is not None:
+                def _bg_shut(t_obj=tts_ref):
+                    _safe_call(t_obj.stop)
+                    _safe_call(t_obj.shutdown)
+                threading.Thread(target=_bg_shut, daemon=True).start()
 
 
 class RoundedCard(BoxLayout):
@@ -1778,7 +1909,7 @@ class TappablePhotoCard(BoxLayout):
         self.add_widget(self._fallback_lbl)
         self.bind(pos=self._sync_all, size=self._sync_all)
 
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.12)
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.14)
 
     def _load_and_draw_photo(self, dt=0):
         try:
@@ -1843,7 +1974,7 @@ class TappableVideoCard(BoxLayout):
         self._grabbed_once = False
 
         meta_parts = [x for x in (duration_label, resolution_label, size_label) if x]
-        self._meta_label = " • ".join(meta_parts)
+        self._meta_label = " | ".join(meta_parts)
 
         with self.canvas.before:
             Color(0.08, 0.08, 0.14, 1)
@@ -1858,7 +1989,7 @@ class TappableVideoCard(BoxLayout):
         self.add_widget(self._vid_view)
 
         base_nm = display_name or (os.path.basename(str(video_path).split("?")[0]) if video_path else "video.mp4")
-        sub_txt = f"VIDEO • {base_nm} • {self._meta_label}" if self._meta_label else f"VIDEO • {base_nm}"
+        sub_txt = f"VIDEO | {base_nm} | {self._meta_label}" if self._meta_label else f"VIDEO | {base_nm}"
         self._name_lbl = make_label(
             text=sub_txt, font_size=11, bold=True, color=(1.0, 0.75, 0.78, 1),
             halign="center", size_hint_y=None, height=dp(24),
@@ -2106,8 +2237,8 @@ class AttachmentChipCard(RoundedCard):
         dur_lbl = item.get("duration_label", "")
         nm = item.get("name", "")
         prefix = "Photo" if kind == "photo" else "Video"
-        extra = " • ".join([x for x in (dur_lbl, sz_lbl) if x])
-        chip_txt = f"{prefix} • {extra}" if extra else f"{prefix}\n{nm[:12]}"
+        extra = " | ".join([x for x in (dur_lbl, sz_lbl) if x])
+        chip_txt = f"{prefix} | {extra}" if extra else f"{prefix}\n{nm[:12]}"
         lbl_col = (0.45, 0.78, 1.0, 1) if kind == "photo" else (1.0, 0.32, 0.40, 1)
         play_lbl = make_label(text=chip_txt, font_size=10, bold=True, color=lbl_col, size_hint_y=None, height=dp(48))
         play_lbl.size_hint_x = None
@@ -2244,6 +2375,7 @@ class RedxScreen(FloatLayout):
                 ("google_tts_key", self._google_cfg["tts_api_key"]),
                 ("model", self._google_cfg["model"]),
                 ("endpoint", self._google_cfg["endpoint"]),
+                ("ssl_context", _SSL_CTX),
             ):
                 if val and hasattr(self.brain, attr) and not getattr(self.brain, attr):
                     _safe_call(setattr, self.brain, attr, val)
@@ -2288,6 +2420,47 @@ class RedxScreen(FloatLayout):
             _log_crash("SPEAKER_INIT", e)
             self.speaker = _FallbackSpeaker()
 
+    def _call_google_gemini_direct(self, prompt_text: str) -> str:
+        api_key = str(self._google_cfg.get("api_key") or "").strip()
+        if not api_key:
+            return ""
+        model = str(self._google_cfg.get("model") or "gemini-2.5-flash").strip()
+        endpoint = str(self._google_cfg.get("endpoint") or "").strip()
+        if endpoint:
+            url = endpoint if "key=" in endpoint else (f"{endpoint}{'&' if '?' in endpoint else '?'}key={api_key}")
+        else:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+
+        cast_summary = ""
+        if self.cast_mgr and isinstance(self.cast_mgr.state, dict):
+            locked_names = [c.get("name") for c in (self.cast_mgr.state.get("locked_cast") or []) if c.get("name")]
+            if locked_names:
+                cast_summary = f"लॉक किरदार: {', '.join(locked_names)}। "
+
+        payload = {
+            "systemInstruction": {
+                "parts": [
+                    {
+                        "text": (
+                            "तुम REDX हो—ओम का तेज़, प्रोफेशनल, मज़बूत AI सहायक और YouTube/एनिमेशन क्रिएटर सिस्टम। "
+                            "हमेशा साफ़, दमदार, सीधे काम की हिंदी में जवाब दो। "
+                            + cast_summary
+                        )
+                    }
+                ]
+            },
+            "contents": [{"role": "user", "parts": [{"text": prompt_text}]}],
+            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 2048},
+        }
+        data = _http_post_json(url, payload, timeout=25)
+        cands = data.get("candidates") or []
+        if cands:
+            parts = ((cands[0].get("content") or {}).get("parts")) or []
+            out = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+            if out:
+                return out
+        return ""
+
     def _lock_photo_character(self, photo_ref, display_name=""):
         if not photo_ref:
             return
@@ -2300,7 +2473,7 @@ class RedxScreen(FloatLayout):
         self._export_json_backup(silent=True)
         self._push_message(
             f"फ़ोटो ({display_name or 'photo.jpg'}) लॉक हो गई।",
-            is_user=False, speak=False, allow_download=False,
+            is_user=False, speak=True, allow_download=False,
         )
 
     def _export_json_backup(self, silent=False):
@@ -2314,7 +2487,7 @@ class RedxScreen(FloatLayout):
             with open(self._backup_file, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False, indent=2)
             if not silent:
-                self._push_message(f"JSON बैकअप सेव हो गया है ({self._backup_file})।", is_user=False, speak=False, allow_download=False)
+                self._push_message(f"JSON बैकअप सेव हो गया है ({self._backup_file})।", is_user=False, speak=True, allow_download=False)
             return self._backup_file
         except Exception as e:
             _log_crash("EXPORT_JSON_BACKUP", e)
@@ -2337,7 +2510,7 @@ class RedxScreen(FloatLayout):
                     self._sessions = data["sessions"][:12]
                     self._save_sessions()
                     self._load_session_into_feed(self._sessions[0]["id"])
-                self._push_message("JSON बैकअप रिस्टोर हो गया है।", is_user=False, speak=False, allow_download=False)
+                self._push_message("JSON बैकअप रिस्टोर हो गया है।", is_user=False, speak=True, allow_download=False)
         except Exception as e:
             _log_crash("RESTORE_JSON_BACKUP", e)
             self._push_message("JSON बैकअप रिस्टोर करने में दिक्कत आई।", is_user=False, speak=False, allow_download=False)
@@ -2362,26 +2535,31 @@ class RedxScreen(FloatLayout):
         return chunks or [clean[:1200]]
 
     def _start_speech_from_text(self, text):
-        if _is_call_active():
-            return
-        b_first = _safe_call(self.bridge.prepare_speech, text)
-        chunks = self._split_speech_chunks(text)
-        if b_first and isinstance(b_first, str) and b_first.strip():
-            f_clean = b_first.strip()
-            if not chunks or chunks[0] != f_clean:
-                chunks = [f_clean] + [c for c in chunks if c != f_clean]
-        if not chunks:
-            return
-        self._speech_chunks = chunks
-        self._speech_idx = 0
-        self._speech_paused = False
-        self._speaking_active = True
-        _safe_call(setattr, self.bridge, "is_paused", False)
-        self.stop_btn.set_label("Stop")
-        first = self._speech_chunks[0]
-        self._last_spoken_chunk = first
-        self._speech_idx = 1
-        self.speaker.speak_chunk(first, auto_next=True)
+        try:
+            if _is_call_active():
+                return
+            b_first = _safe_call(self.bridge.prepare_speech, text)
+            chunks = self._split_speech_chunks(text)
+            if b_first and isinstance(b_first, str) and b_first.strip():
+                f_clean = b_first.strip()
+                if not chunks or chunks[0] != f_clean:
+                    chunks = [f_clean] + [c for c in chunks if c != f_clean]
+            if not chunks:
+                return
+            self._speech_chunks = chunks
+            self._speech_idx = 0
+            self._speech_paused = False
+            self._speaking_active = True
+            _safe_call(setattr, self.bridge, "is_paused", False)
+            if hasattr(self, "stop_btn") and self.stop_btn is not None:
+                self.stop_btn.set_label("Stop")
+            first = self._speech_chunks[0]
+            self._last_spoken_chunk = first
+            self._speech_idx = 1
+            if self.speaker is not None:
+                self.speaker.speak_chunk(first, auto_next=True)
+        except Exception as e:
+            _log_crash("START_SPEECH", e)
 
     def _consume_notification_entry(self):
         payload = _safe_call(self.notif.consume_opened_notification_payload) or ""
@@ -2597,7 +2775,7 @@ class RedxScreen(FloatLayout):
         list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
         list_box.bind(minimum_height=list_box.setter("height"))
 
-        pop = Popup(title="REDX • सेव बातचीत व बैकअप", content=box, size_hint=(0.90, 0.78), background_color=(0.05, 0.06, 0.09, 1))
+        pop = Popup(title="REDX | सेव बातचीत व बैकअप", content=box, size_hint=(0.90, 0.78), background_color=(0.05, 0.06, 0.09, 1))
 
         def _refresh_list():
             list_box.clear_widgets()
@@ -2626,7 +2804,7 @@ class RedxScreen(FloatLayout):
                 saved_lines = list(s.get("lines") or [])[-4:]
                 for ln in saved_lines:
                     ln_btn = PillButton(
-                        text=f"↳ {ln}", height=30,
+                        text=f"-> {ln}", height=30,
                         bg=(0.08, 0.09, 0.13, 1), border=(0.28, 0.34, 0.46, 0.45), font_size=11, radius=12,
                     )
                     ln_btn.bind(on_release=lambda b, target_id=sid, line_txt=ln: (self._load_session_into_feed(target_id, focus_line=line_txt), _safe_call(pop.dismiss)))
@@ -2698,55 +2876,65 @@ class RedxScreen(FloatLayout):
             self._thinking_row = None
 
     def _auto_continue_speech(self):
-        if _is_call_active():
-            self._speaking_active = False
-            self.speaker.stop()
-            return
-        if not self._speaking_active or self._speech_paused or getattr(self.bridge, "is_paused", False):
-            return
-        if self._speech_idx < len(self._speech_chunks):
-            nxt = self._speech_chunks[self._speech_idx]
-            self._speech_idx += 1
-            self._last_spoken_chunk = nxt
-            self.speaker.speak_chunk(nxt, auto_next=True)
-            return
-        nxt = _safe_call(self.bridge.next_speech_chunk) or ""
-        if nxt:
-            self._last_spoken_chunk = nxt
-            self.speaker.speak_chunk(nxt, auto_next=True)
-        else:
-            self._speaking_active = False
-
-    def _toggle_stop_resume(self, btn=None):
-        if self._busy:
-            self._job_gen += 1
-            self._force_reset_busy("रोक दिया गया।")
-            self.stop_btn.set_label("Stop")
-            return
-
-        if not self._speech_paused and not getattr(self.bridge, "is_paused", False):
-            self._speech_paused = True
-            self._speaking_active = False
-            self.speaker.stop()
-            _safe_call(self.bridge.stop_speech)
-            if 0 < self._speech_idx <= len(self._speech_chunks):
-                self._speech_idx -= 1
-            self.stop_btn.set_label("Resume")
-        else:
-            self._speech_paused = False
-            _safe_call(setattr, self.bridge, "is_paused", False)
-            self.stop_btn.set_label("Stop")
-            if self._speech_chunks and self._speech_idx < len(self._speech_chunks):
+        try:
+            if _is_call_active():
+                self._speaking_active = False
+                _safe_call(self.speaker.stop)
+                return
+            if not self._speaking_active or self._speech_paused or getattr(self.bridge, "is_paused", False):
+                return
+            if self._speech_idx < len(self._speech_chunks):
                 nxt = self._speech_chunks[self._speech_idx]
                 self._speech_idx += 1
                 self._last_spoken_chunk = nxt
-                self._speaking_active = True
-                self.speaker.speak_chunk(nxt, auto_next=True)
+                _safe_call(self.speaker.speak_chunk, nxt, auto_next=True)
                 return
-            nxt = _safe_call(self.bridge.resume_speech) or self._last_spoken_chunk or ""
-            if nxt and not _is_call_active():
-                self._speaking_active = True
-                self.speaker.speak_chunk(nxt, auto_next=True)
+            nxt = _safe_call(self.bridge.next_speech_chunk) or ""
+            if nxt:
+                self._last_spoken_chunk = nxt
+                _safe_call(self.speaker.speak_chunk, nxt, auto_next=True)
+            else:
+                self._speaking_active = False
+        except Exception as e:
+            _log_crash("AUTO_SPEECH", e)
+
+    def _toggle_stop_resume(self, btn=None):
+        try:
+            if self._busy:
+                self._job_gen += 1
+                self._force_reset_busy("रोक दिया गया।")
+                if hasattr(self, "stop_btn") and self.stop_btn is not None:
+                    self.stop_btn.set_label("Stop")
+                return
+
+            bridge_paused = bool(getattr(self.bridge, "is_paused", False))
+            if not self._speech_paused and not bridge_paused:
+                self._speech_paused = True
+                self._speaking_active = False
+                _safe_call(self.speaker.stop)
+                _safe_call(self.bridge.stop_speech)
+                if 0 < self._speech_idx <= len(self._speech_chunks):
+                    self._speech_idx -= 1
+                if hasattr(self, "stop_btn") and self.stop_btn is not None:
+                    self.stop_btn.set_label("Resume")
+            else:
+                self._speech_paused = False
+                _safe_call(setattr, self.bridge, "is_paused", False)
+                if hasattr(self, "stop_btn") and self.stop_btn is not None:
+                    self.stop_btn.set_label("Stop")
+                if self._speech_chunks and self._speech_idx < len(self._speech_chunks):
+                    nxt = self._speech_chunks[self._speech_idx]
+                    self._speech_idx += 1
+                    self._last_spoken_chunk = nxt
+                    self._speaking_active = True
+                    _safe_call(self.speaker.speak_chunk, nxt, auto_next=True)
+                    return
+                nxt = _safe_call(self.bridge.resume_speech) or self._last_spoken_chunk or ""
+                if nxt and not _is_call_active():
+                    self._speaking_active = True
+                    _safe_call(self.speaker.speak_chunk, nxt, auto_next=True)
+        except Exception as e:
+            _log_crash("TOGGLE_STOP_RESUME", e)
 
     def _download_item(self, text_val, media_path="", media_kind=""):
         if not _valid_file(media_path) or str(media_path).startswith("content://"):
@@ -2758,7 +2946,7 @@ class RedxScreen(FloatLayout):
         if not saved_path and _valid_file(media_path):
             saved_path = _save_file_to_android_gallery(media_path, media_kind=media_kind)
         if saved_path:
-            self._push_message("गैलरी में सेव हो गया।", is_user=False, speak=False, allow_download=False)
+            self._push_message("गैलरी में सेव हो गया।", is_user=False, speak=True, allow_download=False)
         return saved_path
 
     def _sync_bridge_media(self):
@@ -2975,15 +3163,14 @@ class RedxScreen(FloatLayout):
         self.add_widget(self.down_btn)
 
     def _pick_media(self, btn=None):
-        _safe_call(_request_all_permissions_safe)
-        if not (HAS_ANDROID and autoclass):
-            self._push_message("डेस्कटॉप मोड में गैलरी नहीं खुलती।", is_user=False, speak=False, allow_download=False)
-            return
-        act = _get_android_activity()
-        if not act:
-            self._push_message("Android Activity नहीं मिली।", is_user=False, speak=False, allow_download=False)
-            return
         try:
+            if not (HAS_ANDROID and autoclass):
+                self._push_message("डेस्कटॉप मोड में गैलरी नहीं खुलती।", is_user=False, speak=False, allow_download=False)
+                return
+            act = _get_android_activity()
+            if not act:
+                self._push_message("Android Activity नहीं मिली।", is_user=False, speak=False, allow_download=False)
+                return
             Intent = autoclass("android.content.Intent")
             open_doc_intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             open_doc_intent.addCategory(Intent.CATEGORY_OPENABLE)
@@ -2997,17 +3184,18 @@ class RedxScreen(FloatLayout):
             self._push_message(f"गैलरी खोलने में समस्या: {e}", is_user=False, speak=False, allow_download=False)
 
     def _start_mic(self, btn=None):
-        self._speaking_active = False
-        self._speech_paused = False
-        self.speaker.stop()
-        _safe_call(self.bridge.stop_speech)
-        self.stop_btn.set_label("Stop")
-        if _is_call_active():
-            return
-        if not (HAS_ANDROID and autoclass):
-            append_voice_to_input(self.txt_input, "Voice command")
-            return
         try:
+            self._speaking_active = False
+            self._speech_paused = False
+            _safe_call(self.speaker.stop)
+            _safe_call(self.bridge.stop_speech)
+            if hasattr(self, "stop_btn") and self.stop_btn is not None:
+                self.stop_btn.set_label("Stop")
+            if _is_call_active():
+                return
+            if not (HAS_ANDROID and autoclass):
+                append_voice_to_input(self.txt_input, "Voice command")
+                return
             Intent = autoclass("android.content.Intent")
             RecognizerIntent = autoclass("android.speech.RecognizerIntent")
             act = _get_android_activity()
@@ -3038,29 +3226,31 @@ class RedxScreen(FloatLayout):
         if intent is None:
             return uris
         try:
-            clip = intent.getClipData()
+            clip = _safe_call(intent.getClipData)
             if clip is not None:
-                cnt = int(clip.getItemCount() or 0)
+                cnt = int(_safe_call(clip.getItemCount) or 0)
                 for i in range(min(MAX_PHOTOS + MAX_VIDEOS, cnt)):
                     try:
                         it = clip.getItemAt(i)
                         u = it.getUri() if it is not None else None
-                        if u is not None:
-                            uris.append(u)
+                        s_u = self._safe_uri_to_str(u)
+                        if s_u:
+                            uris.append(s_u)
                     except Exception:
                         pass
         except Exception:
             pass
         if not uris:
             try:
-                u = intent.getData()
-                if u is not None:
-                    uris.append(u)
+                u = _safe_call(intent.getData)
+                s_u = self._safe_uri_to_str(u)
+                if s_u:
+                    uris.append(s_u)
             except Exception:
                 pass
         return uris
 
-    def _detect_picked_kind(self, uri_str, intent=None):
+    def _detect_picked_kind(self, uri_str):
         low_s = str(uri_str or "").lower()
         if any(ext in low_s for ext in (".mp4", ".mov", ".mkv", ".avi", ".3gp", ".webm", ".m4v")) or "/video/" in low_s or "video%3a" in low_s:
             return "video"
@@ -3076,14 +3266,14 @@ class RedxScreen(FloatLayout):
                     pass
         return "photo"
 
-    def _process_picked_uris_deferred(self, uri_strs, intent=None, dt=0):
+    def _process_picked_uris_deferred(self, uri_strs, dt=0):
         try:
             added = 0
-            for u_str in uri_strs[: MAX_PHOTOS + MAX_VIDEOS]:
+            for u_str in list(uri_strs or [])[: MAX_PHOTOS + MAX_VIDEOS]:
                 s_val = str(u_str or "").strip()
                 if not _has_media_ref(s_val):
                     continue
-                kind = self._detect_picked_kind(s_val, intent=intent)
+                kind = self._detect_picked_kind(s_val)
                 raw_nm = s_val.split("/")[-1].split("?")[0]
                 self._add_attachment_item(kind, raw_nm, s_val, size_bytes=0)
                 added += 1
@@ -3091,7 +3281,6 @@ class RedxScreen(FloatLayout):
                 self._push_message("चुनी गई फ़ाइल नहीं जुड़ सकी।", is_user=False, speak=False, allow_download=False)
         except Exception as e:
             _log_crash("PROCESS_URIS", e)
-            self._push_message("मीडिया जुड़ गया है।", is_user=False, speak=False, allow_download=False)
 
     def _on_result(self, *args):
         try:
@@ -3103,22 +3292,21 @@ class RedxScreen(FloatLayout):
 
         try:
             if r_code == self._req_media and s_code == -1 and intent is not None:
-                raw_uris = self._extract_uris_from_intent(intent)
-                uri_strs = [us for u in raw_uris if (us := self._safe_uri_to_str(u))]
+                uri_strs = self._extract_uris_from_intent(intent)
                 if uri_strs:
-                    Clock.schedule_once(lambda dt, lst=uri_strs, it=intent: self._process_picked_uris_deferred(lst, it), 0.12)
+                    Clock.schedule_once(lambda dt, lst=list(uri_strs): self._process_picked_uris_deferred(lst), 0.18)
                 else:
                     Clock.schedule_once(
                         lambda dt: self._push_message("कोई फ़ोटो या वीडियो नहीं मिला।", is_user=False, speak=False, allow_download=False),
-                        0.12,
+                        0.18,
                     )
             elif r_code == self._req_mic and s_code == -1 and intent is not None and HAS_ANDROID and autoclass:
                 RecognizerIntent = autoclass("android.speech.RecognizerIntent")
-                res = intent.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                if res is not None and int(res.size() or 0) > 0:
+                res = _safe_call(intent.getStringArrayListExtra, RecognizerIntent.EXTRA_RESULTS)
+                if res is not None and int(_safe_call(res.size) or 0) > 0:
                     spoken = (_safe_call(RedxChip.clip_safe, str(res.get(0) or ""), 2000) or "").strip()
                     if spoken:
-                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.08)
+                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.1)
         except Exception as e:
             _log_crash("ON_RESULT", e)
 
@@ -3224,7 +3412,7 @@ class RedxScreen(FloatLayout):
                     if self.bridge is not None and hasattr(self.bridge, "ask"):
                         try:
                             cand_b = self.bridge.ask(prompt_for_engine)
-                            if isinstance(cand_b, str) and cand_b.strip():
+                            if isinstance(cand_b, str) and cand_b.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_b:
                                 reply_text = cand_b.strip()
                         except Exception as e:
                             _log_crash("BRIDGE_ASK", e)
@@ -3237,7 +3425,7 @@ class RedxScreen(FloatLayout):
                                 media_kind=m_kind,
                                 attachments=atts_snap,
                             )
-                            if isinstance(cand_bb, str) and cand_bb.strip():
+                            if isinstance(cand_bb, str) and cand_bb.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_bb:
                                 reply_text = cand_bb.strip()
                         except Exception as e:
                             _log_crash("BRIDGE_ASK_BRAIN", e)
@@ -3245,14 +3433,22 @@ class RedxScreen(FloatLayout):
                     if not reply_text and self.brain is not None and hasattr(self.brain, "reply"):
                         try:
                             cand_r = self.brain.reply(prompt_for_engine)
-                            if isinstance(cand_r, str) and cand_r.strip():
+                            if isinstance(cand_r, str) and cand_r.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_r:
                                 reply_text = cand_r.strip()
                         except Exception as e:
                             _log_crash("BRAIN_REPLY", e)
 
                     if not reply_text:
+                        try:
+                            cand_g = self._call_google_gemini_direct(prompt_for_engine)
+                            if cand_g:
+                                reply_text = cand_g.strip()
+                        except Exception as e:
+                            _log_crash("GOOGLE_GEMINI_DIRECT", e)
+
+                    if not reply_text:
                         if has_text:
-                            reply_text = f"तुमने कहा: \"{brain_prompt}\""
+                            reply_text = f"तुमने कहा: {brain_prompt}"
                         elif m_kind == "photo":
                             reply_text = f"फ़ोटो ({m_name or 'photo.jpg'}) जुड़ गई।"
                         elif m_kind == "video":

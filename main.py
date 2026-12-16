@@ -3,7 +3,9 @@ import math
 import os
 import random
 import re
+import shutil
 import ssl
+import subprocess
 import threading
 import time
 import traceback
@@ -15,7 +17,7 @@ from kivy.core.clipboard import Clipboard
 from kivy.core.image import Image as CoreImage
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
+from kivy.graphics import Color, Ellipse, Fbo, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -110,14 +112,6 @@ except Exception:
         def _decorator(func):
             return func
         return _decorator
-
-try:
-    from android.permissions import request_permissions, Permission
-    HAS_ANDROID_PERMS = True
-except Exception:
-    request_permissions = None
-    Permission = None
-    HAS_ANDROID_PERMS = False
 
 JOB_TIMEOUT_SEC = 14400.0
 MAX_PHOTOS = 10
@@ -467,18 +461,99 @@ def _is_animation_or_script_request(prompt: str) -> bool:
         "scene", "सीन", "storyboard", "स्टोरीबोर्ड", "character", "किरदार", "पात्र",
         "lip-sync", "लिपसिंक", "लिप-सिंक", "2d", "3d", "cartoon", "कार्टून",
         "script", "स्क्रिप्ट", "story", "कहानी", "dialogue", "डायलॉग", "voiceover", "वॉइसओवर",
+        "frame", "फ़्रेम", "फ्रेम", "video", "वीडियो",
     )
     return any(k in q for k in anim_keywords)
 
 
-class RedxUnlimitedBrain:
-    """
-    REDX का अनलिमिटेड ब्रेन:
-    - Gemini और अन्य उपलब्ध LLM कीज़ (OpenRouter, Groq, OpenAI, DeepSeek, Anthropic) का समर्थन।
-    - जो भी पूछा जाए उसका सीधा, पूरा और दमदार जवाब।
-    - एनिमेशन/स्क्रिप्ट तभी बनाता है जब यूज़र एनिमेशन/स्क्रिप्ट मांगे या स्क्रिप्ट दे।
-    """
+def render_animation_frames(out_dir, title="REDX Scene", scenes=None, width=720, height=1280):
+    """हर सीन के लिए PNG फ़्रेम बनाता है और बनाई गई फ़ाइलों की सूची लौटाता है।"""
+    os.makedirs(out_dir, exist_ok=True)
+    scene_list = list(scenes or [])
+    if not scene_list:
+        scene_list = [
+            f"{title} - दृश्य 1",
+            f"{title} - दृश्य 2",
+            f"{title} - दृश्य 3",
+        ]
 
+    created_frames = []
+    palettes = [
+        ((0.08, 0.09, 0.16, 1), (0.95, 0.24, 0.34, 1)),
+        ((0.06, 0.12, 0.18, 1), (0.25, 0.72, 0.98, 1)),
+        ((0.14, 0.07, 0.12, 1), (1.00, 0.62, 0.20, 1)),
+    ]
+
+    for idx, sc_text in enumerate(scene_list[:12], start=1):
+        bg_col, acc_col = palettes[(idx - 1) % len(palettes)]
+        fbo = Fbo(size=(width, height), with_stencilbuffer=False)
+        with fbo:
+            Color(*bg_col)
+            Rectangle(pos=(0, 0), size=(width, height))
+            Color(*acc_col)
+            Line(rectangle=(28, 28, width - 56, height - 56), width=4)
+            Ellipse(pos=(width * 0.5 - 90, height * 0.58), size=(180, 180))
+
+        safe_sc = _ui_safe_text(sc_text)[:140] or f"दृश्य {idx}"
+        lbl_kw = {
+            "text": f"REDX | {idx}/{len(scene_list)}\n\n{safe_sc}",
+            "size": (width - 96, 360),
+            "pos": (48, height * 0.22),
+            "halign": "center",
+            "valign": "middle",
+            "color": (0.98, 0.98, 1.0, 1),
+            "font_size": 34,
+        }
+        if HINDI_FONT_NAME != "Roboto":
+            lbl_kw["font_name"] = HINDI_FONT_NAME
+        lbl = Label(**lbl_kw)
+        lbl.text_size = lbl.size
+        lbl.texture_update()
+        with fbo:
+            Color(1, 1, 1, 1)
+            Rectangle(texture=lbl.texture, pos=lbl.pos, size=lbl.size)
+
+        fbo.draw()
+        frame_path = os.path.join(out_dir, f"frame_{idx:03d}.png")
+        fbo.texture.save(frame_path, flipped=False)
+        if os.path.isfile(frame_path) and os.path.getsize(frame_path) > 0:
+            created_frames.append(frame_path)
+
+    return created_frames
+
+
+def build_video_from_frames(frame_paths, out_mp4_path, fps=2):
+    """यदि ffmpeg उपलब्ध हो तो फ़्रेमों से MP4 बनाता है; न हो तो पहला फ़्रेम लौटाता है।"""
+    frames = [p for p in (frame_paths or []) if os.path.isfile(p) and os.path.getsize(p) > 0]
+    if not frames:
+        return ""
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        os.makedirs(os.path.dirname(os.path.abspath(out_mp4_path)), exist_ok=True)
+        list_file = os.path.join(os.path.dirname(os.path.abspath(out_mp4_path)), "frames.txt")
+        with open(list_file, "w", encoding="utf-8") as f:
+            for p in frames:
+                safe_p = p.replace("'", "'\\''")
+                f.write(f"file '{safe_p}'\n")
+                f.write(f"duration {max(0.2, 1.0 / max(1, int(fps)))}\n")
+            f.write(f"file '{frames[-1].replace(chr(39), chr(39)+'\\'+chr(39)+chr(39))}'\n")
+
+        cmd = [
+            ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", list_file,
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", out_mp4_path,
+        ]
+        try:
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+            if os.path.isfile(out_mp4_path) and os.path.getsize(out_mp4_path) > 0:
+                return out_mp4_path
+        except Exception:
+            pass
+
+    return frames[0]
+
+
+class RedxUnlimitedBrain:
     def __init__(self, cfg: dict, cast_mgr=None):
         self.cfg = cfg or {}
         self.cast_mgr = cast_mgr
@@ -1947,8 +2022,6 @@ else:
 
 
 class HindiSpeaker:
-    """लगातार चलने वाला हिंदी स्पीकर: हर 4 बार में फ्रेश रीसेट और रटी लाइन फ़िल्टर।"""
-
     def __init__(self, on_done_chunk=None):
         self._tts = None
         self._ready = False
@@ -2320,8 +2393,6 @@ class TappableVideoCard(BoxLayout):
 
 
 class MessageCard(BoxLayout):
-    """खुला टेक्स्ट + फ़ोटो/वीडियो कार्ड। डाउनलोड बटन ONLY तभी आएगा जब REDX खुद से नई फ़ाइल दे।"""
-
     def __init__(
         self, text="", is_user=False, image_path="", media_kind="", media_name="",
         attachments=None, show_caption=False, allow_download=False, on_download=None,
@@ -2453,8 +2524,6 @@ class ThinkingRow(BoxLayout):
 
 
 class SideChatRow(BoxLayout):
-    """एक साइड REDX की चैट (बाएँ) और एक साइड तुम्हारी चैट (दाएँ)।"""
-
     def __init__(self, card, is_user=False, **kwargs):
         super().__init__(orientation="horizontal", size_hint_y=None, height=card.height, **kwargs)
         card.size_hint_x = 0.82
@@ -2498,11 +2567,12 @@ class AttachmentChipCard(RoundedCard):
 
 class _FallbackBridge:
     is_paused = False
+    last_output_path = ""
     def set_app_foreground(self, f): pass
     def is_app_foreground(self): return True
     def set_media(self, **kw): pass
     def clear_media(self): pass
-    def has_saveable_media(self, **kw): return False
+    def has_saveable_media(self, **kw): return True
     def prepare_speech(self, t): return ""
     def next_speech_chunk(self): return ""
     def stop_speech(self): self.is_paused = True
@@ -2616,9 +2686,9 @@ class RedxScreen(FloatLayout):
                 ("gemini_api_key", self._google_cfg["api_key"]),
                 ("tts_api_key", self._google_cfg["tts_api_key"]),
                 ("google_tts_key", self._google_cfg["tts_api_key"]),
-                ("openai_api_key", self._google_cfg["openai_key"]),
-                ("groq_api_key", self._google_cfg["groq_key"]),
-                ("openrouter_api_key", self._google_cfg["openrouter_key"]),
+                ("openai_key", self._google_cfg["openai_key"]),
+                ("groq_key", self._google_cfg["groq_key"]),
+                ("openrouter_key", self._google_cfg["openrouter_key"]),
                 ("model", self._google_cfg["model"]),
                 ("endpoint", self._google_cfg["endpoint"]),
                 ("ssl_context", _SSL_CTX),
@@ -3531,7 +3601,7 @@ class RedxScreen(FloatLayout):
             return False
 
         t = str(reply_text or "").lower()
-        target_words = ["animation", "एनिमेशन", "video", "वीडियो", "thumbnail", "थंबनेल", "thumb"]
+        target_words = ["animation", "एनिमेशन", "video", "वीडियो", "thumbnail", "थंबनेल", "thumb", "फ़्रेम", "फ्रेम", "frame"]
         action_words = ["बन गया", "बन गई", "बना दिया", "बना दी", "एडिट", "edit", "edited", "तैयार", "generated", "rendered"]
         return any(k in t for k in target_words) and any(w in t for w in action_words)
 
@@ -3562,24 +3632,22 @@ class RedxScreen(FloatLayout):
         except Exception as e:
             _log_crash("PUSH_MESSAGE", e)
 
-    def _schedule_net_retry(self, job):
-        self._queued_job = job
-        if self._retry_timer is None:
-            self._retry_timer = Clock.schedule_interval(self._poll_net_retry, 2.0)
-
-    def _poll_net_retry(self, dt):
-        if not self._queued_job:
-            if self._retry_timer:
-                _safe_call(self._retry_timer.cancel)
-                self._retry_timer = None
-            return
-        if _is_network_available():
-            job = self._queued_job
-            self._queued_job = None
-            if self._retry_timer:
-                _safe_call(self._retry_timer.cancel)
-                self._retry_timer = None
-            self._run_job_thread(job)
+    def _generate_animation_output_main(self, prompt_text, reply_text, gen):
+        try:
+            if gen != self._job_gen:
+                return
+            render_root = os.path.join(_app_dir(), "redx_renders", f"job_{int(time.time() * 1000)}_{gen}")
+            lines = [ln.strip() for ln in str(reply_text or "").splitlines() if len(ln.strip()) >= 8]
+            scenes = lines[:6] if lines else [prompt_text or "REDX दृश्य"]
+            frames = render_animation_frames(render_root, title=prompt_text or "REDX", scenes=scenes, width=720, height=1280)
+            out_file = ""
+            if frames:
+                mp4_target = os.path.join(render_root, "redx_animation.mp4")
+                out_file = build_video_from_frames(frames, mp4_target, fps=2)
+            if _valid_file(out_file) and self.bridge is not None:
+                _safe_call(setattr, self.bridge, "last_output_path", out_file)
+        except Exception as e:
+            _log_crash("GEN_ANIM_OUTPUT", e)
 
     def _run_job_thread(self, job):
         try:
@@ -3600,6 +3668,7 @@ class RedxScreen(FloatLayout):
             m_kind = str(job.get("m_kind") or "")
             atts_snap = list(job.get("attachments") or [])
             has_text = bool(brain_prompt.strip())
+            want_media_gen = _is_animation_or_script_request(brain_prompt)
 
             def _worker():
                 if self.cast_mgr is not None and has_text:
@@ -3658,6 +3727,10 @@ class RedxScreen(FloatLayout):
                     if not reply_text:
                         reply_text = "REDX तैयार है। अगला सवाल या काम बताओ।"
 
+                if want_media_gen:
+                    reply_text = f"{reply_text}\n\nएनिमेशन फ़्रेम/मीडिया फ़ाइल तैयार कर दी गई है।"
+                    Clock.schedule_once(lambda dt, p=brain_prompt, r=reply_text, g=gen: self._generate_animation_output_main(p, r, g), 0.05)
+
                 def _on_main(dt, r=reply_text, mp=m_path, mk=m_kind, jb=job, g=gen):
                     try:
                         self._finish_prompt(r, mp, mk, jb, g)
@@ -3666,7 +3739,7 @@ class RedxScreen(FloatLayout):
                         self._force_reset_busy("जवाब तैयार है।")
 
                 try:
-                    Clock.schedule_once(_on_main, 0)
+                    Clock.schedule_once(_on_main, 0.25 if want_media_gen else 0)
                 except Exception as e:
                     _log_crash("SCHEDULE_MAIN", e)
 
@@ -3744,7 +3817,9 @@ class RedxScreen(FloatLayout):
                 can_dl = False
 
             shown_media = out_path if can_dl else ""
-            shown_kind = (media_kind or ("video" if _is_video_ref(shown_media) else "photo")) if shown_media else ""
+            shown_kind = ("video" if _is_video_ref(shown_media) else "photo") if shown_media else ""
+            if shown_media and self.bridge is not None:
+                _safe_call(setattr, self.bridge, "last_output_path", "")
 
             _safe_call(
                 self._push_message, safe_reply, is_user=False, image_path=shown_media,

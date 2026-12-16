@@ -31,7 +31,7 @@ except Exception:
     A1RedixBrain = None
     VOICE_PROFILES = {
         "main_lead": {
-            "label": "मेन लीड वॉइस (मक्खन व दमदार)",
+            "label": "मेन लीड वॉइस",
             "language_code": "hi-IN",
             "voice_name": "hi-IN-Wavenet-D",
             "speaking_rate": 1.0,
@@ -54,8 +54,7 @@ except Exception:
 
         @staticmethod
         def clip_safe(val, limit=3500):
-            s = str(val or "")
-            return s[:limit]
+            return str(val or "")[:limit]
 
         @staticmethod
         def clean_media_name(name):
@@ -165,7 +164,7 @@ def _read_secret_file(filename: str) -> str:
     return ""
 
 
-def _resolve_runtime_config() -> dict:
+def _resolve_google_config() -> dict:
     gemini_key = str(os.environ.get("GEMINI_API_KEY") or "").strip() or _read_secret_file("gemini_key.txt")
     tts_key = (
         str(os.environ.get("GOOGLE_TTS_API_KEY") or "").strip()
@@ -207,10 +206,6 @@ def _normalize_hindi_text(text: str) -> str:
 
 
 class CastAndStyleManager:
-    """
-    मुख्य पात्रों (1-3) की तय पहचान (कपड़े, हुलिया, चेहरा, आवाज़, लॉक फ़ोटो)
-    को बिना बदले सुरक्षित रखता है।
-    """
     def __init__(self, file_path=None):
         self.file_path = file_path or os.path.join(_app_dir(), "a1_redix_cast_lock.json")
         self.state = self._load()
@@ -1956,7 +1951,6 @@ class MessageCard(BoxLayout):
             txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(30), ts[1] + dp(8))), self._recompute_height()))
             self.add_widget(txt_lbl)
 
-        # डाउनलोड का बटन केवल तभी दिखेगा जब एनिमेशन या थंबनेल वाकई बनकर तैयार हो (allow_download=True)
         can_download = (
             (not is_user)
             and bool(allow_download)
@@ -2099,8 +2093,32 @@ class RedxScreen(FloatLayout):
         self._retry_timer = None
         self._queued_job = None
         self._active_session_id = f"chat_{int(time.time() * 1000)}"
-        self._runtime_cfg = _resolve_runtime_config()
+        self._google_cfg = _resolve_google_config()
 
+        self.cast_mgr = None
+        self.brain = None
+        self.bridge = _FallbackBridge()
+        self.speaker = _FallbackSpeaker()
+        self.notif = AndroidNotificationHelper()
+
+        self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
+        self._backup_file = os.path.join(_app_dir(), "redx_full_backup.json")
+        self._sessions = self._load_sessions()
+
+        self._build()
+        self._bind_system()
+
+        if fresh_start:
+            self._start_new_chat()
+        else:
+            start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
+            self._load_session_into_feed(start_id)
+
+        # स्टार्टअप को क्रैश-प्रूफ़ रखने के लिए दिमाग व ब्रिज को थोड़ा सुरक्षित डिले के बाद जोड़ें
+        Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.25)
+        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.45)
+
+    def _init_runtime_services(self):
         try:
             self.cast_mgr = CastAndStyleManager()
         except Exception as e:
@@ -2111,22 +2129,15 @@ class RedxScreen(FloatLayout):
             if callable(A1RedixBrain):
                 self.brain = A1RedixBrain(
                     memory_path=os.path.join(_app_dir(), "a1_redix_memory.json"),
-                    api_key=self._runtime_cfg["api_key"],
-                    tts_api_key=self._runtime_cfg["tts_api_key"],
-                    model=self._runtime_cfg["model"],
-                    endpoint=self._runtime_cfg["endpoint"],
+                    api_key=self._google_cfg["api_key"],
+                    tts_api_key=self._google_cfg["tts_api_key"],
+                    model=self._google_cfg["model"],
+                    endpoint=self._google_cfg["endpoint"],
                     audio_dir=os.path.join(_app_dir(), "a1_redix_audio"),
                 )
-            else:
-                self.brain = None
         except Exception as e:
             _log_crash("BRAIN_INIT", e)
             self.brain = None
-
-        self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
-        self._backup_file = os.path.join(_app_dir(), "redx_full_backup.json")
-        self._sessions = self._load_sessions()
-        self.notif = AndroidNotificationHelper()
 
         try:
             if callable(RedxBridge):
@@ -2136,8 +2147,6 @@ class RedxScreen(FloatLayout):
                     media_dir=os.path.join(_app_dir(), "a1_redix_media"),
                     audio_dir=os.path.join(_app_dir(), "a1_redix_audio"),
                 )
-            else:
-                self.bridge = _FallbackBridge()
         except Exception as e:
             _log_crash("BRIDGE_INIT", e)
             self.bridge = _FallbackBridge()
@@ -2147,15 +2156,6 @@ class RedxScreen(FloatLayout):
         except Exception as e:
             _log_crash("SPEAKER_INIT", e)
             self.speaker = _FallbackSpeaker()
-
-        self._build()
-        self._bind_system()
-        if fresh_start:
-            self._start_new_chat()
-        else:
-            start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
-            self._load_session_into_feed(start_id)
-        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.25)
 
     def _lock_photo_character(self, photo_ref, display_name=""):
         if not photo_ref:
@@ -3082,7 +3082,6 @@ class RedxScreen(FloatLayout):
                     if not reply_text:
                         reply_text = f"तुमने कहा: \"{brain_prompt}\""
                 else:
-                    # केवल फ़ोटो/मीडिया भेजा गया है—बिना मांगे एनिमेशन/स्क्रिप्ट नहीं थोपी जाएगी
                     if m_kind == "photo":
                         reply_text = f"फ़ोटो ({m_name or 'photo.jpg'}) जुड़ गई और किरदार लॉक हो गया।"
                     elif m_kind == "video":
@@ -3224,14 +3223,14 @@ class RedxMainApp(App):
         if self._screen:
             _safe_call(self._screen.bridge.set_app_foreground, True)
             Clock.schedule_once(self._screen._scroll_end, 0.12)
-            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.2)
+            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.3)
 
     def on_resume(self):
         if self._screen:
             _safe_call(self._screen.bridge.set_app_foreground, True)
-            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.15)
+            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.2)
             if getattr(self._screen, "_queued_job", None) and _is_network_available():
-                Clock.schedule_once(lambda dt: self._screen._poll_net_retry(0), 0.2)
+                Clock.schedule_once(lambda dt: self._screen._poll_net_retry(0), 0.25)
             Clock.schedule_once(self._screen._scroll_end, 0.1)
 
     def on_pause(self):

@@ -36,7 +36,21 @@ except Exception:
             "voice_name": "hi-IN-Wavenet-D",
             "speaking_rate": 1.0,
             "pitch": 0.0,
-        }
+        },
+        "girl_sweet": {
+            "label": "स्वीट फीमेल वॉइस",
+            "language_code": "hi-IN",
+            "voice_name": "hi-IN-Wavenet-A",
+            "speaking_rate": 1.0,
+            "pitch": 0.5,
+        },
+        "hero_deep": {
+            "label": "डीप हीरो वॉइस",
+            "language_code": "hi-IN",
+            "voice_name": "hi-IN-Wavenet-B",
+            "speaking_rate": 0.96,
+            "pitch": -1.5,
+        },
     }
     LockedCharacter = None
 
@@ -49,8 +63,8 @@ try:
     from redx_chip import RedxChip
 except Exception:
     class RedxChip:
-        MAX_RENDER_CHARS = 16000
-        MAX_INPUT_CHARS = 4000
+        MAX_RENDER_CHARS = 24000
+        MAX_INPUT_CHARS = 8000
 
         @classmethod
         def sanitize_text(cls, text, max_chars=None):
@@ -159,34 +173,111 @@ def _app_dir():
         return "."
 
 
+def _candidate_roots():
+    roots = []
+    for d in (
+        _app_dir(),
+        os.getcwd(),
+        os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else ".",
+        "/sdcard/REDX",
+        "/sdcard/Download",
+        ".",
+    ):
+        if d and d not in roots:
+            roots.append(d)
+    return roots
+
+
 def _read_secret_file(filename: str) -> str:
-    candidates = [
-        os.path.join(_app_dir(), "assets", filename),
-        os.path.join(os.getcwd(), "assets", filename),
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", filename) if "__file__" in globals() else "",
-        os.path.join("assets", filename),
-    ]
-    for p in candidates:
-        try:
-            if p and os.path.isfile(p):
-                with open(p, "r", encoding="utf-8") as f:
-                    val = f.read().strip()
-                if val:
-                    return val
-        except Exception:
-            pass
+    for root in _candidate_roots():
+        for rel in (
+            os.path.join("assets", filename),
+            os.path.join("secrets", filename),
+            filename,
+        ):
+            p = os.path.join(root, rel)
+            try:
+                if os.path.isfile(p):
+                    with open(p, "r", encoding="utf-8") as f:
+                        val = f.read().strip()
+                    if val:
+                        return val
+            except Exception:
+                pass
     return ""
 
 
+def _read_key_bundle() -> dict:
+    bundle = {}
+    for root in _candidate_roots():
+        for fn in ("redx_config.json", "secrets.json", "api_keys.json", "assets/redx_config.json"):
+            p = os.path.join(root, fn)
+            try:
+                if os.path.isfile(p):
+                    with open(p, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, dict):
+                        for k, v in data.items():
+                            if v is not None and str(v).strip():
+                                bundle[str(k).strip().lower()] = str(v).strip()
+            except Exception:
+                pass
+        for env_fn in (".env", "redx.env", "assets/.env"):
+            ep = os.path.join(root, env_fn)
+            try:
+                if os.path.isfile(ep):
+                    with open(ep, "r", encoding="utf-8") as f:
+                        for line in f:
+                            ln = line.strip()
+                            if not ln or ln.startswith("#") or "=" not in ln:
+                                continue
+                            k, v = ln.split("=", 1)
+                            k_clean = k.strip().lower()
+                            v_clean = v.strip().strip('"').strip("'")
+                            if k_clean and v_clean:
+                                bundle[k_clean] = v_clean
+            except Exception:
+                pass
+    return bundle
+
+
 def _resolve_google_config() -> dict:
-    gemini_key = str(os.environ.get("GEMINI_API_KEY") or "").strip() or _read_secret_file("gemini_key.txt")
-    tts_key = (
-        str(os.environ.get("GOOGLE_TTS_API_KEY") or "").strip()
-        or _read_secret_file("google_tts_key.txt")
-        or gemini_key
+    bundle = _read_key_bundle()
+
+    def _pick(*names, secret_files=()):
+        for nm in names:
+            env_v = str(os.environ.get(nm) or "").strip()
+            if env_v:
+                return env_v
+            b_v = str(bundle.get(nm.lower()) or "").strip()
+            if b_v:
+                return b_v
+        for sf in secret_files:
+            sv = _read_secret_file(sf)
+            if sv:
+                return sv
+        return ""
+
+    gemini_key = _pick(
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_AI_API_KEY",
+        "REDX_GEMINI_KEY",
+        secret_files=("gemini_key.txt", "google_api_key.txt", "api_key.txt"),
     )
-    endpoint = str(os.environ.get("REDX_LLM_ENDPOINT") or "").strip() or _read_secret_file("server_endpoint.txt")
-    model = str(os.environ.get("REDX_GEMINI_MODEL") or "").strip() or "gemini-2.5-flash"
+    tts_key = _pick(
+        "GOOGLE_TTS_API_KEY",
+        "GOOGLE_CLOUD_TTS_KEY",
+        "TTS_API_KEY",
+        secret_files=("google_tts_key.txt", "tts_key.txt"),
+    ) or gemini_key
+    endpoint = _pick(
+        "REDX_LLM_ENDPOINT",
+        "GEMINI_ENDPOINT",
+        "GOOGLE_API_ENDPOINT",
+        secret_files=("server_endpoint.txt", "endpoint.txt"),
+    )
+    model = _pick("REDX_GEMINI_MODEL", "GEMINI_MODEL") or "gemini-2.5-flash"
     return {
         "api_key": gemini_key,
         "tts_api_key": tts_key,
@@ -227,6 +318,7 @@ class CastAndStyleManager:
     def _default_state(self):
         return {
             "project": "REDX",
+            "strict_continuity": True,
             "locked_cast": [
                 {
                     "slot": 1,
@@ -263,6 +355,7 @@ class CastAndStyleManager:
                     data = json.load(f)
                 if isinstance(data, dict) and data.get("locked_cast"):
                     data["locked_cast"] = list(data["locked_cast"])[:MAX_MAIN_CHARACTERS]
+                    data["strict_continuity"] = True
                     return data
         except Exception as e:
             _log_crash("LOAD_CAST_STATE", e)
@@ -285,12 +378,13 @@ class CastAndStyleManager:
         cast = self.state.get("locked_cast") or []
         if cast:
             cast[0]["photo_ref"] = ref
+            self.state["strict_continuity"] = True
             self.save()
 
     def sync_from_text(self, text: str):
         raw = str(text or "").strip()
-        if len(raw) >= 40:
-            self.state["last_script"] = raw[:4000]
+        if len(raw) >= 25:
+            self.state["last_script"] = raw[:6000]
             self.save()
 
 
@@ -1079,10 +1173,8 @@ def _open_media_inner_viewer(media_path="", media_kind="", display_name="", thum
     photo_candidate = ""
     if _valid_local_image(thumb_path):
         photo_candidate = thumb_path[7:] if str(thumb_path).startswith("file://") else thumb_path
-    elif not is_vid:
-        mat_p, _ = _materialize_media_to_cache(raw_ref, kind="photo", display_name=display_name)
-        if _valid_local_image(mat_p):
-            photo_candidate = mat_p[7:] if str(mat_p).startswith("file://") else mat_p
+    elif not is_vid and _valid_local_image(raw_ref):
+        photo_candidate = real_p
 
     box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(8), dp(8)])
     with box.canvas.before:
@@ -1686,27 +1778,26 @@ class TappablePhotoCard(BoxLayout):
         self.add_widget(self._fallback_lbl)
         self.bind(pos=self._sync_all, size=self._sync_all)
 
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.08)
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.12)
 
     def _load_and_draw_photo(self, dt=0):
-        if self._tex is None and _has_media_ref(self._photo_path):
-            if not _valid_local_image(self._photo_path) and str(self._photo_path).startswith("content://"):
-                mat_p, _ = _materialize_media_to_cache(self._photo_path, kind="photo", display_name=self._display_name)
-                if _has_media_ref(mat_p):
-                    self._photo_path = mat_p
-            self._tex = _load_texture_reliable(self._photo_path)
-
-        if self._tex is not None:
-            self._img_view.texture = self._tex
-            self._img_view.opacity = 1
-            self._fallback_lbl.opacity = 0
-        else:
-            self._img_view.opacity = 0
-            self._fallback_lbl.opacity = 1
-            if self._retries < 4:
-                self._retries += 1
-                Clock.schedule_once(self._load_and_draw_photo, 0.5)
-        self._sync_all()
+        try:
+            if self._tex is None and _has_media_ref(self._photo_path):
+                if _valid_local_image(self._photo_path):
+                    self._tex = _load_texture_reliable(self._photo_path)
+            if self._tex is not None:
+                self._img_view.texture = self._tex
+                self._img_view.opacity = 1
+                self._fallback_lbl.opacity = 0
+            else:
+                self._img_view.opacity = 0
+                self._fallback_lbl.opacity = 1
+                if self._retries < 3:
+                    self._retries += 1
+                    Clock.schedule_once(self._load_and_draw_photo, 0.6)
+            self._sync_all()
+        except Exception as e:
+            _log_crash("LOAD_PHOTO_CARD", e)
 
     def _sync_all(self, *args):
         try:
@@ -1774,7 +1865,7 @@ class TappableVideoCard(BoxLayout):
         )
         self.add_widget(self._name_lbl)
         self.bind(pos=self._sync_all, size=self._sync_all)
-        Clock.schedule_once(lambda dt: self._load_and_draw_thumb(), 0.15)
+        Clock.schedule_once(lambda dt: self._load_and_draw_thumb(), 0.18)
 
     def _pick_thumb_candidate(self):
         cands = []
@@ -1856,30 +1947,17 @@ class TappableVideoCard(BoxLayout):
 
 
 class MessageCard(BoxLayout):
+    """खुला टेक्स्ट (बिना किसी डब्बे/बॉर्डर के) + फ़ोटो/वीडियो कार्ड।"""
+
     def __init__(
         self, text="", is_user=False, image_path="", media_kind="", media_name="",
         attachments=None, show_caption=False, allow_download=False, on_download=None,
         on_more_media=None, on_lock_photo=None, **kwargs,
     ):
         super().__init__(
-            orientation="vertical", size_hint_y=None, height=dp(44),
-            padding=[dp(8), dp(6)], spacing=dp(6), **kwargs,
+            orientation="vertical", size_hint_y=None, height=dp(34),
+            padding=[dp(4), dp(2)], spacing=dp(6), **kwargs,
         )
-
-        if is_user:
-            with self.canvas.before:
-                Color(0.10, 0.16, 0.28, 1)
-                self._u_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(18)])
-                Color(0.35, 0.56, 0.90, 0.55)
-                self._u_bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=dp(1))
-            self.bind(pos=self._sync_user_bg, size=self._sync_user_bg)
-        else:
-            with self.canvas.before:
-                Color(0.07, 0.08, 0.12, 1)
-                self._b_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(18)])
-                Color(0.85, 0.22, 0.30, 0.35)
-                self._b_bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=dp(1))
-            self.bind(pos=self._sync_bot_bg, size=self._sync_bot_bg)
 
         items = list(attachments or [])
         if not items and (image_path or media_name):
@@ -1929,15 +2007,16 @@ class MessageCard(BoxLayout):
 
         if clean and (bool(show_caption) or not has_visual):
             lines_est = max(1, sum(max(1, math.ceil(len(ln) / 26.0)) for ln in clean.split("\n")))
-            box_h = max(dp(30), dp(24) * lines_est + dp(14))
+            box_h = max(dp(26), dp(23) * lines_est + dp(8))
             use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
             lbl_kw = {
                 "text": _to_mixed_markup(clean) if use_markup else clean,
                 "markup": use_markup,
                 "copy_text": clean,
                 "font_size": dp(15.5),
-                "color": (0.98, 0.99, 1.0, 1) if is_user else (0.94, 0.95, 0.98, 1),
-                "halign": "left",
+                "bold": not is_user,
+                "color": (0.76, 0.90, 1.0, 1) if is_user else (0.98, 0.96, 0.96, 1),
+                "halign": "right" if is_user else "left",
                 "valign": "top",
                 "size_hint_y": None,
                 "height": box_h,
@@ -1946,7 +2025,7 @@ class MessageCard(BoxLayout):
                 lbl_kw["font_name"] = ENGLISH_FONT_NAME
             txt_lbl = CopyableBubbleLabel(**lbl_kw)
             txt_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), None)))
-            txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(30), ts[1] + dp(8))), self._recompute_height()))
+            txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(26), ts[1] + dp(6))), self._recompute_height()))
             self.add_widget(txt_lbl)
 
         can_download = (
@@ -1977,30 +2056,14 @@ class MessageCard(BoxLayout):
 
         self._recompute_height()
 
-    def _sync_user_bg(self, *args):
-        try:
-            self._u_bg.pos = self.pos
-            self._u_bg.size = self.size
-            self._u_bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(18))
-        except Exception:
-            pass
-
-    def _sync_bot_bg(self, *args):
-        try:
-            self._b_bg.pos = self.pos
-            self._b_bg.size = self.size
-            self._b_bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(18))
-        except Exception:
-            pass
-
     def _recompute_height(self, *args):
         if not self.children:
-            self.height = dp(38)
+            self.height = dp(30)
             return
-        total = dp(14) + dp(6) * (len(self.children) - 1)
+        total = dp(4) + dp(6) * (len(self.children) - 1)
         for ch in self.children:
             total += max(dp(20), float(ch.height or 0))
-        self.height = max(dp(38), total)
+        self.height = max(dp(30), total)
 
 
 class ThinkingRow(BoxLayout):
@@ -2017,15 +2080,17 @@ class ThinkingRow(BoxLayout):
 
 
 class SideChatRow(BoxLayout):
+    """एक साइड REDX की चैट (बाएँ) और एक साइड तुम्हारी चैट (दाएँ)।"""
+
     def __init__(self, card, is_user=False, **kwargs):
         super().__init__(orientation="horizontal", size_hint_y=None, height=card.height, **kwargs)
-        card.size_hint_x = 0.84
+        card.size_hint_x = 0.82
         if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.16))
+            self.add_widget(BoxLayout(size_hint_x=0.18))
             self.add_widget(card)
         else:
             self.add_widget(card)
-            self.add_widget(BoxLayout(size_hint_x=0.16))
+            self.add_widget(BoxLayout(size_hint_x=0.18))
         card.bind(height=lambda inst, val: setattr(self, "height", val))
 
 
@@ -2132,29 +2197,90 @@ class RedxScreen(FloatLayout):
 
         try:
             if callable(A1RedixBrain):
-                self.brain = A1RedixBrain(
-                    memory_path=os.path.join(_app_dir(), "redx_memory.json"),
-                    api_key=self._google_cfg["api_key"],
-                    tts_api_key=self._google_cfg["tts_api_key"],
-                    model=self._google_cfg["model"],
-                    endpoint=self._google_cfg["endpoint"],
-                    audio_dir=os.path.join(_app_dir(), "redx_audio"),
-                )
+                cfg = self._google_cfg
+                init_attempts = [
+                    lambda: A1RedixBrain(
+                        memory_path=os.path.join(_app_dir(), "redx_memory.json"),
+                        api_key=cfg["api_key"],
+                        tts_api_key=cfg["tts_api_key"],
+                        model=cfg["model"],
+                        endpoint=cfg["endpoint"],
+                        audio_dir=os.path.join(_app_dir(), "redx_audio"),
+                        cast_state=self.cast_mgr.state if self.cast_mgr else None,
+                    ),
+                    lambda: A1RedixBrain(
+                        memory_path=os.path.join(_app_dir(), "redx_memory.json"),
+                        api_key=cfg["api_key"],
+                        tts_api_key=cfg["tts_api_key"],
+                        model=cfg["model"],
+                        endpoint=cfg["endpoint"],
+                        audio_dir=os.path.join(_app_dir(), "redx_audio"),
+                    ),
+                    lambda: A1RedixBrain(
+                        memory_path=os.path.join(_app_dir(), "redx_memory.json"),
+                        api_key=cfg["api_key"],
+                        model=cfg["model"],
+                        endpoint=cfg["endpoint"],
+                    ),
+                    lambda: A1RedixBrain(),
+                ]
+                for attempt in init_attempts:
+                    try:
+                        b_obj = attempt()
+                        if b_obj is not None:
+                            self.brain = b_obj
+                            break
+                    except TypeError:
+                        continue
         except Exception as e:
             _log_crash("BRAIN_INIT", e)
             self.brain = None
 
+        if self.brain is not None:
+            for attr, val in (
+                ("api_key", self._google_cfg["api_key"]),
+                ("gemini_api_key", self._google_cfg["api_key"]),
+                ("tts_api_key", self._google_cfg["tts_api_key"]),
+                ("google_tts_key", self._google_cfg["tts_api_key"]),
+                ("model", self._google_cfg["model"]),
+                ("endpoint", self._google_cfg["endpoint"]),
+            ):
+                if val and hasattr(self.brain, attr) and not getattr(self.brain, attr):
+                    _safe_call(setattr, self.brain, attr, val)
+
         try:
             if callable(RedxBridge):
-                self.bridge = RedxBridge(
-                    brain=self.brain,
-                    memory_path=os.path.join(_app_dir(), "redx_bridge_state.json"),
-                    media_dir=os.path.join(_app_dir(), "redx_media"),
-                    audio_dir=os.path.join(_app_dir(), "redx_audio"),
-                )
+                bridge_attempts = [
+                    lambda: RedxBridge(
+                        brain=self.brain,
+                        cast_mgr=self.cast_mgr,
+                        memory_path=os.path.join(_app_dir(), "redx_bridge_state.json"),
+                        media_dir=os.path.join(_app_dir(), "redx_media"),
+                        audio_dir=os.path.join(_app_dir(), "redx_audio"),
+                    ),
+                    lambda: RedxBridge(
+                        brain=self.brain,
+                        memory_path=os.path.join(_app_dir(), "redx_bridge_state.json"),
+                        media_dir=os.path.join(_app_dir(), "redx_media"),
+                        audio_dir=os.path.join(_app_dir(), "redx_audio"),
+                    ),
+                    lambda: RedxBridge(self.brain),
+                    lambda: RedxBridge(),
+                ]
+                for b_attempt in bridge_attempts:
+                    try:
+                        br_obj = b_attempt()
+                        if br_obj is not None:
+                            self.bridge = br_obj
+                            break
+                    except TypeError:
+                        continue
         except Exception as e:
             _log_crash("BRIDGE_INIT", e)
             self.bridge = _FallbackBridge()
+
+        if self.bridge is not None and self.brain is not None and getattr(self.bridge, "brain", None) is None:
+            _safe_call(setattr, self.bridge, "brain", self.brain)
 
         try:
             self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech)
@@ -2636,115 +2762,127 @@ class RedxScreen(FloatLayout):
         return saved_path
 
     def _sync_bridge_media(self):
-        atts_copy = list(self._pending_media)
-        if not atts_copy:
-            _safe_call(self.bridge.clear_media)
-            return
-        first = atts_copy[0]
-        f_kind = "video" if first.get("kind") == "video" else "photo"
-        f_path = first.get("path", "")
-        if f_kind == "photo":
-            if self.brain is not None and hasattr(self.brain, "lock_photo"):
-                _safe_call(self.brain.lock_photo, f_path)
-            if self.cast_mgr is not None:
-                _safe_call(self.cast_mgr.lock_primary_photo, f_path)
-            if self.bridge is not None and hasattr(self.bridge, "lock_photo"):
-                _safe_call(self.bridge.lock_photo, f_path)
         try:
-            self.bridge.set_media(
-                path=f_path, name=first.get("name", ""), kind=f_kind,
-                thumb_path=first.get("thumb_path", ""), attachments=atts_copy,
-            )
-        except TypeError:
-            _safe_call(self.bridge.set_media, path=f_path, name=first.get("name", ""), kind=f_kind)
+            atts_copy = list(self._pending_media)
+            if not atts_copy:
+                _safe_call(self.bridge.clear_media)
+                return
+            first = atts_copy[0]
+            f_kind = "video" if first.get("kind") == "video" else "photo"
+            f_path = first.get("path", "")
+            if f_kind == "photo" and _valid_local_image(f_path):
+                if self.brain is not None and hasattr(self.brain, "lock_photo"):
+                    _safe_call(self.brain.lock_photo, f_path)
+                if self.cast_mgr is not None:
+                    _safe_call(self.cast_mgr.lock_primary_photo, f_path)
+                if self.bridge is not None and hasattr(self.bridge, "lock_photo"):
+                    _safe_call(self.bridge.lock_photo, f_path)
+            try:
+                self.bridge.set_media(
+                    path=f_path, name=first.get("name", ""), kind=f_kind,
+                    thumb_path=first.get("thumb_path", ""), attachments=atts_copy,
+                )
+            except TypeError:
+                _safe_call(self.bridge.set_media, path=f_path, name=first.get("name", ""), kind=f_kind)
+        except Exception as e:
+            _log_crash("SYNC_BRIDGE_MEDIA", e)
 
     def _refresh_attach_tray(self):
-        self.attach_list.clear_widgets()
-        if not self._pending_media:
-            self.attach_tray.height = dp(0)
-            self.attach_tray.opacity = 0
+        try:
+            self.attach_list.clear_widgets()
+            if not self._pending_media:
+                self.attach_tray.height = dp(0)
+                self.attach_tray.opacity = 0
+                self._sync_bridge_media()
+                return
+            self.attach_tray.opacity = 1
+            self.attach_tray.height = dp(70)
+            for it in self._pending_media:
+                self.attach_list.add_widget(AttachmentChipCard(item=it, on_remove=self._remove_single_attachment))
             self._sync_bridge_media()
-            return
-        self.attach_tray.opacity = 1
-        self.attach_tray.height = dp(70)
-        for it in self._pending_media:
-            self.attach_list.add_widget(AttachmentChipCard(item=it, on_remove=self._remove_single_attachment))
-        self._sync_bridge_media()
+        except Exception as e:
+            _log_crash("REFRESH_ATTACH_TRAY", e)
 
     def _remove_single_attachment(self, target_item):
         self._pending_media = [x for x in self._pending_media if x is not target_item]
         self._refresh_attach_tray()
 
     def _add_attachment_item(self, kind, raw_name, path, size_bytes=0):
-        if not _has_media_ref(path):
-            return
-        norm_kind = "video" if str(kind or "").lower() == "video" else "photo"
-        photo_count = sum(1 for x in self._pending_media if x.get("kind") == "photo")
-        video_count = sum(1 for x in self._pending_media if x.get("kind") == "video")
+        try:
+            if not _has_media_ref(path):
+                return
+            norm_kind = "video" if str(kind or "").lower() == "video" else "photo"
+            photo_count = sum(1 for x in self._pending_media if x.get("kind") == "photo")
+            video_count = sum(1 for x in self._pending_media if x.get("kind") == "video")
 
-        if norm_kind == "video":
-            while video_count >= MAX_VIDEOS:
-                for idx_rm, existing in enumerate(self._pending_media):
-                    if existing.get("kind") == "video":
-                        self._pending_media.pop(idx_rm)
-                        video_count -= 1
-                        break
-        else:
-            while photo_count >= MAX_PHOTOS:
-                for idx_rm, existing in enumerate(self._pending_media):
-                    if existing.get("kind") == "photo":
-                        self._pending_media.pop(idx_rm)
-                        photo_count -= 1
-                        break
+            if norm_kind == "video":
+                while video_count >= MAX_VIDEOS:
+                    for idx_rm, existing in enumerate(self._pending_media):
+                        if existing.get("kind") == "video":
+                            self._pending_media.pop(idx_rm)
+                            video_count -= 1
+                            break
+            else:
+                while photo_count >= MAX_PHOTOS:
+                    for idx_rm, existing in enumerate(self._pending_media):
+                        if existing.get("kind") == "photo":
+                            self._pending_media.pop(idx_rm)
+                            photo_count -= 1
+                            break
 
-        idx = len(self._pending_media) + 1
-        clean_n = _friendly_media_name(raw_name, kind=norm_kind, idx=idx)
-        final_path = str(path).strip()
-        final_size = int(size_bytes or 0)
-        thumb_p = final_path if (norm_kind == "photo" and _valid_local_image(final_path)) else ""
+            idx = len(self._pending_media) + 1
+            clean_n = _friendly_media_name(raw_name, kind=norm_kind, idx=idx)
+            final_path = str(path).strip()
+            final_size = int(size_bytes or 0)
+            thumb_p = final_path if (norm_kind == "photo" and _valid_local_image(final_path)) else ""
 
-        item_entry = {
-            "kind": norm_kind, "name": clean_n, "path": final_path,
-            "size_bytes": final_size, "size_label": _format_bytes_human(final_size),
-            "thumb_path": thumb_p, "duration_ms": 0, "duration_label": "",
-            "width": 0, "height": 0, "resolution_label": "",
-            "frame_paths": [], "second_frames": [],
-        }
-        self._pending_media.append(item_entry)
-        self._refresh_attach_tray()
+            item_entry = {
+                "kind": norm_kind, "name": clean_n, "path": final_path,
+                "size_bytes": final_size, "size_label": _format_bytes_human(final_size),
+                "thumb_path": thumb_p, "duration_ms": 0, "duration_label": "",
+                "width": 0, "height": 0, "resolution_label": "",
+                "frame_paths": [], "second_frames": [],
+            }
+            self._pending_media.append(item_entry)
+            self._refresh_attach_tray()
 
-        def _bg_prepare(entry_ref=item_entry, v_ref=final_path, v_name=clean_n, v_kind=norm_kind):
-            try:
-                mat_p, mat_sz = _materialize_media_to_cache(v_ref, kind=v_kind, display_name=v_name)
-                v_info = _inspect_video_full_access(mat_p or v_ref, display_name=v_name) if v_kind == "video" else {}
+            def _bg_prepare(entry_ref=item_entry, v_ref=final_path, v_name=clean_n, v_kind=norm_kind):
+                try:
+                    mat_p, mat_sz = _materialize_media_to_cache(v_ref, kind=v_kind, display_name=v_name)
+                    v_info = _inspect_video_full_access(mat_p or v_ref, display_name=v_name) if v_kind == "video" else {}
 
-                def _apply_bg(dt):
-                    if entry_ref not in self._pending_media:
-                        return
-                    if _has_media_ref(mat_p):
-                        entry_ref["path"] = mat_p
-                    sz_val = mat_sz or entry_ref.get("size_bytes", 0) or _query_media_size_bytes(entry_ref["path"])
-                    entry_ref["size_bytes"] = sz_val
-                    entry_ref["size_label"] = _format_bytes_human(sz_val)
-                    if v_kind == "photo" and _valid_local_image(entry_ref["path"]):
-                        entry_ref["thumb_path"] = entry_ref["path"]
-                    elif v_kind == "video" and v_info:
-                        entry_ref["duration_ms"] = v_info.get("duration_ms", 0)
-                        entry_ref["duration_label"] = v_info.get("duration_label", "")
-                        entry_ref["width"] = v_info.get("width", 0)
-                        entry_ref["height"] = v_info.get("height", 0)
-                        entry_ref["resolution_label"] = v_info.get("resolution_label", "")
-                        entry_ref["frame_paths"] = list(v_info.get("frame_paths") or [])
-                        entry_ref["second_frames"] = list(v_info.get("second_frames") or [])
-                        if _valid_local_image(v_info.get("thumb_path", "")):
-                            entry_ref["thumb_path"] = v_info["thumb_path"]
-                    self._refresh_attach_tray()
+                    def _apply_bg(dt):
+                        try:
+                            if entry_ref not in self._pending_media:
+                                return
+                            if _has_media_ref(mat_p):
+                                entry_ref["path"] = mat_p
+                            sz_val = mat_sz or entry_ref.get("size_bytes", 0) or _query_media_size_bytes(entry_ref["path"])
+                            entry_ref["size_bytes"] = sz_val
+                            entry_ref["size_label"] = _format_bytes_human(sz_val)
+                            if v_kind == "photo" and _valid_local_image(entry_ref["path"]):
+                                entry_ref["thumb_path"] = entry_ref["path"]
+                            elif v_kind == "video" and v_info:
+                                entry_ref["duration_ms"] = v_info.get("duration_ms", 0)
+                                entry_ref["duration_label"] = v_info.get("duration_label", "")
+                                entry_ref["width"] = v_info.get("width", 0)
+                                entry_ref["height"] = v_info.get("height", 0)
+                                entry_ref["resolution_label"] = v_info.get("resolution_label", "")
+                                entry_ref["frame_paths"] = list(v_info.get("frame_paths") or [])
+                                entry_ref["second_frames"] = list(v_info.get("second_frames") or [])
+                                if _valid_local_image(v_info.get("thumb_path", "")):
+                                    entry_ref["thumb_path"] = v_info["thumb_path"]
+                            self._refresh_attach_tray()
+                        except Exception as e2:
+                            _log_crash("APPLY_BG_MEDIA", e2)
 
-                Clock.schedule_once(_apply_bg, 0)
-            except Exception as e:
-                _log_crash("BG_PREPARE_MEDIA", e)
+                    Clock.schedule_once(_apply_bg, 0)
+                except Exception as e:
+                    _log_crash("BG_PREPARE_MEDIA", e)
 
-        threading.Thread(target=_bg_prepare, daemon=True).start()
+            threading.Thread(target=_bg_prepare, daemon=True).start()
+        except Exception as e:
+            _log_crash("ADD_ATTACHMENT_ITEM", e)
 
     def _build(self):
         self.main_col = BoxLayout(
@@ -2780,7 +2918,7 @@ class RedxScreen(FloatLayout):
         self.main_col.add_widget(self.attach_tray)
 
         self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
-        self.feed = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(10), padding=[0, dp(4)])
+        self.feed = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(12), padding=[0, dp(4)])
         self.feed.bind(minimum_height=self.feed.setter("height"))
         self.scroll.add_widget(self.feed)
         self.main_col.add_widget(self.scroll)
@@ -2968,11 +3106,11 @@ class RedxScreen(FloatLayout):
                 raw_uris = self._extract_uris_from_intent(intent)
                 uri_strs = [us for u in raw_uris if (us := self._safe_uri_to_str(u))]
                 if uri_strs:
-                    Clock.schedule_once(lambda dt, lst=uri_strs, it=intent: self._process_picked_uris_deferred(lst, it), 0.05)
+                    Clock.schedule_once(lambda dt, lst=uri_strs, it=intent: self._process_picked_uris_deferred(lst, it), 0.12)
                 else:
                     Clock.schedule_once(
                         lambda dt: self._push_message("कोई फ़ोटो या वीडियो नहीं मिला।", is_user=False, speak=False, allow_download=False),
-                        0.05,
+                        0.12,
                     )
             elif r_code == self._req_mic and s_code == -1 and intent is not None and HAS_ANDROID and autoclass:
                 RecognizerIntent = autoclass("android.speech.RecognizerIntent")
@@ -2980,7 +3118,7 @@ class RedxScreen(FloatLayout):
                 if res is not None and int(res.size() or 0) > 0:
                     spoken = (_safe_call(RedxChip.clip_safe, str(res.get(0) or ""), 2000) or "").strip()
                     if spoken:
-                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.05)
+                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.08)
         except Exception as e:
             _log_crash("ON_RESULT", e)
 
@@ -3066,6 +3204,7 @@ class RedxScreen(FloatLayout):
             m_path = str(job.get("m_path") or "")
             m_name = str(job.get("m_name") or "")
             m_kind = str(job.get("m_kind") or "")
+            atts_snap = list(job.get("attachments") or [])
             has_text = bool(brain_prompt.strip())
 
             def _worker():
@@ -3080,32 +3219,46 @@ class RedxScreen(FloatLayout):
                         _safe_call(self.bridge.lock_photo, m_path)
 
                 reply_text = ""
-                if has_text:
+                if has_text or m_path:
+                    prompt_for_engine = brain_prompt if has_text else f"मीडिया ({m_name or m_kind}) भेजा गया है।"
                     if self.bridge is not None and hasattr(self.bridge, "ask"):
                         try:
-                            cand_b = self.bridge.ask(brain_prompt)
+                            cand_b = self.bridge.ask(prompt_for_engine)
                             if isinstance(cand_b, str) and cand_b.strip():
                                 reply_text = cand_b.strip()
                         except Exception as e:
                             _log_crash("BRIDGE_ASK", e)
 
+                    if not reply_text and self.bridge is not None and hasattr(self.bridge, "ask_brain"):
+                        try:
+                            cand_bb = self.bridge.ask_brain(
+                                prompt=prompt_for_engine,
+                                media_path=m_path,
+                                media_kind=m_kind,
+                                attachments=atts_snap,
+                            )
+                            if isinstance(cand_bb, str) and cand_bb.strip():
+                                reply_text = cand_bb.strip()
+                        except Exception as e:
+                            _log_crash("BRIDGE_ASK_BRAIN", e)
+
                     if not reply_text and self.brain is not None and hasattr(self.brain, "reply"):
                         try:
-                            cand_r = self.brain.reply(brain_prompt)
+                            cand_r = self.brain.reply(prompt_for_engine)
                             if isinstance(cand_r, str) and cand_r.strip():
                                 reply_text = cand_r.strip()
                         except Exception as e:
                             _log_crash("BRAIN_REPLY", e)
 
                     if not reply_text:
-                        reply_text = f"तुमने कहा: \"{brain_prompt}\""
-                else:
-                    if m_kind == "photo":
-                        reply_text = f"फ़ोटो ({m_name or 'photo.jpg'}) जुड़ गई।"
-                    elif m_kind == "video":
-                        reply_text = f"वीडियो ({m_name or 'video.mp4'}) जुड़ गया।"
-                    else:
-                        reply_text = "फ़ाइल जुड़ गई।"
+                        if has_text:
+                            reply_text = f"तुमने कहा: \"{brain_prompt}\""
+                        elif m_kind == "photo":
+                            reply_text = f"फ़ोटो ({m_name or 'photo.jpg'}) जुड़ गई।"
+                        elif m_kind == "video":
+                            reply_text = f"वीडियो ({m_name or 'video.mp4'}) जुड़ गया।"
+                        else:
+                            reply_text = "फ़ाइल जुड़ गई।"
 
                 def _on_main(dt, r=reply_text, mp=m_path, mk=m_kind, jb=job, g=gen):
                     try:
@@ -3171,8 +3324,8 @@ class RedxScreen(FloatLayout):
             self._busy = False
 
             safe_reply = str(reply or "").strip() or "REDX तैयार है।"
-            if len(safe_reply) > 3500:
-                safe_reply = safe_reply[:3500]
+            if len(safe_reply) > 4000:
+                safe_reply = safe_reply[:4000]
 
             out_path = ""
             try:

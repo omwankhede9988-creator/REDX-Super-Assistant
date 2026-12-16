@@ -38,33 +38,36 @@ except Exception:
     certifi = None
 
 try:
-    from redx_brain import A1RedixBrain, VOICE_PROFILES, LockedCharacter
+    from redx_brain import RedxBrain as ExternalRedxBrain, VOICE_PROFILES, LockedCharacter
 except Exception:
-    A1RedixBrain = None
-    VOICE_PROFILES = {
-        "main_lead": {
-            "label": "मेन लीड वॉइस",
-            "language_code": "hi-IN",
-            "voice_name": "hi-IN-Wavenet-D",
-            "speaking_rate": 1.0,
-            "pitch": 0.0,
-        },
-        "girl_sweet": {
-            "label": "स्वीट फीमेल वॉइस",
-            "language_code": "hi-IN",
-            "voice_name": "hi-IN-Wavenet-A",
-            "speaking_rate": 1.0,
-            "pitch": 0.5,
-        },
-        "hero_deep": {
-            "label": "डीप हीरो वॉइस",
-            "language_code": "hi-IN",
-            "voice_name": "hi-IN-Wavenet-B",
-            "speaking_rate": 0.96,
-            "pitch": -1.5,
-        },
-    }
-    LockedCharacter = None
+    try:
+        from redx_brain import A1RedixBrain as ExternalRedxBrain, VOICE_PROFILES, LockedCharacter
+    except Exception:
+        ExternalRedxBrain = None
+        VOICE_PROFILES = {
+            "main_lead": {
+                "label": "मेन लीड वॉइस",
+                "language_code": "hi-IN",
+                "voice_name": "hi-IN-Wavenet-D",
+                "speaking_rate": 1.0,
+                "pitch": 0.0,
+            },
+            "girl_sweet": {
+                "label": "स्वीट फीमेल वॉइस",
+                "language_code": "hi-IN",
+                "voice_name": "hi-IN-Wavenet-A",
+                "speaking_rate": 1.0,
+                "pitch": 0.5,
+            },
+            "hero_deep": {
+                "label": "डीप हीरो वॉइस",
+                "language_code": "hi-IN",
+                "voice_name": "hi-IN-Wavenet-B",
+                "speaking_rate": 0.96,
+                "pitch": -1.5,
+            },
+        }
+        LockedCharacter = None
 
 try:
     from redx_bridge import RedxBridge
@@ -585,13 +588,11 @@ def render_handdrawn_animation_frames(out_dir, title="Redex Scene", scenes=None,
             Color(*paper_bg)
             Rectangle(pos=(0, 0), size=(width, height))
 
-            # Hand-drawn paper border & corner registration marks
             Color(*ink)
             Line(rectangle=(22, 22, width - 44, height - 44), width=3.5)
             Line(rectangle=(30, 30, width - 60, height - 60), width=1.4)
 
             if elem["has_bath"]:
-                # Bathroom tiles + water droplets + bucket + character with moving arms & hair
                 Color(0.84, 0.92, 0.97, 1.0)
                 Rectangle(pos=(32, height * 0.42), size=(width - 64, height * 0.52))
                 Color(*sketch_gray)
@@ -600,12 +601,10 @@ def render_handdrawn_animation_frames(out_dir, title="Redex Scene", scenes=None,
                 for gy in range(int(height * 0.46), int(height * 0.92), 85):
                     Line(points=[32, gy, width - 32, gy], width=1.1)
 
-                # Water splash streaks
                 Color(*accent_sky)
                 for wx in (width * 0.36, width * 0.44, width * 0.52, width * 0.60):
                     Line(points=[wx, height * 0.78 - (idx % 3) * 14, wx - 6, height * 0.54], width=2.8)
 
-                # Bucket (बाल्टी)
                 Color(0.28, 0.58, 0.86, 1.0)
                 RoundedRectangle(pos=(width * 0.56, height * 0.44), size=(130, 110), radius=[12])
                 Color(*ink)
@@ -614,13 +613,11 @@ def render_handdrawn_animation_frames(out_dir, title="Redex Scene", scenes=None,
 
                 cx, cy = width * 0.42, height * 0.56
             else:
-                # Street / road + sky + moving cars + optional cat + expressive hand-drawn character
                 Color(0.88, 0.93, 0.98, 1.0)
                 Rectangle(pos=(32, height * 0.56), size=(width - 64, height * 0.38))
                 Color(0.32, 0.34, 0.39, 1.0)
                 Rectangle(pos=(32, height * 0.42), size=(width - 64, height * 0.14))
 
-                # Road dashed center line (shifts each scene for motion)
                 Color(0.98, 0.85, 0.25, 1.0)
                 dash_shift = ((idx * 48) % 120)
                 for dx in range(50 - dash_shift, width - 50, 120):
@@ -646,26 +643,21 @@ def render_handdrawn_animation_frames(out_dir, title="Redex Scene", scenes=None,
 
                 cx, cy = width * 0.34, height * 0.55
 
-            # Hand-drawn character body, flowing hair & expressive arm gestures
             arm_lift = 28 if idx % 2 == 1 else -18
             hair_sway = 22 if idx % 2 == 1 else -16
 
-            # Hair strands (moving hair)
             Color(*ink)
             Line(points=[cx - 18, cy + 165, cx - 55 + hair_sway, cy + 195, cx - 72 + hair_sway, cy + 160], width=3.5)
             Line(points=[cx + 12, cy + 170, cx + 38 + hair_sway, cy + 205, cx + 56 + hair_sway, cy + 175], width=3.2)
 
-            # Torso + expressive arms
             Color(*accent_sky if not elem["has_bath"] else (0.95, 0.72, 0.56, 1.0))
             RoundedRectangle(pos=(cx - 38, cy + 48), size=(76, 84), radius=[18])
             Color(*ink)
             Line(rectangle=(cx - 38, cy + 48, 76, 84), width=3.2)
 
-            # Left & Right arms with clear movement
             Line(points=[cx - 38, cy + 118, cx - 88, cy + 110 + arm_lift], width=4.0)
             Line(points=[cx + 38, cy + 118, cx + 88, cy + 115 - arm_lift], width=4.0)
 
-            # Head + eyes + mouth
             Color(0.96, 0.76, 0.60, 1.0)
             Ellipse(pos=(cx - 34, cy + 126), size=(68, 68))
             Color(*ink)
@@ -674,12 +666,10 @@ def render_handdrawn_animation_frames(out_dir, title="Redex Scene", scenes=None,
             Ellipse(pos=(cx + 6, cy + 162), size=(9, 11))
             Line(points=[cx - 10, cy + 144, cx, cy + 148 if idx % 2 == 1 else cy + 141, cx + 11, cy + 144], width=3.0)
 
-            # Legs walking/standing
             leg_step = 24 if idx % 2 == 1 else -20
             Line(points=[cx - 18, cy + 48, cx - 26 + leg_step, cy - 28], width=4.2)
             Line(points=[cx + 18, cy + 48, cx + 26 - leg_step, cy - 28], width=4.2)
 
-            # Caption box at bottom
             Color(0.10, 0.11, 0.15, 0.94)
             RoundedRectangle(pos=(44, 52), size=(width - 88, 250), radius=[18])
             Color(*accent_warm)
@@ -687,7 +677,7 @@ def render_handdrawn_animation_frames(out_dir, title="Redex Scene", scenes=None,
 
         safe_sc = _ui_safe_text(sc_text)[:170] or f"दृश्य {idx}"
         lbl_kw = {
-            "text": f"REDX | SCENE {idx}/{len(scene_list)}\n{safe_sc}",
+            "text": f"REDEX | SCENE {idx}/{len(scene_list)}\n{safe_sc}",
             "size": (width - 116, 226),
             "pos": (58, 64),
             "halign": "center",
@@ -3103,10 +3093,10 @@ class RedxScreen(FloatLayout):
             _log_crash("CAST_INIT", e)
 
         try:
-            if callable(A1RedixBrain):
+            if callable(ExternalRedxBrain):
                 cfg = self._google_cfg
                 init_attempts = [
-                    lambda: A1RedixBrain(
+                    lambda: ExternalRedxBrain(
                         memory_path=os.path.join(_app_dir(), "redx_memory.json"),
                         api_key=cfg["api_key"],
                         tts_api_key=cfg["tts_api_key"],
@@ -3115,7 +3105,7 @@ class RedxScreen(FloatLayout):
                         audio_dir=os.path.join(_app_dir(), "redx_audio"),
                         cast_state=self.cast_mgr.state if self.cast_mgr else None,
                     ),
-                    lambda: A1RedixBrain(
+                    lambda: ExternalRedxBrain(
                         memory_path=os.path.join(_app_dir(), "redx_memory.json"),
                         api_key=cfg["api_key"],
                         tts_api_key=cfg["tts_api_key"],
@@ -3123,13 +3113,13 @@ class RedxScreen(FloatLayout):
                         endpoint=cfg["endpoint"],
                         audio_dir=os.path.join(_app_dir(), "redx_audio"),
                     ),
-                    lambda: A1RedixBrain(
+                    lambda: ExternalRedxBrain(
                         memory_path=os.path.join(_app_dir(), "redx_memory.json"),
                         api_key=cfg["api_key"],
                         model=cfg["model"],
                         endpoint=cfg["endpoint"],
                     ),
-                    lambda: A1RedixBrain(),
+                    lambda: ExternalRedxBrain(),
                 ]
                 for attempt in init_attempts:
                     try:
@@ -4353,8 +4343,6 @@ class RedxMainApp(App):
             _safe_call(self._screen.bridge.set_app_foreground, True)
             _safe_call(self._screen.speaker._setup)
             Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.2)
-            if getattr(self._screen, "_queued_job", None) and _is_network_available():
-                Clock.schedule_once(lambda dt: self._screen._poll_net_retry(0), 0.25)
             Clock.schedule_once(self._screen._scroll_end, 0.1)
 
     def on_pause(self):

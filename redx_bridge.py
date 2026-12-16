@@ -1,215 +1,123 @@
-from dataclasses import asdict, dataclass, is_dataclass
-from datetime import datetime
 import json
 import os
 import re
-from typing import Any, Dict, List, Optional
+import shutil
+import subprocess
+import time
 
 try:
-    from redx_animator import RedxAnimator
+    from redx_brain import A1RedixBrain, VOICE_PROFILES
 except Exception:
-    try:
-        from redx_animator import RedxAnimatorPipeline as RedxAnimator  # type: ignore
-    except Exception:
-        RedxAnimator = None  # type: ignore
-
-try:
-    from redx_brain import RedxBrain, CharacterLock
-except Exception:
-    RedxBrain = None  # type: ignore
-    CharacterLock = None  # type: ignore
-
-
-class _DefaultCharacterLock:
-    def __init__(
-        self,
-        name: str = "मुख्य पात्र",
-        outfit: str = "तय पोशाक (बदलेगी नहीं)",
-        look: str = "तय चेहरा व हुलिया (बदलेगा नहीं)",
-        voice_style: str = "स्पष्ट व स्वाभाविक आवाज़",
-        photo_ref: str = "",
-    ):
-        self.name = name
-        self.outfit = outfit
-        self.look = look
-        self.voice_style = voice_style
-        self.photo_ref = photo_ref
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "name": self.name,
-            "outfit": self.outfit,
-            "look": self.look,
-            "voice_style": self.voice_style,
-            "photo_ref": self.photo_ref,
-        }
-
-
-@dataclass
-class BridgeRunReport:
-    ok: bool
-    project_name: str
-    generated_at: str
-    total_scenes: int
-    estimated_minutes: float
-    target_minutes_range: List[int]
-    main_character_lock: Dict[str, Any]
-    exported_files: Dict[str, str]
-    warnings: List[str]
-    follow_up_question: str
+    A1RedixBrain = None
+    VOICE_PROFILES = {
+        "main_lead": {
+            "label": "मेन लीड वॉइस (मक्खन व दमदार)",
+            "language_code": "hi-IN",
+            "voice_name": "hi-IN-Wavenet-D",
+            "speaking_rate": 1.0,
+            "pitch": 0.0,
+        },
+        "girl_sweet": {
+            "label": "लड़की / कोमल व स्पष्ट आवाज़",
+            "language_code": "hi-IN",
+            "voice_name": "hi-IN-Wavenet-A",
+            "speaking_rate": 1.0,
+            "pitch": 1.5,
+        },
+        "hero_deep": {
+            "label": "हीरो / गंभीर पुरुष आवाज़",
+            "language_code": "hi-IN",
+            "voice_name": "hi-IN-Wavenet-B",
+            "speaking_rate": 0.96,
+            "pitch": -2.0,
+        },
+    }
 
 
 class RedxBridge:
     """
-    REDX का मास्टर ब्रिज (redx_bridge.py):
-    - main.py, RedxBrain और RedxAnimator को एक साथ जोड़ता है।
-    - मुख्य पात्र (कपड़े, चेहरा, हुलिया, आवाज़, फ़ोटो लॉक) सुरक्षित रखता है।
-    - 10–20 मिनट सीन प्लान, स्पीच चंक्स और एक्सपोर्ट फ़ाइलें संभालता है।
+    A1 Redix का मज़बूत ब्रिज:
+    - main.py (UI / फ़ोटो / मीडिया / डाउनलोड) और A1RedixBrain के बीच पूर्ण कनेक्शन
+    - लंबी स्क्रिप्ट के लिए बैच ट्रैकिंग, प्रोग्रेस और रिज़्यूम (resume_last_job)
+    - पात्र के अनुसार वॉइस प्रोफ़ाइल मैपिंग व फ़ोटो लॉक
+    - ऑडियो मर्ज (ffmpeg / pydub यदि उपलब्ध हो) + पूर्ण स्टेट सेविंग
     """
 
     def __init__(
         self,
-        output_dir: str = "redx_exports",
-        base_wpm: float = 132.0,
-        external_endpoint: str = "",
-        external_api_key: str = "",
-        main_character: Optional[Any] = None,
-        app_dir: Optional[str] = None,
+        brain=None,
+        memory_path: str = "a1_redix_bridge_state.json",
+        media_dir: str = "a1_redix_media",
+        audio_dir: str = "a1_redix_audio",
     ):
-        base_dir = str(app_dir or os.getcwd() or ".")
-        self.app_dir = base_dir
-        self.output_dir = output_dir if os.path.isabs(output_dir) else os.path.join(base_dir, output_dir)
-        self.base_wpm = float(base_wpm or 132.0)
-        self.external_endpoint = str(external_endpoint or "").strip()
-        self.external_api_key = str(external_api_key or "").strip()
+        self.memory_path = str(memory_path or "a1_redix_bridge_state.json")
+        self.media_dir = str(media_dir or "a1_redix_media")
+        self.audio_dir = str(audio_dir or "a1_redix_audio")
 
-        default_char = main_character or (
-            CharacterLock("मुख्य पात्र", "तय पोशाक (बदलेगी नहीं)", "तय चेहरा व हुलिया (बदलेगा नहीं)", "स्पष्ट व स्वाभाविक आवाज़")
-            if callable(CharacterLock)
-            else _DefaultCharacterLock()
-        )
+        self.locked_photo = ""
+        self.last_reply = ""
+        self.last_audio_tracks = []
+        self.merged_audio_path = ""
+        self.voice_profiles = dict(VOICE_PROFILES)
 
-        if callable(RedxBrain):
+        self.job_state = {
+            "job_id": "",
+            "script_text": "",
+            "total_chunks": 0,
+            "completed_chunks": [],
+            "failed_chunks": [],
+            "status": "idle",
+            "merged_file": "",
+            "updated_at": 0,
+        }
+
+        if brain is not None:
+            self.brain = brain
+        elif A1RedixBrain is not None:
             try:
-                self.brain = RedxBrain(memory_path=os.path.join(base_dir, "redx_brain_memory.json"))
+                self.brain = A1RedixBrain(audio_dir=self.audio_dir)
             except TypeError:
-                self.brain = RedxBrain()
-            if hasattr(self.brain, "characters") and isinstance(self.brain.characters, list) and self.brain.characters:
-                self.brain.characters[0] = default_char
+                self.brain = A1RedixBrain()
         else:
             self.brain = None
 
-        if callable(RedxAnimator):
-            try:
-                self.animator = RedxAnimator(output_dir=self.output_dir)
-            except TypeError:
-                try:
-                    self.animator = RedxAnimator()
-                except Exception:
-                    self.animator = None
-        else:
-            self.animator = None
+        self._load_state()
+        if self.brain is not None and getattr(self.brain, "locked_photo", ""):
+            self.locked_photo = self.brain.locked_photo
 
-        self.last_plan: Optional[Dict[str, Any]] = None
-        self.last_timeline: Optional[Dict[str, Any]] = None
-        self.last_export: Optional[Dict[str, Any]] = None
-        self.run_history: List[Dict[str, Any]] = []
-
-        # main.py द्वारा इस्तेमाल होने वाली मीडिया, स्पीच और ऐप स्टेट
-        self.current_media: Dict[str, Any] = {}
-        self.attachments: List[Dict[str, Any]] = []
-        self.last_output_path: str = ""
-        self._app_foreground: bool = True
-        self.is_paused: bool = False
-        self._speech_chunks: List[str] = []
-        self._speech_idx: int = 0
-        self._notes_file = os.path.join(base_dir, "redx_bridge_notes.json")
-
-    def set_app_foreground(self, fg: bool) -> None:
-        self._app_foreground = bool(fg)
-
-    def is_app_foreground(self) -> bool:
-        return bool(self._app_foreground)
-
-    def set_media(
-        self,
-        path: str = "",
-        name: str = "",
-        kind: str = "photo",
-        thumb_path: str = "",
-        attachments: Optional[List[Dict[str, Any]]] = None,
-    ) -> None:
-        self.attachments = list(attachments or [])
-        self.current_media = {
-            "path": str(path or "").strip(),
-            "name": str(name or "").strip(),
-            "kind": "video" if str(kind or "").lower() == "video" else "photo",
-            "thumb_path": str(thumb_path or "").strip(),
-        }
-        if self.current_media["kind"] == "photo" and self.current_media["path"]:
-            self.set_main_character_lock(photo_ref=self.current_media["path"])
-
-    def clear_media(self) -> None:
-        self.current_media = {}
-        self.attachments = []
-
-    def has_saveable_media(self, media_path: str = "", media_kind: str = "") -> bool:
-        p = str(media_path or self.last_output_path or "").strip()
-        return bool(p and not p.startswith("content://") and os.path.isfile(p) and os.path.getsize(p) > 0)
-
-    def download_media_or_script(self, text: str = "", media_path: str = "", media_kind: str = "") -> str:
-        p = str(media_path or self.last_output_path or "").strip()
-        if p and os.path.isfile(p) and os.path.getsize(p) > 0:
-            return p
-        if text:
-            try:
-                os.makedirs(self.output_dir, exist_ok=True)
-                out_txt = os.path.join(self.output_dir, f"redx_note_{int(datetime.now().timestamp())}.txt")
-                with open(out_txt, "w", encoding="utf-8") as f:
-                    f.write(str(text))
-                return out_txt
-            except Exception:
-                return ""
-        return ""
-
-    def prepare_speech(self, text: str) -> str:
-        clean = " ".join(str(text or "").split()).strip()
-        if not clean:
-            self._speech_chunks = []
-            self._speech_idx = 0
-            return ""
-        parts = [s.strip() for s in re.split(r"(?<=[।.!?])\s+", clean) if s.strip()]
-        self._speech_chunks = parts or [clean[:240]]
-        self._speech_idx = 1
-        return self._speech_chunks[0]
-
-    def next_speech_chunk(self) -> str:
-        if self.is_paused or self._speech_idx >= len(self._speech_chunks):
-            return ""
-        chunk = self._speech_chunks[self._speech_idx]
-        self._speech_idx += 1
-        return chunk
-
-    def stop_speech(self) -> None:
-        self.is_paused = True
-
-    def resume_speech(self) -> str:
-        self.is_paused = False
-        if 0 < self._speech_idx <= len(self._speech_chunks):
-            return self._speech_chunks[self._speech_idx - 1]
-        return self._speech_chunks[0] if self._speech_chunks else ""
-
-    def save_notes(self) -> None:
+    def _load_state(self):
         try:
-            parent = os.path.dirname(os.path.abspath(self._notes_file))
+            if self.memory_path and os.path.exists(self.memory_path):
+                with open(self.memory_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    self.locked_photo = str(data.get("locked_photo") or "")
+                    self.last_reply = str(data.get("last_reply") or "")
+                    self.last_audio_tracks = list(data.get("last_audio_tracks") or [])
+                    self.merged_audio_path = str(data.get("merged_audio_path") or "")
+                    js = data.get("job_state")
+                    if isinstance(js, dict):
+                        self.job_state.update(js)
+        except Exception:
+            pass
+
+    def _save_state(self):
+        try:
+            if not self.memory_path:
+                return
+            parent = os.path.dirname(os.path.abspath(self.memory_path))
             if parent:
                 os.makedirs(parent, exist_ok=True)
-            with open(self._notes_file, "w", encoding="utf-8") as f:
+            self.job_state["updated_at"] = int(time.time())
+            with open(self.memory_path, "w", encoding="utf-8") as f:
                 json.dump(
                     {
-                        "updated_at": datetime.now().isoformat(timespec="seconds"),
-                        "run_history": self.run_history[-20:],
-                        "main_character_lock": self._get_character_lock_dict(),
+                        "locked_photo": self.locked_photo,
+                        "last_reply": self.last_reply,
+                        "last_audio_tracks": self.last_audio_tracks,
+                        "merged_audio_path": self.merged_audio_path,
+                        "job_state": self.job_state,
+                        "updated_at": int(time.time()),
                     },
                     f,
                     ensure_ascii=False,
@@ -218,349 +126,349 @@ class RedxBridge:
         except Exception:
             pass
 
-    def _get_character_lock_dict(self) -> Dict[str, Any]:
-        if self.brain is None:
-            return {}
-        mc = getattr(self.brain, "main_character", None)
-        if mc is None and getattr(self.brain, "characters", None):
-            mc = self.brain.characters[0]
-        if mc is None:
-            return {}
-        if isinstance(mc, dict):
-            return dict(mc)
-        if hasattr(mc, "to_dict"):
-            return dict(mc.to_dict())
-        if is_dataclass(mc):
-            return asdict(mc)
-        return dict(getattr(mc, "__dict__", {}))
+    def lock_photo(self, photo_path: str) -> str:
+        src = str(photo_path or "").strip()
+        if not src:
+            return self.locked_photo
 
-    def set_main_character_lock(
-        self,
-        name: Optional[str] = None,
-        voice_lock: Optional[str] = None,
-        face_lock: Optional[str] = None,
-        look_lock: Optional[str] = None,
-        hair_lock: Optional[str] = None,
-        outfit_lock: Optional[str] = None,
-        anti_ai_tag: Optional[str] = None,
-        photo_ref: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        if self.brain is None:
-            return {}
-        if photo_ref and hasattr(self.brain, "lock_photo"):
+        dst = src
+        try:
+            if os.path.isfile(src):
+                os.makedirs(self.media_dir, exist_ok=True)
+                ext = os.path.splitext(src)[1] or ".jpg"
+                target = os.path.join(self.media_dir, f"locked_character{ext}")
+                with open(src, "rb") as rf, open(target, "wb") as wf:
+                    wf.write(rf.read())
+                dst = target
+        except Exception:
+            dst = src
+
+        self.locked_photo = dst
+        if self.brain is not None and hasattr(self.brain, "lock_photo"):
             try:
-                self.brain.lock_photo(str(photo_ref).strip())
+                self.brain.lock_photo(dst)
+            except Exception:
+                pass
+        self._save_state()
+        return dst
+
+    def set_voice_profile(self, voice_key: str, char_index: int = 0) -> bool:
+        if voice_key not in self.voice_profiles:
+            return False
+        if self.brain is not None and hasattr(self.brain, "set_voice_profile"):
+            try:
+                self.brain.set_voice_profile(voice_key, char_index=char_index)
+                self._save_state()
+                return True
+            except Exception:
+                return False
+        return False
+
+    def _split_script_chunks(self, text: str, max_chars: int = 750) -> list:
+        clean = str(text or "").strip()
+        if not clean:
+            return []
+        if self.brain is not None and hasattr(self.brain, "tts") and hasattr(self.brain.tts, "split_unlimited"):
+            try:
+                parts = self.brain.tts.split_unlimited(clean, max_chars=max_chars)
+                if parts:
+                    return parts
             except Exception:
                 pass
 
-        mc = getattr(self.brain, "main_character", None)
-        if mc is None and getattr(self.brain, "characters", None):
-            mc = self.brain.characters[0]
+        raw_parts = [p.strip() for p in re.split(r"(?<=[।.!?;\n])\s*", clean) if p.strip()]
+        if not raw_parts:
+            return [clean]
+        chunks = []
+        cur = ""
+        for p in raw_parts:
+            if len(p) > max_chars:
+                if cur:
+                    chunks.append(cur.strip())
+                    cur = ""
+                for i in range(0, len(p), max_chars):
+                    seg = p[i : i + max_chars].strip()
+                    if seg:
+                        chunks.append(seg)
+                continue
+            if not cur:
+                cur = p
+            elif len(cur) + 1 + len(p) <= max_chars:
+                cur = f"{cur} {p}"
+            else:
+                chunks.append(cur.strip())
+                cur = p
+        if cur.strip():
+            chunks.append(cur.strip())
+        return chunks
 
-        if mc is not None:
-            updates = {
-                "name": name,
-                "voice_lock": voice_lock,
-                "voice_style": voice_lock,
-                "face_lock": face_lock,
-                "look_lock": look_lock,
-                "look": look_lock,
-                "hair_lock": hair_lock,
-                "outfit_lock": outfit_lock,
-                "outfit": outfit_lock,
-                "anti_ai_tag": anti_ai_tag,
-                "photo_ref": photo_ref,
-            }
-            for attr, val in updates.items():
-                if val is not None and str(val).strip():
-                    if isinstance(mc, dict):
-                        mc[attr] = str(val).strip()
-                    elif hasattr(mc, attr):
-                        setattr(mc, attr, str(val).strip())
-        return self._get_character_lock_dict()
+    def _detect_speaker_profile(self, line: str, fallback_profile: str) -> str:
+        low = str(line or "").lower()
+        if any(k in low for k in ("लड़की", "महिला", "girl", "woman", "sister", "बहन")):
+            if "girl_sweet" in self.voice_profiles:
+                return "girl_sweet"
+        if any(k in low for k in ("हीरो", "विलेन", "गंभीर", "hero", "boss")):
+            if "hero_deep" in self.voice_profiles:
+                return "hero_deep"
+        return fallback_profile
 
-    def configure_external_hook(self, endpoint: str = "", api_key: str = "") -> Dict[str, bool]:
-        ep = str(endpoint or "").strip()
-        key = str(api_key or "").strip()
-        self.external_endpoint = ep
-        self.external_api_key = key
-        if self.brain is not None:
-            setattr(self.brain, "external_endpoint", ep)
-            setattr(self.brain, "external_api_key", key)
-        return {
-            "endpoint_configured": bool(ep),
-            "api_key_configured": bool(key),
-        }
-
-    def chat(self, text: str) -> str:
-        if self.brain is not None:
-            if hasattr(self.brain, "answer_directly"):
-                return str(self.brain.answer_directly(text) or "")
-            if hasattr(self.brain, "reply"):
-                return str(self.brain.reply(text) or "")
-        return str(text or "")
-
-    def ask_brain(
-        self,
-        prompt: str = "",
-        media_path: str = "",
-        media_name: str = "",
-        media_kind: str = "",
-        thumb_path: str = "",
-        attachments: Optional[List[Dict[str, Any]]] = None,
-    ) -> str:
-        if media_path or attachments:
-            self.set_media(
-                path=media_path,
-                name=media_name,
-                kind=media_kind or "photo",
-                thumb_path=thumb_path,
-                attachments=attachments,
-            )
-        p = str(prompt or "").strip()
-        if not p:
+    def _merge_audio_files(self, valid_files: list, out_filename: str = "a1_redix_full_voice.mp3") -> str:
+        existing = [p for p in valid_files if p and os.path.isfile(p) and os.path.getsize(p) > 0]
+        if not existing:
             return ""
-        return self.chat(p)
+        os.makedirs(self.audio_dir, exist_ok=True)
+        out_path = os.path.join(self.audio_dir, out_filename)
 
-    def _safe_name(self, project_name: str) -> str:
-        cleaned = re.sub(r"[^\w\u0900-\u097F\-]+", "_", str(project_name or "redx_episode").strip())
-        return cleaned.strip("_") or "redx_episode"
+        # तरीका 1: pydub (यदि उपलब्ध हो)
+        try:
+            from pydub import AudioSegment  # type: ignore
 
-    def _validate_plan_and_timeline(
-        self, plan: Dict[str, Any], timeline: Dict[str, Any]
-    ) -> List[str]:
-        warnings: List[str] = []
-        scenes = list(plan.get("scenes") or [])
-        frames = list(timeline.get("frames") or [])
+            combined = AudioSegment.empty()
+            for fpath in existing:
+                combined += AudioSegment.from_file(fpath)
+            combined.export(out_path, format="mp3")
+            if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                return out_path
+        except Exception:
+            pass
 
-        if not scenes:
-            warnings.append("प्लान में कोई सीन नहीं बना।")
-        if frames and len(scenes) != len(frames):
-            warnings.append("सीन और एनिमेशन फ़्रेम की संख्या में अंतर है।")
-
-        est_min = float(plan.get("estimated_minutes", 0.0))
-        if est_min < 10.0:
-            warnings.append(
-                f"वर्तमान अनुमानित समय {est_min} मिनट है (10–20 मिनट लक्ष्य के लिए स्क्रिप्ट/सीन विस्तार बढ़ाया जा सकता है)।"
-            )
-        elif est_min > 20.0:
-            warnings.append(
-                f"वर्तमान अनुमानित समय {est_min} मिनट है (20 मिनट सीमा के भीतर रखने के लिए सीन संक्षिप्त किए जा सकते हैं)।"
-            )
-
-        expected_lock = self._get_character_lock_dict()
-        if expected_lock:
-            for idx, sc in enumerate(scenes, start=1):
-                sc_lock = dict(sc.get("main_character_lock") or sc.get("cast_lock") or {})
-                for key, val in expected_lock.items():
-                    if val and sc_lock.get(key) != val:
-                        sc_lock[key] = val
-                sc["main_character_lock"] = sc_lock
-
-        return warnings
-
-    def _write_srt_file(self, timeline: Dict[str, Any], srt_path: str) -> str:
-        frames = list(timeline.get("frames") or [])
-        blocks: List[str] = []
-        for idx, fr in enumerate(frames, start=1):
-            tc = str(fr.get("timecode") or "00:00:00,000 --> 00:00:03,200")
-            speakers = ", ".join(fr.get("active_speakers") or ["मुख्य पात्र"])
-            emotion = str(fr.get("emotion") or "")
-            seg = str(fr.get("script_segment") or "").strip()
-            blocks.append(f"{idx}\n{tc}\n[{speakers} | {emotion}] {seg}\n")
-        with open(srt_path, "w", encoding="utf-8") as sf:
-            sf.write("\n".join(blocks).strip() + ("\n" if blocks else ""))
-        return srt_path
-
-    def _write_summary_file(
-        self,
-        project_name: str,
-        plan: Dict[str, Any],
-        timeline: Dict[str, Any],
-        warnings: List[str],
-        summary_path: str,
-    ) -> str:
-        lock_info = plan.get("main_character_lock") or self._get_character_lock_dict()
-        lines: List[str] = [
-            f"REDX प्रोजेक्ट रिपोर्ट: {project_name}",
-            f"तैयार समय: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-            f"कुल सीन/फ़्रेम: {timeline.get('total_frames', 0)} | अनुमानित अवधि: {plan.get('estimated_minutes', 0.0)} मिनट",
-            f"मल्टी-पास सुधार राउंड: {plan.get('improvement_passes', 1)}",
-            "",
-            "--- मुख्य पात्र लॉक ---",
-        ]
-        if isinstance(lock_info, dict):
-            for k, v in lock_info.items():
-                lines.append(f"- {k}: {v}")
-
-        lines.append("")
-        lines.append("--- सीन व बीजीएम/रिएक्शन झलक ---")
-        for fr in list(timeline.get("frames") or [])[:25]:
-            lines.append(
-                f"सीन {fr.get('scene_id')} [{fr.get('timecode')}] | "
-                f"भाव: {fr.get('emotion')} | रिएक्शन: {fr.get('reaction_mode')} | "
-                f"बोलने वाले: {', '.join(fr.get('active_speakers') or [])}"
-            )
-            lines.append(f"   बीजीएम/रिएक्शन: {fr.get('bgm_behavior')}")
-
-        if warnings:
-            lines.append("")
-            lines.append("--- नोट / चेतावनियाँ ---")
-            for w in warnings:
-                lines.append(f"* {w}")
-
-        with open(summary_path, "w", encoding="utf-8") as out:
-            out.write("\n".join(lines))
-        return summary_path
-
-    def expand_script_for_duration(self, script_text: str, target_minutes: float = 15.0) -> str:
-        raw = re.sub(r"\s+", " ", str(script_text or "").strip())
-        if not raw:
-            return ""
-        wpm = float(getattr(self.brain, "base_wpm", self.base_wpm) or 132.0)
-        clamped_min = max(10.0, min(20.0, float(target_minutes)))
-        target_words = int(clamped_min * wpm)
-        current_words = len(raw.split())
-
-        if current_words >= target_words:
-            return raw
-
-        sentences = [s.strip() for s in re.split(r"(?<=[।.!?])\s+", raw) if s.strip()]
-        if not sentences:
-            sentences = [raw]
-
-        beats = [
-            "मुख्य पात्र स्थिति को परखता है और अगला कदम सोचता है।",
-            "माहौल में अचानक बदलाव आता है और रिएक्शन तेज़ होता है।",
-            "बीजीएम और संवाद के तालमेल से सीन में नया मोड़ बनता है।",
-            "मुख्य पात्र अपने तय अंदाज़ में स्थिति का सामना करता है।",
-        ]
-
-        expanded_parts: List[str] = list(sentences)
-        idx = 0
-        while len(" ".join(expanded_parts).split()) < target_words:
-            base_s = sentences[idx % len(sentences)]
-            beat_s = beats[idx % len(beats)]
-            expanded_parts.append(f"{base_s} {beat_s}")
-            idx += 1
-            if idx > 400:
-                break
-
-        return " ".join(expanded_parts)
-
-    def _build_plan(self, script_text: str, passes: int = 2) -> Dict[str, Any]:
-        if self.brain is None:
-            return {"ok": False, "error": "RedxBrain उपलब्ध नहीं है।"}
-        if hasattr(self.brain, "think_and_plan"):
+        # तरीका 2: ffmpeg concat demuxer (यदि उपलब्ध हो)
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if ffmpeg_bin:
+            list_file = os.path.join(self.audio_dir, "concat_list.txt")
             try:
-                return self.brain.think_and_plan(script_text, passes=passes)
-            except TypeError:
-                return self.brain.think_and_plan(script_text)
-        if hasattr(self.brain, "build_scene_plan"):
-            plan = self.brain.build_scene_plan(script_text)
-            if isinstance(plan, dict):
-                plan.setdefault("improvement_passes", passes)
-                plan.setdefault("main_character_lock", self._get_character_lock_dict())
-            return plan
-        return {"ok": False, "error": "प्लान बनाने का मेथड नहीं मिला।"}
+                with open(list_file, "w", encoding="utf-8") as lf:
+                    for fpath in existing:
+                        abs_p = os.path.abspath(fpath).replace("'", "'\\''")
+                        lf.write(f"file '{abs_p}'\n")
+                proc = subprocess.run(
+                    [
+                        ffmpeg_bin,
+                        "-y",
+                        "-f",
+                        "concat",
+                        "-safe",
+                        "0",
+                        "-i",
+                        list_file,
+                        "-c",
+                        "copy",
+                        out_path,
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=120,
+                )
+                if proc.returncode == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                    return out_path
+            except Exception:
+                pass
 
-    def run_all(
+        return ""
+
+    def process_long_script_job(
         self,
         script_text: str,
-        project_name: str = "redx_episode",
-        passes: int = 2,
-        target_minutes: Optional[float] = None,
-    ) -> Dict[str, Any]:
-        working_script = str(script_text or "").strip()
-        if not working_script:
-            return {"ok": False, "error": "स्क्रिप्ट खाली है।"}
+        profile_key: str = "",
+        resume_only_pending: bool = False,
+        job_id: str = "",
+    ) -> dict:
+        """
+        लंबी स्क्रिप्ट (5 मिनट से 1-2+ घंटे तक) को टुकड़ों में प्रोसेस करता है,
+        प्रोग्रेस व रिज़्यूम स्टेट सेव रखता है, और संभव होने पर ऑडियो मर्ज करता है।
+        """
+        text = str(script_text or "").strip()
+        if not text:
+            return {"ok": False, "error": "स्क्रिप्ट खाली है", "tracks": []}
 
-        if target_minutes is not None:
-            working_script = self.expand_script_for_duration(working_script, target_minutes=target_minutes)
+        default_prof = profile_key or (
+            getattr(self.brain.tts, "default_profile", "main_lead")
+            if self.brain is not None and getattr(self.brain, "tts", None)
+            else "main_lead"
+        )
+        if default_prof not in self.voice_profiles:
+            default_prof = "main_lead"
 
-        plan = self._build_plan(working_script, passes=passes)
-        if not plan.get("ok"):
-            return plan
+        chunks = self._split_script_chunks(text, max_chars=750)
+        os.makedirs(self.audio_dir, exist_ok=True)
 
-        if self.animator is not None and hasattr(self.animator, "build_timeline"):
-            timeline = self.animator.build_timeline(plan)
+        if not resume_only_pending or self.job_state.get("script_text") != text:
+            jid = job_id or f"job_{int(time.time())}"
+            self.job_state = {
+                "job_id": jid,
+                "script_text": text,
+                "total_chunks": len(chunks),
+                "completed_chunks": [],
+                "failed_chunks": [],
+                "status": "running",
+                "merged_file": "",
+                "updated_at": int(time.time()),
+            }
+            existing_tracks = []
         else:
-            scenes = list(plan.get("scenes") or [])
-            timeline = {
-                "ok": True,
-                "total_frames": len(scenes),
-                "frames": scenes,
+            jid = str(self.job_state.get("job_id") or f"job_{int(time.time())}")
+            self.job_state["total_chunks"] = len(chunks)
+            self.job_state["status"] = "running"
+            existing_tracks = list(self.last_audio_tracks or [])
+
+        done_set = set(int(x) for x in (self.job_state.get("completed_chunks") or []))
+        failed_now = []
+        track_map = {int(t.get("part")): t for t in existing_tracks if isinstance(t, dict) and t.get("part")}
+
+        for idx, chunk in enumerate(chunks, start=1):
+            out_file = os.path.join(self.audio_dir, f"{jid}_part_{idx:04d}.mp3")
+            if resume_only_pending and idx in done_set and os.path.isfile(out_file) and os.path.getsize(out_file) > 0:
+                if idx not in track_map:
+                    track_map[idx] = {
+                        "part": idx,
+                        "profile": default_prof,
+                        "text": chunk,
+                        "ok": True,
+                        "engine": "resumed_cache",
+                        "file_path": out_file,
+                        "error": "",
+                    }
+                continue
+
+            sp_profile = self._detect_speaker_profile(chunk, default_prof)
+            ok = False
+            engine = ""
+            err_msg = ""
+
+            if self.brain is not None and getattr(self.brain, "tts", None):
+                try:
+                    tts_obj = self.brain.tts
+                    prof_cfg = tts_obj.get_profile(sp_profile) if hasattr(tts_obj, "get_profile") else self.voice_profiles[sp_profile]
+                    if hasattr(tts_obj, "_call_cloud_tts"):
+                        r1 = tts_obj._call_cloud_tts(chunk, out_file, prof_cfg)
+                        if r1.get("ok"):
+                            ok = True
+                            engine = str(r1.get("engine") or "google_cloud_tts")
+                        else:
+                            err_msg = str(r1.get("error") or "")
+                    if not ok and hasattr(tts_obj, "_call_gtts"):
+                        r2 = tts_obj._call_gtts(chunk, out_file, prof_cfg.get("language_code", "hi-IN"))
+                        if r2.get("ok"):
+                            ok = True
+                            engine = str(r2.get("engine") or "gtts")
+                        else:
+                            err_msg = f"{err_msg} | {r2.get('error') or ''}".strip(" |")
+                except Exception as exc:
+                    err_msg = str(exc)
+            else:
+                err_msg = "TTS इंजन उपलब्ध नहीं है"
+
+            if ok and os.path.isfile(out_file) and os.path.getsize(out_file) > 0:
+                done_set.add(idx)
+            else:
+                failed_now.append(idx)
+
+            track_map[idx] = {
+                "part": idx,
+                "profile": sp_profile,
+                "text": chunk,
+                "ok": ok,
+                "engine": engine,
+                "file_path": out_file,
+                "error": err_msg,
             }
 
-        if not timeline.get("ok"):
-            return timeline
+            self.job_state["completed_chunks"] = sorted(done_set)
+            self.job_state["failed_chunks"] = failed_now
+            self._save_state()
 
-        warnings = self._validate_plan_and_timeline(plan, timeline)
-        os.makedirs(self.output_dir, exist_ok=True)
-        safe_base = self._safe_name(project_name)
+        ordered_tracks = [track_map[k] for k in sorted(track_map.keys())]
+        self.last_audio_tracks = ordered_tracks
 
-        if self.animator is not None and hasattr(self.animator, "export_package"):
-            exported = self.animator.export_package(plan, project_name=project_name)
-            if not exported.get("ok"):
-                return exported
-        else:
-            json_file = os.path.join(self.output_dir, f"{safe_base}_plan.json")
-            with open(json_file, "w", encoding="utf-8") as jf:
-                json.dump({"plan": plan, "timeline": timeline}, jf, ensure_ascii=False, indent=2)
-            exported = {"ok": True, "json_file": json_file, "storyboard_file": ""}
+        valid_paths = [t["file_path"] for t in ordered_tracks if t.get("ok") and t.get("file_path")]
+        merged_path = self._merge_audio_files(valid_paths, out_filename=f"{jid}_merged.mp3")
+        if merged_path:
+            self.merged_audio_path = merged_path
+            self.job_state["merged_file"] = merged_path
 
-        srt_path = self._write_srt_file(
-            timeline, os.path.join(self.output_dir, f"{safe_base}_timeline.srt")
-        )
-        summary_path = self._write_summary_file(
-            project_name,
-            plan,
-            timeline,
-            warnings,
-            os.path.join(self.output_dir, f"{safe_base}_report.txt"),
-        )
-
-        files_map = {
-            "json_timeline": str(exported.get("json_file", "")),
-            "storyboard_txt": str(exported.get("storyboard_file", "")),
-            "srt_subtitles": srt_path,
-            "summary_report": summary_path,
-        }
-
-        report = BridgeRunReport(
-            ok=True,
-            project_name=project_name,
-            generated_at=datetime.now().isoformat(timespec="seconds"),
-            total_scenes=int(timeline.get("total_frames", 0)),
-            estimated_minutes=float(plan.get("estimated_minutes", 0.0)),
-            target_minutes_range=list(plan.get("target_minutes_range") or [10, 20]),
-            main_character_lock=dict(plan.get("main_character_lock") or self._get_character_lock_dict()),
-            exported_files=files_map,
-            warnings=warnings,
-            follow_up_question=str(plan.get("follow_up_question") or ""),
-        )
-
-        self.last_plan = plan
-        self.last_timeline = timeline
-        self.last_export = asdict(report)
-        self.run_history.append(
-            {
-                "project_name": project_name,
-                "generated_at": report.generated_at,
-                "total_scenes": report.total_scenes,
-                "estimated_minutes": report.estimated_minutes,
-            }
-        )
-        self.run_history = self.run_history[-20:]
+        self.job_state["failed_chunks"] = failed_now
+        self.job_state["completed_chunks"] = sorted(done_set)
+        self.job_state["status"] = "completed" if len(done_set) == len(chunks) and len(chunks) > 0 else "partial"
+        self._save_state()
 
         return {
-            "ok": True,
-            "report": asdict(report),
-            "plan": plan,
-            "timeline": timeline,
-            "export": {
-                **exported,
-                "srt_file": srt_path,
-                "report_file": summary_path,
-            },
+            "ok": len(done_set) == len(chunks) and len(chunks) > 0,
+            "job_id": jid,
+            "status": self.job_state["status"],
+            "total_chunks": len(chunks),
+            "completed_count": len(done_set),
+            "failed_chunks": failed_now,
+            "merged_file": merged_path,
+            "tracks": ordered_tracks,
+        }
+
+    def resume_last_job(self) -> dict:
+        prev_script = str(self.job_state.get("script_text") or "").strip()
+        if not prev_script:
+            return {"ok": False, "error": "रिज़्यूम करने के लिए कोई पिछला स्क्रिप्ट जॉब नहीं मिला", "tracks": []}
+        return self.process_long_script_job(
+            script_text=prev_script,
+            resume_only_pending=True,
+            job_id=str(self.job_state.get("job_id") or ""),
+        )
+
+    def ask(self, text: str) -> str:
+        raw = str(text or "").strip()
+        if not raw:
+            return "बोलो, क्या पूछना या कहना है?"
+
+        low = raw.lower()
+        if low in ("resume", "रिज़्यूम", "आगे बढ़ाओ", "जहाँ रुका था वहीं से शुरू करो"):
+            res = self.resume_last_job()
+            msg = (
+                f"रिज़्यूम स्टेटस ({res.get('status')}): "
+                f"{res.get('completed_count', 0)}/{res.get('total_chunks', 0)} हिस्से पूरे हुए।"
+            )
+            if res.get("merged_file"):
+                msg += f" मर्ज ऑडियो: {res['merged_file']}"
+            self.last_reply = msg
+            self._save_state()
+            return msg
+
+        if self.brain is not None and hasattr(self.brain, "reply"):
+            try:
+                reply_text = str(self.brain.reply(raw) or "").strip()
+                # यदि दिमाग ने एनिमेशन मोड सक्रिय किया है, तो लंबी स्क्रिप्ट/रिज़्यूम जॉब भी ट्रैक करो
+                is_anim = bool(getattr(self.brain, "animation_ready", False))
+                active_scr = str(getattr(self.brain, "active_script", "") or "").strip()
+                if is_anim and active_scr and any(k in reply_text for k in ("एनिमेशन तैयार", "Google TTS", "ऑडियो")):
+                    job_res = self.process_long_script_job(active_scr)
+                    extra = (
+                        f"\nजॉब प्रोग्रेस ({job_res.get('status')}): "
+                        f"{job_res.get('completed_count', 0)}/{job_res.get('total_chunks', 0)} बैच तैयार।"
+                    )
+                    if job_res.get("merged_file"):
+                        extra += f"\nमर्ज ऑडियो फ़ाइल: {job_res['merged_file']}"
+                    reply_text = f"{reply_text}{extra}".strip()
+
+                self.last_reply = reply_text
+                self._save_state()
+                return reply_text
+            except Exception as exc:
+                err_msg = f"दिमाग प्रोसेस करते समय अटक आई: {exc}"
+                self.last_reply = err_msg
+                self._save_state()
+                return err_msg
+
+        if low in ("hi", "hii", "hiii", "hello", "hey", "namaste", "नमस्ते", "हाय", "हेलो"):
+            ans = "नमस्ते! बताओ, क्या बात करनी है?"
+        else:
+            ans = f"तुमने कहा: \"{raw}\" — सीधा जवाब तैयार है।"
+        self.last_reply = ans
+        self._save_state()
+        return ans
+
+    def get_status(self) -> dict:
+        return {
+            "locked_photo": self.locked_photo,
+            "merged_audio_path": self.merged_audio_path,
+            "has_brain": self.brain is not None,
+            "voice_profiles": list(self.voice_profiles.keys()),
+            "job_state": self.job_state,
+            "last_audio_count": len(self.last_audio_tracks),
         }

@@ -1,5 +1,4 @@
 import json
-import math
 import os
 import re
 import threading
@@ -87,7 +86,7 @@ JOB_TIMEOUT_SEC = 14400.0
 MAX_PHOTOS = 10
 MAX_VIDEOS = 6
 MAX_PREVIEW_FRAMES = 4
-MAX_PHOTO_CACHE_BYTES = 20 * 1024 * 1024
+MAX_PHOTO_CACHE_BYTES = 16 * 1024 * 1024
 MAX_MAIN_CHARACTERS = 3
 
 Window.clearcolor = (0.020, 0.022, 0.030, 1)
@@ -207,12 +206,12 @@ def _normalize_hindi_text(text: str) -> str:
 
 class CastAndStyleManager:
     def __init__(self, file_path=None):
-        self.file_path = file_path or os.path.join(_app_dir(), "a1_redix_cast_lock.json")
+        self.file_path = file_path or os.path.join(_app_dir(), "redx_cast_lock.json")
         self.state = self._load()
 
     def _default_state(self):
         return {
-            "project": "A1 Redix",
+            "project": "REDX",
             "locked_cast": [
                 {
                     "slot": 1,
@@ -280,7 +279,7 @@ class CastAndStyleManager:
             self.save()
 
 
-def _trim_cache_dir(dir_path, keep_latest=12):
+def _trim_cache_dir(dir_path, keep_latest=10):
     try:
         if not os.path.isdir(dir_path):
             return
@@ -312,7 +311,7 @@ def _convert_image_to_standard_jpeg(src_path):
         h = int(getattr(opts, "outHeight", 0) or 0)
 
         sample = 1
-        while max(w // sample, h // sample) > 1280:
+        while max(w // sample, h // sample) > 1024:
             sample *= 2
 
         dec_opts = BitmapFactory.Options()
@@ -324,20 +323,18 @@ def _convert_image_to_standard_jpeg(src_path):
         out_dir = os.path.join(_app_dir(), "media_thumbs")
         os.makedirs(out_dir, exist_ok=True)
         safe_base = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(real_p))[:16] or "photo"
-        if not safe_base.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+        if not safe_base.lower().endswith(".jpg"):
             safe_base = f"{safe_base}.jpg"
         out_jpg = os.path.join(out_dir, f"std_{int(time.time() * 1000)}_{safe_base}")
-        if not out_jpg.lower().endswith(".jpg"):
-            out_jpg = f"{out_jpg}.jpg"
         fos = FileOutputStream(out_jpg)
         try:
-            bmp.compress(CompressFormat.JPEG, 85, fos)
+            bmp.compress(CompressFormat.JPEG, 82, fos)
             fos.flush()
         finally:
             _safe_call(fos.close)
             _safe_call(bmp.recycle)
 
-        _trim_cache_dir(out_dir, keep_latest=12)
+        _trim_cache_dir(out_dir, keep_latest=10)
         if _valid_local_image(out_jpg):
             return out_jpg
     except Exception as e:
@@ -404,7 +401,7 @@ def _get_android_activity():
         return None
 
 
-def _make_java_byte_array(size=65536):
+def _make_java_byte_array(size=32768):
     if not (HAS_ANDROID and autoclass):
         return None
     try:
@@ -755,7 +752,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
                 u_obj = Uri.parse(ref_s)
                 in_stream = cr.openInputStream(u_obj)
                 if in_stream:
-                    j_buf = _make_java_byte_array(65536)
+                    j_buf = _make_java_byte_array(32768)
                     copied = 0
                     too_big = False
                     try:
@@ -790,7 +787,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
                     if too_big:
                         _safe_call(os.remove, out_path)
                         return ref_s, max(known_sz, copied)
-                    _trim_cache_dir(cache_dir, keep_latest=12)
+                    _trim_cache_dir(cache_dir, keep_latest=10)
                     if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
                         return out_path, os.path.getsize(out_path)
                     if os.path.exists(out_path):
@@ -841,47 +838,33 @@ def _extract_video_preview_frames(video_ref, display_name="video", max_frames=1)
         if not _attach_retriever_datasource(retriever, real_p, act):
             return frames
 
-        dur_raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-        dur_ms = int(float(dur_raw)) if dur_raw else 0
-        total_sec = max(1, int(dur_ms // 1000))
-
-        candidate_secs = [0]
-        if total_sec > 1:
-            candidate_secs.append(1)
-        if total_sec > 5:
-            candidate_secs.append(5)
-
         thumb_dir = os.path.join(_app_dir(), "media_thumbs")
         os.makedirs(thumb_dir, exist_ok=True)
         safe_nm = re.sub(r"[^A-Za-z0-9._-]", "_", str(display_name or "vid"))[:16] or "vid"
         CompressFormat = autoclass("android.graphics.Bitmap$CompressFormat")
         FileOutputStream = autoclass("java.io.FileOutputStream")
 
-        for sec_idx in candidate_secs:
-            seek_us = sec_idx * 1_000_000
-            bmp = None
-            try:
-                if hasattr(retriever, "getScaledFrameAtTime"):
-                    bmp = retriever.getScaledFrameAtTime(seek_us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)
-                if bmp is None:
-                    bmp = retriever.getFrameAtTime(seek_us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                if bmp is not None:
-                    frame_out = os.path.join(thumb_dir, f"vf_{int(time.time() * 1000)}_{sec_idx}_{safe_nm}.jpg")
-                    fos = FileOutputStream(frame_out)
-                    try:
-                        bmp.compress(CompressFormat.JPEG, 70, fos)
-                        fos.flush()
-                    finally:
-                        _safe_call(fos.close)
-                        _safe_call(bmp.recycle)
-                    if _valid_local_image(frame_out):
-                        frames.append({"sec": sec_idx, "path": frame_out})
-                        if len(frames) >= int(max_frames):
-                            break
-            except Exception:
-                if bmp is not None:
+        bmp = None
+        try:
+            if hasattr(retriever, "getScaledFrameAtTime"):
+                bmp = retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)
+            if bmp is None:
+                bmp = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            if bmp is not None:
+                frame_out = os.path.join(thumb_dir, f"vf_{int(time.time() * 1000)}_0_{safe_nm}.jpg")
+                fos = FileOutputStream(frame_out)
+                try:
+                    bmp.compress(CompressFormat.JPEG, 70, fos)
+                    fos.flush()
+                finally:
+                    _safe_call(fos.close)
                     _safe_call(bmp.recycle)
-        _trim_cache_dir(thumb_dir, keep_latest=12)
+                if _valid_local_image(frame_out):
+                    frames.append({"sec": 0, "path": frame_out})
+        except Exception:
+            if bmp is not None:
+                _safe_call(bmp.recycle)
+        _trim_cache_dir(thumb_dir, keep_latest=10)
     except Exception as e:
         _log_crash("EXTRACT_PREVIEW_FRAMES", e)
     finally:
@@ -1688,13 +1671,7 @@ class TappablePhotoCard(BoxLayout):
         self.add_widget(self._fallback_lbl)
         self.bind(pos=self._sync_all, size=self._sync_all)
 
-        resolved_p, _ = _materialize_media_to_cache(photo_path, kind="photo", display_name=display_name)
-        if _has_media_ref(resolved_p):
-            self._photo_path = resolved_p
-
-        self._load_and_draw_photo()
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.15)
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.65)
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.08)
 
     def _load_and_draw_photo(self, dt=0):
         if self._tex is None and _has_media_ref(self._photo_path):
@@ -1711,9 +1688,9 @@ class TappablePhotoCard(BoxLayout):
         else:
             self._img_view.opacity = 0
             self._fallback_lbl.opacity = 1
-            if self._retries < 6:
+            if self._retries < 4:
                 self._retries += 1
-                Clock.schedule_once(self._load_and_draw_photo, 0.45)
+                Clock.schedule_once(self._load_and_draw_photo, 0.5)
         self._sync_all()
 
     def _sync_all(self, *args):
@@ -1782,8 +1759,7 @@ class TappableVideoCard(BoxLayout):
         )
         self.add_widget(self._name_lbl)
         self.bind(pos=self._sync_all, size=self._sync_all)
-        self._load_and_draw_thumb()
-        Clock.schedule_once(lambda dt: self._load_and_draw_thumb(), 0.35)
+        Clock.schedule_once(lambda dt: self._load_and_draw_thumb(), 0.15)
 
     def _pick_thumb_candidate(self):
         cands = []
@@ -1882,6 +1858,13 @@ class MessageCard(BoxLayout):
                 Color(0.35, 0.56, 0.90, 0.55)
                 self._u_bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=dp(1))
             self.bind(pos=self._sync_user_bg, size=self._sync_user_bg)
+        else:
+            with self.canvas.before:
+                Color(0.07, 0.08, 0.12, 1)
+                self._b_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(18)])
+                Color(0.85, 0.22, 0.30, 0.35)
+                self._b_bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(18)), width=dp(1))
+            self.bind(pos=self._sync_bot_bg, size=self._sync_bot_bg)
 
         items = list(attachments or [])
         if not items and (image_path or media_name):
@@ -1927,7 +1910,7 @@ class MessageCard(BoxLayout):
 
         clean = _ui_safe_text(_safe_call(RedxChip.clip_safe, text, RedxChip.MAX_RENDER_CHARS) or text)
         if not clean and not has_visual:
-            clean = "A1 Redix"
+            clean = "REDX"
 
         if clean and (bool(show_caption) or not has_visual):
             lines_est = max(1, sum(max(1, math.ceil(len(ln) / 26.0)) for ln in clean.split("\n")))
@@ -1987,6 +1970,14 @@ class MessageCard(BoxLayout):
         except Exception:
             pass
 
+    def _sync_bot_bg(self, *args):
+        try:
+            self._b_bg.pos = self.pos
+            self._b_bg.size = self.size
+            self._b_bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(18))
+        except Exception:
+            pass
+
     def _recompute_height(self, *args):
         if not self.children:
             self.height = dp(38)
@@ -1998,7 +1989,7 @@ class MessageCard(BoxLayout):
 
 
 class ThinkingRow(BoxLayout):
-    def __init__(self, work_label="A1 Redix काम चालू है...", **kwargs):
+    def __init__(self, work_label="REDX काम चालू है...", **kwargs):
         super().__init__(orientation="horizontal", size_hint_y=None, height=dp(38), padding=[dp(10), dp(2)], spacing=dp(6), **kwargs)
         self.dots = FloatingDots()
         self.add_widget(self.dots)
@@ -2013,13 +2004,13 @@ class ThinkingRow(BoxLayout):
 class SideChatRow(BoxLayout):
     def __init__(self, card, is_user=False, **kwargs):
         super().__init__(orientation="horizontal", size_hint_y=None, height=card.height, **kwargs)
-        card.size_hint_x = 1
+        card.size_hint_x = 0.84
         if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.10))
+            self.add_widget(BoxLayout(size_hint_x=0.16))
             self.add_widget(card)
         else:
             self.add_widget(card)
-            self.add_widget(BoxLayout(size_hint_x=0.04))
+            self.add_widget(BoxLayout(size_hint_x=0.16))
         card.bind(height=lambda inst, val: setattr(self, "height", val))
 
 
@@ -2114,7 +2105,6 @@ class RedxScreen(FloatLayout):
             start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
             self._load_session_into_feed(start_id)
 
-        # स्टार्टअप को क्रैश-प्रूफ़ रखने के लिए दिमाग व ब्रिज को थोड़ा सुरक्षित डिले के बाद जोड़ें
         Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.25)
         Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.45)
 
@@ -2128,12 +2118,12 @@ class RedxScreen(FloatLayout):
         try:
             if callable(A1RedixBrain):
                 self.brain = A1RedixBrain(
-                    memory_path=os.path.join(_app_dir(), "a1_redix_memory.json"),
+                    memory_path=os.path.join(_app_dir(), "redx_memory.json"),
                     api_key=self._google_cfg["api_key"],
                     tts_api_key=self._google_cfg["tts_api_key"],
                     model=self._google_cfg["model"],
                     endpoint=self._google_cfg["endpoint"],
-                    audio_dir=os.path.join(_app_dir(), "a1_redix_audio"),
+                    audio_dir=os.path.join(_app_dir(), "redx_audio"),
                 )
         except Exception as e:
             _log_crash("BRAIN_INIT", e)
@@ -2143,9 +2133,9 @@ class RedxScreen(FloatLayout):
             if callable(RedxBridge):
                 self.bridge = RedxBridge(
                     brain=self.brain,
-                    memory_path=os.path.join(_app_dir(), "a1_redix_bridge_state.json"),
-                    media_dir=os.path.join(_app_dir(), "a1_redix_media"),
-                    audio_dir=os.path.join(_app_dir(), "a1_redix_audio"),
+                    memory_path=os.path.join(_app_dir(), "redx_bridge_state.json"),
+                    media_dir=os.path.join(_app_dir(), "redx_media"),
+                    audio_dir=os.path.join(_app_dir(), "redx_audio"),
                 )
         except Exception as e:
             _log_crash("BRIDGE_INIT", e)
@@ -2168,14 +2158,14 @@ class RedxScreen(FloatLayout):
             _safe_call(self.bridge.lock_photo, photo_ref)
         self._export_json_backup(silent=True)
         self._push_message(
-            f"पात्र फ़ोटो ({display_name or 'photo.jpg'}) लॉक हो गई। कपड़े और हुलिया तय रहेंगे।",
+            f"फ़ोटो ({display_name or 'photo.jpg'}) लॉक हो गई।",
             is_user=False, speak=False, allow_download=False,
         )
 
     def _export_json_backup(self, silent=False):
         try:
             payload = {
-                "app": "A1 Redix",
+                "app": "REDX",
                 "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "cast_lock": self.cast_mgr.state if self.cast_mgr else {},
                 "sessions": self._sessions[:12],
@@ -2335,7 +2325,7 @@ class RedxScreen(FloatLayout):
             "id": f"chat_{int(time.time())}",
             "title": "नई चैट",
             "lines": [],
-            "messages": [{"text": "A1 Redix तैयार है।", "is_user": False}],
+            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
         }]
 
     def _save_sessions(self):
@@ -2412,7 +2402,7 @@ class RedxScreen(FloatLayout):
         self._active_session_id = session_id
         self.feed.clear_widgets()
         s = self._get_current_session()
-        msgs = s.get("messages") or [{"text": "A1 Redix तैयार है।", "is_user": False}]
+        msgs = s.get("messages") or [{"text": "REDX तैयार है।", "is_user": False}]
         for m in msgs:
             is_u = bool(m.get("is_user", False))
             self._push_message(
@@ -2432,7 +2422,7 @@ class RedxScreen(FloatLayout):
         self._active_session_id = new_id
         self._sessions.insert(0, {
             "id": new_id, "title": "नई चैट", "lines": [],
-            "messages": [{"text": "A1 Redix तैयार है।", "is_user": False}],
+            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
         })
         self._sessions = self._sessions[:12]
         self._save_sessions()
@@ -2443,7 +2433,7 @@ class RedxScreen(FloatLayout):
         if not remaining:
             remaining = [{
                 "id": f"chat_{int(time.time() * 1000)}", "title": "नई चैट", "lines": [],
-                "messages": [{"text": "A1 Redix तैयार है।", "is_user": False}],
+                "messages": [{"text": "REDX तैयार है।", "is_user": False}],
             }]
         self._sessions = remaining[:12]
         self._save_sessions()
@@ -2466,7 +2456,7 @@ class RedxScreen(FloatLayout):
         list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
         list_box.bind(minimum_height=list_box.setter("height"))
 
-        pop = Popup(title="A1 Redix • सेव बातचीत व बैकअप", content=box, size_hint=(0.90, 0.78), background_color=(0.05, 0.06, 0.09, 1))
+        pop = Popup(title="REDX • सेव बातचीत व बैकअप", content=box, size_hint=(0.90, 0.78), background_color=(0.05, 0.06, 0.09, 1))
 
         def _refresh_list():
             list_box.clear_widgets()
@@ -2552,7 +2542,7 @@ class RedxScreen(FloatLayout):
         _safe_call(self.feed.do_layout)
         _safe_call(setattr, self.scroll, "scroll_y", 0)
 
-    def _show_thinking(self, work_label="A1 Redix काम चालू है..."):
+    def _show_thinking(self, work_label="REDX काम चालू है..."):
         self._hide_thinking()
         row = ThinkingRow(work_label=work_label)
         self._thinking_row = row
@@ -2694,9 +2684,8 @@ class RedxScreen(FloatLayout):
 
         idx = len(self._pending_media) + 1
         clean_n = _friendly_media_name(raw_name, kind=norm_kind, idx=idx)
-        mat_path, mat_size = _materialize_media_to_cache(path, kind=norm_kind, display_name=clean_n)
-        final_path = mat_path if _has_media_ref(mat_path) else str(path).strip()
-        final_size = mat_size or int(size_bytes or 0) or _query_media_size_bytes(final_path)
+        final_path = str(path).strip()
+        final_size = int(size_bytes or 0)
         thumb_p = final_path if (norm_kind == "photo" and _valid_local_image(final_path)) else ""
 
         item_entry = {
@@ -2709,24 +2698,39 @@ class RedxScreen(FloatLayout):
         self._pending_media.append(item_entry)
         self._refresh_attach_tray()
 
-        if norm_kind == "video":
-            def _bg_inspect(entry_ref=item_entry, v_ref=final_path, v_name=clean_n):
-                v_info = _inspect_video_full_access(v_ref, display_name=v_name)
-                def _apply_info(dt):
+        # भारी कैश/मेटाडेटा काम बैकग्राउंड थ्रेड में करें ताकि फ़ोटो चुनते ही UI क्रैश न हो
+        def _bg_prepare(entry_ref=item_entry, v_ref=final_path, v_name=clean_n, v_kind=norm_kind):
+            try:
+                mat_p, mat_sz = _materialize_media_to_cache(v_ref, kind=v_kind, display_name=v_name)
+                v_info = _inspect_video_full_access(mat_p or v_ref, display_name=v_name) if v_kind == "video" else {}
+
+                def _apply_bg(dt):
                     if entry_ref not in self._pending_media:
                         return
-                    entry_ref["duration_ms"] = v_info.get("duration_ms", 0)
-                    entry_ref["duration_label"] = v_info.get("duration_label", "")
-                    entry_ref["width"] = v_info.get("width", 0)
-                    entry_ref["height"] = v_info.get("height", 0)
-                    entry_ref["resolution_label"] = v_info.get("resolution_label", "")
-                    entry_ref["frame_paths"] = list(v_info.get("frame_paths") or [])
-                    entry_ref["second_frames"] = list(v_info.get("second_frames") or [])
-                    if _valid_local_image(v_info.get("thumb_path", "")):
-                        entry_ref["thumb_path"] = v_info["thumb_path"]
+                    if _has_media_ref(mat_p):
+                        entry_ref["path"] = mat_p
+                    sz_val = mat_sz or entry_ref.get("size_bytes", 0) or _query_media_size_bytes(entry_ref["path"])
+                    entry_ref["size_bytes"] = sz_val
+                    entry_ref["size_label"] = _format_bytes_human(sz_val)
+                    if v_kind == "photo" and _valid_local_image(entry_ref["path"]):
+                        entry_ref["thumb_path"] = entry_ref["path"]
+                    elif v_kind == "video" and v_info:
+                        entry_ref["duration_ms"] = v_info.get("duration_ms", 0)
+                        entry_ref["duration_label"] = v_info.get("duration_label", "")
+                        entry_ref["width"] = v_info.get("width", 0)
+                        entry_ref["height"] = v_info.get("height", 0)
+                        entry_ref["resolution_label"] = v_info.get("resolution_label", "")
+                        entry_ref["frame_paths"] = list(v_info.get("frame_paths") or [])
+                        entry_ref["second_frames"] = list(v_info.get("second_frames") or [])
+                        if _valid_local_image(v_info.get("thumb_path", "")):
+                            entry_ref["thumb_path"] = v_info["thumb_path"]
                     self._refresh_attach_tray()
-                Clock.schedule_once(_apply_info, 0)
-            threading.Thread(target=_bg_inspect, daemon=True).start()
+
+                Clock.schedule_once(_apply_bg, 0)
+            except Exception as e:
+                _log_crash("BG_PREPARE_MEDIA", e)
+
+        threading.Thread(target=_bg_prepare, daemon=True).start()
 
     def _build(self):
         self.main_col = BoxLayout(
@@ -3036,7 +3040,7 @@ class RedxScreen(FloatLayout):
             self._job_gen += 1
             gen = self._job_gen
             self._busy = True
-            work_lbl = str(job.get("work_label") or "A1 Redix काम चालू है...")
+            work_lbl = str(job.get("work_label") or "REDX काम चालू है...")
             _safe_call(self._show_thinking, work_lbl)
             self._clear_job_timeout()
             self._job_timeout_ev = Clock.schedule_once(
@@ -3083,7 +3087,7 @@ class RedxScreen(FloatLayout):
                         reply_text = f"तुमने कहा: \"{brain_prompt}\""
                 else:
                     if m_kind == "photo":
-                        reply_text = f"फ़ोटो ({m_name or 'photo.jpg'}) जुड़ गई और किरदार लॉक हो गया।"
+                        reply_text = f"फ़ोटो ({m_name or 'photo.jpg'}) जुड़ गई।"
                     elif m_kind == "video":
                         reply_text = f"वीडियो ({m_name or 'video.mp4'}) जुड़ गया।"
                     else:
@@ -3131,7 +3135,7 @@ class RedxScreen(FloatLayout):
                 )
 
             brain_prompt = _build_explicit_command_prompt(clean) if clean else ""
-            work_lbl = f"{m_name} पर काम चालू है..." if m_name else "A1 Redix काम चालू है..."
+            work_lbl = f"{m_name} पर काम चालू है..." if m_name else "REDX काम चालू है..."
 
             job = {
                 "brain_prompt": brain_prompt, "m_path": m_path, "m_name": m_name,
@@ -3152,7 +3156,7 @@ class RedxScreen(FloatLayout):
             _safe_call(self.notif.clear_ongoing_work)
             self._busy = False
 
-            safe_reply = str(reply or "").strip() or "A1 Redix तैयार है।"
+            safe_reply = str(reply or "").strip() or "REDX तैयार है।"
             if len(safe_reply) > 3500:
                 safe_reply = safe_reply[:3500]
 

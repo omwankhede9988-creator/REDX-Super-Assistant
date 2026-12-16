@@ -63,6 +63,7 @@ class RedxBridge:
         self.job_state = {
             "job_id": "",
             "script_text": "",
+            "profile_key": "main_lead",
             "total_chunks": 0,
             "completed_chunks": [],
             "failed_chunks": [],
@@ -158,6 +159,8 @@ class RedxBridge:
         if self.brain is not None and hasattr(self.brain, "set_voice_profile"):
             try:
                 self.brain.set_voice_profile(voice_key, char_index=char_index)
+                if char_index == 0:
+                    self.job_state["profile_key"] = voice_key
                 self._save_state()
                 return True
             except Exception:
@@ -251,13 +254,15 @@ class RedxBridge:
                         "0",
                         "-i",
                         list_file,
-                        "-c",
-                        "copy",
+                        "-c:a",
+                        "libmp3lame",
+                        "-q:a",
+                        "3",
                         out_path,
                     ],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
-                    timeout=120,
+                    timeout=180,
                 )
                 if proc.returncode == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
                     return out_path
@@ -281,10 +286,14 @@ class RedxBridge:
         if not text:
             return {"ok": False, "error": "स्क्रिप्ट खाली है", "tracks": []}
 
-        default_prof = profile_key or (
-            getattr(self.brain.tts, "default_profile", "main_lead")
-            if self.brain is not None and getattr(self.brain, "tts", None)
-            else "main_lead"
+        default_prof = (
+            profile_key
+            or str(self.job_state.get("profile_key") or "")
+            or (
+                getattr(self.brain.tts, "default_profile", "main_lead")
+                if self.brain is not None and getattr(self.brain, "tts", None)
+                else "main_lead"
+            )
         )
         if default_prof not in self.voice_profiles:
             default_prof = "main_lead"
@@ -297,6 +306,7 @@ class RedxBridge:
             self.job_state = {
                 "job_id": jid,
                 "script_text": text,
+                "profile_key": default_prof,
                 "total_chunks": len(chunks),
                 "completed_chunks": [],
                 "failed_chunks": [],
@@ -307,6 +317,7 @@ class RedxBridge:
             existing_tracks = []
         else:
             jid = str(self.job_state.get("job_id") or f"job_{int(time.time())}")
+            self.job_state["profile_key"] = default_prof
             self.job_state["total_chunks"] = len(chunks)
             self.job_state["status"] = "running"
             existing_tracks = list(self.last_audio_tracks or [])
@@ -338,7 +349,11 @@ class RedxBridge:
             if self.brain is not None and getattr(self.brain, "tts", None):
                 try:
                     tts_obj = self.brain.tts
-                    prof_cfg = tts_obj.get_profile(sp_profile) if hasattr(tts_obj, "get_profile") else self.voice_profiles[sp_profile]
+                    prof_cfg = (
+                        tts_obj.get_profile(sp_profile)
+                        if hasattr(tts_obj, "get_profile")
+                        else self.voice_profiles[sp_profile]
+                    )
                     if hasattr(tts_obj, "_call_cloud_tts"):
                         r1 = tts_obj._call_cloud_tts(chunk, out_file, prof_cfg)
                         if r1.get("ok"):
@@ -408,6 +423,7 @@ class RedxBridge:
             return {"ok": False, "error": "रिज़्यूम करने के लिए कोई पिछला स्क्रिप्ट जॉब नहीं मिला", "tracks": []}
         return self.process_long_script_job(
             script_text=prev_script,
+            profile_key=str(self.job_state.get("profile_key") or "main_lead"),
             resume_only_pending=True,
             job_id=str(self.job_state.get("job_id") or ""),
         )
@@ -433,10 +449,8 @@ class RedxBridge:
         if self.brain is not None and hasattr(self.brain, "reply"):
             try:
                 reply_text = str(self.brain.reply(raw) or "").strip()
-                # यदि दिमाग ने एनिमेशन मोड सक्रिय किया है, तो लंबी स्क्रिप्ट/रिज़्यूम जॉब भी ट्रैक करो
-                is_anim = bool(getattr(self.brain, "animation_ready", False))
                 active_scr = str(getattr(self.brain, "active_script", "") or "").strip()
-                if is_anim and active_scr and any(k in reply_text for k in ("एनिमेशन तैयार", "Google TTS", "ऑडियो")):
+                if active_scr and any(k in reply_text for k in ("एनिमेशन तैयार", "Google TTS", "ऑडियो")):
                     job_res = self.process_long_script_job(active_scr)
                     extra = (
                         f"\nजॉब प्रोग्रेस ({job_res.get('status')}): "

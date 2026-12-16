@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -7,12 +8,25 @@ import urllib.request
 
 
 class CharacterLock:
-    def __init__(self, name="मुख्य पात्र", outfit="", look="", voice_style="", photo_ref=""):
+    def __init__(
+        self,
+        name="मुख्य पात्र",
+        outfit="",
+        look="",
+        voice_style="",
+        photo_ref="",
+        voice_name="hi-IN-Wavenet-D",
+        speaking_rate=1.0,
+        pitch=0.0,
+    ):
         self.name = name
         self.outfit = outfit
         self.look = look
         self.voice_style = voice_style
         self.photo_ref = photo_ref
+        self.voice_name = voice_name
+        self.speaking_rate = speaking_rate
+        self.pitch = pitch
 
     def to_dict(self):
         return {
@@ -21,6 +35,9 @@ class CharacterLock:
             "look": self.look,
             "voice_style": self.voice_style,
             "photo_ref": self.photo_ref,
+            "voice_name": self.voice_name,
+            "speaking_rate": self.speaking_rate,
+            "pitch": self.pitch,
         }
 
     @classmethod
@@ -29,185 +46,275 @@ class CharacterLock:
         return cls(
             name=str(d.get("name") or "मुख्य पात्र"),
             outfit=str(d.get("outfit") or "तय पोशाक (बदलेगी नहीं)"),
-            look=str(d.get("look") or "तय चेहरा व हुलिया (बदलेगा नहीं)"),
-            voice_style=str(d.get("voice_style") or "स्पष्ट व स्वाभाविक आवाज़"),
+            look=str(d.get("look") or "तय चेहरा, हाथ-उंगलियां व हुलिया (बदलेगा नहीं)"),
+            voice_style=str(d.get("voice_style") or "स्मूथ, स्पष्ट और स्वाभाविक आवाज़"),
             photo_ref=str(d.get("photo_ref") or ""),
+            voice_name=str(d.get("voice_name") or "hi-IN-Wavenet-D"),
+            speaking_rate=float(d.get("speaking_rate") if d.get("speaking_rate") is not None else 1.0),
+            pitch=float(d.get("pitch") if d.get("pitch") is not None else 0.0),
         )
 
 
-class SceneBlock:
+class GoogleTTSClient:
+    """
+    Google TTS इंजन (बिना किसी कृत्रिम कोड-लिमिट के):
+    1. Google Cloud Text-to-Speech API (v1/text:synthesize)
+    2. फ़ॉलबैक: gTTS (यदि उपलब्ध हो)
+    लंबे टेक्स्ट को बिना काटे सुरक्षित चंक्स में बाँटकर ऑडियो फ़ाइलें बनाता है।
+    """
+
     def __init__(
         self,
-        scene_number,
-        beat,
-        speaker,
-        emotion,
-        reaction,
-        motion_cue,
-        smooth_curve,
-        bgm_cue,
-        duration_ms=4500,
-        start_ms=0,
-        end_ms=4500,
-        voice_tone="स्पष्ट व स्वाभाविक आवाज़",
+        api_key: str = "",
+        language_code: str = "hi-IN",
+        voice_name: str = "hi-IN-Wavenet-D",
+        speaking_rate: float = 1.0,
+        pitch: float = 0.0,
+        output_dir: str = "redx_audio_out",
     ):
-        self.scene_number = scene_number
-        self.beat = beat
-        self.speaker = speaker
-        self.emotion = emotion
-        self.reaction = reaction
-        self.motion_cue = motion_cue
-        self.smooth_curve = smooth_curve
-        self.bgm_cue = bgm_cue
-        self.duration_ms = duration_ms
-        self.start_ms = start_ms
-        self.end_ms = end_ms
-        self.voice_tone = voice_tone
+        self.api_key = str(api_key or "").strip()
+        self.language_code = str(language_code or "hi-IN").strip()
+        self.voice_name = str(voice_name or "hi-IN-Wavenet-D").strip()
+        self.speaking_rate = float(speaking_rate)
+        self.pitch = float(pitch)
+        self.output_dir = str(output_dir or "redx_audio_out")
 
-    def _format_tc(self):
-        s_sec = max(0, int(self.start_ms) // 1000)
-        e_sec = max(s_sec, int(self.end_ms) // 1000)
-        return f"{s_sec // 60:02d}:{s_sec % 60:02d} - {e_sec // 60:02d}:{e_sec % 60:02d}"
+    def split_text_unlimited(self, text: str, max_chars: int = 800) -> list:
+        clean = str(text or "").strip()
+        if not clean:
+            return []
+        sentences = [s.strip() for s in re.split(r"(?<=[।.!?;\n])\s*", clean) if s.strip()]
+        if not sentences:
+            sentences = [clean]
 
-    def to_dict(self):
-        return {
-            "scene_number": self.scene_number,
-            "scene_id": self.scene_number,
-            "beat": self.beat,
-            "script_segment": self.beat,
-            "speaker": self.speaker,
-            "speaker_mode": "solo_lead",
-            "active_speakers": [self.speaker],
-            "emotion": self.emotion,
-            "category": self.emotion,
-            "reaction": self.reaction,
-            "reaction_style": self.reaction,
-            "motion_cue": self.motion_cue,
-            "action_cues": [self.motion_cue, self.reaction],
-            "smooth_curve": self.smooth_curve,
-            "bgm_cue": self.bgm_cue,
-            "bgm_reaction": self.bgm_cue,
-            "bgm_active_behavior": f"{self.bgm_cue} | {self.reaction}",
-            "voice_tone": self.voice_tone,
-            "duration_ms": self.duration_ms,
-            "start_ms": self.start_ms,
-            "end_ms": self.end_ms,
-            "timecode": self._format_tc(),
-            "audio_decision": {
-                "mode": "locked_voice_sync",
-                "bgm_enabled": True,
-                "punch_cue": "झटका" in self.emotion or "टकराव" in self.emotion,
+        chunks = []
+        current = ""
+        for s in sentences:
+            if len(s) > max_chars:
+                if current:
+                    chunks.append(current.strip())
+                    current = ""
+                for start in range(0, len(s), max_chars):
+                    part = s[start : start + max_chars].strip()
+                    if part:
+                        chunks.append(part)
+                continue
+
+            if not current:
+                current = s
+            elif len(current) + 1 + len(s) <= max_chars:
+                current = f"{current} {s}"
+            else:
+                chunks.append(current.strip())
+                current = s
+
+        if current.strip():
+            chunks.append(current.strip())
+        return chunks
+
+    def _call_google_cloud_tts(
+        self,
+        text: str,
+        out_path: str,
+        language_code: str = "",
+        voice_name: str = "",
+        speaking_rate: float = None,
+        pitch: float = None,
+    ) -> dict:
+        if not self.api_key:
+            return {"ok": False, "error": "Google TTS API key उपलब्ध नहीं है"}
+
+        lang = str(language_code or self.language_code or "hi-IN")
+        v_name = str(voice_name or self.voice_name or "hi-IN-Wavenet-D")
+        rate = float(self.speaking_rate if speaking_rate is None else speaking_rate)
+        pt = float(self.pitch if pitch is None else pitch)
+
+        url = f"https://texttospeech.googleapis.com/v1/text:synthesize?key={self.api_key}"
+        payload = {
+            "input": {"text": text},
+            "voice": {
+                "languageCode": lang,
+                "name": v_name,
             },
-            "visual_and_bg": {
-                "background_mode": "सीन के अनुसार माहौल",
-                "transition_rule": "सीन/स्थान बदलने पर ही बदलाव",
+            "audioConfig": {
+                "audioEncoding": "MP3",
+                "speakingRate": rate,
+                "pitch": pt,
             },
         }
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                raw_resp = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw_resp)
+            audio_b64 = str((data or {}).get("audioContent") or "").strip()
+            if not audio_b64:
+                return {"ok": False, "error": "Google TTS से audioContent खाली आया"}
 
+            audio_bytes = base64.b64decode(audio_b64)
+            parent = os.path.dirname(os.path.abspath(out_path))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(out_path, "wb") as f:
+                f.write(audio_bytes)
 
-class AnimationFeatureEngine:
-    """
-    एनिमेशन का कोर बेस:
-    किसी भी टेक्स्ट या स्क्रिप्ट को बिना कृत्रिम लिमिट के सीन-सीक्वेंस में बदलता है
-    और समय के हिसाब से सक्रिय सीन व मोशन स्टेट बताता है।
-    """
+            return {"ok": True, "engine": "google_cloud_tts", "file_path": out_path}
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, Exception) as exc:
+            return {"ok": False, "error": str(exc)}
 
-    def build_sequence(self, text: str, locked_photo: str = "", character_lock: dict = None) -> dict:
-        raw = str(text or "").strip()
-        parts = [p.strip() for p in re.split(r"[\n।.!?]+", raw) if p.strip()]
-        if not parts:
-            parts = [raw or "शुरुआती एनिमेशन सीन"]
+    def _call_gtts_fallback(self, text: str, out_path: str, lang_short: str = "hi") -> dict:
+        try:
+            from gtts import gTTS  # type: ignore
+        except Exception:
+            return {"ok": False, "error": "gTTS पैकेज उपलब्ध नहीं है"}
 
-        cursor_ms = 0
-        items = []
-        for idx, line in enumerate(parts, start=1):
-            dur_ms = max(2500, len(line) * 85 + 2000)
-            st_ms = cursor_ms
-            en_ms = st_ms + dur_ms
-            cursor_ms = en_ms
+        try:
+            parent = os.path.dirname(os.path.abspath(out_path))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            tts = gTTS(text=text, lang=lang_short)
+            tts.save(out_path)
+            return {"ok": True, "engine": "gtts", "file_path": out_path}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
-            low = line.lower()
-            if any(k in low for k in ("बाल", "हवा", "लहरा", "hair", "wind")):
-                motion = "बालों का स्मूथ लहराव व सिर की हल्की गति"
-                curve = "sine_wave_smooth"
-            elif any(k in low for k in ("चल", "कदम", "भाग", "मुड़", "walk", "run", "turn")):
-                motion = "कदमों की स्मूथ चाल व शरीर का संतुलन"
-                curve = "ease_in_out_quint"
-            elif any(k in low for k in ("हाथ", "इशारा", "झटका", "punch", "hit", "shock")):
-                motion = "हाथ का सटीक इशारा व तुरंत रिएक्शन"
-                curve = "cubic_bezier_punch"
-            else:
-                motion = "चेहरे के भाव, आँखों की गति और लिप-सिंक का सहज तालमेल"
-                curve = "ease_in_out_quad"
+    def synthesize_chunk(
+        self,
+        text: str,
+        out_path: str,
+        language_code: str = "",
+        voice_name: str = "",
+        speaking_rate: float = None,
+        pitch: float = None,
+    ) -> dict:
+        res = self._call_google_cloud_tts(
+            text=text,
+            out_path=out_path,
+            language_code=language_code,
+            voice_name=voice_name,
+            speaking_rate=speaking_rate,
+            pitch=pitch,
+        )
+        if res.get("ok"):
+            return res
 
-            items.append(
+        lang_full = str(language_code or self.language_code or "hi-IN")
+        lang_short = lang_full.split("-")[0] if "-" in lang_full else lang_full
+        fb = self._call_gtts_fallback(text=text, out_path=out_path, lang_short=lang_short or "hi")
+        if fb.get("ok"):
+            return fb
+
+        return {
+            "ok": False,
+            "error": f"Cloud TTS: {res.get('error')} | Fallback: {fb.get('error')}",
+            "file_path": out_path,
+        }
+
+    def synthesize_long_text(
+        self,
+        text: str,
+        prefix: str = "redx_line",
+        voice_name: str = "",
+        speaking_rate: float = None,
+        pitch: float = None,
+        max_chars: int = 800,
+    ) -> dict:
+        parts = self.split_text_unlimited(text=text, max_chars=max_chars)
+        os.makedirs(self.output_dir, exist_ok=True)
+        tracks = []
+        for idx, chunk in enumerate(parts, start=1):
+            fname = f"{prefix}_{idx:04d}.mp3"
+            fpath = os.path.join(self.output_dir, fname)
+            r = self.synthesize_chunk(
+                text=chunk,
+                out_path=fpath,
+                voice_name=voice_name,
+                speaking_rate=speaking_rate,
+                pitch=pitch,
+            )
+            tracks.append(
                 {
-                    "scene": idx,
-                    "text": line,
-                    "start_ms": st_ms,
-                    "end_ms": en_ms,
-                    "duration_ms": dur_ms,
-                    "motion": motion,
-                    "curve": curve,
-                    "photo": locked_photo,
+                    "part": idx,
+                    "text": chunk,
+                    "ok": bool(r.get("ok")),
+                    "engine": r.get("engine", ""),
+                    "file_path": fpath,
+                    "error": r.get("error", ""),
                 }
             )
 
+        success_count = sum(1 for t in tracks if t["ok"])
         return {
-            "total_scenes": len(items),
-            "total_ms": cursor_ms,
-            "locked_photo": locked_photo,
-            "character_lock": character_lock or {},
-            "sequence": items,
+            "ok": success_count == len(tracks) and len(tracks) > 0,
+            "total_parts": len(tracks),
+            "generated_count": success_count,
+            "tracks": tracks,
         }
-
-    def get_scene_at_ms(self, sequence_pack: dict, elapsed_ms: int) -> dict:
-        seq = list((sequence_pack or {}).get("sequence") or [])
-        if not seq:
-            return {}
-        t = max(0, int(elapsed_ms))
-        for item in seq:
-            if item["start_ms"] <= t < item["end_ms"]:
-                return item
-        return seq[-1]
 
 
 class RedxBrain:
     """
-    REDX का मज़बूत दिमाग:
-    - हर सवाल और बात का सीधा, साफ और स्वाभाविक जवाब देता है।
-    - पिछली बातचीत, मोड़/बदलाव और किरदार लॉक को संभालता है।
-    - स्क्रिप्ट/सीन के लिए सीन प्लान और एनिमेशन सीक्वेंस तैयार करता है।
+    REDX दिमाग + Google TTS:
+    - सामान्य बातचीत पर स्क्रिप्ट/एनिमेशन नहीं थोपता।
+    - जब यूज़र स्क्रिप्ट देकर एनिमेशन बनाने को कहता है, तब स्क्रिप्ट को बिना किसी कोड-लिमिट के
+       हिस्सों में बाँटता है और Google TTS से ऑडियो तैयार करता है।
     """
 
     def __init__(
         self,
         memory_path=None,
         api_key: str = "",
+        tts_api_key: str = "",
         model: str = "gemini-2.5-flash",
         endpoint: str = "",
+        tts_voice: str = "hi-IN-Wavenet-D",
+        audio_dir: str = "redx_audio_out",
     ):
         self.memory_path = memory_path or "redx_brain_memory.json"
         self.api_key = str(api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
         self.model = str(model or os.environ.get("REDX_GEMINI_MODEL") or "gemini-2.5-flash").strip()
         self.endpoint = str(endpoint or os.environ.get("REDX_LLM_ENDPOINT") or "").strip()
-        self.animation_engine = AnimationFeatureEngine()
 
         self.locked_photo = ""
+        self.active_script = ""
+        self.animation_ready = False
         self.characters = [
-            CharacterLock("पात्र 1", "तय पोशाक (बदलेगी नहीं)", "तय चेहरा व हुलिया (बदलेगा नहीं)", "स्पष्ट व स्वाभाविक आवाज़"),
-            CharacterLock("पात्र 2", "तय पोशाक (बदलेगी नहीं)", "तय चेहरा व हुलिया (बदलेगा नहीं)", "तीखा व बदलता भाव"),
+            CharacterLock("मुख्य पात्र 1", "तय पोशाक", "तय चेहरा व उंगलियां", "स्मूथ व स्पष्ट", voice_name="hi-IN-Wavenet-D"),
+            CharacterLock("मुख्य पात्र 2", "तय पोशाक", "तय चेहरा व उंगलियां", "स्वाभाविक व तीखा", voice_name="hi-IN-Wavenet-A"),
+            CharacterLock("मुख्य पात्र 3", "तय पोशाक", "तय चेहरा व उंगलियां", "संतुलित व गहरी", voice_name="hi-IN-Wavenet-B"),
         ]
         self.history = []
         self._load_memory()
-        if not self.api_key:
-            self.api_key = self._load_key_from_assets()
 
-    def _load_key_from_assets(self) -> str:
+        if not self.api_key:
+            self.api_key = self._load_key_from_assets("gemini_key.txt")
+
+        resolved_tts_key = str(
+            tts_api_key
+            or os.environ.get("GOOGLE_TTS_API_KEY")
+            or self._load_key_from_assets("google_tts_key.txt")
+            or self.api_key
+            or ""
+        ).strip()
+
+        self.tts = GoogleTTSClient(
+            api_key=resolved_tts_key,
+            language_code="hi-IN",
+            voice_name=tts_voice,
+            output_dir=audio_dir,
+        )
+
+    def _load_key_from_assets(self, filename: str) -> str:
         candidates = [
-            os.path.join(os.getcwd(), "assets", "gemini_key.txt"),
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "gemini_key.txt"),
-            "assets/gemini_key.txt",
+            os.path.join(os.getcwd(), "assets", filename),
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", filename),
+            os.path.join("assets", filename),
         ]
         for p in candidates:
             try:
@@ -227,7 +334,9 @@ class RedxBrain:
                     data = json.load(f)
                 if isinstance(data, dict):
                     self.locked_photo = str(data.get("locked_photo") or "")
-                    self.history = list(data.get("history") or [])[-80:]
+                    self.active_script = str(data.get("active_script") or "")
+                    self.animation_ready = bool(data.get("animation_ready", False))
+                    self.history = list(data.get("history") or [])
                     raw_chars = list(data.get("characters") or [])[:3]
                     if raw_chars:
                         self.characters = [CharacterLock.from_dict(c) for c in raw_chars]
@@ -245,8 +354,10 @@ class RedxBrain:
                 json.dump(
                     {
                         "locked_photo": self.locked_photo,
+                        "active_script": self.active_script,
+                        "animation_ready": self.animation_ready,
                         "characters": [c.to_dict() for c in self.characters[:3]],
-                        "history": self.history[-80:],
+                        "history": self.history,
                         "updated_at": int(time.time()),
                     },
                     f,
@@ -264,38 +375,54 @@ class RedxBrain:
                 self.characters[0].photo_ref = p
             self._save_memory()
 
-    def build_animation_sequence(self, text: str) -> dict:
-        lock_dict = self.characters[0].to_dict() if self.characters else {}
-        return self.animation_engine.build_sequence(
-            text=text,
-            locked_photo=self.locked_photo,
-            character_lock=lock_dict,
+    def _is_greeting_or_casual(self, low: str) -> bool:
+        casual = {
+            "hi", "hii", "hiii", "hello", "hey", "namaste", "नमस्ते", "हाय", "हेलो",
+            "kaise ho", "kya haal", "कैसे हो", "क्या हाल", "how are you", "ok", "okay", "ठीक है",
+        }
+        return low in casual
+
+    def _wants_animation_build(self, raw: str) -> bool:
+        low = raw.lower()
+        triggers = (
+            "एनिमेशन बनाओ", "animation banao", "make animation", "animate this",
+            "इसका एनिमेशन", "स्क्रिप्ट का एनिमेशन", "एनिमेशन तैयार करो",
+        )
+        has_trigger = any(t in low for t in triggers)
+        looks_like_script = ("\n" in raw and len(raw) >= 40) or any(
+            k in low for k in ("सीन 1", "scene 1", "संवाद:", "dialogue:", "स्क्रिप्ट:", "script:")
+        )
+        return has_trigger or looks_like_script
+
+    def generate_script_tts(self, script_text: str, speaker_index: int = 0) -> dict:
+        char = self.characters[speaker_index % len(self.characters)] if self.characters else CharacterLock()
+        return self.tts.synthesize_long_text(
+            text=script_text,
+            prefix=f"redx_c{speaker_index + 1}",
+            voice_name=char.voice_name,
+            speaking_rate=char.speaking_rate,
+            pitch=char.pitch,
         )
 
-    def _build_system_prompt(self) -> str:
-        char_summary = ", ".join(
-            f"{c.name} ({c.look}, {c.outfit}, आवाज़: {c.voice_style})"
-            for c in self.characters[:3]
-        )
-        lock_status = (
-            f"लॉक फ़ोटो मौजूद है ({os.path.basename(self.locked_photo)})"
-            if self.locked_photo
-            else "कोई फ़ोटो लॉक नहीं है"
-        )
+    def _build_system_prompt(self, script_mode: bool) -> str:
+        if not script_mode:
+            return (
+                "तुम REDX हो। यूज़र जो भी आम बात या सवाल पूछे, उसका सीधा, साफ और स्वाभाविक जवाब दो। "
+                "जब तक यूज़र खुद स्क्रिप्ट न दे या एनिमेशन बनाने को न कहे, तब तक स्क्रिप्ट या एनिमेशन मत थोपो। "
+                "जिस भाषा में यूज़र बात करे (हिंदी या Hinglish), उसी में जवाब दो।"
+            )
         return (
-            "तुम REDX हो—एक तेज़, सीधा और भरोसेमंद दिमाग। "
-            "यूज़र जिस भाषा में बात करे (हिंदी या Hinglish), उसी में सीधा और स्पष्ट जवाब दो। "
-            "अगर कोई सीधा सवाल या सामान्य बात हो, तो बिना घुमाए उसका सीधा जवाब दो। "
-            "अगर स्क्रिप्ट, सीन या एनिमेशन की बात हो, तो भाव, हरकत, रिएक्शन और सीन-फ्लो के हिसाब से मदद करो। "
-            f"पात्र जानकारी: {char_summary}। {lock_status}।"
+            "तुम REDX हो। यूज़र ने स्क्रिप्ट/एनिमेशन का काम शुरू किया है। "
+            "मुख्य पात्रों (1-3), लॉक फ़ोटो, चेहरे/आँख/उंगलियों/शरीर की बारीक हरकत, "
+            "और Google TTS के ज़रिए स्वाभाविक आवाज़ के हिसाब से स्पष्ट और सटीक जवाब दो।"
         )
 
-    def _call_llm(self, prompt: str) -> str:
+    def _call_llm(self, prompt: str, script_mode: bool) -> str:
         if not self.api_key and not self.endpoint:
             return ""
 
         contents = []
-        for item in self.history[-12:]:
+        for item in self.history[-20:]:
             u_txt = str(item.get("input") or "").strip()
             a_txt = str(item.get("reply") or "").strip()
             if u_txt:
@@ -305,11 +432,9 @@ class RedxBrain:
         contents.append({"role": "user", "parts": [{"text": prompt}]})
 
         payload = {
-            "system_instruction": {"parts": [{"text": self._build_system_prompt()}]},
+            "system_instruction": {"parts": [{"text": self._build_system_prompt(script_mode)}]},
             "contents": contents,
-            "generationConfig": {
-                "temperature": 0.75,
-            },
+            "generationConfig": {"temperature": 0.75},
         }
 
         if self.endpoint:
@@ -318,7 +443,7 @@ class RedxBrain:
             if self.api_key:
                 headers["Authorization"] = f"Bearer {self.api_key}"
             body = json.dumps(
-                {"prompt": prompt, "model": self.model, "history": contents[-14:]},
+                {"prompt": prompt, "model": self.model, "history": contents},
                 ensure_ascii=False,
             ).encode("utf-8")
         else:
@@ -350,118 +475,13 @@ class RedxBrain:
             return ""
         return ""
 
-    def _understand_beat(self, line_text: str, index: int = 1) -> dict:
-        raw = str(line_text or "").strip()
-        low = raw.lower()
-
-        twist = any(
-            k in low
-            for k in (
-                "मजा नहीं", "मज़ा नहीं", "बदल", "चेंज", "मोड़", "ट्विस्ट",
-                "twist", "change", "नया", "खुद से", "फिर वही",
-            )
-        )
-
-        if any(k in low for k in ("बाल लहरा", "हवा", "लहरा", "hair", "wind")):
-            motion_cue = "बालों का स्मूथ लहराव व सिर की हल्की गति"
-            smooth_curve = "sine_wave_smooth"
-        elif any(k in low for k in ("बाल में हाथ", "हाथ फेर", "बालों में", "run hand", "touch hair")):
-            motion_cue = "बालों में हाथ फेरने की सहज व बिना झटके वाली चाल"
-            smooth_curve = "cubic_bezier_smooth"
-        elif any(k in low for k in ("हाथ", "इशारा", "कदम", "चल", "मुड़", "hand", "walk", "turn")):
-            motion_cue = "हाथ और शरीर की स्मूथ मूवमेंट"
-            smooth_curve = "ease_in_out_quint"
-        else:
-            motion_cue = "चेहरे के भाव, आँखों की गति और लिप-सिंक का सहज तालमेल"
-            smooth_curve = "ease_in_out_quad"
-
-        if any(k in low for k in ("मुक्का", "चपटा", "मार", "टक्कर", "झटका", "गुस्सा", "रोस्ट", "punch", "hit")):
-            emotion = "तीखा टकराव व झटका"
-            reaction = "अचानक रिएक्शन, तीखा भाव और तुरंत रिकवरी"
-            bgm_cue = "इम्पैक्ट बीट + बैकग्राउंड"
-            voice_tone = "तीखी व कसी आवाज़"
-        elif any(k in low for k in ("दर्द", "गम", "उदास", "आँसू", "सैड", "अकेला", "sad", "emotional", "इमोशन")):
-            emotion = "गहरा इमोशन"
-            reaction = "संजीदा भाव और शब्दों में स्वाभाविक ठहराव"
-            bgm_cue = "सॉफ्ट इमोशनल बैकग्राउंड"
-            voice_tone = "धीमी व भावुक आवाज़"
-        elif any(k in low for k in ("मज़ाक", "मजाक", "हंसी", "कॉमेडी", "joke", "funny", "comedy", "पागल")):
-            emotion = "अचानक पलटने वाला मज़ाक"
-            reaction = "गंभीर चेहरे के बीच तीखा या मज़ेदार पलटाव"
-            bgm_cue = "हल्का सस्पेंस व कॉमिक पंच"
-            voice_tone = "चुटीली व स्वाभाविक आवाज़"
-        else:
-            emotion = "स्वाभाविक सीन"
-            reaction = "संवाद के अनुसार भाव और मुद्रा में बदलाव"
-            bgm_cue = "सीन के अनुसार हल्का बैकग्राउंड"
-            voice_tone = "स्पष्ट व स्वाभाविक आवाज़"
-
-        duration_ms = max(3500, len(raw) * 90 + 2500)
-        char_names = [c.name for c in self.characters[:3]] or ["पात्र 1", "पात्र 2"]
-        speaker_name = char_names[(index - 1) % len(char_names)]
-
-        return {
-            "beat": raw,
-            "speaker": speaker_name,
-            "emotion": emotion,
-            "reaction": reaction,
-            "motion_cue": motion_cue,
-            "smooth_curve": smooth_curve,
-            "bgm_cue": bgm_cue,
-            "voice_tone": voice_tone,
-            "twist": twist,
-            "duration_ms": duration_ms,
-        }
-
-    def build_scene_plan(self, text: str) -> dict:
-        raw = str(text or "").strip()
-        beats = [b.strip() for b in re.split(r"[\n।.!?]+", raw) if b.strip()]
-        if not beats:
-            beats = [raw or "शुरुआती दृश्य"]
-
-        scenes = []
-        total_ms = 0
-        for idx, b in enumerate(beats, start=1):
-            info = self._understand_beat(b, index=idx)
-            st_ms = total_ms
-            dur_ms = info["duration_ms"]
-            en_ms = st_ms + dur_ms
-            total_ms = en_ms
-            scenes.append(
-                SceneBlock(
-                    scene_number=idx,
-                    beat=info["beat"],
-                    speaker=info["speaker"],
-                    emotion=info["emotion"],
-                    reaction=info["reaction"],
-                    motion_cue=info["motion_cue"],
-                    smooth_curve=info["smooth_curve"],
-                    bgm_cue=info["bgm_cue"],
-                    duration_ms=dur_ms,
-                    start_ms=st_ms,
-                    end_ms=en_ms,
-                    voice_tone=info["voice_tone"],
-                ).to_dict()
-            )
-
-        est_minutes = max(10.0, round(total_ms / 60000.0 + 10.0, 1))
-        cast_lock = {
-            "locked_photo": self.locked_photo,
-            "characters": [c.to_dict() for c in self.characters[:3]],
-        }
-        return {
-            "ok": True,
-            "brand": "REDX",
-            "estimated_minutes": est_minutes,
-            "total_duration_ms": total_ms,
-            "cast_lock": cast_lock,
-            "main_character_lock": cast_lock,
-            "scenes": scenes,
-        }
-
-    def _fallback_reply(self, raw: str, low: str, first_info: dict) -> str:
-        if low in ("hi", "hii", "hiii", "hello", "hey", "namaste", "नमस्ते", "हाय", "हेलो"):
-            return "नमस्ते! सीधा बताओ, आज क्या करना है या किस सीन पर काम शुरू करें?"
+    def _fallback_reply(self, raw: str, low: str, script_mode: bool) -> str:
+        if self._is_greeting_or_casual(low):
+            if low in ("hi", "hii", "hiii", "hello", "hey", "namaste", "नमस्ते", "हाय", "हेलो"):
+                return "नमस्ते! बताओ, अभी क्या बात करनी है? जब स्क्रिप्ट दोगे और एनिमेशन को कहोगे, तभी एनिमेशन शुरू करेंगे।"
+            if any(p in low for p in ("kaise ho", "kya haal", "कैसे हो", "क्या हाल", "how are you")):
+                return "मैं बिल्कुल ठीक हूँ। तुम बताओ, आज क्या चल रहा है?"
+            return "ठीक है, समझ गया।"
 
         if any(
             p in low
@@ -470,39 +490,35 @@ class RedxBrain:
                 "तुम्हारा नाम क्या", "तेरा नाम क्या", "नाम क्या है", "who are you", "what is your name",
             )
         ):
-            return "मेरा नाम REDX है। सीधा सवाल पूछो या सीन/स्क्रिप्ट दो, मैं उसी के हिसाब से जवाब दूँगा।"
+            return "मेरा नाम REDX है।"
 
-        if any(p in low for p in ("kaise ho", "kya haal", "कैसे हो", "क्या हाल", "how are you")):
-            return "मैं तैयार हूँ। तुम बताओ, आगे किस चीज़ पर काम करना है?"
-
-        recent_inputs = [str(h.get("input") or "").strip() for h in self.history[-5:]]
-        repeated = raw in recent_inputs
-
-        if first_info.get("twist") or repeated:
+        if script_mode:
+            tts_res = self.generate_script_tts(raw)
             return (
-                f"नया मोड़ लिया गया है: '{raw}'। अब इसे '{first_info['emotion']}' और "
-                f"'{first_info['reaction']}' के साथ आगे बढ़ाते हैं।"
+                f"स्क्रिप्ट मोड चालू। Google TTS पार्ट्स: {tts_res.get('generated_count', 0)}/{tts_res.get('total_parts', 0)} "
+                f"(फ़ोल्डर: {self.tts.output_dir})।"
             )
 
-        return (
-            f"'{raw}' के लिए सीधा रुख: भाव '{first_info['emotion']}', आवाज़ '{first_info['voice_tone']}' "
-            f"और हरकत '{first_info['motion_cue']}'।"
-        )
+        return f"तुमने कहा: \"{raw}\" — सीधा जवाब तैयार है।"
 
     def reply(self, text: str) -> str:
         raw = str(text or "").strip()
         low = raw.lower()
         if not raw:
-            return "सीधा बोलो, क्या करना है?"
+            return "बोलो, क्या पूछना या कहना है?"
 
-        first_info = self._understand_beat(raw, index=1)
-        llm_ans = self._call_llm(raw)
-        final_ans = llm_ans or self._fallback_reply(raw, low, first_info)
+        script_mode = self._wants_animation_build(raw)
+        if script_mode:
+            self.active_script = raw
+            self.animation_ready = True
+
+        llm_ans = self._call_llm(raw, script_mode=script_mode)
+        final_ans = llm_ans or self._fallback_reply(raw, low, script_mode=script_mode)
 
         self.history.append({
             "input": raw,
             "reply": final_ans,
-            "emotion": first_info["emotion"],
+            "script_mode": script_mode,
             "ts": int(time.time()),
         })
         self._save_memory()

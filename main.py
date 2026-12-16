@@ -43,7 +43,7 @@ except Exception:
     A1RedixBrain = None
     VOICE_PROFILES = {
         "main_lead": {
-            "label": "मेन लीड वॉइस (मक्खन व दमदार)",
+            "label": "मेन लीड वॉइस",
             "language_code": "hi-IN",
             "voice_name": "hi-IN-Wavenet-D",
             "speaking_rate": 1.0,
@@ -115,7 +115,7 @@ except Exception:
             return func
         return _decorator
 
-JOB_TIMEOUT_SEC = 14400.0
+JOB_TIMEOUT_SEC = 86400.0
 MAX_PHOTOS = 10
 MAX_VIDEOS = 6
 MAX_PREVIEW_FRAMES = 4
@@ -258,7 +258,7 @@ def _build_ssl_context():
 _SSL_CTX = _build_ssl_context()
 
 
-def _http_post_json(url: str, payload: dict, headers: dict = None, timeout: int = 25) -> dict:
+def _http_post_json(url: str, payload: dict, headers: dict = None, timeout: int = 30) -> dict:
     req_headers = {"Content-Type": "application/json"}
     if isinstance(headers, dict):
         req_headers.update(headers)
@@ -461,7 +461,7 @@ def _ui_safe_text(text):
     return _normalize_hindi_text(raw)
 
 
-def _is_animation_or_script_request(prompt: str) -> bool:
+def _is_explicit_animation_request(prompt: str) -> bool:
     q = str(prompt or "").strip().lower()
     if not q:
         return False
@@ -470,7 +470,7 @@ def _is_animation_or_script_request(prompt: str) -> bool:
         "scene", "सीन", "storyboard", "स्टोरीबोर्ड", "character", "किरदार", "पात्र",
         "lip-sync", "लिपसिंक", "लिप-सिंक", "2d", "3d", "cartoon", "कार्टून",
         "script", "स्क्रिप्ट", "story", "कहानी", "dialogue", "डायलॉग", "voiceover", "वॉइसओवर",
-        "frame", "फ़्रेम", "फ्रेम", "video", "वीडियो",
+        "frame", "फ़्रेम", "फ्रेम", "रास्ते से", "नहा रहा", "नहा रही", "सड़क", "रोड", "bgm",
     )
     return any(k in q for k in anim_keywords)
 
@@ -545,47 +545,155 @@ elif ENGLISH_FONT_NAME == "RedxEnglish" and HINDI_FONT_NAME == "Roboto":
     HINDI_FONT_NAME = "RedxEnglish"
 
 
-def render_animation_frames(out_dir, title="REDX Scene", scenes=None, width=720, height=1280):
+def _analyze_script_elements(script_text: str) -> dict:
+    low = str(script_text or "").lower()
+    has_bath = any(k in low for k in ("नहा", "bath", "shower", "bucket", "बाल्टी", "पानी", "water"))
+    has_road = any(k in low for k in ("रास्ते", "सड़क", "रोड", "road", "street", "चल", "walk", "गाड़ी", "गाड़ियां", "car", "traffic", "बिल्ली", "cat"))
+    has_cat = any(k in low for k in ("बिल्ली", "cat", "kitten"))
+    has_cars = any(k in low for k in ("गाड़ी", "गाड़ियां", "car", "cars", "bike", "बाइक", "रोड", "सड़क", "रास्ते"))
+    return {
+        "has_bath": has_bath,
+        "has_road": has_road,
+        "has_cat": has_cat,
+        "has_cars": has_cars,
+    }
+
+
+def render_handdrawn_animation_frames(out_dir, title="Redex Scene", scenes=None, width=720, height=1280):
+    """Renders crisp hand-drawn 2D cel/sketch storytime frames with rich visual details."""
     os.makedirs(out_dir, exist_ok=True)
     scene_list = list(scenes or [])
     if not scene_list:
         scene_list = [
-            f"{title} - दृश्य 1: हाई-इम्पैक्ट ओपनिंग",
-            f"{title} - दृश्य 2: टर्निंग पॉइंट व इमोशन",
-            f"{title} - दृश्य 3: दमदार क्लाइमेक्स",
+            f"{title} - दृश्य 1: हैंड-ड्रॉन स्टोरीटेलिंग ओपनिंग",
+            f"{title} - दृश्य 2: मुख्य एक्शन व एक्सप्रेशन",
+            f"{title} - दृश्य 3: क्लाइमेक्स व पंच",
         ]
 
     created_frames = []
-    palettes = [
-        ((0.06, 0.07, 0.14, 1), (0.98, 0.22, 0.34, 1), (0.20, 0.78, 0.98, 0.35)),
-        ((0.05, 0.11, 0.17, 1), (0.25, 0.82, 0.98, 1), (0.98, 0.55, 0.18, 0.35)),
-        ((0.13, 0.06, 0.12, 1), (1.00, 0.58, 0.18, 1), (0.95, 0.20, 0.32, 0.35)),
-    ]
+    ink = (0.06, 0.06, 0.08, 1.0)
+    sketch_gray = (0.24, 0.25, 0.29, 0.72)
 
     for idx, sc_text in enumerate(scene_list[:12], start=1):
-        bg_col, acc_col, glow_col = palettes[(idx - 1) % len(palettes)]
+        elem = _analyze_script_elements(f"{title} {sc_text}")
+        paper_bg = (0.97, 0.95, 0.90, 1.0) if idx % 2 == 1 else (0.95, 0.93, 0.87, 1.0)
+        accent_warm = (0.88, 0.24, 0.20, 1.0)
+        accent_sky = (0.18, 0.52, 0.82, 1.0)
+
         fbo = Fbo(size=(width, height), with_stencilbuffer=False)
         with fbo:
-            Color(*bg_col)
+            Color(*paper_bg)
             Rectangle(pos=(0, 0), size=(width, height))
-            Color(*glow_col)
-            Ellipse(pos=(width * 0.5 - 160, height * 0.54), size=(320, 320))
-            Color(*acc_col)
-            Line(rectangle=(24, 24, width - 48, height - 48), width=4)
-            Line(circle=(width * 0.5, height * 0.63, 95), width=3)
-            # Stylized character silhouette (head + shoulders)
-            Ellipse(pos=(width * 0.5 - 48, height * 0.66), size=(96, 96))
-            RoundedRectangle(pos=(width * 0.5 - 92, height * 0.53), size=(184, 120), radius=[36])
 
-        safe_sc = _ui_safe_text(sc_text)[:150] or f"दृश्य {idx}"
+            # Hand-drawn paper border & corner registration marks
+            Color(*ink)
+            Line(rectangle=(22, 22, width - 44, height - 44), width=3.5)
+            Line(rectangle=(30, 30, width - 60, height - 60), width=1.4)
+
+            if elem["has_bath"]:
+                # Bathroom tiles + water droplets + bucket + character with moving arms & hair
+                Color(0.84, 0.92, 0.97, 1.0)
+                Rectangle(pos=(32, height * 0.42), size=(width - 64, height * 0.52))
+                Color(*sketch_gray)
+                for gx in range(70, width - 60, 90):
+                    Line(points=[gx, height * 0.42, gx, height * 0.94], width=1.1)
+                for gy in range(int(height * 0.46), int(height * 0.92), 85):
+                    Line(points=[32, gy, width - 32, gy], width=1.1)
+
+                # Water splash streaks
+                Color(*accent_sky)
+                for wx in (width * 0.36, width * 0.44, width * 0.52, width * 0.60):
+                    Line(points=[wx, height * 0.78 - (idx % 3) * 14, wx - 6, height * 0.54], width=2.8)
+
+                # Bucket (बाल्टी)
+                Color(0.28, 0.58, 0.86, 1.0)
+                RoundedRectangle(pos=(width * 0.56, height * 0.44), size=(130, 110), radius=[12])
+                Color(*ink)
+                Line(rectangle=(width * 0.56, height * 0.44, 130, 110), width=3.2)
+                Line(points=[width * 0.56, height * 0.55 + 110, width * 0.56 + 65, height * 0.55 + 155, width * 0.56 + 130, height * 0.55 + 110], width=2.4)
+
+                cx, cy = width * 0.42, height * 0.56
+            else:
+                # Street / road + sky + moving cars + optional cat + expressive hand-drawn character
+                Color(0.88, 0.93, 0.98, 1.0)
+                Rectangle(pos=(32, height * 0.56), size=(width - 64, height * 0.38))
+                Color(0.32, 0.34, 0.39, 1.0)
+                Rectangle(pos=(32, height * 0.42), size=(width - 64, height * 0.14))
+
+                # Road dashed center line (shifts each scene for motion)
+                Color(0.98, 0.85, 0.25, 1.0)
+                dash_shift = ((idx * 48) % 120)
+                for dx in range(50 - dash_shift, width - 50, 120):
+                    Line(points=[dx, height * 0.49, dx + 62, height * 0.49], width=4.0)
+
+                if elem["has_cars"]:
+                    car_x = 90 + ((idx * 130) % max(160, width - 260))
+                    Color(*accent_warm)
+                    RoundedRectangle(pos=(car_x, height * 0.445), size=(128, 52), radius=[14])
+                    Color(*ink)
+                    Line(rectangle=(car_x, height * 0.445, 128, 52), width=2.8)
+                    Ellipse(pos=(car_x + 16, height * 0.432), size=(26, 26))
+                    Ellipse(pos=(car_x + 86, height * 0.432), size=(26, 26))
+
+                if elem["has_cat"]:
+                    cat_x = width * 0.68
+                    Color(0.94, 0.62, 0.22, 1.0)
+                    Ellipse(pos=(cat_x, height * 0.44), size=(64, 42))
+                    Ellipse(pos=(cat_x + 36, height * 0.475), size=(36, 36))
+                    Color(*ink)
+                    Line(points=[cat_x + 42, height * 0.505, cat_x + 38, height * 0.53, cat_x + 48, height * 0.51], width=2.2)
+                    Line(points=[cat_x + 62, height * 0.51, cat_x + 68, height * 0.53, cat_x + 66, height * 0.505], width=2.2)
+
+                cx, cy = width * 0.34, height * 0.55
+
+            # Hand-drawn character body, flowing hair & expressive arm gestures
+            arm_lift = 28 if idx % 2 == 1 else -18
+            hair_sway = 22 if idx % 2 == 1 else -16
+
+            # Hair strands (moving hair)
+            Color(*ink)
+            Line(points=[cx - 18, cy + 165, cx - 55 + hair_sway, cy + 195, cx - 72 + hair_sway, cy + 160], width=3.5)
+            Line(points=[cx + 12, cy + 170, cx + 38 + hair_sway, cy + 205, cx + 56 + hair_sway, cy + 175], width=3.2)
+
+            # Torso + expressive arms
+            Color(*accent_sky if not elem["has_bath"] else (0.95, 0.72, 0.56, 1.0))
+            RoundedRectangle(pos=(cx - 38, cy + 48), size=(76, 84), radius=[18])
+            Color(*ink)
+            Line(rectangle=(cx - 38, cy + 48, 76, 84), width=3.2)
+
+            # Left & Right arms with clear movement
+            Line(points=[cx - 38, cy + 118, cx - 88, cy + 110 + arm_lift], width=4.0)
+            Line(points=[cx + 38, cy + 118, cx + 88, cy + 115 - arm_lift], width=4.0)
+
+            # Head + eyes + mouth
+            Color(0.96, 0.76, 0.60, 1.0)
+            Ellipse(pos=(cx - 34, cy + 126), size=(68, 68))
+            Color(*ink)
+            Line(circle=(cx, cy + 160, 34), width=3.2)
+            Ellipse(pos=(cx - 14, cy + 162), size=(9, 11))
+            Ellipse(pos=(cx + 6, cy + 162), size=(9, 11))
+            Line(points=[cx - 10, cy + 144, cx, cy + 148 if idx % 2 == 1 else cy + 141, cx + 11, cy + 144], width=3.0)
+
+            # Legs walking/standing
+            leg_step = 24 if idx % 2 == 1 else -20
+            Line(points=[cx - 18, cy + 48, cx - 26 + leg_step, cy - 28], width=4.2)
+            Line(points=[cx + 18, cy + 48, cx + 26 - leg_step, cy - 28], width=4.2)
+
+            # Caption box at bottom
+            Color(0.10, 0.11, 0.15, 0.94)
+            RoundedRectangle(pos=(44, 52), size=(width - 88, 250), radius=[18])
+            Color(*accent_warm)
+            Line(rounded_rectangle=(44, 52, width - 88, 250, 18), width=2.4)
+
+        safe_sc = _ui_safe_text(sc_text)[:170] or f"दृश्य {idx}"
         lbl_kw = {
-            "text": f"REDX ANIMATION | SCENE {idx}/{len(scene_list)}\n\n{safe_sc}",
-            "size": (width - 84, 380),
-            "pos": (42, height * 0.16),
+            "text": f"REDX | SCENE {idx}/{len(scene_list)}\n{safe_sc}",
+            "size": (width - 116, 226),
+            "pos": (58, 64),
             "halign": "center",
             "valign": "middle",
-            "color": (0.99, 0.99, 1.0, 1),
-            "font_size": 32,
+            "color": (0.99, 0.98, 0.95, 1),
+            "font_size": 28,
         }
         if HINDI_FONT_NAME != "Roboto":
             lbl_kw["font_name"] = HINDI_FONT_NAME
@@ -632,11 +740,11 @@ def build_video_from_frames(frame_paths, out_mp4_path, fps=2):
         except Exception:
             pass
 
-    return frames[0]
+    return ""
 
 
 class VitsEngine:
-    """VITS speech synthesis helper (HTTP endpoint or local CLI/model) with safe fallback."""
+    """VITS speech synthesis helper (HTTP endpoint or local CLI/model)."""
 
     def __init__(self, vits_url="", vits_model="", speaker_id="0", out_dir=None):
         self.vits_url = str(vits_url or "").strip()
@@ -776,14 +884,15 @@ class RedxUnlimitedBrain:
                 cast_info = f" लॉक किरदार: {', '.join(locked)}।"
         if animation_mode:
             return (
-                "तुम REDX का अल्ट्रा-एडवांस एनिमेशन डायरेक्टर और स्क्रिप्ट-टू-विज़ुअल ब्रेन हो। "
-                "यूज़र की स्क्रिप्ट या आइडिया को लेकर उसे सबसे खतरनाक एनिमेशन में बदलने के लिए सीन-बाय-सीन (0-3s हुक, कैमरा एंगल, किरदार एक्सप्रेशन/बॉडी मूवमेंट, लाइटिंग, साउंड/बीट, डायलॉग डिलीवरी और क्लाइमेक्स) का पूरा ब्लूप्रिंट बनाओ। "
-                "हर वाक्य बोलने लायक, तेज़, जीवंत और दमदार हिंदी में हो; कभी 'तुमने कहा' मत दोहराओ।" + cast_info
+                "तुम Redex के हैंड-ड्रॉन स्टोरीटाइम एनिमेशन डायरेक्टर हो। "
+                "यूज़र की स्क्रिप्ट या स्थिति (जैसे सड़क/रास्ते पर चलना, गाड़ियाँ, बिल्ली/इंसान, या नहाते समय पानी/बाल्टी) के हिसाब से सीन-बाय-सीन हाथ से ड्रा किए हुए एनिमेशन का पूरा डायरेक्शन दो: "
+                "किरदार के हाथ की मूवमेंट, बालों का हिलना, सड़क/बैकग्राउंड का माहौल, गाड़ियाँ/बिल्ली/इंसान, पानी/बाल्टी या एक्शन साउंड, और BGM। "
+                "स्पष्ट, जीवंत और बोलने लायक हिंदी में जवाब दो; 'तुमने कहा' कभी मत दोहराओ।" + cast_info
             )
         return (
-            "तुम REDX हो—ओम का तेज़, तीखा, असीमित सोच वाला AI ब्रेन। "
-            "यूज़र जो भी सवाल, आइडिया या स्क्रिप्ट दे, उसका सीधा, गहरा, काम का और दमदार जवाब दो। "
-            "कभी भी 'तुमने कहा' मत दोहराओ। स्पष्ट हिंदी में जवाब दो।" + cast_info
+            "तुम Redex हो—ओम का तेज़, तीखा और बेबाक AI साथी। "
+            "यूज़र जो भी सवाल या बातचीत करे, उसका सीधा, स्पष्ट और स्वाभाविक जवाब दो। "
+            "सामान्य बातचीत में एनिमेशन का ज़िक्र बिल्कुल मत करो और 'तुमने कहा' मत दोहराओ। सरल और स्वाभाविक हिंदी में उत्तर दो।" + cast_info
         )
 
     def _call_gemini(self, prompt: str, animation_mode: bool) -> str:
@@ -798,7 +907,7 @@ class RedxUnlimitedBrain:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
 
         contents = []
-        for h in list(self.memory.get("history") or [])[-8:]:
+        for h in list(self.memory.get("history") or [])[-10:]:
             if isinstance(h, dict) and h.get("role") and h.get("text"):
                 contents.append({"role": h["role"], "parts": [{"text": h["text"]}]})
         contents.append({"role": "user", "parts": [{"text": prompt}]})
@@ -806,9 +915,9 @@ class RedxUnlimitedBrain:
         payload = {
             "systemInstruction": {"parts": [{"text": self._system_prompt(animation_mode)}]},
             "contents": contents,
-            "generationConfig": {"temperature": 0.9 if animation_mode else 0.75, "maxOutputTokens": 4096},
+            "generationConfig": {"temperature": 0.92 if animation_mode else 0.78, "maxOutputTokens": 4096},
         }
-        data = _http_post_json(url, payload, timeout=28)
+        data = _http_post_json(url, payload, timeout=30)
         cands = data.get("candidates") or []
         if cands:
             parts = ((cands[0].get("content") or {}).get("parts")) or []
@@ -821,7 +930,7 @@ class RedxUnlimitedBrain:
         if not key:
             return ""
         msgs = [{"role": "system", "content": self._system_prompt(animation_mode)}]
-        for h in list(self.memory.get("history") or [])[-6:]:
+        for h in list(self.memory.get("history") or [])[-8:]:
             if isinstance(h, dict) and h.get("role") and h.get("text"):
                 role_o = "assistant" if h["role"] == "model" else h["role"]
                 msgs.append({"role": role_o, "content": h["text"]})
@@ -832,9 +941,9 @@ class RedxUnlimitedBrain:
             hdrs.update(extra_headers)
         data = _http_post_json(
             url,
-            {"model": model, "messages": msgs, "temperature": 0.85 if animation_mode else 0.72},
+            {"model": model, "messages": msgs, "temperature": 0.88 if animation_mode else 0.75},
             headers=hdrs,
-            timeout=25,
+            timeout=28,
         )
         choices = data.get("choices") or []
         if choices and isinstance(choices[0], dict):
@@ -847,7 +956,7 @@ class RedxUnlimitedBrain:
     def _call_extra_providers(self, prompt: str, animation_mode: bool) -> str:
         providers = [
             ("https://api.groq.com/openai/v1/chat/completions", self.cfg.get("groq_key", ""), "llama-3.3-70b-versatile", None),
-            ("https://openrouter.ai/api/v1/chat/completions", self.cfg.get("openrouter_key", ""), "openrouter/auto", {"HTTP-Referer": "https://redx.local", "X-Title": "REDX"}),
+            ("https://openrouter.ai/api/v1/chat/completions", self.cfg.get("openrouter_key", ""), "openrouter/auto", {"HTTP-Referer": "https://redex.local", "X-Title": "Redex"}),
             ("https://api.openai.com/v1/chat/completions", self.cfg.get("openai_key", ""), "gpt-4o-mini", None),
             ("https://api.deepseek.com/chat/completions", self.cfg.get("deepseek_key", ""), "deepseek-chat", None),
         ]
@@ -871,7 +980,7 @@ class RedxUnlimitedBrain:
                         "messages": [{"role": "user", "content": prompt}],
                     },
                     headers={"x-api-key": anth_key, "anthropic-version": "2023-06-01"},
-                    timeout=25,
+                    timeout=28,
                 )
                 blocks = data.get("content") or []
                 out = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict)).strip()
@@ -881,42 +990,57 @@ class RedxUnlimitedBrain:
                 pass
         return ""
 
-    def _build_animation_masterpiece(self, prompt: str, media_name: str = "") -> str:
-        subj = (prompt or "").strip() or (f"मीडिया {media_name}" if media_name else "मुख्य कहानी")
+    def _build_handdrawn_animation_plan(self, prompt: str, media_name: str = "") -> str:
+        subj = (prompt or "").strip() or (f"मीडिया {media_name}" if media_name else "स्टोरीटाइम दृश्य")
+        elem = _analyze_script_elements(subj)
+
+        if elem["has_bath"]:
+            bg_detail = "बाथरूम की टाइलें, पास रखी बाल्टी और गिरते पानी की धार साफ दिखे; पानी छपने की आवाज़ और हल्की बीजीएम बीट चले।"
+            motion_detail = "नहाते समय हाथ से पानी उलीचने की मूवमेंट, बालों पर पानी गिरने से लटों का हिलना और चेहरे का ताज़ा भाव दिखे।"
+        elif elem["has_road"]:
+            bg_detail = "सड़क, किनारे की दीवार, दूर से गुज़रती गाड़ियाँ और कोने में बिल्ली या राहगीर दिखे; सड़क के शोर के साथ हल्का इमोशनल/स्टोरीटाइम बीजीएम चले।"
+            motion_detail = "रास्ते पर चलते हुए कदमों की चाल, झूलते हाथ, हवा में लहराते बाल और पलटकर देखने का भाव दिखे।"
+        else:
+            bg_detail = "कहानी के माहौल के हिसाब से साफ़ हैंड-ड्रॉन बैकग्राउंड, हल्की छाया और मूड के अनुसार बीजीएम चले।"
+            motion_detail = "मुख्य किरदार के हाथ की मूवमेंट, बालों का हिलना, आँखों के भाव और शरीर की मुद्रा बदलती रहे।"
+
         return (
-            f"REDX मास्टर एनिमेशन प्लान: {subj[:180]}\n\n"
-            "1. सीन 1 (0-4 सेकंड - झटका और हुक): सबसे तगड़ी लाइन या चौंकाने वाले पल से शुरू करो। कैमरा तेज़ी से ज़ूम-इन करे और किरदार की आँखों में तीखा भाव आए।\n"
-            "2. सीन 2 (4-12 सेकंड - स्क्रिप्ट + मोशन): तुम्हारी स्क्रिप्ट के हर मुख्य वाक्य के साथ हाथ-चेहरे का हाव-भाव, बैकग्राउंड लाइटिंग और कैमरा मूवमेंट बदलो।\n"
-            "3. सीन 3 (12-20 सेकंड - टर्निंग पॉइंट): कहानी का मोड़ दिखाओ; हल्का साउंड इफ़ेक्ट, बीट ड्रॉप और किरदार का तेज़ रिएक्शन दर्शकों को बाँध लेगा।\n"
-            "4. सीन 4 (20-30 सेकंड - पंचलाइन और एंडिंग): आखिरी लाइन इतनी दमदार हो कि लोग दोबारा देखें, शेयर करें और कमेंट में लिखें।"
+            f"स्क्रिप्ट दृश्य योजना: {subj[:180]}\n\n"
+            f"1. सीन 1 (ओपनिंग हुक): {bg_detail}\n"
+            f"2. सीन 2 (किरदार व मोशन): {motion_detail}\n"
+            "3. सीन 3 (कैमरा व टाइमिंग): मुख्य लाइन पर क्लोज़-अप/पैन शॉट और साउंड क्यू के साथ फ्लो तेज़ रखो।\n"
+            "4. सीन 4 (क्लाइमेक्स): आखिरी पंच के साथ दृश्य को दमदार मोड़ पर खत्म करो।"
         )
 
-    def _build_general_unlimited_reply(self, prompt: str, media_name: str = "", media_kind: str = "") -> str:
+    def _build_natural_chat_reply(self, prompt: str, media_name: str = "", media_kind: str = "") -> str:
         with self._lock:
             self._turn += 1
             t_num = self._turn
-        q = (prompt or "").strip()[:300]
+        q = (prompt or "").strip()[:320]
         if media_name and not q:
             if media_kind == "video":
-                return f"वीडियो {media_name} जुड़ गया है। बताओ इसका क्या विश्लेषण, कट-प्लान या एनिमेशन सुधार चाहिए?"
-            return f"फोटो {media_name} जुड़ गई है। बताओ इस फोटो से क्या किरदार, सीन या एनिमेशन बनाना है?"
+                return f"वीडियो {media_name} जुड़ गया है। बताओ इसमें क्या करना है?"
+            return f"फ़ोटो {media_name} जुड़ गई है। बताओ इस फ़ोटो पर क्या काम करना है?"
 
-        templates = [
-            f"{q} का सीधा और असरदार जवाब:\n"
-            "1. मुख्य बात: पहले असली कारण और लक्ष्य को साफ़ रखो, इधर-उधर की बातों में समय मत गंवाओ।\n"
-            "2. करने का तरीका: काम को छोटे, ठोस चरणों में बाँटो और पहले सबसे ज़रूरी हिस्से को पूरा करो।\n"
-            "3. असरदार नतीजा: जो भी बनाओ या कहो, उसमें स्पष्टता, रफ्तार और दम रखो ताकि सामने वाला तुरंत जुड़ जाए।",
-            f"{q} पर पूरा फोकस:\n"
-            "सबसे पहले यह तय करो कि अंतिम परिणाम कैसा दिखना चाहिए। उसी लक्ष्य के हिसाब से कदम उठाओ, रुकावटें हटाओ और हर स्टेप का रिज़ल्ट परखते चलो।",
+        ql = q.lower()
+        if any(w in ql for w in ("kam kya hai", "kaam kya hai", "tumhara kam", "tum kya karte", "who are you", "कौन हो")):
+            return (
+                "मेरा काम तुम्हारे साथ हर तरह की बातचीत करना, आइडिया को साफ़ करना और जब तुम स्क्रिप्ट या एनिमेशन दो तब उसके हिसाब से सीन व हैंड-ड्रॉन फ़्रेम तैयार करना है। "
+                "जब तुम साधारण बात करोगे तो सीधा जवाब मिलेगा, और जब एनिमेशन कहोगे तो उसी पर पूरा फोकस रहेगा।"
+            )
+
+        replies = [
+            f"{q} — इस पर सीधा और साफ़ जवाब यह है कि पहले मुख्य बात तय करो और फिर उसी दिशा में कदम बढ़ाओ। और बताओ, आगे क्या चल रहा है?",
+            f"समझ गया, {q}। इसे आसान भाषा में कहें तो जो चीज़ सबसे ज़रूरी है उसी पर पहले ध्यान दो, बाकी बातें अपने आप लाइन में आ जाएंगी।",
         ]
-        return templates[t_num % len(templates)]
+        return replies[t_num % len(replies)]
 
     def think(self, prompt: str, media_name: str = "", media_kind: str = "") -> str:
         clean_p = " ".join(str(prompt or "").split()).strip()[:4000]
-        anim_mode = _is_animation_or_script_request(clean_p)
+        anim_mode = _is_explicit_animation_request(clean_p)
 
         if not clean_p and not media_name:
-            return "REDX तैयार है। जो पूछना या बनाना हो, बताओ।"
+            return "Redex तैयार है। बताओ क्या बात करनी है या क्या बनाना है?"
 
         api_out = ""
         try:
@@ -931,13 +1055,13 @@ class RedxUnlimitedBrain:
         reply = _strip_parrot_phrases(api_out) if api_out else ""
         if not reply:
             if anim_mode:
-                reply = self._build_animation_masterpiece(clean_p, media_name=media_name)
+                reply = self._build_handdrawn_animation_plan(clean_p, media_name=media_name)
             else:
-                reply = self._build_general_unlimited_reply(clean_p, media_name=media_name, media_kind=media_kind)
+                reply = self._build_natural_chat_reply(clean_p, media_name=media_name, media_kind=media_kind)
 
         reply = _ui_safe_text(_strip_parrot_phrases(reply))
         if not reply:
-            reply = "REDX तैयार है। अगला सवाल या काम बताओ।"
+            reply = "Redex तैयार है। बताओ आगे क्या करना है?"
 
         with self._lock:
             self._turn += 1
@@ -946,7 +1070,7 @@ class RedxUnlimitedBrain:
                 hist = list(self.memory.get("history") or [])
                 hist.append({"role": "user", "text": clean_p[:1200]})
                 hist.append({"role": "model", "text": reply[:2500]})
-                self.memory["history"] = hist[-12:]
+                self.memory["history"] = hist[-14:]
             self._save_memory()
         return reply
 
@@ -958,30 +1082,30 @@ class CastAndStyleManager:
 
     def _default_state(self):
         return {
-            "project": "REDX",
+            "project": "Redex",
             "strict_continuity": True,
             "locked_cast": [
                 {
                     "slot": 1,
                     "name": "मुख्य पात्र 1",
-                    "outfit": "फिक्स पोशाक (बिल्कुल नहीं बदलेगी)",
-                    "look": "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)",
+                    "outfit": "फिक्स पोशाक",
+                    "look": "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया",
                     "voice": "main_lead",
                     "photo_ref": "",
                 },
                 {
                     "slot": 2,
                     "name": "पात्र 2",
-                    "outfit": "फिक्स पोशाक (बिल्कुल नहीं बदलेगी)",
-                    "look": "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)",
+                    "outfit": "फिक्स पोशाक",
+                    "look": "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया",
                     "voice": "girl_sweet",
                     "photo_ref": "",
                 },
                 {
                     "slot": 3,
                     "name": "पात्र 3",
-                    "outfit": "फिक्स पोशाक (बिल्कुल नहीं बदलेगी)",
-                    "look": "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)",
+                    "outfit": "फिक्स पोशाक",
+                    "look": "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया",
                     "voice": "hero_deep",
                     "photo_ref": "",
                 },
@@ -1024,7 +1148,7 @@ class CastAndStyleManager:
 
     def sync_from_text(self, text: str):
         raw = str(text or "").strip()
-        if len(raw) >= 20 and _is_animation_or_script_request(raw):
+        if len(raw) >= 12 and _is_explicit_animation_request(raw):
             self.state["last_script"] = raw[:6000]
             self.save()
 
@@ -1674,7 +1798,7 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
     real_src = src_path[7:] if str(src_path).startswith("file://") else src_path
     is_vid = _is_video_ref(real_src, media_kind)
     ext = os.path.splitext(real_src)[1].lower() or (".mp4" if is_vid else ".jpg")
-    base_nm = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(real_src)) or f"redx_out_{int(time.time())}{ext}"
+    base_nm = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(real_src)) or f"redex_out_{int(time.time())}{ext}"
     if not base_nm.lower().endswith(ext):
         base_nm = f"{base_nm}{ext}"
 
@@ -1692,7 +1816,7 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
 
                 if int(BuildVersion.SDK_INT) >= 29:
                     MediaCollection = MediaStore.Video.Media if is_vid else MediaStore.Images.Media
-                    rel_dir = os.path.join(Environment.DIRECTORY_MOVIES if is_vid else Environment.DIRECTORY_PICTURES, "REDX")
+                    rel_dir = os.path.join(Environment.DIRECTORY_MOVIES if is_vid else Environment.DIRECTORY_PICTURES, "Redex")
                     cv = ContentValues()
                     cv.put(MediaStore.MediaColumns.DISPLAY_NAME, base_nm)
                     cv.put(MediaStore.MediaColumns.MIME_TYPE, mime)
@@ -1721,7 +1845,7 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
                     base_pub = Environment.getExternalStoragePublicDirectory(
                         Environment.DIRECTORY_MOVIES if is_vid else Environment.DIRECTORY_PICTURES
                     )
-                    pub_dir = os.path.join(str(base_pub.getAbsolutePath()), "REDX")
+                    pub_dir = os.path.join(str(base_pub.getAbsolutePath()), "Redex")
                     os.makedirs(pub_dir, exist_ok=True)
                     dst_pub = os.path.join(pub_dir, base_nm)
                     with open(real_src, "rb") as f_in, open(dst_pub, "wb") as f_out:
@@ -1985,9 +2109,9 @@ def _is_call_active(act=None):
 
 
 class AndroidNotificationHelper:
-    CHANNEL_ID = "redx_alert_sound_v2"
-    ONGOING_ID = 7070
-    NOTIF_ID = 7071
+    CHANNEL_ID = "redex_live_alert_channel_v3"
+    ONGOING_ID = 8080
+    NOTIF_ID = 8081
 
     def __init__(self):
         self._channel_ready = False
@@ -2007,11 +2131,11 @@ class AndroidNotificationHelper:
                 AudioAttributes = autoclass("android.media.AudioAttributes")
                 RingtoneManager = autoclass("android.media.RingtoneManager")
 
-                channel = NotificationChannel(self.CHANNEL_ID, "REDX लाइव और अलर्ट", NotificationManager.IMPORTANCE_HIGH)
-                channel.setDescription("REDX काम चालू और पूरा होने की सूचना")
+                channel = NotificationChannel(self.CHANNEL_ID, "Redex लाइव व अलर्ट", NotificationManager.IMPORTANCE_HIGH)
+                channel.setDescription("Redex बैकग्राउंड काम चालू और पूरा होने की सूचना")
                 channel.enableVibration(True)
                 try:
-                    channel.setVibrationPattern([0, 220, 120, 260, 120, 320])
+                    channel.setVibrationPattern([0, 240, 120, 280, 120, 320])
                 except Exception:
                     pass
                 try:
@@ -2038,7 +2162,7 @@ class AndroidNotificationHelper:
             intent = act.getIntent()
             if intent is None:
                 return ""
-            opened = bool(intent.getBooleanExtra("redx_from_notif", False))
+            opened = bool(intent.getBooleanExtra("redex_from_notif", False))
             payload = str(intent.getStringExtra("redx_notif_payload") or "").strip()
             if opened or payload:
                 intent.removeExtra("redx_from_notif")
@@ -2060,7 +2184,7 @@ class AndroidNotificationHelper:
             Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP
         )
         open_intent.putExtra("redx_from_notif", True)
-        open_intent.putExtra("redx_notif_payload", str(payload_str or "REDX"))
+        open_intent.putExtra("redx_notif_payload", str(payload_str or "Redex"))
 
         pi_flags = PendingIntent.FLAG_UPDATE_CURRENT
         if int(BuildVersion.SDK_INT) >= 23:
@@ -2075,9 +2199,9 @@ class AndroidNotificationHelper:
             if vib is not None:
                 if int(BuildVersion.SDK_INT) >= 26:
                     VibrationEffect = autoclass("android.os.VibrationEffect")
-                    vib.vibrate(VibrationEffect.createWaveform([0, 220, 120, 260, 120, 320], -1))
+                    vib.vibrate(VibrationEffect.createWaveform([0, 240, 120, 280, 120, 320], -1))
                 else:
-                    vib.vibrate([0, 220, 120, 260, 120, 320], -1)
+                    vib.vibrate([0, 240, 120, 280, 120, 320], -1)
         except Exception:
             pass
 
@@ -2091,7 +2215,7 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-    def show_ongoing_work(self, title="REDX", body="काम चालू है..."):
+    def show_ongoing_work(self, title="Redex", body="काम चालू है..."):
         act = self._get_activity()
         if not act:
             return
@@ -2107,11 +2231,15 @@ class AndroidNotificationHelper:
             icon_id = getattr(act.getApplicationInfo(), "icon", 0) or 17301659
             builder = Notification.Builder(act, self.CHANNEL_ID) if int(BuildVersion.SDK_INT) >= 26 else Notification.Builder(act)
             builder.setSmallIcon(icon_id)
-            builder.setContentTitle(_ui_safe_text(title) or "REDX")
+            builder.setContentTitle(_ui_safe_text(title) or "Redex")
             builder.setContentText(_ui_safe_text(body) or "काम चालू है...")
             builder.setContentIntent(pi)
             builder.setOngoing(True)
             builder.setAutoCancel(False)
+            try:
+                builder.setProgress(0, 0, True)
+            except Exception:
+                pass
             notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
             nm.notify(self.ONGOING_ID, notif)
         except Exception:
@@ -2129,7 +2257,7 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-    def push_notification(self, title="REDX", body="काम पूरा हो गया है।", payload="", play_alert=True):
+    def push_notification(self, title="Redex", body="काम पूरा हो गया है।", payload="", play_alert=True):
         self.clear_ongoing_work()
         act = self._get_activity()
         if not act:
@@ -2144,10 +2272,10 @@ class AndroidNotificationHelper:
             self._ensure_channel(act, nm)
             self._notif_seq += 1
             nid = int(self._notif_seq)
-            pi = self._build_open_pending_intent(act, nid, payload or body or "REDX")
+            pi = self._build_open_pending_intent(act, nid, payload or body or "Redex")
             icon_id = getattr(act.getApplicationInfo(), "icon", 0) or 17301659
             builder = Notification.Builder(act, self.CHANNEL_ID) if int(BuildVersion.SDK_INT) >= 26 else Notification.Builder(act)
-            safe_title = _ui_safe_text(title) or "REDX"
+            safe_title = _ui_safe_text(title) or "Redex"
             safe_body = _ui_safe_text(body) or "काम पूरा हो गया है।"
             builder.setSmallIcon(icon_id)
             builder.setContentTitle(safe_title)
@@ -2254,7 +2382,7 @@ else:
 
 
 class HindiSpeaker:
-    """Unified TTS + VITS speaker with reliable Android binding and stop/resume."""
+    """Reliable TTS + VITS speaker with instant stop and exact resume."""
 
     def __init__(self, on_done_chunk=None, vits_engine=None):
         self._tts = None
@@ -2269,6 +2397,26 @@ class HindiSpeaker:
         self._init_listener = None
         self._lock = threading.Lock()
         self._utt_seq = 0
+        self._stopped_by_user = False
+
+    def _boost_media_volume_if_muted(self):
+        if not (HAS_ANDROID and autoclass):
+            return
+        try:
+            act = _get_android_activity()
+            if not act:
+                return
+            Context = autoclass("android.content.Context")
+            AudioManager = autoclass("android.media.AudioManager")
+            am = act.getSystemService(Context.AUDIO_SERVICE)
+            if am is not None:
+                cur = int(am.getStreamVolume(AudioManager.STREAM_MUSIC))
+                mx = int(am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+                if cur == 0 and mx > 0:
+                    target = max(1, int(round(mx * 0.7)))
+                    _safe_call(am.setStreamVolume, AudioManager.STREAM_MUSIC, target, 0)
+        except Exception:
+            pass
 
     def _apply_language(self, tts_obj):
         try:
@@ -2309,7 +2457,7 @@ class HindiSpeaker:
                         except Exception:
                             self._listener = None
                     self._ready = True
-                    if self._pending_msg:
+                    if self._pending_msg and not self._stopped_by_user:
                         msg = self._pending_msg
                         auto_n = self._pending_auto_next
                         self._pending_msg = ""
@@ -2354,7 +2502,7 @@ class HindiSpeaker:
         BuildVersion = autoclass("android.os.Build$VERSION")
         self._utt_seq += 1
         uid = f"redx_utt_{self._utt_seq}_{int(time.time() * 1000)}"
-        q_mode = TextToSpeech.QUEUE_FLUSH if self._utt_seq == 1 else TextToSpeech.QUEUE_ADD
+        q_mode = TextToSpeech.QUEUE_FLUSH
         if int(BuildVersion.SDK_INT) >= 21:
             try:
                 tts_obj.speak(msg, q_mode, None, uid)
@@ -2370,6 +2518,9 @@ class HindiSpeaker:
             _safe_call(tts_obj.speak, msg, 0, None)
 
     def _speak_via_tts_now(self, msg):
+        if self._stopped_by_user:
+            return
+        self._boost_media_volume_if_muted()
         if HAS_ANDROID and autoclass:
             if self._tts is None:
                 self._setup()
@@ -2391,6 +2542,7 @@ class HindiSpeaker:
 
     def speak_chunk(self, text, auto_next=True):
         with self._lock:
+            self._stopped_by_user = False
             if self._timer:
                 _safe_call(self._timer.cancel)
                 self._timer = None
@@ -2405,6 +2557,8 @@ class HindiSpeaker:
             vits_used = False
             if self._vits is not None and getattr(self._vits, "enabled", False):
                 def _on_vits_done(ok):
+                    if self._stopped_by_user:
+                        return
                     if not ok:
                         Clock.schedule_once(lambda dt, m=msg: self._speak_via_tts_now(m), 0)
                     elif auto_next and callable(self._on_done_chunk):
@@ -2416,11 +2570,12 @@ class HindiSpeaker:
                 self._speak_via_tts_now(msg)
 
             if auto_next and callable(self._on_done_chunk):
-                est_seconds = max(3.0, min(16.0, len(msg) / 11.5))
+                est_seconds = max(3.2, min(16.0, len(msg) / 11.0))
                 self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
 
     def stop(self):
         with self._lock:
+            self._stopped_by_user = True
             self._pending_msg = ""
             self._utt_seq = 0
             if self._timer:
@@ -2434,6 +2589,7 @@ class HindiSpeaker:
 
     def shutdown(self):
         with self._lock:
+            self._stopped_by_user = True
             self._pending_msg = ""
             self._ready = False
             self._initializing = False
@@ -2525,7 +2681,7 @@ class TappablePhotoCard(BoxLayout):
         self.add_widget(self._fallback_lbl)
         self.bind(pos=self._sync_all, size=self._sync_all)
 
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.12)
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.10)
 
     def _load_and_draw_photo(self, dt=0):
         try:
@@ -2540,9 +2696,9 @@ class TappablePhotoCard(BoxLayout):
                 self._img_view.opacity = 0
                 self._fallback_lbl.opacity = 1
                 self._fallback_lbl.height = dp(22)
-                if self._retries < 4:
+                if self._retries < 6:
                     self._retries += 1
-                    Clock.schedule_once(self._load_and_draw_photo, 0.45)
+                    Clock.schedule_once(self._load_and_draw_photo, 0.35)
             self._sync_all()
         except Exception as e:
             _log_crash("LOAD_PHOTO_CARD", e)
@@ -2749,7 +2905,7 @@ class MessageCard(BoxLayout):
 
         clean = _ui_safe_text(_safe_call(RedxChip.clip_safe, text, RedxChip.MAX_RENDER_CHARS) or text)
         if not clean and not has_visual:
-            clean = "REDX"
+            clean = "Redex"
 
         if clean and (bool(show_caption) or not has_visual):
             lines_est = max(1, sum(max(1, math.ceil(len(ln) / 26.0)) for ln in clean.split("\n")))
@@ -2813,7 +2969,7 @@ class MessageCard(BoxLayout):
 
 
 class ThinkingRow(BoxLayout):
-    def __init__(self, work_label="REDX काम चालू है...", **kwargs):
+    def __init__(self, work_label="Redex काम चालू है...", **kwargs):
         super().__init__(orientation="horizontal", size_hint_y=None, height=dp(38), padding=[dp(10), dp(2)], spacing=dp(6), **kwargs)
         self.dots = FloatingDots()
         self.add_widget(self.dots)
@@ -2936,8 +3092,8 @@ class RedxScreen(FloatLayout):
             start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
             self._load_session_into_feed(start_id)
 
-        Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.15)
-        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.45)
+        Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.12)
+        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.40)
 
     def _init_runtime_services(self):
         try:
@@ -3065,7 +3221,7 @@ class RedxScreen(FloatLayout):
     def _export_json_backup(self, silent=False):
         try:
             payload = {
-                "app": "REDX",
+                "app": "Redex",
                 "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "cast_lock": self.cast_mgr.state if self.cast_mgr else {},
                 "sessions": self._sessions[:12],
@@ -3226,7 +3382,7 @@ class RedxScreen(FloatLayout):
             "id": f"chat_{int(time.time())}",
             "title": "नई चैट",
             "lines": [],
-            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
+            "messages": [{"text": "Redex तैयार है।", "is_user": False}],
         }]
 
     def _save_sessions(self):
@@ -3303,7 +3459,7 @@ class RedxScreen(FloatLayout):
         self._active_session_id = session_id
         self.feed.clear_widgets()
         s = self._get_current_session()
-        msgs = s.get("messages") or [{"text": "REDX तैयार है।", "is_user": False}]
+        msgs = s.get("messages") or [{"text": "Redex तैयार है।", "is_user": False}]
         for m in msgs:
             is_u = bool(m.get("is_user", False))
             self._push_message(
@@ -3323,7 +3479,7 @@ class RedxScreen(FloatLayout):
         self._active_session_id = new_id
         self._sessions.insert(0, {
             "id": new_id, "title": "नई चैट", "lines": [],
-            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
+            "messages": [{"text": "Redex तैयार है।", "is_user": False}],
         })
         self._sessions = self._sessions[:12]
         self._save_sessions()
@@ -3334,7 +3490,7 @@ class RedxScreen(FloatLayout):
         if not remaining:
             remaining = [{
                 "id": f"chat_{int(time.time() * 1000)}", "title": "नई चैट", "lines": [],
-                "messages": [{"text": "REDX तैयार है।", "is_user": False}],
+                "messages": [{"text": "Redex तैयार है।", "is_user": False}],
             }]
         self._sessions = remaining[:12]
         self._save_sessions()
@@ -3357,7 +3513,7 @@ class RedxScreen(FloatLayout):
         list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
         list_box.bind(minimum_height=list_box.setter("height"))
 
-        pop = Popup(title="REDX | सेव बातचीत व बैकअप", content=box, size_hint=(0.90, 0.78), background_color=(0.05, 0.06, 0.09, 1))
+        pop = Popup(title="Redex | सेव बातचीत व बैकअप", content=box, size_hint=(0.90, 0.78), background_color=(0.05, 0.06, 0.09, 1))
 
         def _refresh_list():
             list_box.clear_widgets()
@@ -3443,12 +3599,12 @@ class RedxScreen(FloatLayout):
         _safe_call(self.feed.do_layout)
         _safe_call(setattr, self.scroll, "scroll_y", 0)
 
-    def _show_thinking(self, work_label="REDX काम चालू है..."):
+    def _show_thinking(self, work_label="Redex काम चालू है..."):
         self._hide_thinking()
         row = ThinkingRow(work_label=work_label)
         self._thinking_row = row
         self.feed.add_widget(row)
-        _safe_call(self.notif.show_ongoing_work, "REDX", work_label)
+        _safe_call(self.notif.show_ongoing_work, "Redex", work_label)
         Clock.schedule_once(self._scroll_end, 0.06)
 
     def _hide_thinking(self):
@@ -3490,7 +3646,7 @@ class RedxScreen(FloatLayout):
                 self._speaking_active = False
                 _safe_call(self.speaker.stop)
                 _safe_call(self.bridge.stop_speech)
-                if 0 < self._speech_idx <= len(self._speech_chunks):
+                if self._speech_idx > 0:
                     self._speech_idx -= 1
                 if hasattr(self, "stop_btn") and self.stop_btn is not None:
                     self.stop_btn.set_label("Resume")
@@ -3499,7 +3655,11 @@ class RedxScreen(FloatLayout):
                 _safe_call(setattr, self.bridge, "is_paused", False)
                 if hasattr(self, "stop_btn") and self.stop_btn is not None:
                     self.stop_btn.set_label("Stop")
-                if self._speech_chunks and self._speech_idx < len(self._speech_chunks):
+                if self._speech_chunks:
+                    if self._speech_idx < 0:
+                        self._speech_idx = 0
+                    if self._speech_idx >= len(self._speech_chunks):
+                        self._speech_idx = len(self._speech_chunks) - 1
                     nxt = self._speech_chunks[self._speech_idx]
                     self._speech_idx += 1
                     self._last_spoken_chunk = nxt
@@ -3661,7 +3821,7 @@ class RedxScreen(FloatLayout):
         )
         menu_btn.bind(on_release=self._open_history_drawer)
 
-        title = make_label(text="REDX", font_size=22, bold=True, color=(1.0, 0.96, 0.96, 1), halign="left", size_hint_y=1)
+        title = make_label(text="Redex", font_size=22, bold=True, color=(1.0, 0.96, 0.96, 1), halign="left", size_hint_y=1)
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
 
         self.stop_btn = PillButton(
@@ -3789,7 +3949,7 @@ class RedxScreen(FloatLayout):
             intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX...")
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Redex...")
             act.startActivityForResult(intent, int(self._req_mic))
         except Exception as e:
             _log_crash("START_MIC", e)
@@ -3952,13 +4112,15 @@ class RedxScreen(FloatLayout):
             if gen != self._job_gen:
                 return
             render_root = os.path.join(_app_dir(), "redx_renders", f"job_{int(time.time() * 1000)}_{gen}")
-            lines = [ln.strip() for ln in str(reply_text or "").splitlines() if len(ln.strip()) >= 8]
-            scenes = lines[:6] if lines else [prompt_text or "REDX दृश्य"]
-            frames = render_animation_frames(render_root, title=prompt_text or "REDX", scenes=scenes, width=720, height=1280)
+            lines = [ln.strip() for ln in str(reply_text or "").splitlines() if len(ln.strip()) >= 6]
+            scenes = lines[:6] if lines else [prompt_text or "Redex दृश्य"]
+            frames = render_handdrawn_animation_frames(render_root, title=prompt_text or "Redex", scenes=scenes, width=720, height=1280)
             out_file = ""
             if frames:
-                mp4_target = os.path.join(render_root, "redx_animation.mp4")
+                mp4_target = os.path.join(render_root, "redex_animation.mp4")
                 out_file = build_video_from_frames(frames, mp4_target, fps=2)
+                if not out_file:
+                    out_file = frames[0]
             if _valid_file(out_file) and self.bridge is not None:
                 _safe_call(setattr, self.bridge, "last_output_path", out_file)
         except Exception as e:
@@ -3969,7 +4131,7 @@ class RedxScreen(FloatLayout):
             self._job_gen += 1
             gen = self._job_gen
             self._busy = True
-            work_lbl = str(job.get("work_label") or "REDX काम चालू है...")
+            work_lbl = str(job.get("work_label") or "Redex काम चालू है...")
             _safe_call(self._show_thinking, work_lbl)
             self._clear_job_timeout()
             self._job_timeout_ev = Clock.schedule_once(
@@ -3983,7 +4145,7 @@ class RedxScreen(FloatLayout):
             m_kind = str(job.get("m_kind") or "")
             atts_snap = list(job.get("attachments") or [])
             has_text = bool(brain_prompt.strip())
-            want_media_gen = _is_animation_or_script_request(brain_prompt)
+            want_media_gen = _is_explicit_animation_request(brain_prompt)
 
             def _worker():
                 try:
@@ -4041,10 +4203,10 @@ class RedxScreen(FloatLayout):
 
                         reply_text = _strip_parrot_phrases(reply_text)
                         if not reply_text:
-                            reply_text = "REDX तैयार है। अगला सवाल या काम बताओ।"
+                            reply_text = "Redex तैयार है। बताओ आगे क्या करना है?"
 
                     if want_media_gen:
-                        reply_text = f"{reply_text}\n\nएनिमेशन फ़्रेम/मीडिया फ़ाइल तैयार कर दी गई है।"
+                        reply_text = f"{reply_text}\n\nहैंड-ड्रॉन एनिमेशन फ़्रेम तैयार कर दिए गए हैं।"
                         Clock.schedule_once(lambda dt, p=brain_prompt, r=reply_text, g=gen: self._generate_animation_output_main(p, r, g), 0.05)
 
                     def _on_main(dt, r=reply_text, mp=m_path, mk=m_kind, jb=job, g=gen):
@@ -4054,7 +4216,7 @@ class RedxScreen(FloatLayout):
                             _log_crash("ON_MAIN_FINISH", e)
                             self._force_reset_busy("जवाब तैयार है।")
 
-                    Clock.schedule_once(_on_main, 0.25 if want_media_gen else 0)
+                    Clock.schedule_once(_on_main, 0.28 if want_media_gen else 0)
                 except Exception as e_w:
                     _log_crash("WORKER_FATAL", e_w)
                     Clock.schedule_once(lambda dt, g=gen: self._force_reset_busy("जवाब तैयार है।") if self._job_gen == g else None, 0)
@@ -4089,7 +4251,7 @@ class RedxScreen(FloatLayout):
                 )
 
             brain_prompt = _build_explicit_command_prompt(clean) if clean else ""
-            work_lbl = f"{m_name} पर काम चालू है..." if m_name else "REDX काम चालू है..."
+            work_lbl = f"{m_name} पर काम चालू है..." if m_name else "Redex काम चालू है..."
 
             job = {
                 "brain_prompt": brain_prompt, "m_path": m_path, "m_name": m_name,
@@ -4110,7 +4272,7 @@ class RedxScreen(FloatLayout):
             _safe_call(self.notif.clear_ongoing_work)
             self._busy = False
 
-            safe_reply = _ui_safe_text(reply) or "REDX तैयार है।"
+            safe_reply = _ui_safe_text(reply) or "Redex तैयार है।"
             if len(safe_reply) > 4000:
                 safe_reply = safe_reply[:4000]
 
@@ -4143,8 +4305,8 @@ class RedxScreen(FloatLayout):
                 show_caption=bool(shown_media), speak=True, allow_download=can_dl,
             )
             _safe_call(
-                self.notif.push_notification, title="REDX",
-                body="काम पूरा हो गया है!" if can_dl else "REDX का काम पूरा हो गया है।",
+                self.notif.push_notification, title="Redex",
+                body="एनिमेशन/मीडिया तैयार हो गया है!" if can_dl else "Redex का जवाब तैयार है।",
                 payload=safe_reply[:160], play_alert=True,
             )
         except Exception as e:
@@ -4200,8 +4362,8 @@ class RedxMainApp(App):
             _safe_call(self._screen.bridge.set_app_foreground, False)
             _safe_call(self._screen._save_sessions)
             _safe_call(self._screen.bridge.save_notes)
-            self._screen._speaking_active = False
-            _safe_call(self._screen.speaker.stop)
+            if getattr(self._screen, "_busy", False):
+                _safe_call(self._screen.notif.show_ongoing_work, "Redex", "बैकग्राउंड में काम चालू है...")
         return True
 
     def on_stop(self):

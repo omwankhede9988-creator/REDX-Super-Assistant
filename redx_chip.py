@@ -63,10 +63,15 @@ class RedxChip:
         s = cls.sanitize_text(raw_name or "")
         if not s:
             return ""
-        try:
-            s = unquote(s)
-        except Exception:
-            pass
+        for _ in range(2):
+            try:
+                decoded = unquote(s)
+                if decoded == s:
+                    break
+                s = decoded
+            except Exception:
+                break
+
         if s.startswith("content://") or s.startswith("file://"):
             tail = s.split("/")[-1].split("?")[0]
             tail = re.sub(r"^(?:primary|raw|document|image|video)%3[aA]", "", tail)
@@ -75,9 +80,11 @@ class RedxChip:
                 s = tail
         else:
             s = s.split("/")[-1].split("\\")[-1].split("?")[0]
+
         s = cls._MULTI_SPACE_RE.sub(" ", s).strip()
         try:
             cap = max(1, int(max_len))
         except Exception:
             cap = 120
-        return cls.clip_safe(s, cap)[:cap].strip()
+        clipped = cls.clip_safe(s, cap)
+        return clipped[:cap].strip()

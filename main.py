@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import threading
@@ -30,7 +31,7 @@ except Exception:
     A1RedixBrain = None
     VOICE_PROFILES = {
         "main_lead": {
-            "label": "मेन लीड वॉइस",
+            "label": "मेन लीड वॉइस (मक्खन व दमदार)",
             "language_code": "hi-IN",
             "voice_name": "hi-IN-Wavenet-D",
             "speaking_rate": 1.0,
@@ -48,16 +49,30 @@ try:
     from redx_chip import RedxChip
 except Exception:
     class RedxChip:
-        MAX_RENDER_CHARS = 3500
+        MAX_RENDER_CHARS = 16000
         MAX_INPUT_CHARS = 4000
 
-        @staticmethod
-        def clip_safe(val, limit=3500):
-            return str(val or "")[:limit]
+        @classmethod
+        def sanitize_text(cls, text, max_chars=None):
+            s = "" if text is None else str(text)
+            if max_chars is not None:
+                s = s[: max(1, int(max_chars))]
+            return re.sub(r"\n{3,}", "\n\n", s).strip()
 
-        @staticmethod
-        def clean_media_name(name):
-            return re.sub(r"[^A-Za-z0-9._-]", "_", str(name or ""))
+        @classmethod
+        def limit_input(cls, text):
+            return cls.sanitize_text(text, max_chars=cls.MAX_INPUT_CHARS)
+
+        @classmethod
+        def clip_safe(cls, text, max_chars=None):
+            limit = cls.MAX_RENDER_CHARS if max_chars is None else max(1, int(max_chars))
+            s = "" if text is None else str(text)
+            return s[:limit] if len(s) > limit else s
+
+        @classmethod
+        def clean_media_name(cls, raw_name, max_len=120):
+            s = re.sub(r"[^A-Za-z0-9._-]", "_", str(raw_name or "")).strip("_")
+            return s[: max(1, int(max_len))]
 
 try:
     from jnius import autoclass, PythonJavaClass, java_method
@@ -2698,7 +2713,6 @@ class RedxScreen(FloatLayout):
         self._pending_media.append(item_entry)
         self._refresh_attach_tray()
 
-        # भारी कैश/मेटाडेटा काम बैकग्राउंड थ्रेड में करें ताकि फ़ोटो चुनते ही UI क्रैश न हो
         def _bg_prepare(entry_ref=item_entry, v_ref=final_path, v_name=clean_n, v_kind=norm_kind):
             try:
                 mat_p, mat_sz = _materialize_media_to_cache(v_ref, kind=v_kind, display_name=v_name)

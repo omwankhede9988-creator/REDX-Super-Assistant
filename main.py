@@ -13,6 +13,7 @@ from urllib import request as urllib_request
 
 from kivy.app import App
 from kivy.clock import Clock
+from kivy.core.audio import SoundLoader
 from kivy.core.clipboard import Clipboard
 from kivy.core.image import Image as CoreImage
 from kivy.core.text import LabelBase
@@ -362,6 +363,10 @@ def _resolve_all_keys_config() -> dict:
         secret_files=("google_tts_key.txt", "tts_key.txt"),
     ) or gemini_key
 
+    vits_url = _pick("VITS_TTS_URL", "VITS_ENDPOINT", "REDX_VITS_URL", secret_files=("vits_url.txt",))
+    vits_model = _pick("VITS_MODEL_PATH", "VITS_MODEL", secret_files=("vits_model.txt",))
+    vits_speaker = _pick("VITS_SPEAKER", "VITS_SPEAKER_ID") or "0"
+
     openai_key = _pick("OPENAI_API_KEY", "OPENAI_KEY", secret_files=("openai_key.txt",))
     groq_key = _pick("GROQ_API_KEY", "GROQ_KEY", secret_files=("groq_key.txt",))
     openrouter_key = _pick("OPENROUTER_API_KEY", "OPENROUTER_KEY", secret_files=("openrouter_key.txt",))
@@ -380,6 +385,9 @@ def _resolve_all_keys_config() -> dict:
     return {
         "api_key": gemini_key,
         "tts_api_key": tts_key,
+        "vits_url": vits_url,
+        "vits_model": vits_model,
+        "vits_speaker": vits_speaker,
         "openai_key": openai_key,
         "groq_key": groq_key,
         "openrouter_key": openrouter_key,
@@ -537,7 +545,6 @@ elif ENGLISH_FONT_NAME == "RedxEnglish" and HINDI_FONT_NAME == "Roboto":
 
 
 def render_animation_frames(out_dir, title="REDX Scene", scenes=None, width=720, height=1280):
-    """हर सीन के लिए PNG फ़्रेम बनाता है और बनाई गई फ़ाइलों की सूची लौटाता है।"""
     os.makedirs(out_dir, exist_ok=True)
     scene_list = list(scenes or [])
     if not scene_list:
@@ -593,7 +600,6 @@ def render_animation_frames(out_dir, title="REDX Scene", scenes=None, width=720,
 
 
 def build_video_from_frames(frame_paths, out_mp4_path, fps=2):
-    """यदि ffmpeg उपलब्ध हो तो फ़्रेमों से MP4 बनाता है; न हो तो पहला फ़्रेम लौटाता है।"""
     frames = [p for p in (frame_paths or []) if os.path.isfile(p) and os.path.getsize(p) > 0]
     if not frames:
         return ""
@@ -623,6 +629,106 @@ def build_video_from_frames(frame_paths, out_mp4_path, fps=2):
     return frames[0]
 
 
+class VitsEngine:
+    """VITS speech synthesis helper (HTTP endpoint or local CLI/model) with safe fallback."""
+
+    def __init__(self, vits_url="", vits_model="", speaker_id="0", out_dir=None):
+        self.vits_url = str(vits_url or "").strip()
+        self.vits_model = str(vits_model or "").strip()
+        self.speaker_id = str(speaker_id or "0").strip()
+        self.out_dir = out_dir or os.path.join(_app_dir(), "vits_audio")
+        self._active_sound = None
+        self.enabled = bool(self.vits_url or self.vits_model)
+
+    def synthesize_to_file(self, text: str) -> str:
+        msg = " ".join(_ui_safe_text(text).split()).strip()[:800]
+        if not msg:
+            return ""
+        os.makedirs(self.out_dir, exist_ok=True)
+        out_wav = os.path.join(self.out_dir, f"vits_{int(time.time() * 1000)}_{random.randint(10, 99)}.wav")
+
+        if self.vits_url:
+            try:
+                req_headers = {"Content-Type": "application/json", "Accept": "audio/wav, application/json"}
+                payload = {"text": msg, "speaker_id": self.speaker_id, "lang": "hi"}
+                data_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                req = urllib_request.Request(url=self.vits_url, data=data_bytes, headers=req_headers, method="POST")
+                with urllib_request.urlopen(req, timeout=18, context=_SSL_CTX) as resp:
+                    raw = resp.read()
+                if raw and len(raw) > 256:
+                    if raw[:4] == b"RIFF" or raw[:4] == b"OggS" or raw[:3] == b"ID3":
+                        with open(out_wav, "wb") as f:
+                            f.write(raw)
+                        return out_wav
+            except Exception as e:
+                _log_crash("VITS_HTTP", e)
+
+        if self.vits_model and os.path.exists(self.vits_model):
+            for cmd_base in ("vits", "piper", "tts"):
+                bin_p = shutil.which(cmd_base)
+                if bin_p:
+                    try:
+                        proc = subprocess.run(
+                            [bin_p, "--model", self.vits_model, "--output_file", out_wav],
+                            input=msg.encode("utf-8"),
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=25,
+                        )
+                        if proc.returncode == 0 and os.path.isfile(out_wav) and os.path.getsize(out_wav) > 256:
+                            return out_wav
+                    except Exception as e:
+                        _log_crash("VITS_CLI", e)
+        return ""
+
+    def play_text(self, text: str, on_complete=None) -> bool:
+        if not self.enabled:
+            return False
+
+        def _bg():
+            wav_path = ""
+            try:
+                wav_path = self.synthesize_to_file(text)
+            except Exception as e:
+                _log_crash("VITS_BG", e)
+                wav_path = ""
+
+            def _start_play(dt):
+                if not wav_path or not os.path.isfile(wav_path):
+                    if callable(on_complete):
+                        on_complete(False)
+                    return
+                try:
+                    self.stop()
+                    snd = SoundLoader.load(wav_path)
+                    if snd is None:
+                        if callable(on_complete):
+                            on_complete(False)
+                        return
+                    self._active_sound = snd
+                    if callable(on_complete):
+                        snd.bind(on_stop=lambda inst: on_complete(True))
+                    snd.play()
+                except Exception as e2:
+                    _log_crash("VITS_PLAY", e2)
+                    if callable(on_complete):
+                        on_complete(False)
+
+            Clock.schedule_once(_start_play, 0)
+
+        threading.Thread(target=_bg, daemon=True).start()
+        return True
+
+    def stop(self):
+        try:
+            if self._active_sound is not None:
+                _safe_call(self._active_sound.stop)
+                _safe_call(self._active_sound.unload)
+                self._active_sound = None
+        except Exception:
+            pass
+
+
 class RedxUnlimitedBrain:
     def __init__(self, cfg: dict, cast_mgr=None):
         self.cfg = cfg or {}
@@ -630,6 +736,7 @@ class RedxUnlimitedBrain:
         self.memory_file = os.path.join(_app_dir(), "redx_unlimited_memory.json")
         self.memory = self._load_memory()
         self._turn = int(self.memory.get("turn_count", 0) or 0)
+        self._lock = threading.Lock()
 
     def _load_memory(self) -> dict:
         try:
@@ -772,7 +879,7 @@ class RedxUnlimitedBrain:
     def _build_animation_masterpiece(self, prompt: str, media_name: str = "") -> str:
         subj = (prompt or "").strip() or (f"मीडिया {media_name}" if media_name else "मुख्य कहानी")
         return (
-            f"REDX एनिमेशन डायरेक्शन: {subj}\n\n"
+            f"REDX एनिमेशन डायरेक्शन: {subj[:180]}\n\n"
             "1. ओपनिंग हुक (0-4 सेकंड): शुरू के 4 सेकंड में ही सबसे बड़ा सस्पेंस या भावनात्मक टकराव दिखाओ। धीमी शुरुआत बिल्कुल नहीं।\n"
             "2. विज़ुअल और कैमरा: वाइड एंगल से माहौल दिखाओ, फिर तेज़ पुश-इन और क्लोज-अप से किरदार की आँखों और भाव पर फोकस करो।\n"
             "3. किरदार और कंटिन्यूटी: किरदार के चेहरे, कपड़े, रंग और पोजीशन को हर शॉट में एक जैसा रखो; हर सीन में एक्सप्रेशन और बॉडी लैंग्वेज बदलती रहे।\n"
@@ -781,8 +888,10 @@ class RedxUnlimitedBrain:
         )
 
     def _build_general_unlimited_reply(self, prompt: str, media_name: str = "", media_kind: str = "") -> str:
-        self._turn += 1
-        q = (prompt or "").strip()
+        with self._lock:
+            self._turn += 1
+            t_num = self._turn
+        q = (prompt or "").strip()[:300]
         if media_name and not q:
             if media_kind == "video":
                 return f"वीडियो {media_name} जुड़ गया है। बताओ इसका क्या विश्लेषण, कट-प्लान या सुधार चाहिए?"
@@ -796,10 +905,10 @@ class RedxUnlimitedBrain:
             f"{q} पर पूरा फोकस:\n"
             "सबसे पहले यह तय करो कि अंतिम परिणाम कैसा दिखना चाहिए। उसी लक्ष्य के हिसाब से कदम उठाओ, रुकावटें हटाओ और हर स्टेप का रिज़ल्ट परखते चलो।",
         ]
-        return templates[self._turn % len(templates)]
+        return templates[t_num % len(templates)]
 
     def think(self, prompt: str, media_name: str = "", media_kind: str = "") -> str:
-        clean_p = " ".join(str(prompt or "").split()).strip()
+        clean_p = " ".join(str(prompt or "").split()).strip()[:4000]
         anim_mode = _is_animation_or_script_request(clean_p)
 
         if not clean_p and not media_name:
@@ -826,14 +935,15 @@ class RedxUnlimitedBrain:
         if not reply:
             reply = "REDX तैयार है। अगला सवाल या काम बताओ।"
 
-        self._turn += 1
-        self.memory["turn_count"] = self._turn
-        if clean_p:
-            hist = list(self.memory.get("history") or [])
-            hist.append({"role": "user", "text": clean_p[:1200]})
-            hist.append({"role": "model", "text": reply[:2500]})
-            self.memory["history"] = hist[-12:]
-        self._save_memory()
+        with self._lock:
+            self._turn += 1
+            self.memory["turn_count"] = self._turn
+            if clean_p:
+                hist = list(self.memory.get("history") or [])
+                hist.append({"role": "user", "text": clean_p[:1200]})
+                hist.append({"role": "model", "text": reply[:2500]})
+                self.memory["history"] = hist[-12:]
+            self._save_memory()
         return reply
 
 
@@ -2049,13 +2159,16 @@ else:
 
 
 class HindiSpeaker:
-    def __init__(self, on_done_chunk=None):
+    """Unified TTS + VITS speaker with non-crashing fallback."""
+
+    def __init__(self, on_done_chunk=None, vits_engine=None):
         self._tts = None
         self._ready = False
         self._initializing = False
         self._pending_msg = ""
         self._pending_auto_next = True
         self._on_done_chunk = on_done_chunk
+        self._vits = vits_engine
         self._timer = None
         self._listener = None
         self._init_listener = None
@@ -2063,12 +2176,15 @@ class HindiSpeaker:
         self._utt_seq = 0
 
     def _apply_language(self, tts_obj):
-        TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-        Locale = autoclass("java.util.Locale")
-        for loc in (Locale("hi", "IN"), Locale("hi"), Locale.getDefault(), Locale.US):
-            res = _safe_call(tts_obj.setLanguage, loc)
-            if res not in (None, TextToSpeech.LANG_MISSING_DATA, TextToSpeech.LANG_NOT_SUPPORTED):
-                return True
+        try:
+            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+            Locale = autoclass("java.util.Locale")
+            for loc in (Locale("hi", "IN"), Locale("hi"), Locale.getDefault(), Locale.US):
+                res = _safe_call(tts_obj.setLanguage, loc)
+                if res not in (None, TextToSpeech.LANG_MISSING_DATA, TextToSpeech.LANG_NOT_SUPPORTED):
+                    return True
+        except Exception as e:
+            _log_crash("TTS_SET_LANG", e)
         return False
 
     def _on_tts_ready(self, status):
@@ -2083,7 +2199,7 @@ class HindiSpeaker:
                     if _TtsUtteranceListener is not None and callable(self._on_done_chunk):
                         try:
                             self._listener = _TtsUtteranceListener(self._on_done_chunk)
-                            self._tts.setOnUtteranceProgressListener(self._listener)
+                            _safe_call(self._tts.setOnUtteranceProgressListener, self._listener)
                         except Exception:
                             self._listener = None
                     self._ready = True
@@ -2143,6 +2259,26 @@ class HindiSpeaker:
         except Exception:
             _safe_call(tts_obj.speak, msg, 1, None)
 
+    def _speak_via_tts_now(self, msg):
+        if HAS_ANDROID and autoclass:
+            if self._tts is None:
+                self._setup()
+            elif not self._ready and not self._initializing:
+                self._setup()
+
+            if (not self._ready) and (self._tts is not None or self._initializing):
+                self._pending_msg = msg
+                return
+
+            if self._ready and self._tts is not None:
+                try:
+                    self._dispatch_native_speak(self._tts, msg)
+                except Exception as e:
+                    _log_crash("TTS_SPEAK", e)
+                    self._ready = False
+                    self._pending_msg = msg
+                    self._setup()
+
     def speak_chunk(self, text, auto_next=True):
         with self._lock:
             if self._timer:
@@ -2154,29 +2290,20 @@ class HindiSpeaker:
             if not msg:
                 return
 
-            if HAS_ANDROID and autoclass:
-                if self._tts is None:
-                    self._setup()
-                elif not self._ready and not self._initializing:
-                    self._setup()
+            self._pending_auto_next = bool(auto_next)
 
-            if (not self._ready) and (self._tts is not None or self._initializing):
-                self._pending_msg = msg
-                self._pending_auto_next = bool(auto_next)
-                if auto_next and callable(self._on_done_chunk):
-                    est_seconds = max(2.6, min(14.0, len(msg) / 12.5))
-                    self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
-                return
+            vits_used = False
+            if self._vits is not None and getattr(self._vits, "enabled", False):
+                def _on_vits_done(ok):
+                    if not ok:
+                        Clock.schedule_once(lambda dt, m=msg: self._speak_via_tts_now(m), 0)
+                    elif auto_next and callable(self._on_done_chunk):
+                        Clock.schedule_once(lambda dt: self._on_done_chunk(), 0.05)
 
-            if self._ready and self._tts is not None:
-                try:
-                    self._dispatch_native_speak(self._tts, msg)
-                except Exception as e:
-                    _log_crash("TTS_SPEAK", e)
-                    self._ready = False
-                    self._pending_msg = msg
-                    self._pending_auto_next = bool(auto_next)
-                    self._setup()
+                vits_used = bool(_safe_call(self._vits.play_text, msg, _on_vits_done))
+
+            if not vits_used:
+                self._speak_via_tts_now(msg)
 
             if auto_next and callable(self._on_done_chunk):
                 est_seconds = max(2.6, min(14.0, len(msg) / 12.5))
@@ -2188,6 +2315,8 @@ class HindiSpeaker:
             if self._timer:
                 _safe_call(self._timer.cancel)
                 self._timer = None
+            if self._vits is not None:
+                _safe_call(self._vits.stop)
             tts_ref = self._tts
             if tts_ref is not None:
                 threading.Thread(target=lambda t_obj=tts_ref: _safe_call(t_obj.stop), daemon=True).start()
@@ -2200,6 +2329,8 @@ class HindiSpeaker:
             if self._timer:
                 _safe_call(self._timer.cancel)
                 self._timer = None
+            if self._vits is not None:
+                _safe_call(self._vits.stop)
             tts_ref = self._tts
             self._tts = None
             if tts_ref is not None:
@@ -2669,6 +2800,11 @@ class RedxScreen(FloatLayout):
 
         self.cast_mgr = CastAndStyleManager()
         self.unlimited_brain = RedxUnlimitedBrain(self._google_cfg, cast_mgr=self.cast_mgr)
+        self.vits_engine = VitsEngine(
+            vits_url=self._google_cfg.get("vits_url", ""),
+            vits_model=self._google_cfg.get("vits_model", ""),
+            speaker_id=self._google_cfg.get("vits_speaker", "0"),
+        )
         self.brain = None
         self.bridge = _FallbackBridge()
         self.speaker = _FallbackSpeaker()
@@ -2744,6 +2880,8 @@ class RedxScreen(FloatLayout):
                 ("gemini_api_key", self._google_cfg["api_key"]),
                 ("tts_api_key", self._google_cfg["tts_api_key"]),
                 ("google_tts_key", self._google_cfg["tts_api_key"]),
+                ("vits_url", self._google_cfg["vits_url"]),
+                ("vits_model", self._google_cfg["vits_model"]),
                 ("openai_key", self._google_cfg["openai_key"]),
                 ("groq_key", self._google_cfg["groq_key"]),
                 ("openrouter_key", self._google_cfg["openrouter_key"]),
@@ -2789,7 +2927,7 @@ class RedxScreen(FloatLayout):
             _safe_call(setattr, self.bridge, "brain", self.brain)
 
         try:
-            self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech)
+            self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech, vits_engine=self.vits_engine)
             _safe_call(self.speaker._setup)
         except Exception as e:
             _log_crash("SPEAKER_INIT", e)
@@ -3169,11 +3307,11 @@ class RedxScreen(FloatLayout):
     def _on_new_intent(self, intent):
         try:
             if intent is not None:
-                opened = bool(intent.getBooleanExtra("redx_from_notif", False))
-                payload = str(intent.getStringExtra("redx_notif_payload") or "").strip()
+                opened = bool(_safe_call(intent.getBooleanExtra, "redx_from_notif", False))
+                payload = str(_safe_call(intent.getStringExtra, "redx_notif_payload") or "").strip()
                 if opened or payload:
-                    intent.removeExtra("redx_from_notif")
-                    intent.removeExtra("redx_notif_payload")
+                    _safe_call(intent.removeExtra, "redx_from_notif")
+                    _safe_call(intent.removeExtra, "redx_notif_payload")
                     Clock.schedule_once(
                         lambda dt, p=payload: self._push_message(
                             f"नोटिफिकेशन: {p}" if not p.startswith("नोटिफिकेशन") else p,
@@ -3510,24 +3648,17 @@ class RedxScreen(FloatLayout):
             _request_media_permissions_if_needed(act)
 
             Intent = autoclass("android.content.Intent")
-            open_doc_intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            open_doc_intent.addCategory(Intent.CATEGORY_OPENABLE)
-            open_doc_intent.setType("image/*")
-            _safe_call(open_doc_intent.putExtra, Intent.EXTRA_ALLOW_MULTIPLE, True)
-            _safe_call(open_doc_intent.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            picker_intent = Intent(Intent.ACTION_GET_CONTENT)
+            picker_intent.addCategory(Intent.CATEGORY_OPENABLE)
+            picker_intent.setType("image/*")
+            _safe_call(picker_intent.putExtra, Intent.EXTRA_ALLOW_MULTIPLE, True)
+            _safe_call(picker_intent.addFlags, Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
             try:
-                String = autoclass("java.lang.String")
-                Array = autoclass("java.lang.reflect.Array")
-                mime_arr = Array.newInstance(String, 2)
-                Array.set(mime_arr, 0, "image/*")
-                Array.set(mime_arr, 1, "video/*")
-                open_doc_intent.setType("*/*")
-                open_doc_intent.putExtra(Intent.EXTRA_MIME_TYPES, mime_arr)
+                chooser = Intent.createChooser(picker_intent, "फ़ोटो चुनें")
+                act.startActivityForResult(chooser, int(self._req_media))
             except Exception:
-                open_doc_intent.setType("image/*")
-
-            act.startActivityForResult(open_doc_intent, int(self._req_media))
+                act.startActivityForResult(picker_intent, int(self._req_media))
         except Exception as e:
             _log_crash("PICK_MEDIA", e)
             self._push_message(f"गैलरी खोलने में समस्या: {e}", is_user=False, speak=False, allow_download=False)
@@ -3562,13 +3693,15 @@ class RedxScreen(FloatLayout):
         if uri is None:
             return ""
         try:
-            if hasattr(uri, "toString"):
-                s = uri.toString()
-                if s:
-                    return str(s)
+            s_val = _safe_call(uri.toString)
+            if s_val:
+                return str(s_val)
         except Exception:
             pass
-        return str(uri)
+        try:
+            return str(uri)
+        except Exception:
+            return ""
 
     def _extract_uris_from_intent(self, intent):
         uris = []
@@ -3580,23 +3713,23 @@ class RedxScreen(FloatLayout):
                 cnt = int(_safe_call(clip.getItemCount) or 0)
                 for i in range(min(MAX_PHOTOS + MAX_VIDEOS, cnt)):
                     try:
-                        it = clip.getItemAt(i)
-                        u = it.getUri() if it is not None else None
+                        it = _safe_call(clip.getItemAt, i)
+                        u = _safe_call(it.getUri) if it is not None else None
                         s_u = self._safe_uri_to_str(u)
-                        if s_u:
+                        if s_u and s_u not in uris:
                             uris.append(s_u)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except Exception as e_item:
+                        _log_crash("CLIP_ITEM", e_item)
+        except Exception as e_clip:
+            _log_crash("CLIP_DATA", e_clip)
         if not uris:
             try:
                 u = _safe_call(intent.getData)
                 s_u = self._safe_uri_to_str(u)
                 if s_u:
                     uris.append(s_u)
-            except Exception:
-                pass
+            except Exception as e_data:
+                _log_crash("INTENT_DATA", e_data)
         return uris
 
     def _detect_picked_kind(self, uri_str):
@@ -3608,7 +3741,9 @@ class RedxScreen(FloatLayout):
             if act:
                 try:
                     Uri = autoclass("android.net.Uri")
-                    mime = act.getContentResolver().getType(Uri.parse(str(uri_str)))
+                    cr = _safe_call(act.getContentResolver)
+                    u_obj = _safe_call(Uri.parse, str(uri_str))
+                    mime = _safe_call(cr.getType, u_obj) if (cr is not None and u_obj is not None) else ""
                     if mime and str(mime).lower().startswith("video/"):
                         return "video"
                 except Exception:
@@ -3636,7 +3771,8 @@ class RedxScreen(FloatLayout):
             r_code = int((args[0] if len(args) > 0 else 0) or 0)
             s_code = int((args[1] if len(args) > 1 else 0) or 0)
             intent = args[2] if len(args) > 2 else None
-        except Exception:
+        except Exception as e_arg:
+            _log_crash("ON_RESULT_ARGS", e_arg)
             return
 
         try:
@@ -3736,7 +3872,7 @@ class RedxScreen(FloatLayout):
                 JOB_TIMEOUT_SEC,
             )
 
-            brain_prompt = str(job.get("brain_prompt") or "")
+            brain_prompt = str(job.get("brain_prompt") or "")[:4000]
             m_path = str(job.get("m_path") or "")
             m_name = str(job.get("m_name") or "")
             m_kind = str(job.get("m_kind") or "")
@@ -3745,77 +3881,78 @@ class RedxScreen(FloatLayout):
             want_media_gen = _is_animation_or_script_request(brain_prompt)
 
             def _worker():
-                if self.cast_mgr is not None and has_text:
-                    _safe_call(self.cast_mgr.sync_from_text, brain_prompt)
-                if m_path and m_kind == "photo":
-                    if self.brain is not None and hasattr(self.brain, "lock_photo"):
-                        _safe_call(self.brain.lock_photo, m_path)
-                    if self.cast_mgr is not None:
-                        _safe_call(self.cast_mgr.lock_primary_photo, m_path)
-                    if self.bridge is not None and hasattr(self.bridge, "lock_photo"):
-                        _safe_call(self.bridge.lock_photo, m_path)
-
-                reply_text = ""
-                if has_text or m_path:
-                    prompt_for_engine = brain_prompt if has_text else f"मीडिया ({m_name or m_kind}) भेजा गया है।"
-                    if self.bridge is not None and hasattr(self.bridge, "ask"):
-                        try:
-                            cand_b = self.bridge.ask(prompt_for_engine)
-                            if isinstance(cand_b, str) and cand_b.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_b:
-                                reply_text = cand_b.strip()
-                        except Exception as e:
-                            _log_crash("BRIDGE_ASK", e)
-
-                    if not reply_text and self.bridge is not None and hasattr(self.bridge, "ask_brain"):
-                        try:
-                            cand_bb = self.bridge.ask_brain(
-                                prompt=prompt_for_engine,
-                                media_path=m_path,
-                                media_kind=m_kind,
-                                attachments=atts_snap,
-                            )
-                            if isinstance(cand_bb, str) and cand_bb.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_bb:
-                                reply_text = cand_bb.strip()
-                        except Exception as e:
-                            _log_crash("BRIDGE_ASK_BRAIN", e)
-
-                    if not reply_text and self.brain is not None and hasattr(self.brain, "reply"):
-                        try:
-                            cand_r = self.brain.reply(prompt_for_engine)
-                            if isinstance(cand_r, str) and cand_r.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_r:
-                                reply_text = cand_r.strip()
-                        except Exception as e:
-                            _log_crash("BRAIN_REPLY", e)
-
-                    if not reply_text and self.unlimited_brain is not None:
-                        try:
-                            reply_text = self.unlimited_brain.think(
-                                brain_prompt if has_text else "",
-                                media_name=m_name,
-                                media_kind=m_kind,
-                            )
-                        except Exception as e:
-                            _log_crash("UNLIMITED_BRAIN", e)
-
-                    reply_text = _strip_parrot_phrases(reply_text)
-                    if not reply_text:
-                        reply_text = "REDX तैयार है। अगला सवाल या काम बताओ।"
-
-                if want_media_gen:
-                    reply_text = f"{reply_text}\n\nएनिमेशन फ़्रेम/मीडिया फ़ाइल तैयार कर दी गई है।"
-                    Clock.schedule_once(lambda dt, p=brain_prompt, r=reply_text, g=gen: self._generate_animation_output_main(p, r, g), 0.05)
-
-                def _on_main(dt, r=reply_text, mp=m_path, mk=m_kind, jb=job, g=gen):
-                    try:
-                        self._finish_prompt(r, mp, mk, jb, g)
-                    except Exception as e:
-                        _log_crash("ON_MAIN_FINISH", e)
-                        self._force_reset_busy("जवाब तैयार है।")
-
                 try:
+                    if self.cast_mgr is not None and has_text:
+                        _safe_call(self.cast_mgr.sync_from_text, brain_prompt)
+                    if m_path and m_kind == "photo":
+                        if self.brain is not None and hasattr(self.brain, "lock_photo"):
+                            _safe_call(self.brain.lock_photo, m_path)
+                        if self.cast_mgr is not None:
+                            _safe_call(self.cast_mgr.lock_primary_photo, m_path)
+                        if self.bridge is not None and hasattr(self.bridge, "lock_photo"):
+                            _safe_call(self.bridge.lock_photo, m_path)
+
+                    reply_text = ""
+                    if has_text or m_path:
+                        prompt_for_engine = brain_prompt if has_text else f"मीडिया ({m_name or m_kind}) भेजा गया है।"
+                        if self.bridge is not None and hasattr(self.bridge, "ask"):
+                            try:
+                                cand_b = self.bridge.ask(prompt_for_engine)
+                                if isinstance(cand_b, str) and cand_b.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_b:
+                                    reply_text = cand_b.strip()
+                            except Exception as e:
+                                _log_crash("BRIDGE_ASK", e)
+
+                        if not reply_text and self.bridge is not None and hasattr(self.bridge, "ask_brain"):
+                            try:
+                                cand_bb = self.bridge.ask_brain(
+                                    prompt=prompt_for_engine,
+                                    media_path=m_path,
+                                    media_kind=m_kind,
+                                    attachments=atts_snap,
+                                )
+                                if isinstance(cand_bb, str) and cand_bb.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_bb:
+                                    reply_text = cand_bb.strip()
+                            except Exception as e:
+                                _log_crash("BRIDGE_ASK_BRAIN", e)
+
+                        if not reply_text and self.brain is not None and hasattr(self.brain, "reply"):
+                            try:
+                                cand_r = self.brain.reply(prompt_for_engine)
+                                if isinstance(cand_r, str) and cand_r.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_r:
+                                    reply_text = cand_r.strip()
+                            except Exception as e:
+                                _log_crash("BRAIN_REPLY", e)
+
+                        if not reply_text and self.unlimited_brain is not None:
+                            try:
+                                reply_text = self.unlimited_brain.think(
+                                    brain_prompt if has_text else "",
+                                    media_name=m_name,
+                                    media_kind=m_kind,
+                                )
+                            except Exception as e:
+                                _log_crash("UNLIMITED_BRAIN", e)
+
+                        reply_text = _strip_parrot_phrases(reply_text)
+                        if not reply_text:
+                            reply_text = "REDX तैयार है। अगला सवाल या काम बताओ।"
+
+                    if want_media_gen:
+                        reply_text = f"{reply_text}\n\nएनिमेशन फ़्रेम/मीडिया फ़ाइल तैयार कर दी गई है।"
+                        Clock.schedule_once(lambda dt, p=brain_prompt, r=reply_text, g=gen: self._generate_animation_output_main(p, r, g), 0.05)
+
+                    def _on_main(dt, r=reply_text, mp=m_path, mk=m_kind, jb=job, g=gen):
+                        try:
+                            self._finish_prompt(r, mp, mk, jb, g)
+                        except Exception as e:
+                            _log_crash("ON_MAIN_FINISH", e)
+                            self._force_reset_busy("जवाब तैयार है।")
+
                     Clock.schedule_once(_on_main, 0.25 if want_media_gen else 0)
-                except Exception as e:
-                    _log_crash("SCHEDULE_MAIN", e)
+                except Exception as e_w:
+                    _log_crash("WORKER_FATAL", e_w)
+                    Clock.schedule_once(lambda dt, g=gen: self._force_reset_busy("जवाब तैयार है।") if self._job_gen == g else None, 0)
 
             threading.Thread(target=_worker, daemon=True).start()
         except Exception as e:

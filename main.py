@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import random
 import re
 import ssl
 import threading
@@ -70,8 +71,8 @@ try:
     from redx_chip import RedxChip
 except Exception:
     class RedxChip:
-        MAX_RENDER_CHARS = 24000
-        MAX_INPUT_CHARS = 8000
+        MAX_RENDER_CHARS = 32000
+        MAX_INPUT_CHARS = 12000
 
         @classmethod
         def sanitize_text(cls, text, max_chars=None):
@@ -302,7 +303,10 @@ def _read_secret_file(filename: str) -> str:
 def _read_key_bundle() -> dict:
     bundle = {}
     for root in _candidate_roots():
-        for fn in ("redx_config.json", "secrets.json", "api_keys.json", "assets/redx_config.json"):
+        for fn in (
+            "redx_config.json", "secrets.json", "api_keys.json",
+            "keys.json", "config.json", "assets/redx_config.json",
+        ):
             p = os.path.join(root, fn)
             try:
                 if os.path.isfile(p):
@@ -310,11 +314,15 @@ def _read_key_bundle() -> dict:
                         data = json.load(f)
                     if isinstance(data, dict):
                         for k, v in data.items():
-                            if v is not None and str(v).strip():
+                            if isinstance(v, dict):
+                                for sub_k, sub_v in v.items():
+                                    if sub_v is not None and str(sub_v).strip():
+                                        bundle[str(sub_k).strip().lower()] = str(sub_v).strip()
+                            elif v is not None and str(v).strip():
                                 bundle[str(k).strip().lower()] = str(v).strip()
             except Exception:
                 pass
-        for env_fn in (".env", "redx.env", "assets/.env"):
+        for env_fn in (".env", "redx.env", "keys.env", "assets/.env"):
             ep = os.path.join(root, env_fn)
             try:
                 if os.path.isfile(ep):
@@ -333,7 +341,7 @@ def _read_key_bundle() -> dict:
     return bundle
 
 
-def _resolve_google_config() -> dict:
+def _resolve_all_keys_config() -> dict:
     bundle = _read_key_bundle()
 
     def _pick(*names, secret_files=()):
@@ -351,28 +359,41 @@ def _resolve_google_config() -> dict:
         return ""
 
     gemini_key = _pick(
-        "GEMINI_API_KEY",
-        "GOOGLE_API_KEY",
-        "GOOGLE_AI_API_KEY",
-        "REDX_GEMINI_KEY",
+        "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_AI_API_KEY",
+        "REDX_GEMINI_KEY", "GEMINI_KEY",
         secret_files=("gemini_key.txt", "google_api_key.txt", "api_key.txt"),
     )
     tts_key = _pick(
-        "GOOGLE_TTS_API_KEY",
-        "GOOGLE_CLOUD_TTS_KEY",
-        "TTS_API_KEY",
+        "GOOGLE_TTS_API_KEY", "GOOGLE_CLOUD_TTS_KEY", "TTS_API_KEY",
         secret_files=("google_tts_key.txt", "tts_key.txt"),
     ) or gemini_key
+
+    openai_key = _pick("OPENAI_API_KEY", "OPENAI_KEY", secret_files=("openai_key.txt",))
+    groq_key = _pick("GROQ_API_KEY", "GROQ_KEY", secret_files=("groq_key.txt",))
+    openrouter_key = _pick("OPENROUTER_API_KEY", "OPENROUTER_KEY", secret_files=("openrouter_key.txt",))
+    deepseek_key = _pick("DEEPSEEK_API_KEY", "DEEPSEEK_KEY", secret_files=("deepseek_key.txt",))
+    anthropic_key = _pick("ANTHROPIC_API_KEY", "CLAUDE_API_KEY", secret_files=("claude_key.txt", "anthropic_key.txt"))
+    eleven_key = _pick("ELEVENLABS_API_KEY", "ELEVEN_API_KEY", secret_files=("elevenlabs_key.txt",))
+    stability_key = _pick("STABILITY_API_KEY", "DREAMSTUDIO_API_KEY", secret_files=("stability_key.txt",))
+    fal_key = _pick("FAL_KEY", "FAL_API_KEY", secret_files=("fal_key.txt",))
+
     endpoint = _pick(
-        "REDX_LLM_ENDPOINT",
-        "GEMINI_ENDPOINT",
-        "GOOGLE_API_ENDPOINT",
+        "REDX_LLM_ENDPOINT", "GEMINI_ENDPOINT", "GOOGLE_API_ENDPOINT",
         secret_files=("server_endpoint.txt", "endpoint.txt"),
     )
     model = _pick("REDX_GEMINI_MODEL", "GEMINI_MODEL") or "gemini-2.5-flash"
+
     return {
         "api_key": gemini_key,
         "tts_api_key": tts_key,
+        "openai_key": openai_key,
+        "groq_key": groq_key,
+        "openrouter_key": openrouter_key,
+        "deepseek_key": deepseek_key,
+        "anthropic_key": anthropic_key,
+        "elevenlabs_key": eleven_key,
+        "stability_key": stability_key,
+        "fal_key": fal_key,
         "endpoint": endpoint,
         "model": model,
     }
@@ -396,10 +417,279 @@ def _log_crash(tag="REDX", exc=None):
         pass
 
 
+def _strip_parrot_phrases(text: str) -> str:
+    t = str(text or "").strip()
+    t = re.sub(r"(?m)^\s*तुमने कहा\s*[:\-–]?\s*.*$", "", t)
+    t = re.sub(r"तुमने कहा\s*[:\-–]?\s*[\"']?[^\"'\n]{0,120}[\"']?\s*[-–]?\s*", "", t)
+    return re.sub(r"\n{3,}", "\n\n", t).strip()
+
+
 def _normalize_hindi_text(text: str) -> str:
     t = str(text or "")
     t = t.replace("लिपसिंक", "लिप-सिंक")
     return re.sub(r"\n{3,}", "\n\n", t)
+
+
+def _strip_markdown_noise(text):
+    t = _strip_parrot_phrases(str(text or ""))
+    t = re.sub(r"\[मीडिया:[^\]]*\]", "", t)
+    t = re.sub(r"(?im)^attached media:.*$", "", t)
+    t = re.sub(r"\*+", "", t)
+    t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)
+    t = re.sub(r"`{1,3}", "", t)
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    return _normalize_hindi_text(t).strip()
+
+
+def _ui_safe_text(text):
+    raw = _strip_markdown_noise(str(text or ""))
+    for bad in (
+        "\ufffd", "□", "▯", "☒", "✗", "✘", "×", "•", "↳", "—", "–",
+        "\u200b", "\u200c", "\u200d", "\ufeff",
+    ):
+        if bad == "—":
+            raw = raw.replace(bad, "-")
+        elif bad == "•":
+            raw = raw.replace(bad, "|")
+        else:
+            raw = raw.replace(bad, "")
+    raw = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", raw)
+    raw = re.sub(r"[^\u0020-\u007E\u0900-\u097F\n]", "", raw)
+    return _normalize_hindi_text(raw)
+
+
+def _is_animation_or_script_request(prompt: str) -> bool:
+    q = str(prompt or "").strip().lower()
+    if not q:
+        return False
+    anim_keywords = (
+        "animation", "एनिमेशन", "एनिमेट", "animate", "animated",
+        "scene", "सीन", "storyboard", "स्टोरीबोर्ड", "character", "किरदार", "पात्र",
+        "lip-sync", "लिपसिंक", "लिप-सिंक", "2d", "3d", "cartoon", "कार्टून",
+        "script", "स्क्रिप्ट", "story", "कहानी", "dialogue", "डायलॉग", "voiceover", "वॉइसओवर",
+    )
+    return any(k in q for k in anim_keywords)
+
+
+class RedxUnlimitedBrain:
+    """
+    REDX का अनलिमिटेड ब्रेन:
+    - Gemini और अन्य उपलब्ध LLM कीज़ (OpenRouter, Groq, OpenAI, DeepSeek, Anthropic) का समर्थन।
+    - जो भी पूछा जाए उसका सीधा, पूरा और दमदार जवाब।
+    - एनिमेशन/स्क्रिप्ट तभी बनाता है जब यूज़र एनिमेशन/स्क्रिप्ट मांगे या स्क्रिप्ट दे।
+    """
+
+    def __init__(self, cfg: dict, cast_mgr=None):
+        self.cfg = cfg or {}
+        self.cast_mgr = cast_mgr
+        self.memory_file = os.path.join(_app_dir(), "redx_unlimited_memory.json")
+        self.memory = self._load_memory()
+        self._turn = int(self.memory.get("turn_count", 0) or 0)
+
+    def _load_memory(self) -> dict:
+        try:
+            if os.path.isfile(self.memory_file):
+                with open(self.memory_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+        return {"turn_count": 0, "history": []}
+
+    def _save_memory(self):
+        try:
+            parent = os.path.dirname(os.path.abspath(self.memory_file))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(self.memory_file, "w", encoding="utf-8") as f:
+                json.dump(self.memory, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            _log_crash("SAVE_BRAIN_MEM", e)
+
+    def _system_prompt(self, animation_mode: bool) -> str:
+        cast_info = ""
+        if self.cast_mgr and isinstance(self.cast_mgr.state, dict):
+            locked = [
+                c.get("name") for c in (self.cast_mgr.state.get("locked_cast") or [])
+                if isinstance(c, dict) and c.get("name")
+            ]
+            if locked:
+                cast_info = f" लॉक किरदार: {', '.join(locked)}।"
+        if animation_mode:
+            return (
+                "तुम REDX का मास्टर एनिमेशन और स्क्रिप्ट डायरेक्टर ब्रेन हो। "
+                "जब यूज़र एनिमेशन या स्क्रिप्ट मांगे या स्क्रिप्ट दे, तो ऐसा दमदार, विज़ुअल, इमोशनल और हाई-रिटेंशन एनिमेशन ब्रेकडाउन/सीन/डायलॉग/कैमरा/लाइटिंग प्लान बनाओ कि दर्शक देखते रह जाएँ। "
+                "साफ़, बेबाक हिंदी में जवाब दो और कभी 'तुमने कहा' मत दोहराओ।" + cast_info
+            )
+        return (
+            "तुम REDX हो—ओम का तेज़, तीखा, असीमित सोच वाला AI ब्रेन। "
+            "यूज़र जो भी सवाल या विषय पूछे, उसका सीधा, गहरा, काम का और दमदार जवाब दो। "
+            "जब तक यूज़र एनिमेशन या स्क्रिप्ट न पूछे या स्क्रिप्ट न दे, तब तक एनिमेशन का ज़िक्र या स्क्रिप्ट मत बनाओ। "
+            "कभी भी 'तुमने कहा' मत दोहराओ। स्पष्ट हिंदी में जवाब दो।" + cast_info
+        )
+
+    def _call_gemini(self, prompt: str, animation_mode: bool) -> str:
+        api_key = str(self.cfg.get("api_key") or "").strip()
+        if not api_key:
+            return ""
+        model = str(self.cfg.get("model") or "gemini-2.5-flash").strip()
+        endpoint = str(self.cfg.get("endpoint") or "").strip()
+        if endpoint:
+            url = endpoint if "key=" in endpoint else (f"{endpoint}{'&' if '?' in endpoint else '?'}key={api_key}")
+        else:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+
+        contents = []
+        for h in list(self.memory.get("history") or [])[-8:]:
+            if isinstance(h, dict) and h.get("role") and h.get("text"):
+                contents.append({"role": h["role"], "parts": [{"text": h["text"]}]})
+        contents.append({"role": "user", "parts": [{"text": prompt}]})
+
+        payload = {
+            "systemInstruction": {"parts": [{"text": self._system_prompt(animation_mode)}]},
+            "contents": contents,
+            "generationConfig": {"temperature": 0.85 if animation_mode else 0.72, "maxOutputTokens": 4096},
+        }
+        data = _http_post_json(url, payload, timeout=28)
+        cands = data.get("candidates") or []
+        if cands:
+            parts = ((cands[0].get("content") or {}).get("parts")) or []
+            out = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+            if out and "CERTIFICATE_VERIFY_FAILED" not in out:
+                return out
+        return ""
+
+    def _call_openai_compatible(self, url: str, key: str, model: str, prompt: str, animation_mode: bool, extra_headers: dict = None) -> str:
+        if not key:
+            return ""
+        msgs = [{"role": "system", "content": self._system_prompt(animation_mode)}]
+        for h in list(self.memory.get("history") or [])[-6:]:
+            if isinstance(h, dict) and h.get("role") and h.get("text"):
+                role_o = "assistant" if h["role"] == "model" else h["role"]
+                msgs.append({"role": role_o, "content": h["text"]})
+        msgs.append({"role": "user", "content": prompt})
+
+        hdrs = {"Authorization": f"Bearer {key}"}
+        if isinstance(extra_headers, dict):
+            hdrs.update(extra_headers)
+        data = _http_post_json(
+            url,
+            {"model": model, "messages": msgs, "temperature": 0.8 if animation_mode else 0.7},
+            headers=hdrs,
+            timeout=25,
+        )
+        choices = data.get("choices") or []
+        if choices and isinstance(choices[0], dict):
+            msg = choices[0].get("message") or {}
+            out = str(msg.get("content") or "").strip()
+            if out:
+                return out
+        return ""
+
+    def _call_extra_providers(self, prompt: str, animation_mode: bool) -> str:
+        providers = [
+            ("https://api.groq.com/openai/v1/chat/completions", self.cfg.get("groq_key", ""), "llama-3.3-70b-versatile", None),
+            ("https://openrouter.ai/api/v1/chat/completions", self.cfg.get("openrouter_key", ""), "openrouter/auto", {"HTTP-Referer": "https://redx.local", "X-Title": "REDX"}),
+            ("https://api.openai.com/v1/chat/completions", self.cfg.get("openai_key", ""), "gpt-4o-mini", None),
+            ("https://api.deepseek.com/chat/completions", self.cfg.get("deepseek_key", ""), "deepseek-chat", None),
+        ]
+        for url, key, mdl, hdrs in providers:
+            try:
+                res = self._call_openai_compatible(url, str(key or "").strip(), mdl, prompt, animation_mode, extra_headers=hdrs)
+                if res:
+                    return res
+            except Exception:
+                continue
+
+        anth_key = str(self.cfg.get("anthropic_key") or "").strip()
+        if anth_key:
+            try:
+                data = _http_post_json(
+                    "https://api.anthropic.com/v1/messages",
+                    {
+                        "model": "claude-3-5-sonnet-20241022",
+                        "max_tokens": 2048,
+                        "system": self._system_prompt(animation_mode),
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                    headers={"x-api-key": anth_key, "anthropic-version": "2023-06-01"},
+                    timeout=25,
+                )
+                blocks = data.get("content") or []
+                out = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict)).strip()
+                if out:
+                    return out
+            except Exception:
+                pass
+        return ""
+
+    def _build_animation_masterpiece(self, prompt: str, media_name: str = "") -> str:
+        subj = (prompt or "").strip() or (f"मीडिया {media_name}" if media_name else "मुख्य कहानी")
+        return (
+            f"REDX एनिमेशन डायरेक्शन: {subj}\n\n"
+            "1. ओपनिंग हुक (0-4 सेकंड): शुरू के 4 सेकंड में ही सबसे बड़ा सस्पेंस या भावनात्मक टकराव दिखाओ। धीमी शुरुआत बिल्कुल नहीं।\n"
+            "2. विज़ुअल और कैमरा: वाइड एंगल से माहौल दिखाओ, फिर तेज़ पुश-इन और क्लोज-अप से किरदार की आँखों और भाव पर फोकस करो।\n"
+            "3. किरदार और कंटिन्यूटी: किरदार के चेहरे, कपड़े, रंग और पोजीशन को हर शॉट में एक जैसा रखो; हर सीन में एक्सप्रेशन और बॉडी लैंग्वेज बदलती रहे।\n"
+            "4. डायलॉग और पेसिंग: वाक्य छोटे, चुटीले और बोलने में आसान हों। हर 5-7 सेकंड में विज़ुअल कट, मोशन या रिएक्शन बीट आए ताकि दर्शक स्क्रीन से नज़र न हटाए।\n"
+            "5. क्लाइमेक्स और एंडिंग: सीन को ज़ोरदार मोड़ या गहरे असर पर खत्म करो ताकि अगला हिस्सा देखने की भूख बनी रहे।"
+        )
+
+    def _build_general_unlimited_reply(self, prompt: str, media_name: str = "", media_kind: str = "") -> str:
+        self._turn += 1
+        q = (prompt or "").strip()
+        if media_name and not q:
+            if media_kind == "video":
+                return f"वीडियो {media_name} जुड़ गया है। बताओ इसका क्या विश्लेषण, कट-प्लान या सुधार चाहिए?"
+            return f"फोटो {media_name} जुड़ गई है। बताओ इस फोटो पर क्या काम करना है?"
+
+        templates = [
+            f"{q} का सीधा और असरदार जवाब:\n"
+            "1. मुख्य बात: पहले असली कारण और लक्ष्य को साफ़ रखो, इधर-उधर की बातों में समय मत गंवाओ।\n"
+            "2. करने का तरीका: काम को छोटे, ठोस चरणों में बाँटो और पहले सबसे ज़रूरी हिस्से को पूरा करो।\n"
+            "3. असरदार नतीजा: जो भी बनाओ या कहो, उसमें स्पष्टता, रफ्तार और दम रखो ताकि सामने वाला तुरंत जुड़ जाए।",
+            f"{q} पर पूरा फोकस:\n"
+            "सबसे पहले यह तय करो कि अंतिम परिणाम कैसा दिखना चाहिए। उसी लक्ष्य के हिसाब से कदम उठाओ, रुकावटें हटाओ और हर स्टेप का रिज़ल्ट परखते चलो।",
+        ]
+        return templates[self._turn % len(templates)]
+
+    def think(self, prompt: str, media_name: str = "", media_kind: str = "") -> str:
+        clean_p = " ".join(str(prompt or "").split()).strip()
+        anim_mode = _is_animation_or_script_request(clean_p)
+
+        if not clean_p and not media_name:
+            return "REDX तैयार है। जो पूछना या बनाना हो, बताओ।"
+
+        api_out = ""
+        try:
+            api_out = self._call_gemini(clean_p or f"मीडिया {media_name} ({media_kind}) जुड़ा है।", animation_mode=anim_mode)
+        except Exception as e:
+            _log_crash("UNLIMITED_BRAIN_GEMINI", e)
+            api_out = ""
+
+        if not api_out:
+            api_out = self._call_extra_providers(clean_p or f"मीडिया {media_name} ({media_kind}) जुड़ा है।", animation_mode=anim_mode)
+
+        reply = _strip_parrot_phrases(api_out) if api_out else ""
+        if not reply:
+            if anim_mode:
+                reply = self._build_animation_masterpiece(clean_p, media_name=media_name)
+            else:
+                reply = self._build_general_unlimited_reply(clean_p, media_name=media_name, media_kind=media_kind)
+
+        reply = _ui_safe_text(_strip_parrot_phrases(reply))
+        if not reply:
+            reply = "REDX तैयार है। अगला सवाल या काम बताओ।"
+
+        self._turn += 1
+        self.memory["turn_count"] = self._turn
+        if clean_p:
+            hist = list(self.memory.get("history") or [])
+            hist.append({"role": "user", "text": clean_p[:1200]})
+            hist.append({"role": "model", "text": reply[:2500]})
+            self.memory["history"] = hist[-12:]
+        self._save_memory()
+        return reply
 
 
 class CastAndStyleManager:
@@ -475,7 +765,7 @@ class CastAndStyleManager:
 
     def sync_from_text(self, text: str):
         raw = str(text or "").strip()
-        if len(raw) >= 25:
+        if len(raw) >= 25 and _is_animation_or_script_request(raw):
             self.state["last_script"] = raw[:6000]
             self.save()
 
@@ -613,41 +903,8 @@ def _make_java_byte_array(size=32768):
         return None
 
 
-def _request_all_permissions_safe():
-    if not (HAS_ANDROID and HAS_ANDROID_PERMS and callable(request_permissions)):
-        return
-    try:
-        perms = []
-        if Permission is not None:
-            for attr in (
-                "READ_MEDIA_IMAGES",
-                "READ_MEDIA_VIDEO",
-                "READ_EXTERNAL_STORAGE",
-                "WRITE_EXTERNAL_STORAGE",
-                "POST_NOTIFICATIONS",
-                "VIBRATE",
-                "WAKE_LOCK",
-            ):
-                p = getattr(Permission, attr, None)
-                if p:
-                    perms.append(p)
-        if not perms:
-            perms = [
-                "android.permission.READ_MEDIA_IMAGES",
-                "android.permission.READ_MEDIA_VIDEO",
-                "android.permission.READ_EXTERNAL_STORAGE",
-                "android.permission.WRITE_EXTERNAL_STORAGE",
-                "android.permission.POST_NOTIFICATIONS",
-                "android.permission.VIBRATE",
-                "android.permission.WAKE_LOCK",
-            ]
-        request_permissions(perms)
-    except Exception:
-        pass
-
-
 def append_voice_to_input(text_input, spoken_text, separator=" "):
-    spoken = (spoken_text or "").strip()
+    spoken = _ui_safe_text(spoken_text).strip()
     if not spoken or text_input is None:
         return
     current = (text_input.text or "").strip()
@@ -727,36 +984,6 @@ if HINDI_FONT_NAME == "RedxHindi" and ENGLISH_FONT_NAME == "Roboto":
     ENGLISH_FONT_NAME = "RedxHindi"
 elif ENGLISH_FONT_NAME == "RedxEnglish" and HINDI_FONT_NAME == "Roboto":
     HINDI_FONT_NAME = "RedxEnglish"
-
-
-def _strip_markdown_noise(text):
-    t = str(text or "")
-    t = re.sub(r"\[मीडिया:[^\]]*\]", "", t)
-    t = re.sub(r"(?im)^attached media:.*$", "", t)
-    t = re.sub(r"\*+", "", t)
-    t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)
-    t = re.sub(r"`{1,3}", "", t)
-    t = re.sub(r"[ \t]{2,}", " ", t)
-    return _normalize_hindi_text(t).strip()
-
-
-def _ui_safe_text(text):
-    raw = _strip_markdown_noise(str(text or ""))
-    # ऐसे सिंबल/कैरेक्टर हटाएँ जो English फ़ॉन्ट में डब्बा (☐) बनते हैं
-    for bad in (
-        "\ufffd", "□", "▯", "☒", "✗", "✘", "×", "•", "↳", "—", "–",
-        "\u200b", "\u200c", "\u200d", "\ufeff",
-    ):
-        if bad == "—":
-            raw = raw.replace(bad, "-")
-        elif bad == "•":
-            raw = raw.replace(bad, "|")
-        else:
-            raw = raw.replace(bad, "")
-    raw = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", raw)
-    # Non-ASCII non-Devanagari symbols outside basic Latin/punctuation जो डब्बा बना सकते हैं
-    raw = re.sub(r"[^\u0020-\u007E\u0900-\u097F\n]", "", raw)
-    return _normalize_hindi_text(raw)
 
 
 def _to_mixed_markup(text):
@@ -955,7 +1182,7 @@ def _materialize_media_to_cache(media_ref, kind="photo", display_name="", max_co
         safe_base = re.sub(r"[^A-Za-z0-9._-]", "_", str(display_name or k))[:20] or k
         if not safe_base.lower().endswith(ext):
             safe_base = f"{safe_base}{ext}"
-        out_path = os.path.join(cache_dir, f"{int(time.time() * 1000)}_{safe_base}")
+        out_path = os.path.join(cache_dir, f"{int(time.time() * 1000)}_{random.randint(10, 99)}_{safe_base}")
 
         if HAS_ANDROID and autoclass:
             act = _get_android_activity()
@@ -1720,6 +1947,8 @@ else:
 
 
 class HindiSpeaker:
+    """लगातार चलने वाला हिंदी स्पीकर: हर 4 बार में फ्रेश रीसेट और रटी लाइन फ़िल्टर।"""
+
     def __init__(self, on_done_chunk=None):
         self._tts = None
         self._ready = False
@@ -1730,6 +1959,7 @@ class HindiSpeaker:
         self._listener = None
         self._init_listener = None
         self._lock = threading.Lock()
+        self._speak_count = 0
 
     def _on_tts_ready(self, status):
         with self._lock:
@@ -1785,25 +2015,39 @@ class HindiSpeaker:
                 self._timer = None
             if _is_call_active():
                 return
-            msg = " ".join(_ui_safe_text(text).split()).strip()
+            msg = " ".join(_ui_safe_text(text).split()).strip()[:1200]
             if not msg:
                 return
-            if self._tts is None:
-                self._setup()
+
+            if HAS_ANDROID and autoclass:
+                self._speak_count += 1
+                if self._tts is None or self._speak_count % 4 == 0:
+                    old_tts = self._tts
+                    self._tts = None
+                    self._ready = False
+                    if old_tts is not None:
+                        threading.Thread(
+                            target=lambda t=old_tts: (_safe_call(t.stop), _safe_call(t.shutdown)),
+                            daemon=True,
+                        ).start()
+                    self._setup()
+
             if not self._ready and self._tts is not None:
-                self._pending_msg = msg[:1200]
+                self._pending_msg = msg
                 self._pending_auto_next = bool(auto_next)
                 if auto_next and callable(self._on_done_chunk):
                     est_seconds = max(2.4, min(14.0, len(msg) / 13.0))
                     self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
                 return
+
             if self._ready and self._tts is not None:
                 try:
                     TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                    self._tts.speak(msg[:1200], TextToSpeech.QUEUE_ADD, None, f"redx_{int(time.time() * 1000)}")
+                    self._tts.speak(msg, TextToSpeech.QUEUE_ADD, None, f"redx_{int(time.time() * 1000)}")
                 except Exception as e:
                     _log_crash("TTS_SPEAK", e)
-                    _safe_call(self._tts.speak, msg[:1200], 1, None)
+                    _safe_call(self._tts.speak, msg, 1, None)
+
             if auto_next and callable(self._on_done_chunk):
                 est_seconds = max(2.4, min(14.0, len(msg) / 13.0))
                 self._timer = Clock.schedule_once(lambda dt: self._on_done_chunk(), est_seconds)
@@ -1816,9 +2060,7 @@ class HindiSpeaker:
                 self._timer = None
             tts_ref = self._tts
             if tts_ref is not None:
-                def _bg_stop(t_obj=tts_ref):
-                    _safe_call(t_obj.stop)
-                threading.Thread(target=_bg_stop, daemon=True).start()
+                threading.Thread(target=lambda t_obj=tts_ref: _safe_call(t_obj.stop), daemon=True).start()
 
     def shutdown(self):
         with self._lock:
@@ -1830,10 +2072,10 @@ class HindiSpeaker:
             tts_ref = self._tts
             self._tts = None
             if tts_ref is not None:
-                def _bg_shut(t_obj=tts_ref):
-                    _safe_call(t_obj.stop)
-                    _safe_call(t_obj.shutdown)
-                threading.Thread(target=_bg_shut, daemon=True).start()
+                threading.Thread(
+                    target=lambda t_obj=tts_ref: (_safe_call(t_obj.stop), _safe_call(t_obj.shutdown)),
+                    daemon=True,
+                ).start()
 
 
 class RoundedCard(BoxLayout):
@@ -2078,7 +2320,7 @@ class TappableVideoCard(BoxLayout):
 
 
 class MessageCard(BoxLayout):
-    """खुला टेक्स्ट (बिना किसी डब्बे/बॉर्डर के) + फ़ोटो/वीडियो कार्ड।"""
+    """खुला टेक्स्ट + फ़ोटो/वीडियो कार्ड। डाउनलोड बटन ONLY तभी आएगा जब REDX खुद से नई फ़ाइल दे।"""
 
     def __init__(
         self, text="", is_user=False, image_path="", media_kind="", media_name="",
@@ -2295,9 +2537,10 @@ class RedxScreen(FloatLayout):
         self._retry_timer = None
         self._queued_job = None
         self._active_session_id = f"chat_{int(time.time() * 1000)}"
-        self._google_cfg = _resolve_google_config()
+        self._google_cfg = _resolve_all_keys_config()
 
-        self.cast_mgr = None
+        self.cast_mgr = CastAndStyleManager()
+        self.unlimited_brain = RedxUnlimitedBrain(self._google_cfg, cast_mgr=self.cast_mgr)
         self.brain = None
         self.bridge = _FallbackBridge()
         self.speaker = _FallbackSpeaker()
@@ -2321,10 +2564,10 @@ class RedxScreen(FloatLayout):
 
     def _init_runtime_services(self):
         try:
-            self.cast_mgr = CastAndStyleManager()
+            if self.cast_mgr is None:
+                self.cast_mgr = CastAndStyleManager()
         except Exception as e:
             _log_crash("CAST_INIT", e)
-            self.cast_mgr = None
 
         try:
             if callable(A1RedixBrain):
@@ -2373,6 +2616,9 @@ class RedxScreen(FloatLayout):
                 ("gemini_api_key", self._google_cfg["api_key"]),
                 ("tts_api_key", self._google_cfg["tts_api_key"]),
                 ("google_tts_key", self._google_cfg["tts_api_key"]),
+                ("openai_api_key", self._google_cfg["openai_key"]),
+                ("groq_api_key", self._google_cfg["groq_key"]),
+                ("openrouter_api_key", self._google_cfg["openrouter_key"]),
                 ("model", self._google_cfg["model"]),
                 ("endpoint", self._google_cfg["endpoint"]),
                 ("ssl_context", _SSL_CTX),
@@ -2419,47 +2665,6 @@ class RedxScreen(FloatLayout):
         except Exception as e:
             _log_crash("SPEAKER_INIT", e)
             self.speaker = _FallbackSpeaker()
-
-    def _call_google_gemini_direct(self, prompt_text: str) -> str:
-        api_key = str(self._google_cfg.get("api_key") or "").strip()
-        if not api_key:
-            return ""
-        model = str(self._google_cfg.get("model") or "gemini-2.5-flash").strip()
-        endpoint = str(self._google_cfg.get("endpoint") or "").strip()
-        if endpoint:
-            url = endpoint if "key=" in endpoint else (f"{endpoint}{'&' if '?' in endpoint else '?'}key={api_key}")
-        else:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-
-        cast_summary = ""
-        if self.cast_mgr and isinstance(self.cast_mgr.state, dict):
-            locked_names = [c.get("name") for c in (self.cast_mgr.state.get("locked_cast") or []) if c.get("name")]
-            if locked_names:
-                cast_summary = f"लॉक किरदार: {', '.join(locked_names)}। "
-
-        payload = {
-            "systemInstruction": {
-                "parts": [
-                    {
-                        "text": (
-                            "तुम REDX हो—ओम का तेज़, प्रोफेशनल, मज़बूत AI सहायक और YouTube/एनिमेशन क्रिएटर सिस्टम। "
-                            "हमेशा साफ़, दमदार, सीधे काम की हिंदी में जवाब दो। "
-                            + cast_summary
-                        )
-                    }
-                ]
-            },
-            "contents": [{"role": "user", "parts": [{"text": prompt_text}]}],
-            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 2048},
-        }
-        data = _http_post_json(url, payload, timeout=25)
-        cands = data.get("candidates") or []
-        if cands:
-            parts = ((cands[0].get("content") or {}).get("parts")) or []
-            out = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
-            if out:
-                return out
-        return ""
 
     def _lock_photo_character(self, photo_ref, display_name=""):
         if not photo_ref:
@@ -2541,8 +2746,8 @@ class RedxScreen(FloatLayout):
             b_first = _safe_call(self.bridge.prepare_speech, text)
             chunks = self._split_speech_chunks(text)
             if b_first and isinstance(b_first, str) and b_first.strip():
-                f_clean = b_first.strip()
-                if not chunks or chunks[0] != f_clean:
+                f_clean = _ui_safe_text(b_first).strip()
+                if f_clean and (not chunks or chunks[0] != f_clean):
                     chunks = [f_clean] + [c for c in chunks if c != f_clean]
             if not chunks:
                 return
@@ -2620,15 +2825,16 @@ class RedxScreen(FloatLayout):
                                             })
                                     ip = m.get("image_path", "") if _has_media_ref(m.get("image_path", "")) else ""
                                     mk = "video" if m.get("media_kind") == "video" else ("photo" if m.get("media_kind") == "photo" else "")
+                                    is_u = bool(m.get("is_user", False))
                                     msgs.append({
-                                        "text": _ui_safe_text(m.get("text", ""))[:1200],
-                                        "is_user": bool(m.get("is_user", False)),
+                                        "text": _ui_safe_text(m.get("text", ""))[:2000],
+                                        "is_user": is_u,
                                         "image_path": ip,
                                         "media_kind": mk,
                                         "media_name": _friendly_media_name(m.get("media_name", ""), mk or "photo"),
                                         "attachments": clean_atts,
                                         "show_caption": bool(m.get("show_caption", False)),
-                                        "allow_download": False if bool(m.get("is_user", False)) else bool(m.get("allow_download", False)),
+                                        "allow_download": False if is_u else bool(m.get("allow_download", False)),
                                     })
                             valid.append({
                                 "id": str(s.get("id")),
@@ -2674,7 +2880,7 @@ class RedxScreen(FloatLayout):
 
     def _record_session_message(self, text="", is_user=False, image_path="", media_kind="", media_name="", attachments=None, show_caption=False, allow_download=False):
         s = self._get_current_session()
-        clean_t = _ui_safe_text(text)[:1200]
+        clean_t = _ui_safe_text(text)[:2000]
         if is_user and clean_t:
             s["title"] = clean_t[:26]
             lines = list(s.get("lines") or [])
@@ -3294,11 +3500,11 @@ class RedxScreen(FloatLayout):
             if r_code == self._req_media and s_code == -1 and intent is not None:
                 uri_strs = self._extract_uris_from_intent(intent)
                 if uri_strs:
-                    Clock.schedule_once(lambda dt, lst=list(uri_strs): self._process_picked_uris_deferred(lst), 0.18)
+                    Clock.schedule_once(lambda dt, lst=list(uri_strs): self._process_picked_uris_deferred(lst), 0.22)
                 else:
                     Clock.schedule_once(
                         lambda dt: self._push_message("कोई फ़ोटो या वीडियो नहीं मिला।", is_user=False, speak=False, allow_download=False),
-                        0.18,
+                        0.22,
                     )
             elif r_code == self._req_mic and s_code == -1 and intent is not None and HAS_ANDROID and autoclass:
                 RecognizerIntent = autoclass("android.speech.RecognizerIntent")
@@ -3306,7 +3512,7 @@ class RedxScreen(FloatLayout):
                 if res is not None and int(_safe_call(res.size) or 0) > 0:
                     spoken = (_safe_call(RedxChip.clip_safe, str(res.get(0) or ""), 2000) or "").strip()
                     if spoken:
-                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.1)
+                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.12)
         except Exception as e:
             _log_crash("ON_RESULT", e)
 
@@ -3438,23 +3644,19 @@ class RedxScreen(FloatLayout):
                         except Exception as e:
                             _log_crash("BRAIN_REPLY", e)
 
-                    if not reply_text:
+                    if not reply_text and self.unlimited_brain is not None:
                         try:
-                            cand_g = self._call_google_gemini_direct(prompt_for_engine)
-                            if cand_g:
-                                reply_text = cand_g.strip()
+                            reply_text = self.unlimited_brain.think(
+                                brain_prompt if has_text else "",
+                                media_name=m_name,
+                                media_kind=m_kind,
+                            )
                         except Exception as e:
-                            _log_crash("GOOGLE_GEMINI_DIRECT", e)
+                            _log_crash("UNLIMITED_BRAIN", e)
 
+                    reply_text = _strip_parrot_phrases(reply_text)
                     if not reply_text:
-                        if has_text:
-                            reply_text = f"तुमने कहा: {brain_prompt}"
-                        elif m_kind == "photo":
-                            reply_text = f"फ़ोटो ({m_name or 'photo.jpg'}) जुड़ गई।"
-                        elif m_kind == "video":
-                            reply_text = f"वीडियो ({m_name or 'video.mp4'}) जुड़ गया।"
-                        else:
-                            reply_text = "फ़ाइल जुड़ गई।"
+                        reply_text = "REDX तैयार है। अगला सवाल या काम बताओ।"
 
                 def _on_main(dt, r=reply_text, mp=m_path, mk=m_kind, jb=job, g=gen):
                     try:
@@ -3519,7 +3721,7 @@ class RedxScreen(FloatLayout):
             _safe_call(self.notif.clear_ongoing_work)
             self._busy = False
 
-            safe_reply = str(reply or "").strip() or "REDX तैयार है।"
+            safe_reply = _ui_safe_text(reply) or "REDX तैयार है।"
             if len(safe_reply) > 4000:
                 safe_reply = safe_reply[:4000]
 

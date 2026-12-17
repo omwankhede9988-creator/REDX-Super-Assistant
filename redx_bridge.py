@@ -11,25 +11,46 @@ except Exception:
     A1RedixBrain = None
     VOICE_PROFILES = {
         "main_lead": {
-            "label": "मेन लीड वॉइस (मक्खन व दमदार)",
+            "label": "मेन लीड वॉइस (स्मूथ व दमदार)",
             "language_code": "hi-IN",
             "voice_name": "hi-IN-Wavenet-D",
             "speaking_rate": 1.0,
             "pitch": 0.0,
         },
-        "girl_sweet": {
-            "label": "लड़की / कोमल व स्पष्ट आवाज़",
-            "language_code": "hi-IN",
-            "voice_name": "hi-IN-Wavenet-A",
-            "speaking_rate": 1.0,
-            "pitch": 1.5,
-        },
         "hero_deep": {
             "label": "हीरो / गंभीर पुरुष आवाज़",
             "language_code": "hi-IN",
             "voice_name": "hi-IN-Wavenet-B",
-            "speaking_rate": 0.96,
+            "speaking_rate": 0.95,
             "pitch": -2.0,
+        },
+        "friend_energetic": {
+            "label": "दोस्त / तेज़ व फ़नी पुरुष आवाज़",
+            "language_code": "hi-IN",
+            "voice_name": "hi-IN-Standard-D",
+            "speaking_rate": 1.07,
+            "pitch": 1.2,
+        },
+        "girl_sweet": {
+            "label": "लड़की / कोमल व भावुक आवाज़",
+            "language_code": "hi-IN",
+            "voice_name": "hi-IN-Wavenet-A",
+            "speaking_rate": 0.98,
+            "pitch": 1.8,
+        },
+        "girl_sharp": {
+            "label": "लड़की / तीखी व आत्मविश्वासी आवाज़",
+            "language_code": "hi-IN",
+            "voice_name": "hi-IN-Standard-A",
+            "speaking_rate": 1.04,
+            "pitch": 2.6,
+        },
+        "narrator_calm": {
+            "label": "कहानी / शांत नैरेटर आवाज़",
+            "language_code": "hi-IN",
+            "voice_name": "hi-IN-Wavenet-C",
+            "speaking_rate": 0.94,
+            "pitch": -0.8,
         },
     }
 
@@ -39,7 +60,7 @@ class RedxBridge:
     A1 Redix का मज़बूत ब्रिज:
     - main.py (UI / फ़ोटो / मीडिया / डाउनलोड) और A1RedixBrain के बीच पूर्ण कनेक्शन
     - लंबी स्क्रिप्ट के लिए बैच ट्रैकिंग, प्रोग्रेस और रिज़्यूम (resume_last_job)
-    - पात्र के अनुसार वॉइस प्रोफ़ाइल मैपिंग व फ़ोटो लॉक
+    - पात्र व मूड के अनुसार वॉइस प्रोफ़ाइल मैपिंग व फ़ोटो लॉक
     - ऑडियो मर्ज (ffmpeg / pydub यदि उपलब्ध हो) + पूर्ण स्टेट सेविंग
     """
 
@@ -58,6 +79,8 @@ class RedxBridge:
         self.last_reply = ""
         self.last_audio_tracks = []
         self.merged_audio_path = ""
+        self.last_output_path = ""
+        self.is_paused = False
         self.voice_profiles = dict(VOICE_PROFILES)
 
         self.job_state = {
@@ -85,6 +108,30 @@ class RedxBridge:
         self._load_state()
         if self.brain is not None and getattr(self.brain, "locked_photo", ""):
             self.locked_photo = self.brain.locked_photo
+
+    def set_app_foreground(self, fg: bool):
+        self.is_paused = not bool(fg)
+
+    def save_notes(self):
+        self._save_state()
+
+    def clear_media(self):
+        pass
+
+    def set_media(self, path="", name="", kind="", thumb_path="", attachments=None):
+        if kind == "photo" and path:
+            self.lock_photo(path)
+
+    def has_saveable_media(self, media_path="", media_kind=""):
+        return bool(media_path and os.path.isfile(media_path) and os.path.getsize(media_path) > 0)
+
+    def download_media_or_script(self, text="", media_path="", media_kind=""):
+        if media_path and os.path.isfile(media_path):
+            os.makedirs(self.media_dir, exist_ok=True)
+            dst = os.path.join(self.media_dir, os.path.basename(media_path))
+            shutil.copy2(media_path, dst)
+            return dst
+        return ""
 
     def _load_state(self):
         try:
@@ -207,12 +254,20 @@ class RedxBridge:
 
     def _detect_speaker_profile(self, line: str, fallback_profile: str) -> str:
         low = str(line or "").lower()
-        if any(k in low for k in ("लड़की", "महिला", "girl", "woman", "sister", "बहन")):
+        if any(k in low for k in ("लड़की", "लडकी", "girl", "woman", "महिला", "बहन", "माँ", "मां", "दीदी")):
+            if any(w in low for w in ("गुस्सा", "चिल्ला", "तेज़", "खबरदार", "sharp")) and "girl_sharp" in self.voice_profiles:
+                return "girl_sharp"
             if "girl_sweet" in self.voice_profiles:
                 return "girl_sweet"
-        if any(k in low for k in ("हीरो", "विलेन", "गंभीर", "hero", "boss")):
+        if any(k in low for k in ("हीरो", "विलेन", "गंभीर", "hero", "boss", "बॉस")):
             if "hero_deep" in self.voice_profiles:
                 return "hero_deep"
+        if any(k in low for k in ("दोस्त", "कॉमेडी", "फ़नी", "फनी", "funny", "मज़ाक", "मजाक")):
+            if "friend_energetic" in self.voice_profiles:
+                return "friend_energetic"
+        if any(k in low for k in ("सीन", "scene", "कहानी", "रास्ते", "सड़क")):
+            if "narrator_calm" in self.voice_profiles:
+                return "narrator_calm"
         return fallback_profile
 
     def _merge_audio_files(self, valid_files: list, out_filename: str = "a1_redix_full_voice.mp3") -> str:
@@ -222,7 +277,6 @@ class RedxBridge:
         os.makedirs(self.audio_dir, exist_ok=True)
         out_path = os.path.join(self.audio_dir, out_filename)
 
-        # तरीका 1: pydub (यदि उपलब्ध हो)
         try:
             from pydub import AudioSegment  # type: ignore
 
@@ -235,7 +289,6 @@ class RedxBridge:
         except Exception:
             pass
 
-        # तरीका 2: ffmpeg concat demuxer (यदि उपलब्ध हो)
         ffmpeg_bin = shutil.which("ffmpeg")
         if ffmpeg_bin:
             list_file = os.path.join(self.audio_dir, "concat_list.txt")
@@ -246,19 +299,8 @@ class RedxBridge:
                         lf.write(f"file '{abs_p}'\n")
                 proc = subprocess.run(
                     [
-                        ffmpeg_bin,
-                        "-y",
-                        "-f",
-                        "concat",
-                        "-safe",
-                        "0",
-                        "-i",
-                        list_file,
-                        "-c:a",
-                        "libmp3lame",
-                        "-q:a",
-                        "3",
-                        out_path,
+                        ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", list_file,
+                        "-c:a", "libmp3lame", "-q:a", "3", out_path,
                     ],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -278,10 +320,6 @@ class RedxBridge:
         resume_only_pending: bool = False,
         job_id: str = "",
     ) -> dict:
-        """
-        लंबी स्क्रिप्ट (5 मिनट से 1-2+ घंटे तक) को टुकड़ों में प्रोसेस करता है,
-        प्रोग्रेस व रिज़्यूम स्टेट सेव रखता है, और संभव होने पर ऑडियो मर्ज करता है।
-        """
         text = str(script_text or "").strip()
         if not text:
             return {"ok": False, "error": "स्क्रिप्ट खाली है", "tracks": []}
@@ -431,7 +469,7 @@ class RedxBridge:
     def ask(self, text: str) -> str:
         raw = str(text or "").strip()
         if not raw:
-            return "बोलो, क्या पूछना या कहना है?"
+            return "बोलो ओम, क्या कहना या बनाना है?"
 
         low = raw.lower()
         if low in ("resume", "रिज़्यूम", "आगे बढ़ाओ", "जहाँ रुका था वहीं से शुरू करो"):
@@ -449,17 +487,6 @@ class RedxBridge:
         if self.brain is not None and hasattr(self.brain, "reply"):
             try:
                 reply_text = str(self.brain.reply(raw) or "").strip()
-                active_scr = str(getattr(self.brain, "active_script", "") or "").strip()
-                if active_scr and any(k in reply_text for k in ("एनिमेशन तैयार", "Google TTS", "ऑडियो")):
-                    job_res = self.process_long_script_job(active_scr)
-                    extra = (
-                        f"\nजॉब प्रोग्रेस ({job_res.get('status')}): "
-                        f"{job_res.get('completed_count', 0)}/{job_res.get('total_chunks', 0)} बैच तैयार।"
-                    )
-                    if job_res.get("merged_file"):
-                        extra += f"\nमर्ज ऑडियो फ़ाइल: {job_res['merged_file']}"
-                    reply_text = f"{reply_text}{extra}".strip()
-
                 self.last_reply = reply_text
                 self._save_state()
                 return reply_text
@@ -470,9 +497,11 @@ class RedxBridge:
                 return err_msg
 
         if low in ("hi", "hii", "hiii", "hello", "hey", "namaste", "नमस्ते", "हाय", "हेलो"):
-            ans = "नमस्ते! बताओ, क्या बात करनी है?"
+            ans = "हाय ओम! बताओ, क्या बात करनी है?"
+        elif "?" in raw or any(w in low for w in ("क्या", "कैसे", "क्यों", "कब")):
+            ans = f"'{raw}' का सीधा जवाब यही है कि पहले मुख्य बात तय करो और तुरंत अगला कदम उठाओ। बताओ किस हिस्से पर आगे बढ़ना है?"
         else:
-            ans = f"तुमने कहा: \"{raw}\" — सीधा जवाब तैयार है।"
+            ans = f"'{raw}' नोट कर लिया है ओम—बताओ आगे क्या करना है?"
         self.last_reply = ans
         self._save_state()
         return ans

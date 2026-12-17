@@ -13,10 +13,10 @@ package.domain = org.redx.studio
 source.dir = .
 
 # (list) Source files to include (let empty to include all the files)
-source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,ttf,txt,yml,html,css,js
+source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,ttf,txt,yml
 
 # (list) List of inclusions using pattern matching
-source.include_patterns = assets/*.ttf,*.ttf,assets/gemini_key.txt,assets/google_tts_key.txt,redx_assets_pack/**,redx_scene_plan.json,redx_latest_plan.json
+source.include_patterns = assets/*.ttf,*.ttf,assets/gemini_key.txt,assets/redx_runtime.json,redx_assets_pack/**,redx_state/**,redx_scene_plan.json,redx_latest_plan.json
 
 # (list) Source files to exclude (let empty to not exclude anything)
 source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer

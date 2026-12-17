@@ -12,6 +12,9 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
       ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
+      REDX_SEQUENTIAL_PARTS: "1"
+      REDX_PART_MINUTES: "3"
+      REDX_PERSISTENT_STATE: "1"
 
     steps:
       - name: Checkout repository
@@ -66,14 +69,12 @@ jobs:
       - name: Prepare REDX creator asset pack
         run: |
           set -e
-          mkdir -p redx_assets_pack/sfx redx_assets_pack/memes redx_assets_pack/scenes
+          mkdir -p redx_assets_pack/sfx redx_assets_pack/scenes redx_state
           if ls redx_assets_pack/*.zip >/dev/null 2>&1; then
             for z in redx_assets_pack/*.zip; do
               unzip -o "$z" -d redx_assets_pack/
             done
           fi
-          ffmpeg -y -f lavfi -i sine=frequency=440:duration=1 redx_assets_pack/sfx/hit_440.wav >/dev/null 2>&1 || true
-          ffmpeg -y -f lavfi -i sine=frequency=880:duration=1 redx_assets_pack/sfx/alert_880.wav >/dev/null 2>&1 || true
           ls -lh redx_assets_pack || true
 
       - name: Download and prepare Hindi + English + Digits fonts
@@ -81,7 +82,6 @@ jobs:
           set -e
           mkdir -p assets
 
-          # 1. Hindi Devanagari font
           HINDI_URLS=(
             "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf"
             "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
@@ -117,7 +117,6 @@ jobs:
             cp /tmp/hi_font.ttf assets/hindi.ttf
           fi
 
-          # 2. English + Digits (Latin) font
           EN_URLS=(
             "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf"
             "https://github.com/google/fonts/raw/main/ofl/notosans/static/NotoSans-Regular.ttf"
@@ -155,7 +154,7 @@ jobs:
 
           ls -lh NotoSansDevanagari-Regular.ttf hindi.ttf NotoSans-Regular.ttf english.ttf assets/ 2>/dev/null || true
 
-      - name: Inject GEMINI_API_KEY into APK assets
+      - name: Inject GEMINI_API_KEY and runtime config into APK assets
         run: |
           set -e
           mkdir -p assets
@@ -166,6 +165,14 @@ jobs:
             echo "WARNING: secrets.GEMINI_API_KEY is empty!"
             : > assets/gemini_key.txt
           fi
+          cat << 'EOF' > assets/redx_runtime.json
+          {
+            "sequential_parts": true,
+            "part_duration_target_min": 3,
+            "persistent_state": true,
+            "speak_character_name_by_default": false
+          }
+          EOF
 
       - name: Fix libtool m4 macros before Buildozer run
         run: |

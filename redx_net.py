@@ -20,29 +20,33 @@ def build_ssl_context(verify=True):
             return None
 
 
-def post_json_with_retry(url, payload, timeout=45, max_attempts=2, ssl_ctx=None, extra_headers=None):
+def post_json_with_retry(url, payload, timeout=45, max_attempts=3, ssl_ctx=None, extra_headers=None):
     target_url = str(url or "").strip()
     if not target_url or not target_url.lower().startswith(("http://", "https://")):
         return None, "INVALID_URL"
 
     try:
-        attempts = max(1, int(max_attempts or 1))
+        attempts = max(1, min(6, int(max_attempts or 3)))
     except Exception:
-        attempts = 2
+        attempts = 3
 
     try:
-        req_timeout = max(3.0, float(timeout or 45))
+        req_timeout = max(3.0, min(180.0, float(timeout or 45)))
     except Exception:
         req_timeout = 45.0
 
     ctx = ssl_ctx if ssl_ctx is not None else build_ssl_context(verify=True)
-    body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
+    try:
+        body = json.dumps(payload if isinstance(payload, dict) else {}, ensure_ascii=False).encode("utf-8")
+    except Exception as exc:
+        return None, f"PAYLOAD_ENCODE_ERROR:{exc}"
+
     last_status = "SOFT_NET_UNSTABLE"
 
     headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Accept": "application/json",
-        "User-Agent": "REDX-Pro/5.0",
+        "User-Agent": "REDX/5.0",
         "Connection": "close",
     }
     if isinstance(extra_headers, dict):
@@ -66,6 +70,9 @@ def post_json_with_retry(url, payload, timeout=45, max_attempts=2, ssl_ctx=None,
                 raw_bytes = resp.read()
                 raw = raw_bytes.decode("utf-8", errors="replace").strip() if raw_bytes else ""
                 if not raw:
+                    if attempt < attempts - 1:
+                        time.sleep(0.8 * (attempt + 1))
+                        continue
                     return None, "SOFT_NO_REPLY"
                 parsed = json.loads(raw)
                 if isinstance(parsed, dict):
@@ -80,7 +87,7 @@ def post_json_with_retry(url, payload, timeout=45, max_attempts=2, ssl_ctx=None,
             except Exception:
                 err_body = ""
             last_status = f"HTTP_{code}:{err_body}" if err_body else f"HTTP_{code}"
-            if code in (429, 500, 502, 503, 504) and attempt < attempts - 1:
+            if code in (408, 429, 500, 502, 503, 504) and attempt < attempts - 1:
                 time.sleep(0.8 * (attempt + 1))
                 continue
             return None, last_status

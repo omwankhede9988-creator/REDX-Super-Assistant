@@ -4,8 +4,8 @@ from urllib.parse import unquote
 
 
 class RedxChip:
-    MAX_INPUT_CHARS = 4000
-    MAX_RENDER_CHARS = 16000
+    MAX_INPUT_CHARS = 32000
+    MAX_RENDER_CHARS = 64000
 
     _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
     _MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
@@ -21,7 +21,8 @@ class RedxChip:
         if max_chars is not None:
             try:
                 cap = max(1, int(max_chars))
-                s = s[:cap]
+                if len(s) > cap:
+                    s = s[:cap]
             except Exception:
                 pass
         try:
@@ -39,8 +40,9 @@ class RedxChip:
         return out.strip()
 
     @classmethod
-    def limit_input(cls, text):
-        return cls.sanitize_text(text, max_chars=cls.MAX_INPUT_CHARS)
+    def limit_input(cls, text, max_chars=None):
+        cap = cls.MAX_INPUT_CHARS if max_chars is None else max_chars
+        return cls.sanitize_text(text, max_chars=cap)
 
     @classmethod
     def clip_safe(cls, text, max_chars=None):
@@ -55,12 +57,14 @@ class RedxChip:
         for sep in ("\n\n", "\n", "।", ". ", " "):
             idx = cut.rfind(sep)
             if idx >= int(limit * 0.7):
-                return cut[: idx + (1 if sep == "।" else 0)].strip()
-        return cut.strip()
+                candidate = cut[: idx + (1 if sep == "।" else 0)].strip()
+                if candidate and len(candidate) <= limit:
+                    return candidate
+        return cut[:limit].strip()
 
     @classmethod
     def clean_media_name(cls, raw_name, max_len=120):
-        s = cls.sanitize_text(raw_name or "")
+        s = cls.sanitize_text(raw_name or "", max_chars=4096)
         if not s:
             return ""
         for _ in range(2):

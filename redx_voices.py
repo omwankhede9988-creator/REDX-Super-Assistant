@@ -3,16 +3,11 @@ import json
 import os
 import re
 import time
-import wave
 from dataclasses import dataclass, field, asdict
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
-try:
-    from jnius import autoclass
-    HAS_ANDROID_TTS = True
-except Exception:
-    autoclass = None
-    HAS_ANDROID_TTS = False
+
+MAX_PACKET_TEXT_CHARS = 32000
 
 
 def _now_str() -> str:
@@ -43,7 +38,7 @@ def _read_json_safe(path: str) -> Optional[dict]:
 
 @dataclass
 class VoiceWardrobeOutfit:
-    """Represents 'वॉइस के कपड़े' — tonal texture & delivery layer over core voice."""
+    """भाव/डिलीवरी स्टाइल लेयर (बिना किसी भारी ऑडियो रेंडरिंग के)."""
     code: str
     hindi_name: str
     pitch_shift: float
@@ -79,6 +74,8 @@ class CharacterLockSpec:
 @dataclass
 class SmoothDialoguePacket:
     packet_id: str
+    part_number: int
+    total_parts: int
     speaker_id: str
     speaker_name: str
     voice_key: str
@@ -98,11 +95,7 @@ class SmoothDialoguePacket:
 
 
 class MouthAndMotionSync:
-    """
-    Generates lightweight mouth/viseme cues and body motion cues so voice,
-    mouth movement, and actions (walk, kneel, hop) stay aligned without heavy
-    phone-side rendering overhead.
-    """
+    """हल्के माउथ/विज़ेम और मोशन क्यूज़ (बिना फ़ोन पर भारी रेंडरिंग के)."""
 
     MOOD_MOTION_MAP = {
         "calm": "stand",
@@ -156,16 +149,13 @@ class MouthAndMotionSync:
 
 
 class VocalWardrobeBank:
-    """
-    'वॉइस के कपड़े' — smooth tonal outfits that change delivery feel without
-    breaking the character's core identity.
-    """
+    """डिलीवरी/मूड वॉर्डरोब प्रोफ़ाइल्स."""
 
     def __init__(self):
         self.outfits: Dict[str, VoiceWardrobeOutfit] = {
             "signature_core": VoiceWardrobeOutfit(
                 code="signature_core",
-                hindi_name="सिग्नेचर कोर (एकदम मक्खन बैलेंस)",
+                hindi_name="सिग्नेचर कोर (स्मूथ बैलेंस)",
                 pitch_shift=0.0,
                 rate_scale=1.0,
                 energy_level=1.0,
@@ -175,7 +165,7 @@ class VocalWardrobeBank:
             ),
             "royal_swag": VoiceWardrobeOutfit(
                 code="royal_swag",
-                hindi_name="रॉयल स्वैग (भारी और ठहरा हुआ)",
+                hindi_name="रॉयल स्वैग (ठहरा हुआ)",
                 pitch_shift=-0.25,
                 rate_scale=0.95,
                 energy_level=1.15,
@@ -185,7 +175,7 @@ class VocalWardrobeBank:
             ),
             "street_punch": VoiceWardrobeOutfit(
                 code="street_punch",
-                hindi_name="स्ट्रीट पंच (तेज़, बेबाक और धारदार)",
+                hindi_name="स्ट्रीट पंच (तेज़ व बेबाक)",
                 pitch_shift=0.22,
                 rate_scale=1.10,
                 energy_level=1.25,
@@ -195,7 +185,7 @@ class VocalWardrobeBank:
             ),
             "deep_emotion": VoiceWardrobeOutfit(
                 code="deep_emotion",
-                hindi_name="डीप इमोशन (धीमा, संवेदनशील और गहरा)",
+                hindi_name="डीप इमोशन (धीमा व संवेदनशील)",
                 pitch_shift=-0.30,
                 rate_scale=0.88,
                 energy_level=0.82,
@@ -205,7 +195,7 @@ class VocalWardrobeBank:
             ),
             "story_flow": VoiceWardrobeOutfit(
                 code="story_flow",
-                hindi_name="स्टोरी फ्लो (कहानी और सस्पेंस वाला बहाव)",
+                hindi_name="स्टोरी फ्लो (कहानी का बहाव)",
                 pitch_shift=-0.08,
                 rate_scale=1.02,
                 energy_level=1.05,
@@ -223,31 +213,27 @@ class VocalWardrobeBank:
             return self.outfits["street_punch"]
         if mood in ("sad", "serious") or any(k in low for k in ("सैड", "sad", "दर्द", "आंसू", "भावुक")):
             return self.outfits["deep_emotion"]
-        if any(k in low for k in ("कहानी", "story", "किस्सा", "बकेटलिस्ट", "नॉट योर टाइप")):
+        if any(k in low for k in ("कहानी", "story", "किस्सा")):
             return self.outfits["story_flow"]
         return self.outfits.get(current_code) or self.outfits["signature_core"]
 
 
 class RedxUltraVoiceEngine:
     """
-    Lightweight, high-continuity voice & animation cue controller for REDX.
-    Designed so heavy batch generation can run on GitHub while the phone app
-    receives clean, instant, smooth dialogue & sync packets.
+    REDX के लिए हल्का डायलॉग, मोशन और स्टेट कंट्रोलर।
+    भारी रेंडरिंग और लोकल TTS से मुक्त; केवल साफ़ नाम आने पर ही नाम लेता है।
     """
 
     VOICE_BASELINES = {
-        "redx_main": {"pitch": 1.00, "rate": 1.00, "name": "REDX Main Lead"},
-        "not_your_type": {"pitch": 1.06, "rate": 1.05, "name": "Not Your Type Style"},
-        "rj_bucketlist": {"pitch": 0.96, "rate": 1.02, "name": "RJ Bucketlist Style"},
-        "carryminati": {"pitch": 1.12, "rate": 1.14, "name": "CarryMinati Style"},
-        "salman_style": {"pitch": 0.86, "rate": 0.94, "name": "Salman Style"},
-        "srk_style": {"pitch": 1.03, "rate": 0.98, "name": "SRK Style"},
-        "rdj_style": {"pitch": 0.92, "rate": 1.04, "name": "RDJ Style"},
-        "doctor_style": {"pitch": 0.94, "rate": 0.95, "name": "Doctor Style"},
+        "redx_main": {"pitch": 1.00, "rate": 1.00, "name": "REDX Lead"},
+        "story_flow": {"pitch": 0.98, "rate": 1.01, "name": "Story Flow"},
+        "street_punch": {"pitch": 1.10, "rate": 1.12, "name": "Street Punch"},
+        "deep_emotion": {"pitch": 0.90, "rate": 0.92, "name": "Deep Emotion"},
+        "royal_swag": {"pitch": 0.88, "rate": 0.95, "name": "Royal Swag"},
     }
 
     def __init__(self, storage_dir: str = "."):
-        self.storage_dir = storage_dir
+        self.storage_dir = str(storage_dir or ".")
         os.makedirs(self.storage_dir, exist_ok=True)
         self.state_path = os.path.join(self.storage_dir, "redx_ultra_voice_state.json")
         self.export_dir = os.path.join(self.storage_dir, "redx_voice_packets")
@@ -260,20 +246,18 @@ class RedxUltraVoiceEngine:
         self.active_mood = "calm"
         self._last_pitch = 1.00
         self._last_rate = 1.00
-        self._tts = None
 
         self.main_lock = CharacterLockSpec(
-            character_id="CHAR_MAIN",
-            name="REDX Main Hero",
+            character_id="CHAR_LOCK",
+            name="",
             voice_key="redx_main",
-            voice_fingerprint=hashlib.sha256(b"REDX_MAIN_LOCK_V2").hexdigest()[:16].upper(),
+            voice_fingerprint=hashlib.sha256(b"REDX_LOCK_V3").hexdigest()[:16].upper(),
             wardrobe_code="signature_core",
             outfit_set="REDX_LOCKED_OUTFIT",
             appearance_lock="REDX_LOCKED_BODY_FACE",
             locked=True,
         )
         self._load_state()
-        self._init_tts()
 
     def _load_state(self) -> None:
         data = _read_json_safe(self.state_path)
@@ -290,6 +274,7 @@ class RedxUltraVoiceEngine:
         self._last_rate = float(data.get("last_rate") or 1.0)
         if isinstance(data.get("main_lock"), dict):
             ml = data["main_lock"]
+            self.main_lock.name = str(ml.get("name") or "").strip()
             self.main_lock.outfit_set = str(ml.get("outfit_set") or self.main_lock.outfit_set)
             self.main_lock.appearance_lock = str(ml.get("appearance_lock") or self.main_lock.appearance_lock)
             self.main_lock.wardrobe_code = str(ml.get("wardrobe_code") or self.active_wardrobe_code)
@@ -308,21 +293,14 @@ class RedxUltraVoiceEngine:
             },
         )
 
-    def _init_tts(self) -> None:
-        if not (HAS_ANDROID_TTS and autoclass):
-            return
-        try:
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-            act = getattr(PythonActivity, "mActivity", None) or getattr(PythonActivity, "mSingleton", None)
-            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-            if act is not None:
-                self._tts = TextToSpeech(act, None)
-        except Exception:
-            self._tts = None
+    def set_explicit_speaker_name(self, new_name: str) -> None:
+        clean_nm = str(new_name or "").strip()
+        if clean_nm:
+            self.main_lock.name = clean_nm
+            self.save_state()
 
     @staticmethod
     def _smooth_lerp(prev_val: float, target_val: float, alpha: float = 0.65) -> float:
-        # Blend gently so pitch/rate transitions feel butter-smooth instead of jarring jumps
         return round(prev_val + (target_val - prev_val) * alpha, 3)
 
     def detect_mood(self, text: str) -> str:
@@ -339,29 +317,32 @@ class RedxUltraVoiceEngine:
 
     def detect_voice_key(self, text: str) -> str:
         t = (text or "").lower()
-        rules = [
-            (("not your type", "नॉट योर टाइप"), "not_your_type"),
-            (("bucketlist", "बकेटलिस्ट", "बकेट लिस्ट", "आरजे"), "rj_bucketlist"),
-            (("carry", "कैरी", "मिनाटी"), "carryminati"),
-            (("सलमान", "salman"), "salman_style"),
-            (("शाहरुख", "srk", "shahrukh"), "srk_style"),
-            (("rdj", "आरडीजे", "आयरन मैन"), "rdj_style"),
-            (("डॉक्टर", "doctor"), "doctor_style"),
-        ]
-        for keys, vk in rules:
-            if any(k in t for k in keys):
-                return vk
+        if any(k in t for k in ("रोस्ट", "पंच", "बवाल", "तेज़", "punch")):
+            return "street_punch"
+        if any(k in t for k in ("सैड", "sad", "दर्द", "आंसू", "भावुक")):
+            return "deep_emotion"
+        if any(k in t for k in ("स्वैग", "swag", "रॉयल", "दमदार")):
+            return "royal_swag"
+        if any(k in t for k in ("कहानी", "story", "किस्सा")):
+            return "story_flow"
         return self.active_voice_key
 
     def build_smooth_packet(
         self,
         text: str,
-        speaker_id: str = "CHAR_MAIN",
-        speaker_name: str = "REDX Main Hero",
+        speaker_id: str = "",
+        speaker_name: str = "",
+        part_number: int = 1,
+        total_parts: int = 1,
         force_voice: Optional[str] = None,
         force_mood: Optional[str] = None,
     ) -> SmoothDialoguePacket:
-        clean = re.sub(r"\s+", " ", str(text or "")).strip()
+        clean = re.sub(r"\s+", " ", str(text or "")).strip()[:MAX_PACKET_TEXT_CHARS]
+        explicit_nm = str(speaker_name or "").strip()
+        if explicit_nm:
+            self.main_lock.name = explicit_nm
+        resolved_name = explicit_nm or self.main_lock.name
+
         vkey = force_voice if (force_voice in self.VOICE_BASELINES) else self.detect_voice_key(clean)
         mood = force_mood if (force_mood in MouthAndMotionSync.MOOD_MOTION_MAP) else self.detect_mood(clean)
         outfit = self.wardrobe.pick_wardrobe(clean, mood, current_code=self.active_wardrobe_code)
@@ -385,10 +366,15 @@ class RedxUltraVoiceEngine:
         motion = self.sync_engine.resolve_motion(clean, mood, fallback_motion=outfit.default_motion)
         mouth_cues = self.sync_engine.build_mouth_cues(smooth_text, intensity=outfit.mouth_intensity)
 
+        safe_total = max(1, int(total_parts or 1))
+        safe_part = max(1, min(safe_total, int(part_number or 1)))
+
         pkt = SmoothDialoguePacket(
-            packet_id=f"PKT_{int(time.time() * 1000)}",
-            speaker_id=speaker_id,
-            speaker_name=speaker_name,
+            packet_id=f"PKT_P{safe_part}_{int(time.time() * 1000)}",
+            part_number=safe_part,
+            total_parts=safe_total,
+            speaker_id=str(speaker_id or "").strip(),
+            speaker_name=resolved_name,
             voice_key=vkey,
             wardrobe_code=outfit.code,
             mood=mood,
@@ -404,36 +390,9 @@ class RedxUltraVoiceEngine:
         self.save_state()
         return pkt
 
-    def dispatch_packet(self, pkt: SmoothDialoguePacket, write_wav: bool = False) -> dict:
-        spoken = False
-        if self._tts is not None and HAS_ANDROID_TTS and autoclass:
-            try:
-                Locale = autoclass("java.util.Locale")
-                TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                self._tts.setLanguage(Locale("hi", "IN"))
-                self._tts.setPitch(float(pkt.pitch))
-                self._tts.setSpeechRate(float(pkt.rate))
-                self._tts.speak(pkt.smooth_text, TextToSpeech.QUEUE_FLUSH, None, pkt.packet_id)
-                spoken = True
-            except Exception:
-                spoken = False
-
-        wav_path = ""
-        if write_wav:
-            wav_path = os.path.join(self.export_dir, f"{pkt.packet_id}.wav")
-            try:
-                sr = 16000
-                dur = max(0.25, min(3.5, len(pkt.smooth_text or "ok") * 0.035))
-                with wave.open(wav_path, "w") as wf:
-                    wf.setnchannels(1)
-                    wf.setsampwidth(2)
-                    wf.setframerate(sr)
-                    wf.writeframes(b"\x00\x00" * int(sr * dur))
-            except Exception:
-                wav_path = ""
-
+    def dispatch_packet(self, pkt: SmoothDialoguePacket) -> dict:
+        self.save_state()
         return {
+            "ok": True,
             "packet": pkt.to_dict(),
-            "tts_spoken": spoken,
-            "wav_path": wav_path,
         }

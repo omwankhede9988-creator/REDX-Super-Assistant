@@ -9,46 +9,52 @@ import urllib.request
 
 VOICE_PROFILES = {
     "main_lead": {
-        "label": "मेन लीड वॉइस (मक्खन व दमदार)",
+        "label": "मेन लीड वॉइस (स्मूथ व दमदार)",
         "language_code": "hi-IN",
         "voice_name": "hi-IN-Wavenet-D",
         "speaking_rate": 1.0,
         "pitch": 0.0,
+        "tone_hint": "स्वाभाविक, जीवंत, बिना रोबोटिक ठहराव के",
     },
     "hero_deep": {
         "label": "हीरो / गंभीर पुरुष आवाज़",
         "language_code": "hi-IN",
         "voice_name": "hi-IN-Wavenet-B",
-        "speaking_rate": 0.96,
+        "speaking_rate": 0.95,
         "pitch": -2.0,
+        "tone_hint": "गंभीर, ठहराव भरा, आत्मविश्वासी पुरुष अंदाज़",
     },
     "friend_energetic": {
-        "label": "दोस्त / तेज़ स्वाभाविक पुरुष आवाज़",
+        "label": "दोस्त / तेज़ व फ़नी पुरुष आवाज़",
         "language_code": "hi-IN",
         "voice_name": "hi-IN-Standard-D",
-        "speaking_rate": 1.05,
-        "pitch": 1.0,
+        "speaking_rate": 1.07,
+        "pitch": 1.2,
+        "tone_hint": "याराना, फुर्तीला, कॉमिक टाइमिंग और पंच के साथ",
     },
     "girl_sweet": {
-        "label": "लड़की / कोमल व स्पष्ट आवाज़",
+        "label": "लड़की / कोमल व भावुक आवाज़",
         "language_code": "hi-IN",
         "voice_name": "hi-IN-Wavenet-A",
-        "speaking_rate": 1.0,
-        "pitch": 1.5,
+        "speaking_rate": 0.98,
+        "pitch": 1.8,
+        "tone_hint": "कोमल, सच्ची और इमोशनल लड़की की आवाज़",
     },
     "girl_sharp": {
-        "label": "लड़की / तीखी व आत्मविश्वासी आवाज़",
+        "label": "लड़की / तीखी व बेबाक आवाज़",
         "language_code": "hi-IN",
         "voice_name": "hi-IN-Standard-A",
-        "speaking_rate": 1.03,
-        "pitch": 2.5,
+        "speaking_rate": 1.04,
+        "pitch": 2.6,
+        "tone_hint": "स्पष्ट, तेज़ और आत्मविश्वासी लड़की का अंदाज़",
     },
     "narrator_calm": {
         "label": "कहानी / शांत नैरेटर आवाज़",
         "language_code": "hi-IN",
         "voice_name": "hi-IN-Wavenet-C",
-        "speaking_rate": 0.95,
-        "pitch": -1.0,
+        "speaking_rate": 0.94,
+        "pitch": -0.8,
+        "tone_hint": "कहानीकार की तरह बहावदार, साँस के नैचुरल ठहराव के साथ",
     },
 }
 
@@ -61,12 +67,14 @@ class LockedCharacter:
         look="फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)",
         voice_key="main_lead",
         photo_ref="",
+        gender_role="auto",
     ):
         self.name = name
         self.outfit = outfit
         self.look = look
         self.voice_key = voice_key if voice_key in VOICE_PROFILES else "main_lead"
         self.photo_ref = photo_ref
+        self.gender_role = gender_role
 
     def to_dict(self):
         return {
@@ -75,6 +83,7 @@ class LockedCharacter:
             "look": self.look,
             "voice_key": self.voice_key,
             "photo_ref": self.photo_ref,
+            "gender_role": self.gender_role,
         }
 
     @classmethod
@@ -83,19 +92,80 @@ class LockedCharacter:
         vk = str(d.get("voice_key") or "main_lead")
         return cls(
             name=str(d.get("name") or "मुख्य पात्र"),
-            outfit="फिक्स पोशाक (बिल्कुल नहीं बदलेगी)",
-            look="फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)",
+            outfit=str(d.get("outfit") or "फिक्स पोशाक (बिल्कुल नहीं बदलेगी)"),
+            look=str(d.get("look") or "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)"),
             voice_key=vk if vk in VOICE_PROFILES else "main_lead",
             photo_ref=str(d.get("photo_ref") or ""),
+            gender_role=str(d.get("gender_role") or "auto"),
         )
+
+
+def _humanize_speech_text(text: str, mood: str = "neutral") -> str:
+    """वाक्यों में स्वाभाविक विराम और बहाव जोड़ता है ताकि TTS या वॉइसओवर सपाट न लगे।"""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not t:
+        return ""
+    if mood in ("sad", "emotional"):
+        t = re.sub(r"\s*,\s*", "... ", t)
+    else:
+        t = re.sub(r"\s*,\s*", ", ", t)
+    return t
+
+
+def _detect_line_voice_profile(line_text: str, fallback_voice: str = "main_lead") -> tuple:
+    """
+    स्क्रिप्ट या वाक्य के आधार पर लड़की / मर्द / नैरेटर और मूड (funny, emotional, intense, calm) चुनता है।
+    """
+    raw = str(line_text or "").strip()
+    low = raw.lower()
+
+    female_markers = (
+        "लड़की", "लडकी", "girl", "woman", "महिला", "बहन", "माँ", "मां", "दीदी",
+        "रिया", "पूजा", "नेहा", "काव्या", "मीरा", "रोई", "कहा उसने (लड़की)",
+    )
+    male_deep_markers = (
+        "हीरो", "hero", "गंभीर", "पिता", "भाई", "बॉस", "विलेन", "आवाज़ भारी",
+    )
+    funny_markers = (
+        "हंस", "हँस", "मज़ाक", "मजाक", "कॉमेडी", "funny", "joke", "जोक्स",
+        "पंच", "पागल", "लफड़ा", "बवाल", "ड्रामा",
+    )
+    sad_markers = (
+        "दर्द", "दुख", "रोना", "रोने", "आंसू", "तन्हा", "अकेला", "अकेली",
+        "धोखा", "टूटा", "टूटी", "रुला", "sad", "emotional", "भावुक",
+    )
+
+    mood = "neutral"
+    if any(m in low for m in sad_markers):
+        mood = "emotional"
+    elif any(m in low for m in funny_markers):
+        mood = "funny"
+
+    if any(m in low for m in female_markers):
+        if mood == "emotional":
+            return "girl_sweet", mood
+        if any(w in low for w in ("गुस्सा", "चिल्ला", "तेज़", "क्यों", "खबरदार", "sharp")):
+            return "girl_sharp", mood
+        return "girl_sweet", mood
+
+    if any(m in low for m in male_deep_markers) or mood == "emotional":
+        return ("hero_deep" if any(m in low for m in male_deep_markers) else fallback_voice), mood
+
+    if mood == "funny":
+        return "friend_energetic", mood
+
+    if any(k in low for k in ("सीन", "scene", "कहानी", "रास्ते", "सड़क", "वक्त", "समय")):
+        return "narrator_calm", mood
+
+    return (fallback_voice if fallback_voice in VOICE_PROFILES else "main_lead"), mood
 
 
 class GoogleTTSStudio:
     """
     Google TTS वॉइस इंजन:
-    - Google Cloud Text-to-Speech API
+    - Google Cloud Text-to-Speech API (प्रोफ़ाइल के अनुसार पिच व स्पीड के साथ)
     - फ़ॉलबैक: gTTS (यदि उपलब्ध हो)
-    बिना किसी कृत्रिम टेक्स्ट-काउंट लिमिट के चंक्स में ऑडियो बनाता है।
+    बिना किसी टेक्स्ट-काउंट लिमिट के चंक्स में ऑडियो बनाता है।
     """
 
     def __init__(
@@ -168,7 +238,7 @@ class GoogleTTSStudio:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=25) as resp:
+            with urllib.request.urlopen(req, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
             b64_audio = str((data or {}).get("audioContent") or "").strip()
             if not b64_audio:
@@ -205,34 +275,45 @@ class GoogleTTSStudio:
         prefix: str = "redx_voice",
         max_chars: int = 800,
     ) -> dict:
-        prof = self.get_profile(profile_key)
-        chunks = self.split_unlimited(text, max_chars=max_chars)
+        base_fallback = profile_key if profile_key in VOICE_PROFILES else self.default_profile
+        raw_lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+        if not raw_lines:
+            raw_lines = [str(text or "").strip()] if str(text or "").strip() else []
+
         os.makedirs(self.output_dir, exist_ok=True)
         tracks = []
+        part_num = 0
 
-        for idx, chunk in enumerate(chunks, start=1):
-            out_file = os.path.join(self.output_dir, f"{prefix}_{idx:04d}.mp3")
-            res = self._call_cloud_tts(chunk, out_file, prof)
-            if not res.get("ok"):
-                fb = self._call_gtts(chunk, out_file, prof.get("language_code", "hi-IN"))
-                if fb.get("ok"):
-                    res = fb
-            tracks.append(
-                {
-                    "part": idx,
-                    "profile": profile_key or self.default_profile,
-                    "text": chunk,
-                    "ok": bool(res.get("ok")),
-                    "engine": res.get("engine", ""),
-                    "file_path": out_file,
-                    "error": res.get("error", ""),
-                }
-            )
+        for line in raw_lines:
+            line_prof_key, mood = _detect_line_voice_profile(line, fallback_voice=base_fallback)
+            prof = self.get_profile(line_prof_key)
+            spoken_line = _humanize_speech_text(line, mood=mood)
+            for chunk in self.split_unlimited(spoken_line, max_chars=max_chars):
+                part_num += 1
+                out_file = os.path.join(self.output_dir, f"{prefix}_{part_num:04d}_{line_prof_key}.mp3")
+                res = self._call_cloud_tts(chunk, out_file, prof)
+                if not res.get("ok"):
+                    fb = self._call_gtts(chunk, out_file, prof.get("language_code", "hi-IN"))
+                    if fb.get("ok"):
+                        res = fb
+                tracks.append(
+                    {
+                        "part": part_num,
+                        "profile": line_prof_key,
+                        "profile_label": prof.get("label", line_prof_key),
+                        "mood": mood,
+                        "text": chunk,
+                        "ok": bool(res.get("ok")),
+                        "engine": res.get("engine", ""),
+                        "file_path": out_file,
+                        "error": res.get("error", ""),
+                    }
+                )
 
         ok_cnt = sum(1 for t in tracks if t["ok"])
         return {
             "ok": ok_cnt == len(tracks) and len(tracks) > 0,
-            "profile": profile_key or self.default_profile,
+            "profile": base_fallback,
             "total_parts": len(tracks),
             "generated_count": ok_cnt,
             "tracks": tracks,
@@ -242,10 +323,9 @@ class GoogleTTSStudio:
 class A1RedixBrain:
     """
     A1 Redix दिमाग:
-    - सामान्य बातचीत या फ़ोटो भेजने पर खुद से एनिमेशन-एनिमेशन नहीं करता।
-    - केवल तभी एनिमेशन पर बात/काम करता है जब यूज़र खुद स्क्रिप्ट दे या एनिमेशन का ज़िक्र करे।
-    - कपड़े और हुलिया लॉक रखता है, तथा Google TTS वॉइस प्रोफाइल्स का इस्तेमाल करता है।
-    - भारी एनिमेशन काम को GitHub वर्कफ़्लो (यदि कॉन्फ़िगर हो) से जोड़ने का हुक रखता है।
+    - तेज़, जीवंत और बिना रटे-रटाए जवाब देता है।
+    - स्क्रिप्ट/एनिमेशन आने पर बिना अटकाए खुद से स्मूथ मोशन, फ़नी/दर्दनाक भाव, किरदार की आवाज़ और BGM/VGM डायरेक्शन देता है।
+    - कपड़े और हुलिया लॉक रखता है, और हर किरदार/लाइन के हिसाब से आवाज़ चुनता है।
     """
 
     def __init__(
@@ -280,9 +360,9 @@ class A1RedixBrain:
         self.last_error = ""
 
         self.characters = [
-            LockedCharacter("मुख्य पात्र 1", voice_key=main_voice_key if main_voice_key in VOICE_PROFILES else "main_lead"),
-            LockedCharacter("पात्र 2", voice_key="girl_sweet"),
-            LockedCharacter("पात्र 3", voice_key="hero_deep"),
+            LockedCharacter("मुख्य पात्र 1", voice_key=main_voice_key if main_voice_key in VOICE_PROFILES else "main_lead", gender_role="male"),
+            LockedCharacter("पात्र 2 (लड़की)", voice_key="girl_sweet", gender_role="female"),
+            LockedCharacter("पात्र 3 (हीरो/गंभीर)", voice_key="hero_deep", gender_role="male"),
         ]
         self.history = []
         self._load_memory()
@@ -354,7 +434,7 @@ class A1RedixBrain:
                         "pending_script": self.pending_script,
                         "awaiting_confirm": self.awaiting_confirm,
                         "characters": [c.to_dict() for c in self.characters],
-                        "history": self.history,
+                        "history": self.history[-30:],
                         "updated_at": int(time.time()),
                     },
                     f,
@@ -381,10 +461,6 @@ class A1RedixBrain:
             self._save_memory()
 
     def dispatch_github_animation(self, script_text: str, voice_key: str) -> str:
-        """
-        यदि GitHub repo/workflow/token कॉन्फ़िगर है, तो workflow_dispatch भेजता है;
-        अन्यथा स्क्रिप्ट/जॉब को लोकल क्यू फ़ाइल में सेव करके बताता है कि GitHub पर चलाने के लिए तैयार है।
-        """
         job_payload = {
             "project": self.project_name,
             "ref": self.github_ref,
@@ -428,12 +504,12 @@ class A1RedixBrain:
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=20) as resp:
+                with urllib.request.urlopen(req, timeout=12) as resp:
                     if resp.status in (200, 201, 204):
                         return f"GitHub Workflow ट्रिगर हो गया ({self.github_repo})."
             except Exception as exc:
                 self.last_error = f"GitHub dispatch error: {exc}"
-                return f"GitHub जॉब क्यू में सेव है; ट्रिगर एरर: {exc}"
+                return f"GitHub जॉब क्यू में सेव है ({queue_file})."
 
         return f"GitHub एनिमेशन जॉब क्यू में तैयार है ({queue_file})."
 
@@ -444,25 +520,42 @@ class A1RedixBrain:
         }
         return low in casual
 
-    def _is_confirm(self, low: str) -> bool:
-        return low in {
-            "ok", "okay", "हाँ", "हां", "han", "haan", "yes",
-            "बनाओ", "banao", "करो", "karo", "शुरू करो", "shuru karo",
-        }
-
     def _explicit_animation_intent(self, low: str) -> bool:
         return any(
             k in low
             for k in (
-                "एनिमेशन बना के दो", "एनिमेशन बनाओ", "एनिमेशन के बारे में",
-                "animation bana ke do", "animation banao", "make animation", "animate",
+                "एनिमेशन", "animation", "स्क्रिप्ट", "script", "सीन", "scene",
+                "कहानी", "story", "फ़नी", "फनी", "funny", "दर्दनाक", "emotional", "sad",
+                "लड़की की आवाज़", "मर्द की आवाज़", "bgm", "vgm",
             )
         )
 
     def _looks_like_script(self, raw: str) -> bool:
         low = raw.lower()
-        return ("\n" in raw and len(raw.strip()) >= 35) or any(
+        return ("\n" in raw and len(raw.strip()) >= 20) or any(
             k in low for k in ("सीन 1", "scene 1", "संवाद:", "dialogue:", "स्क्रिप्ट:", "script:")
+        )
+
+    def _build_smooth_animation_direction(self, script_text: str, mood: str) -> str:
+        if mood == "emotional":
+            motion_note = "धीमा, साँस के साथ बहता हुआ कैमरा पैन, आँखों और कंधों का हल्का झुकना, और संवेदनशील बैकग्राउंड म्यूज़िक।"
+        elif mood == "funny":
+            motion_note = "तेज़ और चुलबुली मोशन टाइमिंग, अचानक ज़ूम-इन/रिएक्शन कट, और मज़ेदार पंच के हिसाब से साउंड व बीजीएम।"
+        else:
+            motion_note = "स्मूथ ईज़-इन/ईज़-आउट मोशन, साफ एक्सप्रेशन बदलाव, और कहानी के उतार-चढ़ाव के साथ संतुलित बीजीएम।"
+
+        lines = [ln.strip() for ln in str(script_text or "").splitlines() if ln.strip()]
+        scene_lines = []
+        for idx, ln in enumerate(lines[:5], start=1):
+            v_key, l_mood = _detect_line_voice_profile(ln, fallback_voice="main_lead")
+            prof_lbl = VOICE_PROFILES.get(v_key, VOICE_PROFILES["main_lead"])["label"]
+            scene_lines.append(f"• दृश्य {idx} [{prof_lbl} | मूड: {l_mood}]: {ln[:110]}")
+
+        scenes_block = "\n".join(scene_lines) if scene_lines else f"• मुख्य दृश्य: {script_text[:140]}"
+        return (
+            f"स्मूथ एनिमेशन व वॉइस डायरेक्शन ({mood}):\n"
+            f"{scenes_block}\n"
+            f"• मोशन व BGM/VGM: {motion_note}"
         )
 
     def _activate_animation(self, script_text: str) -> str:
@@ -470,32 +563,40 @@ class A1RedixBrain:
         self.pending_script = ""
         self.awaiting_confirm = False
 
-        main_voice = self.characters[0].voice_key if self.characters else "main_lead"
+        main_voice, mood = _detect_line_voice_profile(
+            script_text,
+            fallback_voice=(self.characters[0].voice_key if self.characters else "main_lead"),
+        )
         tts_out = self.tts.synthesize_script(script_text, profile_key=main_voice)
         gh_msg = self.dispatch_github_animation(script_text, main_voice)
 
         llm_text = self._call_llm(
-            f"A1 Redix प्रोजेक्ट के लिए इस स्क्रिप्ट पर स्वाभाविक, जीवंत और बिना बनावटी AI झलक के एनिमेशन डायरेक्शन दो. "
+            f"A1 Redix प्रोजेक्ट के लिए इस स्क्रिप्ट पर एकदम स्वाभाविक, इंसानों जैसा जीवंत और बिना बनावटी AI झलक के "
+            f"स्मूथ एनिमेशन, किरदार की आवाज़ (लड़की/मर्द/भाव के अनुसार) और BGM/VGM डायरेक्शन दो. "
             f"पात्रों के कपड़े और हुलिया बिल्कुल फिक्स रखें:\n{script_text}",
             animation_active=True,
         )
 
+        direction_block = self._build_smooth_animation_direction(script_text, mood)
         status = (
-            f"A1 Redix एनिमेशन तैयार | आवाज़ प्रोफ़ाइल: {main_voice} | "
-            f"Google TTS ऑडियो: {tts_out.get('generated_count', 0)}/{tts_out.get('total_parts', 0)} ({self.tts.output_dir}) | {gh_msg}"
+            f"आवाज़: {VOICE_PROFILES.get(main_voice, {}).get('label', main_voice)} | "
+            f"ऑडियो ट्रैक: {tts_out.get('generated_count', 0)}/{tts_out.get('total_parts', 0)} | {gh_msg}"
         )
-        return f"{llm_text}\n\n{status}" if llm_text else status
+        parts = [p for p in (llm_text, direction_block, status) if p]
+        return "\n\n".join(parts)
 
     def _build_prompt(self, animation_active: bool) -> str:
         if not animation_active:
             return (
-                "तुम A1 Redix के दिमाग हो। यूज़र जो भी आम बात या सवाल करे, उसका सीधा और स्वाभाविक जवाब दो। "
-                "जब तक यूज़र खुद एनिमेशन या स्क्रिप्ट के बारे में न कहे, तब तक एनिमेशन की बात मत करो।"
+                "तुम A1 Redix का तेज़ और समझदार दिमाग हो। यूज़र जो भी बात या सवाल करे, उसका सीधा, "
+                "स्वाभाविक और बेबाक जवाब दो—बिना रटे-रटाए वाक्यों या 'तुमने कहा' दोहराए। "
+                "जब तक यूज़र खुद एनिमेशन, कहानी या स्क्रिप्ट न कहे, तब तक एनिमेशन की बात मत करो।"
             )
         return (
-            "तुम A1 Redix के एनिमेशन दिमाग हो। यूज़र ने स्क्रिप्ट/एनिमेशन की अनुमति दे दी है। "
-            "कपड़े और हुलिया बिल्कुल न बदलें। आवाज़ और सीन इतने स्वाभाविक और जीवंत रखें कि उनमें "
-            "कृत्रिम AI जैसा कुछ न लगे।"
+            "तुम A1 Redix के मास्टर एनिमेशन और वॉइस डायरेक्टर हो। हर किरदार (लड़की, मर्द, दोस्त, नैरेटर) की आवाज़ "
+            "और भाव को स्वाभाविक व इंसानों जैसा जीवंत रखो—AI जैसा कृत्रिम या सपाट बिल्कुल न लगे। "
+            "फ़नी, दर्दनाक या गंभीर—हर मूड के हिसाब से स्मूथ मोशन, कैमरा, एक्सप्रेशन और BGM/VGM का स्पष्ट डायरेक्शन दो, "
+            "और पात्रों के कपड़े व हुलिया बिल्कुल फिक्स रखो।"
         )
 
     def _call_llm(self, prompt: str, animation_active: bool) -> str:
@@ -505,7 +606,7 @@ class A1RedixBrain:
             return ""
 
         contents = []
-        for item in self.history[-20:]:
+        for item in self.history[-12:]:
             u = str(item.get("input") or "").strip()
             a = str(item.get("reply") or "").strip()
             if u:
@@ -517,7 +618,7 @@ class A1RedixBrain:
         payload = {
             "system_instruction": {"parts": [{"text": self._build_prompt(animation_active)}]},
             "contents": contents,
-            "generationConfig": {"temperature": 0.75},
+            "generationConfig": {"temperature": 0.85 if animation_active else 0.78},
         }
 
         if self.endpoint:
@@ -533,7 +634,7 @@ class A1RedixBrain:
 
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=25) as resp:
+            with urllib.request.urlopen(req, timeout=14) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
             if isinstance(data, dict):
                 if isinstance(data.get("reply"), str) and data["reply"].strip():
@@ -551,49 +652,54 @@ class A1RedixBrain:
             return ""
         return ""
 
-    def _fallback_chat(self, raw: str, low: str) -> str:
+    def _dynamic_fallback(self, raw: str, low: str) -> str:
+        """बिना रटे-रटाए ताज़ा जवाब—सवाल या बात के हिसाब से बदलता हुआ।"""
         if self._is_casual_chat(low):
-            if low in ("hi", "hii", "hiii", "hello", "hey", "namaste", "नमस्ते", "हाय", "हेलो"):
-                return "नमस्ते! बताओ, क्या बात करनी है?"
-            return "मैं ठीक हूँ। तुम बताओ, क्या चल रहा है?"
+            if any(g in low for g in ("नमस्ते", "namaste", "hello", "hi", "hii", "hiii", "hey", "हाय", "हेलो")):
+                return "हाय ओम! बोलो, आज किस चीज़ पर काम या बात करनी है?"
+            return "सब ठीक चल रहा है ओम। तुम्हारे दिमाग में क्या चल रहा है, बताओ?"
 
-        if any(p in low for p in ("naam kya", "नाम क्या", "who are you", "what is your name")):
-            return "यह A1 Redix का दिमाग है।"
+        if any(p in low for p in ("naam kya", "नाम क्या", "who are you", "what is your name", "कौन हो")):
+            return "मैं A1 Redix का दिमाग हूँ—तेज़, बेबाक, और तुम्हारे हर सीन व आइडिया के साथ चलने के लिए तैयार।"
 
-        if self.last_error:
-            return f"तुमने कहा: \"{raw}\" — (API नोट: {self.last_error})"
-        return f"तुमने कहा: \"{raw}\" — सीधा जवाब यही है।"
+        if "?" in raw or any(w in low for w in ("क्या", "कैसे", "क्यों", "कब", "कहाँ", "किस")):
+            return (
+                f"'{raw}' को लेकर सीधा फोकस यह रखो कि पहले नतीजा क्या चाहिए यह तय हो, फिर तुरंत अगला कदम उठाया जाए। "
+                f"बताओ, इसे किस तरह आगे बढ़ाना है?"
+            )
+
+        v_key, mood = _detect_line_voice_profile(raw, fallback_voice="main_lead")
+        if mood == "emotional":
+            return f"'{raw}' की गहराई समझ आ रही है। इसे हल्के ठहराव और सच्चे भाव के साथ संभालना सही रहेगा—आगे क्या करना है?"
+        if mood == "funny":
+            return f"'{raw}' सुनकर पूरा कॉमिक अंदाज़ बन रहा है! टाइमिंग और पंच सही बैठा दें तो मज़ा आ जाएगा—आगे क्या जोड़ना है?"
+        return f"'{raw}' नोट हो गया है ({VOICE_PROFILES.get(v_key, {}).get('label', 'मेन लीड')})। बताओ, इसमें अगला कदम क्या रखना है?"
 
     def reply(self, text: str) -> str:
         raw = str(text or "").strip()
         low = raw.lower()
         if not raw:
-            return "बोलो, क्या पूछना है?"
+            return "बोलो ओम, क्या कहना या बनाना है?"
 
-        if self.awaiting_confirm and self.pending_script and self._is_confirm(low):
+        if self.awaiting_confirm and self.pending_script and low in {
+            "ok", "okay", "हाँ", "हां", "han", "haan", "yes",
+            "बनाओ", "banao", "करो", "karo", "शुरू करो", "shuru karo",
+        }:
             ans = self._activate_animation(self.pending_script)
             self.history.append({"input": raw, "reply": ans, "animation": True, "ts": int(time.time())})
             self._save_memory()
             return ans
 
-        if self._explicit_animation_intent(low):
-            src = self.pending_script or self.active_script or raw
+        if self._explicit_animation_intent(low) or (not self._is_casual_chat(low) and self._looks_like_script(raw)):
+            src = raw if (self._looks_like_script(raw) or len(raw) > 25) else (self.pending_script or self.active_script or raw)
             ans = self._activate_animation(src)
             self.history.append({"input": raw, "reply": ans, "animation": True, "ts": int(time.time())})
             self._save_memory()
             return ans
 
-        if not self._is_casual_chat(low) and self._looks_like_script(raw):
-            self.pending_script = raw
-            self.awaiting_confirm = True
-            ans = "हाँ, ये तुम्हारी स्क्रिप्ट है, इसका एनिमेशन बनाना है क्या?"
-            self.history.append({"input": raw, "reply": ans, "awaiting_confirm": True, "ts": int(time.time())})
-            self._save_memory()
-            return ans
-
         self.awaiting_confirm = False
         llm_ans = self._call_llm(raw, animation_active=False)
-        ans = llm_ans or self._fallback_chat(raw, low)
+        ans = llm_ans or self._dynamic_fallback(raw, low)
         self.history.append({"input": raw, "reply": ans, "animation": False, "ts": int(time.time())})
         self._save_memory()
         return ans

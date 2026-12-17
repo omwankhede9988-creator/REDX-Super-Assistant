@@ -20,7 +20,6 @@
       flex-direction: column;
       overflow: hidden;
     }
-    /* टॉप हेडर — केवल REDX और ज़रूरी आइकन/कंट्रोल */
     header {
       height: 54px;
       padding: 0 12px;
@@ -36,9 +35,6 @@
       font-weight: 800;
       letter-spacing: 1.5px;
       color: #ffffff;
-      display: flex;
-      align-items: center;
-      gap: 6px;
     }
     .brand span {
       color: #ff2e44;
@@ -57,45 +53,44 @@
       font-size: 11px;
       font-weight: 700;
       cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
     }
     .pill-btn.accent {
       border-color: rgba(255, 56, 76, 0.7);
       background: #1e0d12;
     }
-    .pill-btn.danger {
-      background: #7a111f;
-      border-color: #ff4458;
+    .pill-btn.ready {
+      background: #133822;
+      border-color: #34d399;
+      color: #d1fae5;
     }
 
-    /* कैरेक्टर लॉक स्टेटस बार */
-    #lock-bar {
-      display: none;
-      padding: 6px 12px;
-      background: #0d1018;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    /* ऊपर प्रोग्रेस और पार्ट्स स्टेटस बार */
+    #progress-bar {
+      display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      font-size: 11px;
-      color: #d4d9e6;
+      padding: 7px 12px;
+      background: #0c0f17;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+      color: #e2e8f0;
       flex-shrink: 0;
     }
-    #lock-bar .lock-info {
-      display: flex;
-      align-items: center;
-      gap: 8px;
+    #progress-status {
+      white-space: nowrap;
       overflow: hidden;
+      text-overflow: ellipsis;
     }
-    #lock-thumb {
-      width: 26px;
-      height: 26px;
-      border-radius: 50%;
-      object-fit: cover;
-      border: 1px solid #ff2e44;
+    #download-wrap {
+      display: none;
       flex-shrink: 0;
     }
 
-    /* चैट फ़ीड — साइड-बाय-साइड लेआउट */
     #feed {
       flex: 1;
       overflow-y: auto;
@@ -105,13 +100,12 @@
       gap: 12px;
     }
     .msg {
-      max-width: 86%;
+      max-width: 88%;
       padding: 10px 14px;
       border-radius: 18px;
       font-size: 14px;
       line-height: 1.55;
       word-wrap: break-word;
-      position: relative;
     }
     .msg.user {
       align-self: flex-end;
@@ -136,86 +130,7 @@
       font-size: 10px;
       cursor: pointer;
     }
-    .beat-card {
-      margin-top: 8px;
-      padding: 8px 10px;
-      border-radius: 12px;
-      background: #08090d;
-      border: 1px solid rgba(255, 56, 76, 0.35);
-      font-size: 12px;
-    }
-    .beat-title {
-      font-weight: 700;
-      color: #ff6b7a;
-      margin-bottom: 3px;
-    }
-    .beat-meta {
-      color: #b8c2d8;
-      font-size: 11px;
-    }
 
-    .media-grid {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 8px;
-    }
-    .media-card {
-      width: 142px;
-      border-radius: 12px;
-      overflow: hidden;
-      background: #08090d;
-      border: 1px solid rgba(255, 64, 88, 0.55);
-      cursor: pointer;
-    }
-    .media-card img,
-    .media-card video {
-      width: 100%;
-      height: 114px;
-      object-fit: cover;
-      display: block;
-    }
-    .media-meta {
-      padding: 4px 6px;
-      font-size: 10px;
-      color: #ffd0d6;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    /* अटैचमेंट ट्रे */
-    #attach-tray {
-      display: none;
-      padding: 8px 12px;
-      background: #0b0d14;
-      border-top: 1px solid rgba(255, 255, 255, 0.1);
-      gap: 8px;
-      overflow-x: auto;
-      flex-shrink: 0;
-    }
-    .chip {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      background: #141824;
-      border: 1px solid rgba(255, 64, 88, 0.6);
-      border-radius: 12px;
-      padding: 5px 9px;
-      font-size: 11px;
-      white-space: nowrap;
-    }
-    .chip button {
-      background: #9e1424;
-      color: #fff;
-      border: none;
-      border-radius: 7px;
-      padding: 2px 6px;
-      font-size: 10px;
-      cursor: pointer;
-    }
-
-    /* नीचे का इनपुट बार — आइकन-आधारित साफ़ कंट्रोल */
     .composer-wrap {
       padding: 8px 10px 12px;
       background: #050507;
@@ -243,10 +158,6 @@
       cursor: pointer;
       flex-shrink: 0;
     }
-    .icon-btn.plus {
-      font-size: 20px;
-      font-weight: 700;
-    }
     .icon-btn.mic.listening {
       background: #a81426;
       border-color: #ff5568;
@@ -266,46 +177,6 @@
       padding: 6px;
       min-width: 0;
     }
-
-    /* फुलस्क्रीन मीडिया और 1s वीडियो फ़्रेम व्यूअर */
-    #viewer-modal {
-      display: none;
-      position: fixed;
-      inset: 0;
-      background: rgba(5, 5, 7, 0.97);
-      z-index: 999;
-      flex-direction: column;
-      padding: 14px;
-    }
-    #viewer-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 10px;
-      font-size: 13px;
-      font-weight: 700;
-      color: #ffffff;
-      gap: 8px;
-    }
-    #viewer-stage {
-      flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-    }
-    #viewer-stage img,
-    #viewer-stage video {
-      max-width: 100%;
-      max-height: 100%;
-      border-radius: 12px;
-    }
-    #frame-strip {
-      display: flex;
-      gap: 6px;
-      overflow-x: auto;
-      padding: 8px 0;
-    }
   </style>
 </head>
 <body>
@@ -313,39 +184,24 @@
   <header>
     <div class="brand">RED<span>X</span></div>
     <div class="top-actions">
-      <button class="pill-btn accent" onclick="syncRemoteDirector()" title="GitHub डायरेक्टर डेटा लाएँ">Sync</button>
-      <button class="pill-btn" onclick="exportBackup()" title="JSON बैकअप सेव करें">Backup</button>
-      <button class="pill-btn" onclick="document.getElementById('backup-picker').click()" title="JSON रिस्टोर करें">Restore</button>
-      <button class="pill-btn" onclick="clearChat()">New</button>
-      <button class="pill-btn danger" id="stop-btn" onclick="toggleSpeech()">Stop</button>
+      <button class="pill-btn accent" onclick="syncPipelineStatus()" title="GitHub पार्ट्स स्टेटस सिंक करें">Sync</button>
+      <button class="pill-btn" onclick="exportBackup()" title="स्टेट बैकअप">Backup</button>
+      <button class="pill-btn" onclick="document.getElementById('backup-picker').click()" title="स्टेट रिस्टोर">Restore</button>
+      <button class="pill-btn" onclick="resetState()">Reset</button>
     </div>
   </header>
 
-  <div id="lock-bar">
-    <div class="lock-info">
-      <img id="lock-thumb" src="" alt="Character" />
-      <span id="lock-label">Character Locked: char_1</span>
+  <div id="progress-bar">
+    <span id="progress-status">तैयार — स्क्रिप्ट भेजें (Part 1 -> Part N)</span>
+    <div id="download-wrap">
+      <a id="download-link" class="pill-btn ready" href="#" download="redx_final_animation.mp4">Download</a>
     </div>
-    <button class="pill-btn" onclick="clearCharacterLock()">Unlock</button>
   </div>
 
   <main id="feed">
-    <div class="msg bot">REDX तैयार है। + से फ़ोटो लॉक करें, स्क्रिप्ट लिखें या Sync दबाकर GitHub डायरेक्टर प्लान लोड करें।</div>
+    <div class="msg bot">REDX तैयार है। स्क्रिप्ट कॉपी-पेस्ट करें या माइक से बोलें—पार्ट्स की प्रोग्रेस ऊपर दिखेगी और काम पूरा होने पर डाउनलोड व नोटिफिकेशन मिलेगा।</div>
   </main>
 
-  <div id="attach-tray"></div>
-
-  <!-- मीडिया पिकर (फ़ोटो और वीडियो) -->
-  <input
-    type="file"
-    id="media-picker"
-    accept="image/*,video/*"
-    multiple
-    style="display:none;"
-    onchange="handleFilesSelected(this.files)"
-  />
-
-  <!-- JSON रिस्टोर पिकर -->
   <input
     type="file"
     id="backup-picker"
@@ -356,8 +212,7 @@
 
   <div class="composer-wrap">
     <div class="composer">
-      <button class="icon-btn plus" title="फ़ोटो/वीडियो जोड़ें" onclick="document.getElementById('media-picker').click()">+</button>
-      <input type="text" id="prompt-input" placeholder="स्क्रिप्ट या कमांड लिखें..." onkeydown="if(event.key==='Enter') sendMessage()" />
+      <input type="text" id="prompt-input" placeholder="पूरी स्क्रिप्ट पेस्ट करें या लिखें..." onkeydown="if(event.key==='Enter') sendScript()" />
       <button class="icon-btn mic" id="mic-btn" title="बोलें" onclick="startVoice()">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
@@ -365,7 +220,7 @@
           <line x1="12" y1="19" x2="12" y2="22"/>
         </svg>
       </button>
-      <button class="icon-btn send" id="send-btn" title="भेजें" onclick="sendMessage()">
+      <button class="icon-btn send" id="send-btn" title="भेजें" onclick="sendScript()">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
           <line x1="12" y1="19" x2="12" y2="5"/>
           <polyline points="5 12 12 5 19 12"/>
@@ -374,44 +229,18 @@
     </div>
   </div>
 
-  <!-- इनर व्यूअर (फ़ोटो लॉक + ज़ूम + वीडियो हर सेकंड के फ़्रेम) -->
-  <div id="viewer-modal">
-    <div id="viewer-header">
-      <span id="viewer-title">प्रिव्यू</span>
-      <div style="display:flex; gap:6px;">
-        <button class="pill-btn accent" id="viewer-lock-btn" style="display:none;">Lock Character</button>
-        <button class="pill-btn danger" onclick="closeViewer()">Close</button>
-      </div>
-    </div>
-    <div id="viewer-stage"></div>
-    <div id="frame-strip"></div>
-  </div>
-
   <script>
-    const STATE_KEY = "redx_studio_client_state_v1";
-    let pendingFiles = [];
-    let isPaused = false;
+    const STATE_KEY = "redx_persistent_pipeline_state_v1";
     let appState = {
-      character: {
-        char_id: "char_1",
-        photo_name: "",
-        photo_data: "",
-        locked: false
-      },
-      last_script: "",
-      scene_plan: null
+      script: "",
+      current_part: 0,
+      total_parts: 0,
+      status: "idle", // idle | running | completed
+      completed_notified: false,
+      download_url: "",
+      download_name: "redx_final_animation.mp4",
+      history: []
     };
-
-    function loadSavedState() {
-      try {
-        const raw = localStorage.getItem(STATE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          appState = { ...appState, ...parsed };
-          updateLockBar();
-        }
-      } catch (e) {}
-    }
 
     function saveState() {
       try {
@@ -419,136 +248,65 @@
       } catch (e) {}
     }
 
-    function updateLockBar() {
-      const bar = document.getElementById("lock-bar");
-      const thumb = document.getElementById("lock-thumb");
-      const label = document.getElementById("lock-label");
-      if (appState.character && appState.character.locked && appState.character.photo_data) {
-        bar.style.display = "flex";
-        thumb.src = appState.character.photo_data;
-        label.textContent = `Locked (${appState.character.char_id}): ${appState.character.photo_name || "photo.jpg"}`;
+    function notifyCompletion(title, body) {
+      if (appState.completed_notified) return;
+      appState.completed_notified = true;
+      saveState();
+
+      if ("Notification" in window) {
+        if (Notification.permission === "granted") {
+          new Notification(title, { body });
+        } else if (Notification.permission !== "denied") {
+          Notification.requestPermission().then((perm) => {
+            if (perm === "granted") new Notification(title, { body });
+          });
+        }
+      }
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.notify_complete) {
+        try {
+          window.pywebview.api.notify_complete(title, body, appState.download_url);
+        } catch (e) {}
+      }
+    }
+
+    function renderProgressUI() {
+      const statusEl = document.getElementById("progress-status");
+      const dlWrap = document.getElementById("download-wrap");
+      const dlLink = document.getElementById("download-link");
+
+      if (appState.status === "running") {
+        const pText = appState.total_parts
+          ? `Part ${Math.max(1, appState.current_part)} / ${appState.total_parts} चल रहा है...`
+          : `Part ${Math.max(1, appState.current_part)} चल रहा है...`;
+        statusEl.textContent = pText;
+        dlWrap.style.display = "none";
+      } else if (appState.status === "completed") {
+        statusEl.textContent = `पूरा हुआ (${appState.total_parts || appState.current_part || 1} Parts तैयार)`;
+        if (appState.download_url) {
+          dlLink.href = appState.download_url;
+          dlLink.download = appState.download_name || "redx_final_animation.mp4";
+          dlWrap.style.display = "block";
+        } else {
+          dlWrap.style.display = "none";
+        }
+        notifyCompletion("REDX एनिमेशन तैयार", "सभी सीक्वेंशियल पार्ट्स पूरे हो गए हैं, फ़ाइल डाउनलोड के लिए तैयार है।");
       } else {
-        bar.style.display = "none";
+        statusEl.textContent = "तैयार — स्क्रिप्ट भेजें (Part 1 -> Part N)";
+        dlWrap.style.display = "none";
       }
     }
 
-    function lockPhotoAsCharacter(name, dataUrl) {
-      appState.character = {
-        char_id: "char_1",
-        photo_name: name || "photo.jpg",
-        photo_data: dataUrl,
-        locked: true
-      };
-      saveState();
-      updateLockBar();
-      if (window.pywebview && window.pywebview.api && window.pywebview.api.lock_character) {
-        window.pywebview.api.lock_character("char_1", name, dataUrl);
-      }
-      pushBubble(`किरदार (char_1) फ़ोटो "${name}" के साथ हमेशा के लिए लॉक हो गया है। अब हर सीन में यही चेहरा और हुलिया रहेगा।`, false);
-    }
-
-    function clearCharacterLock() {
-      appState.character.locked = false;
-      saveState();
-      updateLockBar();
-    }
-
-    function fileToDataUrl(file) {
-      return new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => resolve("");
-        reader.readAsDataURL(file);
-      });
-    }
-
-    async function handleFilesSelected(fileList) {
-      const files = Array.from(fileList || []);
-      for (const f of files) {
-        if (pendingFiles.length >= 16) break;
-        const isVideo = f.type.startsWith("video/");
-        const url = isVideo ? URL.createObjectURL(f) : await fileToDataUrl(f);
-        pendingFiles.push({
-          file: f,
-          name: f.name,
-          kind: isVideo ? "video" : "photo",
-          url: url,
-          sizeMB: (f.size / (1024 * 1024)).toFixed(1) + " MB"
-        });
-      }
-      document.getElementById("media-picker").value = "";
-      renderAttachTray();
-    }
-
-    function renderAttachTray() {
-      const tray = document.getElementById("attach-tray");
-      tray.innerHTML = "";
-      if (!pendingFiles.length) {
-        tray.style.display = "none";
-        return;
-      }
-      tray.style.display = "flex";
-      pendingFiles.forEach((item, idx) => {
-        const chip = document.createElement("div");
-        chip.className = "chip";
-        chip.innerHTML = `<span>${item.kind === "video" ? "Video" : "Photo"} • ${item.name.slice(0, 14)}</span>`;
-        const rm = document.createElement("button");
-        rm.textContent = "×";
-        rm.onclick = () => {
-          pendingFiles.splice(idx, 1);
-          renderAttachTray();
-        };
-        chip.appendChild(rm);
-        tray.appendChild(chip);
-      });
-    }
-
-    function pushBubble(text, isUser, attachments = [], beats = []) {
+    function appendBubble(text, isUser, record = true) {
+      if (!text) return;
       const feed = document.getElementById("feed");
       const box = document.createElement("div");
       box.className = "msg " + (isUser ? "user" : "bot");
 
-      if (attachments.length) {
-        const grid = document.createElement("div");
-        grid.className = "media-grid";
-        attachments.forEach(att => {
-          const card = document.createElement("div");
-          card.className = "media-card";
-          card.onclick = () => openInnerViewer(att);
-          if (att.kind === "video") {
-            card.innerHTML = `<video src="${att.url}" muted preload="metadata"></video><div class="media-meta">VIDEO • ${att.name}</div>`;
-          } else {
-            card.innerHTML = `<img src="${att.url}" alt="${att.name}" /><div class="media-meta">PHOTO • ${att.sizeMB}</div>`;
-          }
-          grid.appendChild(card);
-        });
-        box.appendChild(grid);
-      }
+      const p = document.createElement("div");
+      p.textContent = text;
+      box.appendChild(p);
 
-      if (text) {
-        const p = document.createElement("div");
-        p.textContent = text;
-        box.appendChild(p);
-      }
-
-      if (beats && beats.length) {
-        beats.forEach((b, i) => {
-          const card = document.createElement("div");
-          card.className = "beat-card";
-          const mood = b.emotion || b.mood || "natural";
-          const bg = b.background_shift || b.scene || "वर्तमान माहौल";
-          const motion = b.hair_hand_motion || b.motion || "स्वाभाविक हाव-भाव";
-          const voice = b.voice_style || "सामान्य टोन";
-          card.innerHTML = `
-            <div class="beat-title">सीन ${i + 1} • ${mood}</div>
-            <div>${b.line || b.text || ""}</div>
-            <div class="beat-meta">माहौल: ${bg} | हरकत: ${motion} | आवाज़: ${voice}</div>
-          `;
-          box.appendChild(card);
-        });
-      }
-
-      if (!isUser && text) {
+      if (!isUser) {
         const copyBtn = document.createElement("button");
         copyBtn.className = "copy-tag";
         copyBtn.textContent = "Copy";
@@ -563,82 +321,80 @@
       feed.appendChild(box);
       feed.scrollTop = feed.scrollHeight;
 
-      if (!isUser && text) {
-        const firstMood = beats && beats[0] ? (beats[0].emotion || beats[0].mood || "natural") : "natural";
-        speakHindi(text, firstMood);
+      if (record) {
+        appState.history.push({ text, isUser });
+        saveState();
       }
     }
 
-    async function sendMessage() {
+    function loadSavedState() {
+      try {
+        const raw = localStorage.getItem(STATE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          appState = { ...appState, ...parsed };
+          if (Array.isArray(appState.history) && appState.history.length) {
+            document.getElementById("feed").innerHTML = "";
+            appState.history.forEach((h) => appendBubble(h.text, h.isUser, false));
+          }
+        }
+      } catch (e) {}
+      renderProgressUI();
+    }
+
+    async function sendScript() {
       const inp = document.getElementById("prompt-input");
       const text = inp.value.trim();
-      if (!text && !pendingFiles.length) return;
-
-      const sentMedia = [...pendingFiles];
-      pendingFiles = [];
-      renderAttachTray();
+      if (!text) return;
       inp.value = "";
 
-      pushBubble(text, true, sentMedia);
+      const estimatedParts = Math.max(1, Math.ceil(text.length / 450));
+      appState.script = text;
+      appState.current_part = 1;
+      appState.total_parts = estimatedParts;
+      appState.status = "running";
+      appState.completed_notified = false;
+      appState.download_url = "";
+      saveState();
+      renderProgressUI();
 
-      // यदि नई फ़ोटो भेजी गई है और अभी तक कैरेक्टर लॉक नहीं है, तो ऑटो-लॉक करें
-      const firstPhoto = sentMedia.find(x => x.kind === "photo" && x.url);
-      if (firstPhoto && !appState.character.locked) {
-        lockPhotoAsCharacter(firstPhoto.name, firstPhoto.url);
-      }
+      appendBubble(text, true);
 
-      if (text) {
-        appState.last_script = text;
-        saveState();
-      }
-
-      // 1. पहले देखें कि क्या लोकल/Android Python ब्रिज उपलब्ध है
-      if (window.pywebview && window.pywebview.api && window.pywebview.api.direct_script) {
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.queue_script) {
         try {
-          const res = await window.pywebview.api.direct_script(text, appState.character);
-          if (res && res.beats) {
-            appState.scene_plan = res;
-            saveState();
-            pushBubble(`डायरेक्टर इंजन ने ${res.beats.length} सीन तैयार किए हैं।`, false, [], res.beats);
-            return;
-          }
-        } catch (err) {}
+          await window.pywebview.api.queue_script(text, estimatedParts);
+        } catch (e) {}
       }
 
-      // 2. अन्यथा GitHub से जनरेट हुए redx_scene_plan.json को पढ़ें
-      await syncRemoteDirector(text);
+      appendBubble(`स्क्रिप्ट क्रमवार पार्ट्स (Part 1 से Part ${estimatedParts}) के लिए क्यू में भेज दी गई है। काम पूरा होने पर नोटिफिकेशन और डाउनलोड मिलेगा।`, false);
     }
 
-    async function syncRemoteDirector(fallbackScript = "") {
+    async function syncPipelineStatus() {
       try {
         const res = await fetch("redx_scene_plan.json?t=" + Date.now(), { cache: "no-store" });
-        if (!res.ok) throw new Error("not found");
-        const plan = await res.json();
-        appState.scene_plan = plan;
+        if (!res.ok) throw new Error("no plan");
+        const data = await res.json();
+
+        if (typeof data.current_part === "number") appState.current_part = data.current_part;
+        if (typeof data.total_parts === "number") appState.total_parts = data.total_parts;
+        if (data.status) appState.status = data.status;
+        if (data.download_url) appState.download_url = data.download_url;
+        if (data.download_name) appState.download_name = data.download_name;
+
         saveState();
-        const beats = plan.beats || [];
-        const summary = beats.length
-          ? `GitHub डायरेक्टर प्लान लोड हो गया (${beats.length} सीन)।`
-          : "GitHub डायरेक्टर स्टेट सिंक हो गया है।";
-        pushBubble(summary, false, [], beats);
+        renderProgressUI();
+        appendBubble(`स्टेटस सिंक हुआ: ${appState.status} (${appState.current_part || 0}/${appState.total_parts || 0} Parts)।`, false);
       } catch (e) {
-        const msg = fallbackScript
-          ? "स्क्रिप्ट सेव हो गई है। GitHub Actions में REDX Remote Director Engine चलाएँ और फिर ऊपर Sync दबाएँ।"
-          : "अभी कोई नया redx_scene_plan.json नहीं मिला। GitHub पर वर्कफ़्लो चलाकर Sync दबाएँ।";
-        pushBubble(msg, false);
+        renderProgressUI();
+        appendBubble("अभी नया सर्वर स्टेट नहीं मिला; पिछली सेव की गई प्रोग्रेस सुरक्षित है।", false);
       }
     }
 
     function exportBackup() {
-      const payload = {
-        app: "REDX",
-        exported_at: new Date().toISOString(),
-        state: appState
-      };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const blob = new Blob([JSON.stringify(appState, null, 2)], { type: "application/json" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "redx_backup.json";
+      a.download = "redx_pipeline_state.json";
       a.click();
     }
 
@@ -648,74 +404,34 @@
       reader.onload = () => {
         try {
           const parsed = JSON.parse(reader.result);
-          if (parsed && parsed.state) {
-            appState = { ...appState, ...parsed.state };
-            saveState();
-            updateLockBar();
-            pushBubble("JSON बैकअप से कैरेक्टर लॉक और पूरा डेटा रिस्टोर हो गया है।", false);
-          }
+          appState = { ...appState, ...parsed };
+          saveState();
+          renderProgressUI();
+          appendBubble("सेव की गई स्टेट रिस्टोर हो गई है।", false);
         } catch (e) {
-          pushBubble("JSON फ़ाइल पढ़ने में दिक्कत आई।", false);
+          appendBubble("बैकअप फ़ाइल पढ़ने में समस्या आई।", false);
         }
       };
       reader.readAsText(file);
     }
 
-    /* इनर व्यूअर और वीडियो के हर सेकंड (1s, 2s...) के फ़्रेम */
-    function openInnerViewer(att) {
-      const modal = document.getElementById("viewer-modal");
-      const stage = document.getElementById("viewer-stage");
-      const strip = document.getElementById("frame-strip");
-      const title = document.getElementById("viewer-title");
-      const lockBtn = document.getElementById("viewer-lock-btn");
-
-      title.textContent = `${att.name} (${att.sizeMB})`;
-      stage.innerHTML = "";
-      strip.innerHTML = "";
-      modal.style.display = "flex";
-
-      if (att.kind === "photo") {
-        lockBtn.style.display = "inline-block";
-        lockBtn.onclick = () => {
-          lockPhotoAsCharacter(att.name, att.url);
-          closeViewer();
-        };
-        const img = document.createElement("img");
-        img.src = att.url;
-        stage.appendChild(img);
-        return;
-      }
-
-      lockBtn.style.display = "none";
-      const vid = document.createElement("video");
-      vid.src = att.url;
-      vid.controls = true;
-      vid.autoplay = false;
-      stage.appendChild(vid);
-
-      vid.onloadedmetadata = () => {
-        const totalSec = Math.min(45, Math.max(1, Math.floor(vid.duration || 1)));
-        for (let s = 0; s < totalSec; s++) {
-          const btn = document.createElement("button");
-          btn.className = "pill-btn";
-          btn.textContent = `${s}s`;
-          btn.onclick = () => {
-            vid.pause();
-            vid.currentTime = s;
-            title.textContent = `${att.name} • ${s}s`;
-          };
-          strip.appendChild(btn);
-        }
+    function resetState() {
+      appState = {
+        script: "",
+        current_part: 0,
+        total_parts: 0,
+        status: "idle",
+        completed_notified: false,
+        download_url: "",
+        download_name: "redx_final_animation.mp4",
+        history: []
       };
+      saveState();
+      document.getElementById("feed").innerHTML =
+        '<div class="msg bot">REDX तैयार है। नई स्क्रिप्ट भेजें।</div>';
+      renderProgressUI();
     }
 
-    function closeViewer() {
-      const modal = document.getElementById("viewer-modal");
-      document.getElementById("viewer-stage").innerHTML = "";
-      modal.style.display = "none";
-    }
-
-    /* वॉयस इनपुट (Hindi) */
     function startVoice() {
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRec) return;
@@ -731,52 +447,6 @@
       rec.onend = () => micBtn.classList.remove("listening");
       rec.onerror = () => micBtn.classList.remove("listening");
       rec.start();
-    }
-
-    /* मूड के अनुसार हिंदी वॉयस आउटपुट (Pitch और Pace के साथ) */
-    function speakHindi(text, mood = "natural") {
-      if (!("speechSynthesis" in window)) return;
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = "hi-IN";
-
-      const m = String(mood).toLowerCase();
-      if (m.includes("anger") || m.includes("गुस्सा")) {
-        utter.rate = 1.15;
-        utter.pitch = 1.18;
-      } else if (m.includes("sad") || m.includes("दर्द") || m.includes("उदास")) {
-        utter.rate = 0.86;
-        utter.pitch = 0.88;
-      } else if (m.includes("comedy") || m.includes("मज़ाक") || m.includes("तंज़")) {
-        utter.rate = 1.1;
-        utter.pitch = 1.12;
-      } else {
-        utter.rate = 1.0;
-        utter.pitch = 1.0;
-      }
-
-      isPaused = false;
-      document.getElementById("stop-btn").textContent = "Stop";
-      window.speechSynthesis.speak(utter);
-    }
-
-    function toggleSpeech() {
-      if (!("speechSynthesis" in window)) return;
-      const btn = document.getElementById("stop-btn");
-      if (!isPaused) {
-        window.speechSynthesis.pause();
-        isPaused = true;
-        btn.textContent = "Resume";
-      } else {
-        window.speechSynthesis.resume();
-        isPaused = false;
-        btn.textContent = "Stop";
-      }
-    }
-
-    function clearChat() {
-      document.getElementById("feed").innerHTML =
-        '<div class="msg bot">नई चैट शुरू हो गई है। + से फ़ोटो लॉक करें या स्क्रिप्ट भेजें।</div>';
     }
 
     loadSavedState();

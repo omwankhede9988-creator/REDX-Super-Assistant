@@ -9,6 +9,8 @@ import subprocess
 import threading
 import time
 import traceback
+from dataclasses import dataclass, field, asdict
+from typing import Dict, List, Tuple
 from urllib import request as urllib_request
 
 from kivy.app import App
@@ -423,6 +425,339 @@ def _log_crash(tag="REDX", exc=None):
         pass
 
 
+# =====================================================================
+# REDX AUTO-VOICE ROUTER + "वॉइस के कपड़े" (VOCAL WARDROBE) + LIP/MOTION
+# =====================================================================
+
+@dataclass
+class VoiceWardrobeOutfit:
+    code: str
+    hindi_name: str
+    pitch_shift: float
+    rate_scale: float
+    energy_level: float
+    breath_gap_ms: int
+    mouth_intensity: float
+    default_motion: str
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class ScriptLinePlan:
+    index: int
+    speaker_label: str
+    voice_key: str
+    wardrobe_code: str
+    mood: str
+    dialogue_text: str
+    motion_tag: str = "stand"
+    voice_sample_path: str = ""
+    auto_matched: bool = False
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+class MouthAndMotionSync:
+    MOOD_MOTION_MAP = {
+        "calm": "stand",
+        "serious": "kneel",
+        "comedy": "hop",
+        "shout": "hop",
+        "sad": "kneel",
+        "storyteller": "walk",
+    }
+
+    @staticmethod
+    def build_mouth_cues(text: str, intensity: float = 1.0) -> List[dict]:
+        clean = re.sub(r"\s+", " ", str(text or "")).strip()
+        if not clean:
+            return [{"t_ms": 0, "shape": "closed", "openness": 0.0}]
+        words = clean.split(" ")
+        cues = []
+        cursor_ms = 0
+        for idx, w in enumerate(words[:80]):
+            w_len = max(1, len(w))
+            dur_ms = max(110, min(420, w_len * 45))
+            if re.search(r"[आाओोऔौअएऐईऊू]", w):
+                shape = "open_wide"
+                openness = round(min(1.0, 0.85 * intensity), 2)
+            elif re.search(r"[पबभमवफ]", w):
+                shape = "bilabial_close"
+                openness = round(min(0.45, 0.25 * intensity), 2)
+            else:
+                shape = "mid_speak"
+                openness = round(min(0.8, 0.62 * intensity), 2)
+            cues.append({
+                "idx": idx,
+                "word": w[:24],
+                "t_ms": cursor_ms,
+                "dur_ms": dur_ms,
+                "shape": shape,
+                "openness": openness,
+            })
+            cursor_ms += dur_ms + 35
+        return cues
+
+    def resolve_motion(self, text: str, mood: str, fallback_motion: str = "stand") -> str:
+        low = (text or "").lower()
+        if any(k in low for k in ("घुटनों", "घुटने", "kneel", "झुक")):
+            return "kneel"
+        if any(k in low for k in ("फुदक", "कूद", "hop", "jump", "उछल")):
+            return "hop"
+        if any(k in low for k in ("चल", "walk", "कदम", "आगे बढ़")):
+            return "walk"
+        return self.MOOD_MOTION_MAP.get(mood, fallback_motion)
+
+
+class VocalWardrobeBank:
+    """'वॉइस के कपड़े' — smooth tonal outfits over character voice identity."""
+
+    def __init__(self):
+        self.outfits: Dict[str, VoiceWardrobeOutfit] = {
+            "signature_core": VoiceWardrobeOutfit(
+                code="signature_core", hindi_name="सिग्नेचर कोर",
+                pitch_shift=0.0, rate_scale=1.0, energy_level=1.0,
+                breath_gap_ms=130, mouth_intensity=1.0, default_motion="stand",
+            ),
+            "royal_swag": VoiceWardrobeOutfit(
+                code="royal_swag", hindi_name="रॉयल स्वैग",
+                pitch_shift=-0.22, rate_scale=0.95, energy_level=1.15,
+                breath_gap_ms=160, mouth_intensity=0.92, default_motion="walk",
+            ),
+            "street_punch": VoiceWardrobeOutfit(
+                code="street_punch", hindi_name="स्ट्रीट पंच",
+                pitch_shift=0.20, rate_scale=1.08, energy_level=1.22,
+                breath_gap_ms=105, mouth_intensity=1.15, default_motion="hop",
+            ),
+            "deep_emotion": VoiceWardrobeOutfit(
+                code="deep_emotion", hindi_name="डीप इमोशन",
+                pitch_shift=-0.26, rate_scale=0.89, energy_level=0.84,
+                breath_gap_ms=185, mouth_intensity=0.86, default_motion="kneel",
+            ),
+            "story_flow": VoiceWardrobeOutfit(
+                code="story_flow", hindi_name="स्टोरी फ्लो",
+                pitch_shift=-0.06, rate_scale=1.02, energy_level=1.05,
+                breath_gap_ms=140, mouth_intensity=1.0, default_motion="walk",
+            ),
+        }
+
+    def pick_wardrobe(self, text: str, mood: str, current_code: str = "signature_core") -> VoiceWardrobeOutfit:
+        low = (text or "").lower()
+        if any(k in low for k in ("स्वैग", "swag", "राजा", "रॉयल", "दमदार")):
+            return self.outfits["royal_swag"]
+        if any(k in low for k in ("रोस्ट", "पंच", "बवाल", "तेज़", "punch", "स्ट्रीट")):
+            return self.outfits["street_punch"]
+        if mood in ("sad", "serious") or any(k in low for k in ("सैड", "sad", "दर्द", "आंसू", "भावुक")):
+            return self.outfits["deep_emotion"]
+        if any(k in low for k in ("कहानी", "story", "किस्सा", "बकेटलिस्ट", "नॉट योर टाइप", "not your type")):
+            return self.outfits["story_flow"]
+        return self.outfits.get(current_code) or self.outfits["signature_core"]
+
+
+class ScriptAutoVoiceRouter:
+    """Automatically matches known characters/styles in scripts and supports custom additions."""
+
+    ALIAS_MAP: List[Tuple[Tuple[str, ...], str]] = [
+        (("not your type", "नॉट योर टाइप", "nyt"), "not_your_type"),
+        (("rj bucketlist", "bucketlist", "बकेटलिस्ट", "बकेट लिस्ट", "आरजे"), "rj_bucketlist"),
+        (("carryminati", "carry", "कैरी", "मिनाटी", "रोस्ट"), "carryminati"),
+        (("salman", "सलमान", "भाईजान"), "salman_style"),
+        (("srk", "shahrukh", "शाहरुख", "किंग खान"), "srk_style"),
+        (("rdj", "आरडीजे", "downey", "आयरन मैन"), "rdj_style"),
+        (("doctor", "डॉक्टर", "वैद्य"), "doctor_style"),
+        (("redx", "रेडक्स", "main", "मेन", "हीरो"), "redx_main"),
+    ]
+
+    def __init__(self, storage_dir: str = "."):
+        self.storage_dir = storage_dir
+        os.makedirs(self.storage_dir, exist_ok=True)
+        self.registry_path = os.path.join(self.storage_dir, "redx_custom_voices.json")
+        self.custom_registry: Dict[str, dict] = self._load_registry()
+
+    def _load_registry(self) -> Dict[str, dict]:
+        try:
+            if os.path.isfile(self.registry_path):
+                with open(self.registry_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+        return {}
+
+    def _save_registry(self) -> None:
+        tmp = f"{self.registry_path}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.custom_registry, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, self.registry_path)
+
+    def register_custom_character_voice(
+        self, character_name: str, voice_key: str = "redx_main", sample_path: str = "", notes: str = ""
+    ) -> dict:
+        key_clean = (character_name or "").strip().lower()
+        if not key_clean:
+            return {}
+        entry = {
+            "display_name": (character_name or "").strip(),
+            "voice_key": (voice_key or "redx_main").strip(),
+            "sample_path": (sample_path or "").strip(),
+            "notes": (notes or "").strip(),
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        self.custom_registry[key_clean] = entry
+        self._save_registry()
+        return entry
+
+    def resolve_voice_for_speaker(self, speaker_hint: str, fallback_voice: str = "redx_main") -> Tuple[str, str, bool]:
+        hint = (speaker_hint or "").strip().lower()
+        if not hint:
+            return fallback_voice, "", False
+        for reg_name, cfg in self.custom_registry.items():
+            if reg_name and reg_name in hint:
+                return str(cfg.get("voice_key") or fallback_voice), str(cfg.get("sample_path") or ""), True
+        for aliases, vkey in self.ALIAS_MAP:
+            if any(al in hint for al in aliases):
+                return vkey, "", True
+        return fallback_voice, "", False
+
+    @staticmethod
+    def _split_speaker_and_line(raw_line: str) -> Tuple[str, str]:
+        line = (raw_line or "").strip()
+        if not line:
+            return "", ""
+        m_br = re.match(r"^\[([^\]]+)\]\s*(.+)$", line)
+        if m_br:
+            return m_br.group(1).strip(), m_br.group(2).strip()
+        m_sp = re.match(r"^([^:\-–—]{2,36})\s*[:\-–—]\s*(.+)$", line)
+        if m_sp:
+            return m_sp.group(1).strip(), m_sp.group(2).strip()
+        return "", line
+
+    def route_script(
+        self, script_text: str, wardrobe_bank: VocalWardrobeBank, sync_engine: MouthAndMotionSync,
+        default_voice: str = "redx_main", default_mood: str = "calm",
+    ) -> List[ScriptLinePlan]:
+        lines = [ln.strip() for ln in re.split(r"[\r\n]+", str(script_text or "")) if ln.strip()]
+        plans: List[ScriptLinePlan] = []
+        current_voice = default_voice
+        current_speaker = "REDX"
+        current_sample = ""
+
+        for idx, raw_ln in enumerate(lines, start=1):
+            speaker_tag, dialogue = self._split_speaker_and_line(raw_ln)
+            matched = False
+            if speaker_tag:
+                vkey, spath, matched = self.resolve_voice_for_speaker(speaker_tag, fallback_voice=current_voice)
+                current_speaker = speaker_tag
+                if matched:
+                    current_voice = vkey
+                    current_sample = spath
+            else:
+                vkey, spath, matched = self.resolve_voice_for_speaker(dialogue[:60], fallback_voice=current_voice)
+                if matched:
+                    current_voice = vkey
+                    current_sample = spath
+
+            outfit = wardrobe_bank.pick_wardrobe(dialogue, default_mood, current_code="signature_core")
+            motion = sync_engine.resolve_motion(dialogue, default_mood, fallback_motion=outfit.default_motion)
+            plans.append(
+                ScriptLinePlan(
+                    index=idx,
+                    speaker_label=current_speaker,
+                    voice_key=current_voice,
+                    wardrobe_code=outfit.code,
+                    mood=default_mood,
+                    dialogue_text=dialogue,
+                    motion_tag=motion,
+                    voice_sample_path=current_sample,
+                    auto_matched=matched,
+                )
+            )
+        return plans
+
+
+class RedxUltraVoiceEngine:
+    VOICE_BASELINES = {
+        "redx_main": {"pitch": 1.00, "rate": 1.00, "name": "REDX Main Lead"},
+        "not_your_type": {"pitch": 1.06, "rate": 1.05, "name": "Not Your Type Style"},
+        "rj_bucketlist": {"pitch": 0.96, "rate": 1.02, "name": "RJ Bucketlist Style"},
+        "carryminati": {"pitch": 1.12, "rate": 1.14, "name": "CarryMinati Style"},
+        "salman_style": {"pitch": 0.86, "rate": 0.94, "name": "Salman Style"},
+        "srk_style": {"pitch": 1.03, "rate": 0.98, "name": "SRK Style"},
+        "rdj_style": {"pitch": 0.92, "rate": 1.04, "name": "RDJ Style"},
+        "doctor_style": {"pitch": 0.94, "rate": 0.95, "name": "Doctor Style"},
+    }
+
+    def __init__(self, storage_dir: str = "."):
+        self.storage_dir = storage_dir
+        os.makedirs(self.storage_dir, exist_ok=True)
+        self.wardrobe = VocalWardrobeBank()
+        self.sync_engine = MouthAndMotionSync()
+        self.router = ScriptAutoVoiceRouter(storage_dir=storage_dir)
+        self.active_voice_key = "redx_main"
+        self.active_wardrobe_code = "signature_core"
+        self.active_mood = "calm"
+        self._last_pitch = 1.00
+        self._last_rate = 1.00
+
+    @staticmethod
+    def _smooth_lerp(prev_val: float, target_val: float, alpha: float = 0.70) -> float:
+        return round(prev_val + (target_val - prev_val) * alpha, 3)
+
+    def detect_mood(self, text: str) -> str:
+        t = (text or "").lower()
+        if any(k in t for k in ("सैड", "sad", "रो", "आंसू", "दुख", "दर्द", "अकेला")):
+            return "sad"
+        if any(k in t for k in ("हंस", "हँस", "कॉमेडी", "comedy", "मज़ाक", "मजाक", "फनी", "जोक्स")):
+            return "comedy"
+        if any(k in t for k in ("चिल्ला", "गुस्सा", "रोस्ट", "shout", "बवाल", "क्या बकवास")):
+            return "shout"
+        if any(k in t for k in ("सीरियस", "serious", "गंभीर", "सच्चाई", "फैसला")):
+            return "serious"
+        return "calm"
+
+    def plan_speech_params(self, text: str) -> dict:
+        vkey, _, matched = self.router.resolve_voice_for_speaker(str(text or "")[:80], fallback_voice=self.active_voice_key)
+        if vkey not in self.VOICE_BASELINES:
+            vkey = "redx_main"
+        mood = self.detect_mood(text)
+        outfit = self.wardrobe.pick_wardrobe(text, mood, current_code=self.active_wardrobe_code)
+        self.active_voice_key = vkey
+        self.active_wardrobe_code = outfit.code
+        self.active_mood = mood
+
+        base = self.VOICE_BASELINES[vkey]
+        target_pitch = max(0.55, min(1.55, base["pitch"] + outfit.pitch_shift))
+        target_rate = max(0.65, min(1.45, base["rate"] * outfit.rate_scale))
+
+        smooth_pitch = self._smooth_lerp(self._last_pitch, target_pitch)
+        smooth_rate = self._smooth_lerp(self._last_rate, target_rate)
+        self._last_pitch = smooth_pitch
+        self._last_rate = smooth_rate
+
+        motion = self.sync_engine.resolve_motion(text, mood, fallback_motion=outfit.default_motion)
+        mouth_cues = self.sync_engine.build_mouth_cues(text, intensity=outfit.mouth_intensity)
+        return {
+            "voice_key": vkey,
+            "voice_name": base["name"],
+            "wardrobe_code": outfit.code,
+            "wardrobe_name": outfit.hindi_name,
+            "mood": mood,
+            "pitch": smooth_pitch,
+            "rate": smooth_rate,
+            "motion": motion,
+            "mouth_cues": mouth_cues,
+            "auto_matched": matched,
+        }
+
+
+# =====================================================================
+# बाकी REDX कोड (तुम्हारे main.py का पूरा ढांचा + वॉइस/स्टाइल सिंक)
+# =====================================================================
+
 def _strip_parrot_phrases(text: str) -> str:
     t = str(text or "").strip()
     t = re.sub(r"(?m)^\s*तुमने कहा\s*[:\-–]?\s*.*$", "", t)
@@ -474,6 +809,7 @@ def _is_explicit_animation_request(prompt: str) -> bool:
         "lip-sync", "लिपसिंक", "लिप-सिंक", "2d", "3d", "cartoon", "कार्टून",
         "script", "स्क्रिप्ट", "story", "कहानी", "dialogue", "डायलॉग", "voiceover", "वॉइसओवर",
         "frame", "फ़्रेम", "फ्रेम", "रास्ते से", "नहा रहा", "नहा रही", "सड़क", "रोड", "bgm",
+        "not your type", "नॉट योर टाइप", "bucketlist", "बकेटलिस्ट",
     )
     return any(k in q for k in anim_keywords)
 
@@ -563,7 +899,6 @@ def _analyze_script_elements(script_text: str) -> dict:
 
 
 def render_handdrawn_animation_frames(out_dir, title="REDX Scene", scenes=None, width=720, height=1280):
-    """Renders crisp hand-drawn 2D cel/sketch storytime frames with rich visual details."""
     os.makedirs(out_dir, exist_ok=True)
     scene_list = list(scenes or [])
     if not scene_list:
@@ -664,7 +999,8 @@ def render_handdrawn_animation_frames(out_dir, title="REDX Scene", scenes=None, 
             Line(circle=(cx, cy + 160, 34), width=3.2)
             Ellipse(pos=(cx - 14, cy + 162), size=(9, 11))
             Ellipse(pos=(cx + 6, cy + 162), size=(9, 11))
-            Line(points=[cx - 10, cy + 144, cx, cy + 148 if idx % 2 == 1 else cy + 141, cx + 11, cy + 144], width=3.0)
+            mouth_y = cy + 149 if idx % 2 == 1 else cy + 141
+            Line(points=[cx - 10, cy + 144, cx, mouth_y, cx + 11, cy + 144], width=3.0)
 
             leg_step = 24 if idx % 2 == 1 else -20
             Line(points=[cx - 18, cy + 48, cx - 26 + leg_step, cy - 28], width=4.2)
@@ -734,8 +1070,6 @@ def build_video_from_frames(frame_paths, out_mp4_path, fps=2):
 
 
 class VitsEngine:
-    """VITS speech synthesis helper (HTTP endpoint or local CLI/model)."""
-
     def __init__(self, vits_url="", vits_model="", speaker_id="0", out_dir=None):
         self.vits_url = str(vits_url or "").strip()
         self.vits_model = str(vits_model or "").strip()
@@ -834,9 +1168,10 @@ class VitsEngine:
 
 
 class RedxUnlimitedBrain:
-    def __init__(self, cfg: dict, cast_mgr=None):
+    def __init__(self, cfg: dict, cast_mgr=None, ultra_voice: RedxUltraVoiceEngine = None):
         self.cfg = cfg or {}
         self.cast_mgr = cast_mgr
+        self.ultra_voice = ultra_voice
         self.memory_file = os.path.join(_app_dir(), "redx_unlimited_memory.json")
         self.memory = self._load_memory()
         self._turn = int(self.memory.get("turn_count", 0) or 0)
@@ -872,17 +1207,20 @@ class RedxUnlimitedBrain:
             ]
             if locked:
                 cast_info = f" लॉक किरदार: {', '.join(locked)}।"
+        voice_info = ""
+        if self.ultra_voice:
+            voice_info = f" सक्रिय वॉइस/स्टाइल: {self.ultra_voice.active_voice_key} | वॉइस के कपड़े: {self.ultra_voice.active_wardrobe_code}।"
         if animation_mode:
             return (
                 "तुम REDX के हैंड-ड्रॉन स्टोरीटाइम एनिमेशन डायरेक्टर हो। "
-                "यूज़र की स्क्रिप्ट या स्थिति (जैसे सड़क/रास्ते पर चलना, गाड़ियाँ, बिल्ली/इंसान, या नहाते समय पानी/बाल्टी) के हिसाब से सीन-बाय-सीन हाथ से ड्रा किए हुए एनिमेशन का पूरा डायरेक्शन दो: "
+                "यूज़र की स्क्रिप्ट या स्थिति (जैसे Not Your Type, RJ Bucketlist, सड़क/रास्ते पर चलना, गाड़ियाँ, बिल्ली/इंसान, या नहाते समय पानी/बाल्टी) के हिसाब से सीन-बाय-सीन हाथ से ड्रा किए हुए एनिमेशन का पूरा डायरेक्शन दो: "
                 "किरदार के हाथ की मूवमेंट, बालों का हिलना, सड़क/बैकग्राउंड का माहौल, गाड़ियाँ/बिल्ली/इंसान, पानी/बाल्टी या एक्शन साउंड, और BGM। "
-                "स्पष्ट, जीवंत और बोलने लायक हिंदी में जवाब दो; 'तुमने कहा' कभी मत दोहराओ।" + cast_info
+                "स्पष्ट, जीवंत और बोलने लायक हिंदी में जवाब दो; 'तुमने कहा' कभी मत दोहराओ।" + cast_info + voice_info
             )
         return (
             "तुम REDX हो—ओम का तेज़, तीखा और बेबाक AI साथी। "
             "यूज़र जो भी सवाल या बातचीत करे, उसका सीधा, स्पष्ट और स्वाभाविक जवाब दो। "
-            "सामान्य बातचीत में एनिमेशन का ज़िक्र बिल्कुल मत करो और 'तुमने कहा' मत दोहराओ। सरल और स्वाभाविक हिंदी में उत्तर दो।" + cast_info
+            "सामान्य बातचीत में एनिमेशन का ज़िक्र बिल्कुल मत करो और 'तुमने कहा' मत दोहराओ। सरल और स्वाभाविक हिंदी में उत्तर दो।" + cast_info + voice_info
         )
 
     def _call_gemini(self, prompt: str, animation_mode: bool) -> str:
@@ -984,6 +1322,11 @@ class RedxUnlimitedBrain:
         subj = (prompt or "").strip() or (f"मीडिया {media_name}" if media_name else "स्टोरीटाइम दृश्य")
         elem = _analyze_script_elements(subj)
 
+        voice_tag = ""
+        if self.ultra_voice:
+            plan = self.ultra_voice.plan_speech_params(subj)
+            voice_tag = f"वॉइस प्रोफ़ाइल: {plan['voice_name']} | वॉइस के कपड़े: {plan['wardrobe_name']} | मूवमेंट: {plan['motion']}\n"
+
         if elem["has_bath"]:
             bg_detail = "बाथरूम की टाइलें, पास रखी बाल्टी और गिरते पानी की धार साफ दिखे; पानी छपने की आवाज़ और हल्की बीजीएम बीट चले।"
             motion_detail = "नहाते समय हाथ से पानी उलीचने की मूवमेंट, बालों पर पानी गिरने से लटों का हिलना और चेहरे का ताज़ा भाव दिखे।"
@@ -995,7 +1338,8 @@ class RedxUnlimitedBrain:
             motion_detail = "मुख्य किरदार के हाथ की मूवमेंट, बालों का हिलना, आँखों के भाव और शरीर की मुद्रा बदलती रहे।"
 
         return (
-            f"स्क्रिप्ट दृश्य योजना: {subj[:180]}\n\n"
+            f"स्क्रिप्ट दृश्य योजना: {subj[:180]}\n"
+            f"{voice_tag}\n"
             f"1. सीन 1 (ओपनिंग हुक): {bg_detail}\n"
             f"2. सीन 2 (किरदार व मोशन): {motion_detail}\n"
             "3. सीन 3 (कैमरा व टाइमिंग): मुख्य लाइन पर क्लोज़-अप/पैन शॉट और साउंड क्यू के साथ फ्लो तेज़ रखो।\n"
@@ -1390,7 +1734,6 @@ def _request_permissions_if_needed(act, include_audio=False):
 
 
 def _open_app_by_name_or_intent(query_text: str) -> str:
-    """Opens a requested Android app while skipping payment apps like PhonePe."""
     if not (HAS_ANDROID and autoclass):
         return ""
     act = _get_android_activity()
@@ -2427,9 +2770,9 @@ else:
 
 
 class HindiSpeaker:
-    """Reliable TTS + VITS speaker with instant stop and exact resume."""
+    """Reliable TTS + VITS speaker with smooth 'वॉइस के कपड़े' pitch/rate modulation."""
 
-    def __init__(self, on_done_chunk=None, vits_engine=None):
+    def __init__(self, on_done_chunk=None, vits_engine=None, ultra_voice: RedxUltraVoiceEngine = None):
         self._tts = None
         self._ready = False
         self._initializing = False
@@ -2437,6 +2780,7 @@ class HindiSpeaker:
         self._pending_auto_next = True
         self._on_done_chunk = on_done_chunk
         self._vits = vits_engine
+        self._ultra_voice = ultra_voice
         self._timer = None
         self._listener = None
         self._init_listener = None
@@ -2543,6 +2887,12 @@ class HindiSpeaker:
             self._ready = False
 
     def _dispatch_native_speak(self, tts_obj, msg):
+        if self._ultra_voice is not None:
+            plan = _safe_call(self._ultra_voice.plan_speech_params, msg)
+            if isinstance(plan, dict):
+                _safe_call(tts_obj.setPitch, float(plan.get("pitch", 1.0)))
+                _safe_call(tts_obj.setSpeechRate, float(plan.get("rate", 1.0)))
+
         TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
         BuildVersion = autoclass("android.os.Build$VERSION")
         self._utt_seq += 1
@@ -3112,8 +3462,9 @@ class RedxScreen(FloatLayout):
         self._active_session_id = f"chat_{int(time.time() * 1000)}"
         self._google_cfg = _resolve_all_keys_config()
 
+        self.ultra_voice = RedxUltraVoiceEngine(storage_dir=_app_dir())
         self.cast_mgr = CastAndStyleManager()
-        self.unlimited_brain = RedxUnlimitedBrain(self._google_cfg, cast_mgr=self.cast_mgr)
+        self.unlimited_brain = RedxUnlimitedBrain(self._google_cfg, cast_mgr=self.cast_mgr, ultra_voice=self.ultra_voice)
         self.vits_engine = VitsEngine(
             vits_url=self._google_cfg.get("vits_url", ""),
             vits_model=self._google_cfg.get("vits_model", ""),
@@ -3121,7 +3472,11 @@ class RedxScreen(FloatLayout):
         )
         self.brain = None
         self.bridge = _FallbackBridge()
-        self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech, vits_engine=self.vits_engine)
+        self.speaker = HindiSpeaker(
+            on_done_chunk=self._auto_continue_speech,
+            vits_engine=self.vits_engine,
+            ultra_voice=self.ultra_voice,
+        )
         self.notif = AndroidNotificationHelper()
 
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
@@ -3242,7 +3597,11 @@ class RedxScreen(FloatLayout):
 
         try:
             if not isinstance(self.speaker, HindiSpeaker):
-                self.speaker = HindiSpeaker(on_done_chunk=self._auto_continue_speech, vits_engine=self.vits_engine)
+                self.speaker = HindiSpeaker(
+                    on_done_chunk=self._auto_continue_speech,
+                    vits_engine=self.vits_engine,
+                    ultra_voice=self.ultra_voice,
+                )
             _safe_call(self.speaker._setup)
         except Exception as e:
             _log_crash("SPEAKER_INIT", e)
@@ -3325,6 +3684,8 @@ class RedxScreen(FloatLayout):
         try:
             if _is_call_active():
                 return
+            if self.ultra_voice is not None:
+                _safe_call(self.ultra_voice.plan_speech_params, text)
             chunks = self._split_speech_chunks(text)
             if not chunks:
                 return
@@ -4208,6 +4569,8 @@ class RedxScreen(FloatLayout):
 
             def _worker():
                 try:
+                    if has_text and self.ultra_voice is not None:
+                        _safe_call(self.ultra_voice.plan_speech_params, brain_prompt)
                     if self.cast_mgr is not None and has_text:
                         _safe_call(self.cast_mgr.sync_from_text, brain_prompt)
                     if m_path and m_kind == "photo":
@@ -4398,7 +4761,7 @@ class RedxMainApp(App):
 
     def build(self):
         try:
-            self._screen = RedxScreen(fresh_start=True)
+            self._screen = RedxScreen(fresh_start=False)
             return self._screen
         except Exception as e:
             _log_crash("APP_BUILD", e)
@@ -4417,7 +4780,7 @@ class RedxMainApp(App):
         if self._screen:
             _safe_call(self._screen.bridge.set_app_foreground, True)
             _safe_call(self._screen.speaker._setup)
-            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.2)
+            Clock.schedule_once(self._screen._consume_notification_entry(), 0.2)
             Clock.schedule_once(self._screen._scroll_end, 0.1)
 
     def on_pause(self):

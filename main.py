@@ -263,7 +263,7 @@ def _build_ssl_context():
 _SSL_CTX = _build_ssl_context()
 
 
-def _http_post_json(url: str, payload: dict, headers: dict = None, timeout: int = 30) -> dict:
+def _http_post_json(url: str, payload: dict, headers: dict = None, timeout: int = 12) -> dict:
     req_headers = {"Content-Type": "application/json"}
     if isinstance(headers, dict):
         req_headers.update(headers)
@@ -513,8 +513,6 @@ class MouthAndMotionSync:
 
 
 class VocalWardrobeBank:
-    """'वॉइस के कपड़े' — smooth tonal outfits over character voice identity."""
-
     def __init__(self):
         self.outfits: Dict[str, VoiceWardrobeOutfit] = {
             "signature_core": VoiceWardrobeOutfit(
@@ -558,8 +556,6 @@ class VocalWardrobeBank:
 
 
 class ScriptAutoVoiceRouter:
-    """Automatically matches known characters/styles in scripts and supports custom additions."""
-
     ALIAS_MAP: List[Tuple[Tuple[str, ...], str]] = [
         (("not your type", "नॉट योर टाइप", "nyt"), "not_your_type"),
         (("rj bucketlist", "bucketlist", "बकेटलिस्ट", "बकेट लिस्ट", "आरजे"), "rj_bucketlist"),
@@ -594,23 +590,6 @@ class ScriptAutoVoiceRouter:
             json.dump(self.custom_registry, f, ensure_ascii=False, indent=2)
         os.replace(tmp, self.registry_path)
 
-    def register_custom_character_voice(
-        self, character_name: str, voice_key: str = "redx_main", sample_path: str = "", notes: str = ""
-    ) -> dict:
-        key_clean = (character_name or "").strip().lower()
-        if not key_clean:
-            return {}
-        entry = {
-            "display_name": (character_name or "").strip(),
-            "voice_key": (voice_key or "redx_main").strip(),
-            "sample_path": (sample_path or "").strip(),
-            "notes": (notes or "").strip(),
-            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        self.custom_registry[key_clean] = entry
-        self._save_registry()
-        return entry
-
     def resolve_voice_for_speaker(self, speaker_hint: str, fallback_voice: str = "redx_main") -> Tuple[str, str, bool]:
         hint = (speaker_hint or "").strip().lower()
         if not hint:
@@ -622,61 +601,6 @@ class ScriptAutoVoiceRouter:
             if any(al in hint for al in aliases):
                 return vkey, "", True
         return fallback_voice, "", False
-
-    @staticmethod
-    def _split_speaker_and_line(raw_line: str) -> Tuple[str, str]:
-        line = (raw_line or "").strip()
-        if not line:
-            return "", ""
-        m_br = re.match(r"^\[([^\]]+)\]\s*(.+)$", line)
-        if m_br:
-            return m_br.group(1).strip(), m_br.group(2).strip()
-        m_sp = re.match(r"^([^:\-–—]{2,36})\s*[:\-–—]\s*(.+)$", line)
-        if m_sp:
-            return m_sp.group(1).strip(), m_sp.group(2).strip()
-        return "", line
-
-    def route_script(
-        self, script_text: str, wardrobe_bank: VocalWardrobeBank, sync_engine: MouthAndMotionSync,
-        default_voice: str = "redx_main", default_mood: str = "calm",
-    ) -> List[ScriptLinePlan]:
-        lines = [ln.strip() for ln in re.split(r"[\r\n]+", str(script_text or "")) if ln.strip()]
-        plans: List[ScriptLinePlan] = []
-        current_voice = default_voice
-        current_speaker = "REDX"
-        current_sample = ""
-
-        for idx, raw_ln in enumerate(lines, start=1):
-            speaker_tag, dialogue = self._split_speaker_and_line(raw_ln)
-            matched = False
-            if speaker_tag:
-                vkey, spath, matched = self.resolve_voice_for_speaker(speaker_tag, fallback_voice=current_voice)
-                current_speaker = speaker_tag
-                if matched:
-                    current_voice = vkey
-                    current_sample = spath
-            else:
-                vkey, spath, matched = self.resolve_voice_for_speaker(dialogue[:60], fallback_voice=current_voice)
-                if matched:
-                    current_voice = vkey
-                    current_sample = spath
-
-            outfit = wardrobe_bank.pick_wardrobe(dialogue, default_mood, current_code="signature_core")
-            motion = sync_engine.resolve_motion(dialogue, default_mood, fallback_motion=outfit.default_motion)
-            plans.append(
-                ScriptLinePlan(
-                    index=idx,
-                    speaker_label=current_speaker,
-                    voice_key=current_voice,
-                    wardrobe_code=outfit.code,
-                    mood=default_mood,
-                    dialogue_text=dialogue,
-                    motion_tag=motion,
-                    voice_sample_path=current_sample,
-                    auto_matched=matched,
-                )
-            )
-        return plans
 
 
 class RedxUltraVoiceEngine:
@@ -755,7 +679,72 @@ class RedxUltraVoiceEngine:
 
 
 # =====================================================================
-# बाकी REDX कोड (तुम्हारे main.py का पूरा ढांचा + वॉइस/स्टाइल सिंक)
+# BACKGROUND KEEPER (WAKE_LOCK + FOREGROUND / BACKGROUND SURVIVAL)
+# =====================================================================
+
+class RedxBackgroundKeeper:
+    """Keeps CPU/service alive in background without crashing if service is absent."""
+
+    def __init__(self):
+        self._wake_lock = None
+        self._bg_timer = None
+        self._running = False
+
+    def acquire_wake_lock(self):
+        if not (HAS_ANDROID and autoclass):
+            return
+        try:
+            if self._wake_lock is not None and self._wake_lock.isHeld():
+                return
+            act = _get_android_activity()
+            if not act:
+                return
+            Context = autoclass("android.content.Context")
+            PowerManager = autoclass("android.os.PowerManager")
+            pm = act.getSystemService(Context.POWER_SERVICE)
+            if pm is not None:
+                wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "REDX:BackgroundWorker")
+                wl.setReferenceCounted(False)
+                wl.acquire(10 * 60 * 1000)
+                self._wake_lock = wl
+        except Exception as e:
+            _log_crash("WAKELOCK_ACQUIRE", e)
+
+    def release_wake_lock(self):
+        try:
+            if self._wake_lock is not None and self._wake_lock.isHeld():
+                _safe_call(self._wake_lock.release)
+        except Exception:
+            pass
+        self._wake_lock = None
+
+    def start_background_heartbeat(self, on_beat=None):
+        self._running = True
+        self.acquire_wake_lock()
+        if self._bg_timer is not None:
+            _safe_call(self._bg_timer.cancel)
+            self._bg_timer = None
+
+        def _beat(dt):
+            if not self._running:
+                return False
+            self.acquire_wake_lock()
+            if callable(on_beat):
+                _safe_call(on_beat)
+            return True
+
+        self._bg_timer = Clock.schedule_interval(_beat, 15.0)
+
+    def stop_background_heartbeat(self):
+        self._running = False
+        if self._bg_timer is not None:
+            _safe_call(self._bg_timer.cancel)
+            self._bg_timer = None
+        self.release_wake_lock()
+
+
+# =====================================================================
+# TEXT & ANIMATION UTILITIES + TRAINED FAST BRAIN
 # =====================================================================
 
 def _strip_parrot_phrases(text: str) -> str:
@@ -1060,7 +1049,7 @@ def build_video_from_frames(frame_paths, out_mp4_path, fps=2):
             "-c:v", "libx264", "-pix_fmt", "yuv420p", out_mp4_path,
         ]
         try:
-            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
             if os.path.isfile(out_mp4_path) and os.path.getsize(out_mp4_path) > 0:
                 return out_mp4_path
         except Exception:
@@ -1091,13 +1080,12 @@ class VitsEngine:
                 payload = {"text": msg, "speaker_id": self.speaker_id, "lang": "hi"}
                 data_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 req = urllib_request.Request(url=self.vits_url, data=data_bytes, headers=req_headers, method="POST")
-                with urllib_request.urlopen(req, timeout=18, context=_SSL_CTX) as resp:
+                with urllib_request.urlopen(req, timeout=10, context=_SSL_CTX) as resp:
                     raw = resp.read()
-                if raw and len(raw) > 256:
-                    if raw[:4] == b"RIFF" or raw[:4] == b"OggS" or raw[:3] == b"ID3":
-                        with open(out_wav, "wb") as f:
-                            f.write(raw)
-                        return out_wav
+                if raw and len(raw) > 256 and (raw[:4] == b"RIFF" or raw[:4] == b"OggS" or raw[:3] == b"ID3"):
+                    with open(out_wav, "wb") as f:
+                        f.write(raw)
+                    return out_wav
             except Exception as e:
                 _log_crash("VITS_HTTP", e)
 
@@ -1111,7 +1099,7 @@ class VitsEngine:
                             input=msg.encode("utf-8"),
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL,
-                            timeout=25,
+                            timeout=15,
                         )
                         if proc.returncode == 0 and os.path.isfile(out_wav) and os.path.getsize(out_wav) > 256:
                             return out_wav
@@ -1168,6 +1156,27 @@ class VitsEngine:
 
 
 class RedxUnlimitedBrain:
+    """Trained fast REDX brain with instant fallback, voice-wardrobe awareness, and clean replies."""
+
+    KNOWLEDGE_RULES: List[Tuple[Tuple[str, ...], str]] = [
+        (
+            ("kam kya hai", "kaam kya hai", "tumhara kam", "tum kya karte", "who are you", "कौन हो", "क्या करते हो"),
+            "मैं REDX हूँ—ओम का तेज़ AI साथी। बातचीत, स्क्रिप्ट, एनिमेशन डायरेक्शन, और ज़रूरी कामों में तुरंत साथ देता हूँ; पेमेंट ऐप्स को अपने-आप नहीं छूता।",
+        ),
+        (
+            ("माइक", "mic", "बोलकर", "आवाज़", "voice"),
+            "माइक अब परमिशन + लाइव स्पीच रिकग्निशन और फ़ॉलबैक दोनों के साथ तैयार है। बोलो, शब्द सीधा टाइप बॉक्स में आएगा।",
+        ),
+        (
+            ("बैकग्राउंड", "background", "नोटिफिकेशन", "notification"),
+            "बैकग्राउंड में WakeLock/हार्टबीट और सेशन सेव जुड़ गया है, और नोटिफिकेशन टैप करने पर ऐप सीधे मैसेज/रिस्पॉन्स दिखाता है।",
+        ),
+        (
+            ("not your type", "नॉट योर टाइप", "rj bucketlist", "बकेटलिस्ट", "एनिमेशन", "स्क्रिप्ट"),
+            "कहानी और एनिमेशन के लिए वॉइस राउटर + 'वॉइस के कपड़े' (टोनल स्टाइल) तैयार हैं। सीन, एक्सप्रेशन, मूवमेंट और BGM के साथ स्क्रिप्ट तुरंत बन जाएगी।",
+        ),
+    ]
+
     def __init__(self, cfg: dict, cast_mgr=None, ultra_voice: RedxUltraVoiceEngine = None):
         self.cfg = cfg or {}
         self.cast_mgr = cast_mgr
@@ -1186,7 +1195,7 @@ class RedxUnlimitedBrain:
                     return data
         except Exception:
             pass
-        return {"turn_count": 0, "history": []}
+        return {"turn_count": 0, "history": [], "trained_notes": []}
 
     def _save_memory(self):
         try:
@@ -1197,6 +1206,17 @@ class RedxUnlimitedBrain:
                 json.dump(self.memory, f, ensure_ascii=False, indent=2)
         except Exception as e:
             _log_crash("SAVE_BRAIN_MEM", e)
+
+    def learn_note(self, note: str):
+        n = " ".join(str(note or "").split()).strip()
+        if not n:
+            return
+        with self._lock:
+            notes = list(self.memory.get("trained_notes") or [])
+            if n not in notes:
+                notes.append(n[:240])
+            self.memory["trained_notes"] = notes[-25:]
+            self._save_memory()
 
     def _system_prompt(self, animation_mode: bool) -> str:
         cast_info = ""
@@ -1209,18 +1229,21 @@ class RedxUnlimitedBrain:
                 cast_info = f" लॉक किरदार: {', '.join(locked)}।"
         voice_info = ""
         if self.ultra_voice:
-            voice_info = f" सक्रिय वॉइस/स्टाइल: {self.ultra_voice.active_voice_key} | वॉइस के कपड़े: {self.ultra_voice.active_wardrobe_code}।"
+            voice_info = f" वॉइस: {self.ultra_voice.active_voice_key} | कपड़े: {self.ultra_voice.active_wardrobe_code}।"
+        notes = list(self.memory.get("trained_notes") or [])[-5:]
+        notes_info = f" ट्रेन किए गए नियम: {' | '.join(notes)}।" if notes else ""
+
         if animation_mode:
             return (
                 "तुम REDX के हैंड-ड्रॉन स्टोरीटाइम एनिमेशन डायरेक्टर हो। "
                 "यूज़र की स्क्रिप्ट या स्थिति (जैसे Not Your Type, RJ Bucketlist, सड़क/रास्ते पर चलना, गाड़ियाँ, बिल्ली/इंसान, या नहाते समय पानी/बाल्टी) के हिसाब से सीन-बाय-सीन हाथ से ड्रा किए हुए एनिमेशन का पूरा डायरेक्शन दो: "
                 "किरदार के हाथ की मूवमेंट, बालों का हिलना, सड़क/बैकग्राउंड का माहौल, गाड़ियाँ/बिल्ली/इंसान, पानी/बाल्टी या एक्शन साउंड, और BGM। "
-                "स्पष्ट, जीवंत और बोलने लायक हिंदी में जवाब दो; 'तुमने कहा' कभी मत दोहराओ।" + cast_info + voice_info
+                "स्पष्ट, तेज़ और बोलने लायक हिंदी में जवाब दो; 'तुमने कहा' कभी मत दोहराओ।" + cast_info + voice_info + notes_info
             )
         return (
             "तुम REDX हो—ओम का तेज़, तीखा और बेबाक AI साथी। "
-            "यूज़र जो भी सवाल या बातचीत करे, उसका सीधा, स्पष्ट और स्वाभाविक जवाब दो। "
-            "सामान्य बातचीत में एनिमेशन का ज़िक्र बिल्कुल मत करो और 'तुमने कहा' मत दोहराओ। सरल और स्वाभाविक हिंदी में उत्तर दो।" + cast_info + voice_info
+            "यूज़र जो भी सवाल या बातचीत करे, उसका सीधा, तेज़ और स्वाभाविक जवाब दो। "
+            "सामान्य बातचीत में एनिमेशन का ज़िक्र बिल्कुल मत करो और 'तुमने कहा' मत दोहराओ। सरल और स्वाभाविक हिंदी में उत्तर दो।" + cast_info + voice_info + notes_info
         )
 
     def _call_gemini(self, prompt: str, animation_mode: bool) -> str:
@@ -1235,7 +1258,7 @@ class RedxUnlimitedBrain:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
 
         contents = []
-        for h in list(self.memory.get("history") or [])[-10:]:
+        for h in list(self.memory.get("history") or [])[-8:]:
             if isinstance(h, dict) and h.get("role") and h.get("text"):
                 contents.append({"role": h["role"], "parts": [{"text": h["text"]}]})
         contents.append({"role": "user", "parts": [{"text": prompt}]})
@@ -1243,9 +1266,9 @@ class RedxUnlimitedBrain:
         payload = {
             "systemInstruction": {"parts": [{"text": self._system_prompt(animation_mode)}]},
             "contents": contents,
-            "generationConfig": {"temperature": 0.92 if animation_mode else 0.78, "maxOutputTokens": 4096},
+            "generationConfig": {"temperature": 0.9 if animation_mode else 0.72, "maxOutputTokens": 2048},
         }
-        data = _http_post_json(url, payload, timeout=30)
+        data = _http_post_json(url, payload, timeout=10)
         cands = data.get("candidates") or []
         if cands:
             parts = ((cands[0].get("content") or {}).get("parts")) or []
@@ -1258,7 +1281,7 @@ class RedxUnlimitedBrain:
         if not key:
             return ""
         msgs = [{"role": "system", "content": self._system_prompt(animation_mode)}]
-        for h in list(self.memory.get("history") or [])[-8:]:
+        for h in list(self.memory.get("history") or [])[-6:]:
             if isinstance(h, dict) and h.get("role") and h.get("text"):
                 role_o = "assistant" if h["role"] == "model" else h["role"]
                 msgs.append({"role": role_o, "content": h["text"]})
@@ -1269,9 +1292,9 @@ class RedxUnlimitedBrain:
             hdrs.update(extra_headers)
         data = _http_post_json(
             url,
-            {"model": model, "messages": msgs, "temperature": 0.88 if animation_mode else 0.75},
+            {"model": model, "messages": msgs, "temperature": 0.85 if animation_mode else 0.72},
             headers=hdrs,
-            timeout=28,
+            timeout=9,
         )
         choices = data.get("choices") or []
         if choices and isinstance(choices[0], dict):
@@ -1303,12 +1326,12 @@ class RedxUnlimitedBrain:
                     "https://api.anthropic.com/v1/messages",
                     {
                         "model": "claude-3-5-sonnet-20241022",
-                        "max_tokens": 2048,
+                        "max_tokens": 1500,
                         "system": self._system_prompt(animation_mode),
                         "messages": [{"role": "user", "content": prompt}],
                     },
                     headers={"x-api-key": anth_key, "anthropic-version": "2023-06-01"},
-                    timeout=28,
+                    timeout=9,
                 )
                 blocks = data.get("content") or []
                 out = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict)).strip()
@@ -1325,13 +1348,13 @@ class RedxUnlimitedBrain:
         voice_tag = ""
         if self.ultra_voice:
             plan = self.ultra_voice.plan_speech_params(subj)
-            voice_tag = f"वॉइस प्रोफ़ाइल: {plan['voice_name']} | वॉइस के कपड़े: {plan['wardrobe_name']} | मूवमेंट: {plan['motion']}\n"
+            voice_tag = f"वॉइस: {plan['voice_name']} | कपड़े: {plan['wardrobe_name']} | मूवमेंट: {plan['motion']}\n"
 
         if elem["has_bath"]:
             bg_detail = "बाथरूम की टाइलें, पास रखी बाल्टी और गिरते पानी की धार साफ दिखे; पानी छपने की आवाज़ और हल्की बीजीएम बीट चले।"
             motion_detail = "नहाते समय हाथ से पानी उलीचने की मूवमेंट, बालों पर पानी गिरने से लटों का हिलना और चेहरे का ताज़ा भाव दिखे।"
         elif elem["has_road"]:
-            bg_detail = "सड़क, किनारे की दीवार, दूर से गुज़रती गाड़ियाँ और कोने में बिल्ली या राहगीर दिखे; सड़क के शोर के साथ हल्का इमोशनल/स्टोरीटाइम बीजीएम चले।"
+            bg_detail = "सड़क, किनारे की दीवार, दूर से गुज़रती गाड़ियाँ और कोने में बिल्ली या राहगीर दिखे; सड़क के शोर के साथ हल्का स्टोरीटाइम बीजीएम चले।"
             motion_detail = "रास्ते पर चलते हुए कदमों की चाल, झूलते हाथ, हवा में लहराते बाल और पलटकर देखने का भाव दिखे।"
         else:
             bg_detail = "कहानी के माहौल के हिसाब से साफ़ हैंड-ड्रॉन बैकग्राउंड, हल्की छाया और मूड के अनुसार बीजीएम चले।"
@@ -1357,15 +1380,16 @@ class RedxUnlimitedBrain:
             return f"फ़ोटो {media_name} जुड़ गई है। बताओ इस फ़ोटो पर क्या काम करना है?"
 
         ql = q.lower()
-        if any(w in ql for w in ("kam kya hai", "kaam kya hai", "tumhara kam", "tum kya karte", "who are you", "कौन हो")):
-            return (
-                "मैं REDX हूँ—तुम्हारा काम आसान करने के लिए बना हूँ। "
-                "बातचीत करनी हो, ऐप खोलना हो या स्क्रिप्ट/एनिमेशन तैयार करना हो, बस बोलो या लिखो, काम फटाफट होगा।"
-            )
+        for keys, ans in self.KNOWLEDGE_RULES:
+            if any(k in ql for k in keys):
+                return ans
+
+        if "?" in q or "क्या" in q or "कैसे" in q or "क्यों" in q or "कब" in q:
+            return f"{q} — इसका सीधा जवाब यह है कि पहले मुख्य बात तय करो और तुरंत अगला कदम उठाओ। बताओ किस हिस्से पर आगे बढ़ना है?"
 
         replies = [
-            f"{q} — इसका सीधा जवाब यह है कि पहले मुख्य बात पक्की करो और फिर तुरंत एक्शन लो। बताओ आगे क्या करना है?",
-            f"हाँ ओम, {q}। जो चीज़ सबसे ज़रूरी है उसी पर पूरा फोकस रखो, बाकी काम अपने आप लाइन में आ जाएगा।",
+            f"समझ गया ओम: '{q}'। इसे नोट कर लिया है, आगे क्या करना है बताओ?",
+            f"हाँ ओम, '{q}' पर काम शुरू है। बताओ अगला स्टेप क्या रखें?",
         ]
         return replies[t_num % len(replies)]
 
@@ -1375,6 +1399,9 @@ class RedxUnlimitedBrain:
 
         if not clean_p and not media_name:
             return "REDX तैयार है। बताओ क्या बात करनी है या क्या बनाना है?"
+
+        if clean_p.lower().startswith(("याद रखो ", "नोट करो ", "ट्रेन करो ")):
+            self.learn_note(clean_p)
 
         api_out = ""
         try:
@@ -1404,7 +1431,7 @@ class RedxUnlimitedBrain:
                 hist = list(self.memory.get("history") or [])
                 hist.append({"role": "user", "text": clean_p[:1200]})
                 hist.append({"role": "model", "text": reply[:2500]})
-                self.memory["history"] = hist[-14:]
+                self.memory["history"] = hist[-12:]
             self._save_memory()
         return reply
 
@@ -2497,7 +2524,7 @@ def _is_call_active(act=None):
 
 
 class AndroidNotificationHelper:
-    CHANNEL_ID = "redx_live_alert_channel_v4"
+    CHANNEL_ID = "redx_live_alert_channel_v5"
     ONGOING_ID = 8080
     NOTIF_ID = 8081
 
@@ -2520,7 +2547,7 @@ class AndroidNotificationHelper:
                 RingtoneManager = autoclass("android.media.RingtoneManager")
 
                 channel = NotificationChannel(self.CHANNEL_ID, "REDX लाइव व अलर्ट", NotificationManager.IMPORTANCE_HIGH)
-                channel.setDescription("REDX बैकग्राउंड लोडिंग और पूरा होने की सूचना")
+                channel.setDescription("REDX बैकग्राउंड और नोटिफिकेशन रिस्पॉन्स")
                 channel.enableVibration(True)
                 try:
                     channel.setVibrationPattern([0, 260, 120, 300, 120, 360])
@@ -2603,7 +2630,7 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-    def show_ongoing_work(self, title="REDX", body="लोड हो रहा है..."):
+    def show_ongoing_work(self, title="REDX", body="बैकग्राउंड में सक्रिय है..."):
         act = self._get_activity()
         if not act:
             return
@@ -2620,14 +2647,10 @@ class AndroidNotificationHelper:
             builder = Notification.Builder(act, self.CHANNEL_ID) if int(BuildVersion.SDK_INT) >= 26 else Notification.Builder(act)
             builder.setSmallIcon(icon_id)
             builder.setContentTitle(_ui_safe_text(title) or "REDX")
-            builder.setContentText(_ui_safe_text(body) or "लोड हो रहा है...")
+            builder.setContentText(_ui_safe_text(body) or "बैकग्राउंड में सक्रिय है...")
             builder.setContentIntent(pi)
             builder.setOngoing(True)
             builder.setAutoCancel(False)
-            try:
-                builder.setProgress(0, 0, True)
-            except Exception:
-                pass
             notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
             nm.notify(self.ONGOING_ID, notif)
         except Exception:
@@ -2764,14 +2787,85 @@ if HAS_ANDROID and autoclass:
                     Clock.schedule_once(lambda dt: self._callback(), 0)
             except Exception:
                 pass
+
+    class _LiveRecognitionListener(PythonJavaClass):
+        __javainterfaces__ = ["android/speech/RecognitionListener"]
+        __javacontext__ = "app"
+
+        def __init__(self, on_result_cb, on_error_cb):
+            super().__init__()
+            self._on_result_cb = on_result_cb
+            self._on_error_cb = on_error_cb
+            self._last_partial = ""
+
+        @java_method("(Landroid/os/Bundle;)V")
+        def onReadyForSpeech(self, params):
+            pass
+
+        @java_method("()V")
+        def onBeginningOfSpeech(self):
+            pass
+
+        @java_method("(F)V")
+        def onRmsChanged(self, rmsdB):
+            pass
+
+        @java_method("([B)V")
+        def onBufferReceived(self, buffer):
+            pass
+
+        @java_method("()V")
+        def onEndOfSpeech(self):
+            pass
+
+        @java_method("(I)V")
+        def onError(self, error):
+            try:
+                if self._last_partial and callable(self._on_result_cb):
+                    p = self._last_partial
+                    self._last_partial = ""
+                    Clock.schedule_once(lambda dt, txt=p: self._on_result_cb(txt), 0)
+                    return
+                if callable(self._on_error_cb):
+                    Clock.schedule_once(lambda dt, err=error: self._on_error_cb(err), 0)
+            except Exception:
+                pass
+
+        @java_method("(Landroid/os/Bundle;)V")
+        def onResults(self, results):
+            try:
+                SpeechRecognizer = autoclass("android.speech.SpeechRecognizer")
+                matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) if results else None
+                if matches is not None and int(matches.size()) > 0:
+                    txt = str(matches.get(0) or "").strip()
+                    self._last_partial = ""
+                    if txt and callable(self._on_result_cb):
+                        Clock.schedule_once(lambda dt, t=txt: self._on_result_cb(t), 0)
+            except Exception as e:
+                _log_crash("LIVE_RECOG_RESULTS", e)
+
+        @java_method("(Landroid/os/Bundle;)V")
+        def onPartialResults(self, partialResults):
+            try:
+                SpeechRecognizer = autoclass("android.speech.SpeechRecognizer")
+                matches = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) if partialResults else None
+                if matches is not None and int(matches.size()) > 0:
+                    txt = str(matches.get(0) or "").strip()
+                    if txt:
+                        self._last_partial = txt
+            except Exception:
+                pass
+
+        @java_method("(ILandroid/os/Bundle;)V")
+        def onEvent(self, eventType, params):
+            pass
 else:
     _TtsInitListener = None
     _TtsUtteranceListener = None
+    _LiveRecognitionListener = None
 
 
 class HindiSpeaker:
-    """Reliable TTS + VITS speaker with smooth 'वॉइस के कपड़े' pitch/rate modulation."""
-
     def __init__(self, on_done_chunk=None, vits_engine=None, ultra_voice: RedxUltraVoiceEngine = None):
         self._tts = None
         self._ready = False
@@ -3470,6 +3564,11 @@ class RedxScreen(FloatLayout):
             vits_model=self._google_cfg.get("vits_model", ""),
             speaker_id=self._google_cfg.get("vits_speaker", "0"),
         )
+        self.bg_keeper = RedxBackgroundKeeper()
+        self._speech_recognizer = None
+        self._recog_listener = None
+        self._mic_listening = False
+
         self.brain = None
         self.bridge = _FallbackBridge()
         self.speaker = HindiSpeaker(
@@ -3493,7 +3592,7 @@ class RedxScreen(FloatLayout):
             self._load_session_into_feed(start_id)
 
         Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.12)
-        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.40)
+        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.35)
 
     def _init_runtime_services(self):
         try:
@@ -3986,9 +4085,9 @@ class RedxScreen(FloatLayout):
                     Clock.schedule_once(
                         lambda dt, p=payload: self._push_message(
                             f"नोटिफिकेशन: {p}" if not p.startswith("नोटिफिकेशन") else p,
-                            is_user=False, speak=False, allow_download=False,
+                            is_user=False, speak=True, allow_download=False,
                         ),
-                        0.1,
+                        0.08,
                     )
         except Exception:
             pass
@@ -4278,11 +4377,11 @@ class RedxScreen(FloatLayout):
         self.txt_input = TextInput(**inp_kw)
         self.txt_input.bind(focus=lambda inst, f: Clock.schedule_once(self._scroll_end, 0.18) if f else None)
 
-        mic_btn = PillButton(
+        self.mic_btn = PillButton(
             text="Mic", width=48, height=38,
             bg=(0.11, 0.12, 0.17, 1), border=(0.35, 0.42, 0.56, 0.55), font_size=12, radius=19,
         )
-        mic_btn.bind(on_release=self._start_mic)
+        self.mic_btn.bind(on_release=self._start_mic)
 
         send_btn = PillButton(
             text="Send", width=60, height=38,
@@ -4292,7 +4391,7 @@ class RedxScreen(FloatLayout):
 
         composer.add_widget(self.plus_btn)
         composer.add_widget(self.txt_input)
-        composer.add_widget(mic_btn)
+        composer.add_widget(self.mic_btn)
         composer.add_widget(send_btn)
         self.main_col.add_widget(composer)
         self.add_widget(self.main_col)
@@ -4334,6 +4433,21 @@ class RedxScreen(FloatLayout):
             _log_crash("PICK_MEDIA", e)
             self._push_message(f"गैलरी खोलने में समस्या: {e}", is_user=False, speak=False, allow_download=False)
 
+    def _launch_mic_intent_fallback(self, act):
+        try:
+            Intent = autoclass("android.content.Intent")
+            RecognizerIntent = autoclass("android.speech.RecognizerIntent")
+            intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+            intent.putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", ["hi-IN", "en-IN"])
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX सुन रहा है...")
+            act.startActivityForResult(intent, int(self._req_mic))
+            return True
+        except Exception as e2:
+            _log_crash("MIC_INTENT_FALLBACK", e2)
+            return False
+
     def _start_mic(self, btn=None):
         try:
             self._speaking_active = False
@@ -4354,23 +4468,53 @@ class RedxScreen(FloatLayout):
 
             _request_permissions_if_needed(act, include_audio=True)
 
-            Intent = autoclass("android.content.Intent")
-            RecognizerIntent = autoclass("android.speech.RecognizerIntent")
-            intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            intent.putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", ["hi-IN", "en-IN"])
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX सुन रहा है...")
-
+            # First try live SpeechRecognizer on Android main looper
             try:
-                act.startActivityForResult(intent, int(self._req_mic))
-            except Exception:
-                try:
-                    fb_intent = Intent(RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE)
-                    act.startActivityForResult(fb_intent, int(self._req_mic))
-                except Exception as e2:
-                    _log_crash("START_MIC_FALLBACK", e2)
-                    self._push_message("इस डिवाइस पर वॉइस रिकग्निशन सर्विस उपलब्ध नहीं मिली।", is_user=False, speak=False, allow_download=False)
+                SpeechRecognizer = autoclass("android.speech.SpeechRecognizer")
+                RecognizerIntent = autoclass("android.speech.RecognizerIntent")
+                Intent = autoclass("android.content.Intent")
+                Looper = autoclass("android.os.Looper")
+                Handler = autoclass("android.os.Handler")
+
+                if SpeechRecognizer.isRecognitionAvailable(act) and _LiveRecognitionListener is not None:
+                    def _on_live_text(spoken_txt):
+                        self._mic_listening = False
+                        if hasattr(self, "mic_btn"):
+                            self.mic_btn.set_label("Mic")
+                        append_voice_to_input(self.txt_input, spoken_txt)
+
+                    def _on_live_err(err_code):
+                        self._mic_listening = False
+                        if hasattr(self, "mic_btn"):
+                            self.mic_btn.set_label("Mic")
+                        if int(err_code or 0) in (SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_AUDIO):
+                            self._launch_mic_intent_fallback(act)
+
+                    if self._speech_recognizer is None:
+                        self._speech_recognizer = SpeechRecognizer.createSpeechRecognizer(act)
+                    if self._recog_listener is None:
+                        self._recog_listener = _LiveRecognitionListener(_on_live_text, _on_live_err)
+                    self._speech_recognizer.setRecognitionListener(self._recog_listener)
+
+                    rec_intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    rec_intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    rec_intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                    rec_intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, True)
+
+                    main_h = Handler(Looper.getMainLooper())
+                    sr_ref = self._speech_recognizer
+                    ri_ref = rec_intent
+                    self._mic_listening = True
+                    if hasattr(self, "mic_btn"):
+                        self.mic_btn.set_label("...")
+                    main_h.post(lambda: _safe_call(sr_ref.startListening, ri_ref))
+                    Clock.schedule_once(lambda dt: (setattr(self, "_mic_listening", False), self.mic_btn.set_label("Mic")), 8.0)
+                    return
+            except Exception as e_sr:
+                _log_crash("LIVE_SR_INIT", e_sr)
+
+            if not self._launch_mic_intent_fallback(act):
+                self._push_message("इस डिवाइस पर वॉइस रिकग्निशन सर्विस उपलब्ध नहीं मिली।", is_user=False, speak=False, allow_download=False)
         except Exception as e:
             _log_crash("START_MIC", e)
 
@@ -4477,7 +4621,7 @@ class RedxScreen(FloatLayout):
                 if res is not None and int(_safe_call(res.size) or 0) > 0:
                     spoken = (_safe_call(RedxChip.clip_safe, str(res.get(0) or ""), 2000) or "").strip()
                     if spoken:
-                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.12)
+                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.08)
         except Exception as e:
             _log_crash("ON_RESULT", e)
 
@@ -4590,36 +4734,7 @@ class RedxScreen(FloatLayout):
 
                     if not reply_text and (has_text or m_path):
                         prompt_for_engine = brain_prompt if has_text else f"मीडिया ({m_name or m_kind}) भेजा गया है।"
-                        if self.bridge is not None and hasattr(self.bridge, "ask"):
-                            try:
-                                cand_b = self.bridge.ask(prompt_for_engine)
-                                if isinstance(cand_b, str) and cand_b.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_b:
-                                    reply_text = cand_b.strip()
-                            except Exception as e:
-                                _log_crash("BRIDGE_ASK", e)
-
-                        if not reply_text and self.bridge is not None and hasattr(self.bridge, "ask_brain"):
-                            try:
-                                cand_bb = self.bridge.ask_brain(
-                                    prompt=prompt_for_engine,
-                                    media_path=m_path,
-                                    media_kind=m_kind,
-                                    attachments=atts_snap,
-                                )
-                                if isinstance(cand_bb, str) and cand_bb.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_bb:
-                                    reply_text = cand_bb.strip()
-                            except Exception as e:
-                                _log_crash("BRIDGE_ASK_BRAIN", e)
-
-                        if not reply_text and self.brain is not None and hasattr(self.brain, "reply"):
-                            try:
-                                cand_r = self.brain.reply(prompt_for_engine)
-                                if isinstance(cand_r, str) and cand_r.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_r:
-                                    reply_text = cand_r.strip()
-                            except Exception as e:
-                                _log_crash("BRAIN_REPLY", e)
-
-                        if not reply_text and self.unlimited_brain is not None:
+                        if self.unlimited_brain is not None:
                             try:
                                 reply_text = self.unlimited_brain.think(
                                     brain_prompt if has_text else "",
@@ -4628,6 +4743,22 @@ class RedxScreen(FloatLayout):
                                 )
                             except Exception as e:
                                 _log_crash("UNLIMITED_BRAIN", e)
+
+                        if not reply_text and self.bridge is not None and hasattr(self.bridge, "ask"):
+                            try:
+                                cand_b = self.bridge.ask(prompt_for_engine)
+                                if isinstance(cand_b, str) and cand_b.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_b:
+                                    reply_text = cand_b.strip()
+                            except Exception as e:
+                                _log_crash("BRIDGE_ASK", e)
+
+                        if not reply_text and self.brain is not None and hasattr(self.brain, "reply"):
+                            try:
+                                cand_r = self.brain.reply(prompt_for_engine)
+                                if isinstance(cand_r, str) and cand_r.strip() and "CERTIFICATE_VERIFY_FAILED" not in cand_r:
+                                    reply_text = cand_r.strip()
+                            except Exception as e:
+                                _log_crash("BRAIN_REPLY", e)
 
                         reply_text = _strip_parrot_phrases(reply_text)
                         if not reply_text:
@@ -4644,7 +4775,7 @@ class RedxScreen(FloatLayout):
                             _log_crash("ON_MAIN_FINISH", e)
                             self._force_reset_busy("जवाब तैयार है।")
 
-                    Clock.schedule_once(_on_main, 0.28 if want_media_gen else 0)
+                    Clock.schedule_once(_on_main, 0.22 if want_media_gen else 0)
                 except Exception as e_w:
                     _log_crash("WORKER_FATAL", e_w)
                     Clock.schedule_once(lambda dt, g=gen: self._force_reset_busy("जवाब तैयार है।") if self._job_gen == g else None, 0)
@@ -4771,16 +4902,18 @@ class RedxMainApp(App):
 
     def on_start(self):
         if self._screen:
+            _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
             _safe_call(self._screen.bridge.set_app_foreground, True)
             _safe_call(self._screen.speaker._setup)
             Clock.schedule_once(self._screen._scroll_end, 0.12)
-            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.3)
+            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.25)
 
     def on_resume(self):
         if self._screen:
+            _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
             _safe_call(self._screen.bridge.set_app_foreground, True)
             _safe_call(self._screen.speaker._setup)
-            Clock.schedule_once(self._screen._consume_notification_entry(), 0.2)
+            Clock.schedule_once(self._screen._consume_notification_entry(), 0.15)
             Clock.schedule_once(self._screen._scroll_end, 0.1)
 
     def on_pause(self):
@@ -4788,12 +4921,13 @@ class RedxMainApp(App):
             _safe_call(self._screen.bridge.set_app_foreground, False)
             _safe_call(self._screen._save_sessions)
             _safe_call(self._screen.bridge.save_notes)
-            if getattr(self._screen, "_busy", False):
-                _safe_call(self._screen.notif.show_ongoing_work, "REDX", "लोड हो रहा है...")
+            _safe_call(self._screen.bg_keeper.start_background_heartbeat, self._screen._save_sessions)
+            _safe_call(self._screen.notif.show_ongoing_work, "REDX", "बैकग्राउंड में सक्रिय है...")
         return True
 
     def on_stop(self):
         if self._screen:
+            _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
             _safe_call(self._screen.bridge.set_app_foreground, False)
             _safe_call(self._screen._save_sessions)
             _safe_call(self._screen.bridge.save_notes)

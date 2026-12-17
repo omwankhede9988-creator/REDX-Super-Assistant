@@ -16,7 +16,7 @@ source.dir = .
 source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,ttf,txt,yml,html,css,js
 
 # (list) List of inclusions using pattern matching
-source.include_patterns = assets/*.ttf,*.ttf,assets/gemini_key.txt,redx_assets_pack/**,redx_scene_plan.json,redx_latest_plan.json
+source.include_patterns = assets/*.ttf,*.ttf,assets/gemini_key.txt,assets/google_tts_key.txt,redx_assets_pack/**,redx_scene_plan.json,redx_latest_plan.json
 
 # (list) Source files to exclude (let empty to not exclude anything)
 source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
@@ -25,7 +25,7 @@ source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
 version = 1.0.0
 
 # (list) Application requirements
-requirements = python3,kivy,jnius,pillow,android,certifi,requests,urllib3,idna,charset-normalizer
+requirements = python3,kivy,jnius,android,certifi,requests,urllib3,idna,charset-normalizer
 
 # (str) Presplash of the application
 #presplash.filename = %(source.dir)s/data/presplash.png
@@ -41,7 +41,7 @@ orientation = portrait
 fullscreen = 0
 
 # (list) Permissions
-android.permissions = INTERNET,POST_NOTIFICATIONS,RECORD_AUDIO,WAKE_LOCK,VIBRATE,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO
+android.permissions = INTERNET,POST_NOTIFICATIONS,RECORD_AUDIO,WAKE_LOCK,VIBRATE,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MEDIA_PLAYBACK,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO
 
 # (int) Target Android API, should be as high as possible.
 android.api = 33

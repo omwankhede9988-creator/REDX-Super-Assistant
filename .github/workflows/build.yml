@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
+      ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
 
     steps:
       - name: Checkout repository
@@ -102,7 +104,7 @@ jobs:
 
           if [ "$HINDI_OK" -eq 0 ]; then
             SYS_HI=$(find /usr/share/fonts -iname "*Devanagari*.ttf" 2>/dev/null | head -n 1 || true)
-            if [ -n "$SYS_HI" ]; then
+            if [ -n "$SYS_HI" ] && [ -s "$SYS_HI" ]; then
               cp "$SYS_HI" /tmp/hi_font.ttf
               HINDI_OK=1
             fi
@@ -138,7 +140,7 @@ jobs:
 
           if [ "$EN_OK" -eq 0 ]; then
             SYS_EN=$(find /usr/share/fonts -iname "*Roboto*Regular*.ttf" -o -iname "*NotoSans-Regular*.ttf" -o -iname "*.ttf" 2>/dev/null | head -n 1 || true)
-            if [ -n "$SYS_EN" ]; then
+            if [ -n "$SYS_EN" ] && [ -s "$SYS_EN" ]; then
               cp "$SYS_EN" /tmp/en_font.ttf
               EN_OK=1
             fi
@@ -202,6 +204,7 @@ jobs:
         run: |
           set -e
           buildozer android debug
+          ls -lh bin/*.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

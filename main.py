@@ -125,7 +125,7 @@ MAX_PREVIEW_FRAMES = 4
 MAX_PHOTO_CACHE_BYTES = 24 * 1024 * 1024
 MAX_MAIN_CHARACTERS = 3
 
-Window.clearcolor = (0.020, 0.022, 0.030, 1)
+Window.clearcolor = (0.015, 0.016, 0.022, 1)
 Window.softinput_mode = "pan"
 
 
@@ -562,7 +562,7 @@ def _analyze_script_elements(script_text: str) -> dict:
     }
 
 
-def render_handdrawn_animation_frames(out_dir, title="Redex Scene", scenes=None, width=720, height=1280):
+def render_handdrawn_animation_frames(out_dir, title="REDX Scene", scenes=None, width=720, height=1280):
     """Renders crisp hand-drawn 2D cel/sketch storytime frames with rich visual details."""
     os.makedirs(out_dir, exist_ok=True)
     scene_list = list(scenes or [])
@@ -677,7 +677,7 @@ def render_handdrawn_animation_frames(out_dir, title="Redex Scene", scenes=None,
 
         safe_sc = _ui_safe_text(sc_text)[:170] or f"दृश्य {idx}"
         lbl_kw = {
-            "text": f"REDEX | SCENE {idx}/{len(scene_list)}\n{safe_sc}",
+            "text": f"REDX | SCENE {idx}/{len(scene_list)}\n{safe_sc}",
             "size": (width - 116, 226),
             "pos": (58, 64),
             "halign": "center",
@@ -874,13 +874,13 @@ class RedxUnlimitedBrain:
                 cast_info = f" लॉक किरदार: {', '.join(locked)}।"
         if animation_mode:
             return (
-                "तुम Redex के हैंड-ड्रॉन स्टोरीटाइम एनिमेशन डायरेक्टर हो। "
+                "तुम REDX के हैंड-ड्रॉन स्टोरीटाइम एनिमेशन डायरेक्टर हो। "
                 "यूज़र की स्क्रिप्ट या स्थिति (जैसे सड़क/रास्ते पर चलना, गाड़ियाँ, बिल्ली/इंसान, या नहाते समय पानी/बाल्टी) के हिसाब से सीन-बाय-सीन हाथ से ड्रा किए हुए एनिमेशन का पूरा डायरेक्शन दो: "
                 "किरदार के हाथ की मूवमेंट, बालों का हिलना, सड़क/बैकग्राउंड का माहौल, गाड़ियाँ/बिल्ली/इंसान, पानी/बाल्टी या एक्शन साउंड, और BGM। "
                 "स्पष्ट, जीवंत और बोलने लायक हिंदी में जवाब दो; 'तुमने कहा' कभी मत दोहराओ।" + cast_info
             )
         return (
-            "तुम Redex हो—ओम का तेज़, तीखा और बेबाक AI साथी। "
+            "तुम REDX हो—ओम का तेज़, तीखा और बेबाक AI साथी। "
             "यूज़र जो भी सवाल या बातचीत करे, उसका सीधा, स्पष्ट और स्वाभाविक जवाब दो। "
             "सामान्य बातचीत में एनिमेशन का ज़िक्र बिल्कुल मत करो और 'तुमने कहा' मत दोहराओ। सरल और स्वाभाविक हिंदी में उत्तर दो।" + cast_info
         )
@@ -946,7 +946,7 @@ class RedxUnlimitedBrain:
     def _call_extra_providers(self, prompt: str, animation_mode: bool) -> str:
         providers = [
             ("https://api.groq.com/openai/v1/chat/completions", self.cfg.get("groq_key", ""), "llama-3.3-70b-versatile", None),
-            ("https://openrouter.ai/api/v1/chat/completions", self.cfg.get("openrouter_key", ""), "openrouter/auto", {"HTTP-Referer": "https://redex.local", "X-Title": "Redex"}),
+            ("https://openrouter.ai/api/v1/chat/completions", self.cfg.get("openrouter_key", ""), "openrouter/auto", {"HTTP-Referer": "https://redx.local", "X-Title": "REDX"}),
             ("https://api.openai.com/v1/chat/completions", self.cfg.get("openai_key", ""), "gpt-4o-mini", None),
             ("https://api.deepseek.com/chat/completions", self.cfg.get("deepseek_key", ""), "deepseek-chat", None),
         ]
@@ -1015,13 +1015,13 @@ class RedxUnlimitedBrain:
         ql = q.lower()
         if any(w in ql for w in ("kam kya hai", "kaam kya hai", "tumhara kam", "tum kya karte", "who are you", "कौन हो")):
             return (
-                "मेरा काम तुम्हारे साथ हर तरह की बातचीत करना, आइडिया को साफ़ करना और जब तुम स्क्रिप्ट या एनिमेशन दो तब उसके हिसाब से सीन व हैंड-ड्रॉन फ़्रेम तैयार करना है। "
-                "जब तुम साधारण बात करोगे तो सीधा जवाब मिलेगा, और जब एनिमेशन कहोगे तो उसी पर पूरा फोकस रहेगा।"
+                "मैं REDX हूँ—तुम्हारा काम आसान करने के लिए बना हूँ। "
+                "बातचीत करनी हो, ऐप खोलना हो या स्क्रिप्ट/एनिमेशन तैयार करना हो, बस बोलो या लिखो, काम फटाफट होगा।"
             )
 
         replies = [
-            f"{q} — इस पर सीधा और साफ़ जवाब यह है कि पहले मुख्य बात तय करो और फिर उसी दिशा में कदम बढ़ाओ। और बताओ, आगे क्या चल रहा है?",
-            f"समझ गया, {q}। इसे आसान भाषा में कहें तो जो चीज़ सबसे ज़रूरी है उसी पर पहले ध्यान दो, बाकी बातें अपने आप लाइन में आ जाएंगी।",
+            f"{q} — इसका सीधा जवाब यह है कि पहले मुख्य बात पक्की करो और फिर तुरंत एक्शन लो। बताओ आगे क्या करना है?",
+            f"हाँ ओम, {q}। जो चीज़ सबसे ज़रूरी है उसी पर पूरा फोकस रखो, बाकी काम अपने आप लाइन में आ जाएगा।",
         ]
         return replies[t_num % len(replies)]
 
@@ -1030,7 +1030,7 @@ class RedxUnlimitedBrain:
         anim_mode = _is_explicit_animation_request(clean_p)
 
         if not clean_p and not media_name:
-            return "Redex तैयार है। बताओ क्या बात करनी है या क्या बनाना है?"
+            return "REDX तैयार है। बताओ क्या बात करनी है या क्या बनाना है?"
 
         api_out = ""
         try:
@@ -1051,7 +1051,7 @@ class RedxUnlimitedBrain:
 
         reply = _ui_safe_text(_strip_parrot_phrases(reply))
         if not reply:
-            reply = "Redex तैयार है। बताओ आगे क्या करना है?"
+            reply = "REDX तैयार है। बताओ आगे क्या करना है?"
 
         with self._lock:
             self._turn += 1
@@ -1072,7 +1072,7 @@ class CastAndStyleManager:
 
     def _default_state(self):
         return {
-            "project": "Redex",
+            "project": "REDX",
             "strict_continuity": True,
             "locked_cast": [
                 {
@@ -1109,6 +1109,7 @@ class CastAndStyleManager:
                 with open(self.file_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 if isinstance(data, dict) and data.get("locked_cast"):
+                    data["project"] = "REDX"
                     data["locked_cast"] = list(data["locked_cast"])[:MAX_MAIN_CHARACTERS]
                     data["strict_continuity"] = True
                     return data
@@ -1356,17 +1357,19 @@ def _get_android_activity():
         return None
 
 
-def _request_media_permissions_if_needed(act):
+def _request_permissions_if_needed(act, include_audio=False):
     if not (HAS_ANDROID and autoclass and act):
         return
     try:
         BuildVersion = autoclass("android.os.Build$VERSION")
         sdk = int(BuildVersion.SDK_INT)
         perms = []
+        if include_audio:
+            perms.append("android.permission.RECORD_AUDIO")
         if sdk >= 33:
-            perms = ["android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO"]
+            perms.extend(["android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO", "android.permission.POST_NOTIFICATIONS"])
         elif sdk >= 23:
-            perms = ["android.permission.READ_EXTERNAL_STORAGE"]
+            perms.append("android.permission.READ_EXTERNAL_STORAGE")
         if not perms:
             return
 
@@ -1375,12 +1378,64 @@ def _request_media_permissions_if_needed(act):
         PkgManager = autoclass("android.content.pm.PackageManager")
         missing = []
         for p in perms:
-            if ContextCompat.checkSelfPermission(act, p) != PkgManager.PERMISSION_GRANTED:
-                missing.append(p)
+            try:
+                if ContextCompat.checkSelfPermission(act, p) != PkgManager.PERMISSION_GRANTED:
+                    missing.append(p)
+            except Exception:
+                pass
         if missing:
             ActivityCompat.requestPermissions(act, missing, 9935)
     except Exception as e:
-        _log_crash("REQ_MEDIA_PERMS", e)
+        _log_crash("REQ_PERMS", e)
+
+
+def _open_app_by_name_or_intent(query_text: str) -> str:
+    """Opens a requested Android app while skipping payment apps like PhonePe."""
+    if not (HAS_ANDROID and autoclass):
+        return ""
+    act = _get_android_activity()
+    if not act:
+        return ""
+    low = str(query_text or "").lower()
+    blocked_keywords = ("phonepe", "फोनपे", "gpay", "google pay", "paytm", "पेटीएम", "bhim", "upi", "bank", "बैंक", "wallet")
+    if any(b in low for b in blocked_keywords):
+        return "सुरक्षा के कारण पेमेंट या बैंकिंग ऐप्स अपने-आप नहीं खोली जाएंगी।"
+
+    app_map = {
+        "youtube": "com.google.android.youtube",
+        "यूट्यूब": "com.google.android.youtube",
+        "instagram": "com.instagram.android",
+        "इंस्टाग्राम": "com.instagram.android",
+        "whatsapp": "com.whatsapp",
+        "व्हाट्सएप": "com.whatsapp",
+        "camera": "android.media.action.IMAGE_CAPTURE",
+        "कैमरा": "android.media.action.IMAGE_CAPTURE",
+        "gallery": "android.intent.action.VIEW",
+        "गैलरी": "android.intent.action.VIEW",
+        "settings": "android.settings.SETTINGS",
+        "सेटिंग": "android.settings.SETTINGS",
+        "maps": "com.google.android.apps.maps",
+        "मैप्स": "com.google.android.apps.maps",
+    }
+
+    try:
+        Intent = autoclass("android.content.Intent")
+        pm = act.getPackageManager()
+        for key, target in app_map.items():
+            if key in low:
+                if target.startswith("android."):
+                    intent = Intent(target)
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    act.startActivity(intent)
+                    return f"{key} खोल दिया गया है।"
+                launch_intent = pm.getLaunchIntentForPackage(target)
+                if launch_intent is not None:
+                    launch_intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    act.startActivity(launch_intent)
+                    return f"{key} खोल दिया गया है।"
+    except Exception as e:
+        _log_crash("OPEN_APP", e)
+    return ""
 
 
 def _make_java_byte_array(size=32768):
@@ -1788,7 +1843,7 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
     real_src = src_path[7:] if str(src_path).startswith("file://") else src_path
     is_vid = _is_video_ref(real_src, media_kind)
     ext = os.path.splitext(real_src)[1].lower() or (".mp4" if is_vid else ".jpg")
-    base_nm = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(real_src)) or f"redex_out_{int(time.time())}{ext}"
+    base_nm = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(real_src)) or f"redx_out_{int(time.time())}{ext}"
     if not base_nm.lower().endswith(ext):
         base_nm = f"{base_nm}{ext}"
 
@@ -1806,7 +1861,7 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
 
                 if int(BuildVersion.SDK_INT) >= 29:
                     MediaCollection = MediaStore.Video.Media if is_vid else MediaStore.Images.Media
-                    rel_dir = os.path.join(Environment.DIRECTORY_MOVIES if is_vid else Environment.DIRECTORY_PICTURES, "Redex")
+                    rel_dir = os.path.join(Environment.DIRECTORY_MOVIES if is_vid else Environment.DIRECTORY_PICTURES, "REDX")
                     cv = ContentValues()
                     cv.put(MediaStore.MediaColumns.DISPLAY_NAME, base_nm)
                     cv.put(MediaStore.MediaColumns.MIME_TYPE, mime)
@@ -1835,7 +1890,7 @@ def _save_file_to_android_gallery(src_path, media_kind="photo"):
                     base_pub = Environment.getExternalStoragePublicDirectory(
                         Environment.DIRECTORY_MOVIES if is_vid else Environment.DIRECTORY_PICTURES
                     )
-                    pub_dir = os.path.join(str(base_pub.getAbsolutePath()), "Redex")
+                    pub_dir = os.path.join(str(base_pub.getAbsolutePath()), "REDX")
                     os.makedirs(pub_dir, exist_ok=True)
                     dst_pub = os.path.join(pub_dir, base_nm)
                     with open(real_src, "rb") as f_in, open(dst_pub, "wb") as f_out:
@@ -2099,7 +2154,7 @@ def _is_call_active(act=None):
 
 
 class AndroidNotificationHelper:
-    CHANNEL_ID = "redex_live_alert_channel_v3"
+    CHANNEL_ID = "redx_live_alert_channel_v4"
     ONGOING_ID = 8080
     NOTIF_ID = 8081
 
@@ -2121,11 +2176,11 @@ class AndroidNotificationHelper:
                 AudioAttributes = autoclass("android.media.AudioAttributes")
                 RingtoneManager = autoclass("android.media.RingtoneManager")
 
-                channel = NotificationChannel(self.CHANNEL_ID, "Redex लाइव व अलर्ट", NotificationManager.IMPORTANCE_HIGH)
-                channel.setDescription("Redex बैकग्राउंड काम चालू और पूरा होने की सूचना")
+                channel = NotificationChannel(self.CHANNEL_ID, "REDX लाइव व अलर्ट", NotificationManager.IMPORTANCE_HIGH)
+                channel.setDescription("REDX बैकग्राउंड लोडिंग और पूरा होने की सूचना")
                 channel.enableVibration(True)
                 try:
-                    channel.setVibrationPattern([0, 240, 120, 280, 120, 320])
+                    channel.setVibrationPattern([0, 260, 120, 300, 120, 360])
                 except Exception:
                     pass
                 try:
@@ -2152,12 +2207,12 @@ class AndroidNotificationHelper:
             intent = act.getIntent()
             if intent is None:
                 return ""
-            opened = bool(intent.getBooleanExtra("redex_from_notif", False))
+            opened = bool(intent.getBooleanExtra("redx_from_notif", False))
             payload = str(intent.getStringExtra("redx_notif_payload") or "").strip()
             if opened or payload:
                 intent.removeExtra("redx_from_notif")
                 intent.removeExtra("redx_notif_payload")
-                return payload or "नोटिफिकेशन से चैट खोली गई।"
+                return payload or "नोटिफिकेशन से REDX खोला गया।"
         except Exception:
             pass
         return ""
@@ -2174,7 +2229,7 @@ class AndroidNotificationHelper:
             Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP
         )
         open_intent.putExtra("redx_from_notif", True)
-        open_intent.putExtra("redx_notif_payload", str(payload_str or "Redex"))
+        open_intent.putExtra("redx_notif_payload", str(payload_str or "REDX"))
 
         pi_flags = PendingIntent.FLAG_UPDATE_CURRENT
         if int(BuildVersion.SDK_INT) >= 23:
@@ -2189,9 +2244,9 @@ class AndroidNotificationHelper:
             if vib is not None:
                 if int(BuildVersion.SDK_INT) >= 26:
                     VibrationEffect = autoclass("android.os.VibrationEffect")
-                    vib.vibrate(VibrationEffect.createWaveform([0, 240, 120, 280, 120, 320], -1))
+                    vib.vibrate(VibrationEffect.createWaveform([0, 260, 120, 300, 120, 360], -1))
                 else:
-                    vib.vibrate([0, 240, 120, 280, 120, 320], -1)
+                    vib.vibrate([0, 260, 120, 300, 120, 360], -1)
         except Exception:
             pass
 
@@ -2205,7 +2260,7 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-    def show_ongoing_work(self, title="Redex", body="काम चालू है..."):
+    def show_ongoing_work(self, title="REDX", body="लोड हो रहा है..."):
         act = self._get_activity()
         if not act:
             return
@@ -2221,8 +2276,8 @@ class AndroidNotificationHelper:
             icon_id = getattr(act.getApplicationInfo(), "icon", 0) or 17301659
             builder = Notification.Builder(act, self.CHANNEL_ID) if int(BuildVersion.SDK_INT) >= 26 else Notification.Builder(act)
             builder.setSmallIcon(icon_id)
-            builder.setContentTitle(_ui_safe_text(title) or "Redex")
-            builder.setContentText(_ui_safe_text(body) or "काम चालू है...")
+            builder.setContentTitle(_ui_safe_text(title) or "REDX")
+            builder.setContentText(_ui_safe_text(body) or "लोड हो रहा है...")
             builder.setContentIntent(pi)
             builder.setOngoing(True)
             builder.setAutoCancel(False)
@@ -2247,7 +2302,7 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-    def push_notification(self, title="Redex", body="काम पूरा हो गया है।", payload="", play_alert=True):
+    def push_notification(self, title="REDX", body="काम पूरा हो गया है।", payload="", play_alert=True):
         self.clear_ongoing_work()
         act = self._get_activity()
         if not act:
@@ -2262,10 +2317,10 @@ class AndroidNotificationHelper:
             self._ensure_channel(act, nm)
             self._notif_seq += 1
             nid = int(self._notif_seq)
-            pi = self._build_open_pending_intent(act, nid, payload or body or "Redex")
+            pi = self._build_open_pending_intent(act, nid, payload or body or "REDX")
             icon_id = getattr(act.getApplicationInfo(), "icon", 0) or 17301659
             builder = Notification.Builder(act, self.CHANNEL_ID) if int(BuildVersion.SDK_INT) >= 26 else Notification.Builder(act)
-            safe_title = _ui_safe_text(title) or "Redex"
+            safe_title = _ui_safe_text(title) or "REDX"
             safe_body = _ui_safe_text(body) or "काम पूरा हो गया है।"
             builder.setSmallIcon(icon_id)
             builder.setContentTitle(safe_title)
@@ -2403,7 +2458,7 @@ class HindiSpeaker:
                 cur = int(am.getStreamVolume(AudioManager.STREAM_MUSIC))
                 mx = int(am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
                 if cur == 0 and mx > 0:
-                    target = max(1, int(round(mx * 0.7)))
+                    target = max(1, int(round(mx * 0.75)))
                     _safe_call(am.setStreamVolume, AudioManager.STREAM_MUSIC, target, 0)
         except Exception:
             pass
@@ -2427,7 +2482,7 @@ class HindiSpeaker:
                 TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
                 if status == TextToSpeech.SUCCESS and self._tts is not None:
                     self._apply_language(self._tts)
-                    _safe_call(self._tts.setSpeechRate, 1.0)
+                    _safe_call(self._tts.setSpeechRate, 1.02)
                     _safe_call(self._tts.setPitch, 1.0)
                     try:
                         AudioAttributes = autoclass("android.media.AudioAttributes")
@@ -2671,7 +2726,7 @@ class TappablePhotoCard(BoxLayout):
         self.add_widget(self._fallback_lbl)
         self.bind(pos=self._sync_all, size=self._sync_all)
 
-        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.10)
+        Clock.schedule_once(lambda dt: self._load_and_draw_photo(), 0.08)
 
     def _load_and_draw_photo(self, dt=0):
         try:
@@ -2688,7 +2743,7 @@ class TappablePhotoCard(BoxLayout):
                 self._fallback_lbl.height = dp(22)
                 if self._retries < 6:
                     self._retries += 1
-                    Clock.schedule_once(self._load_and_draw_photo, 0.35)
+                    Clock.schedule_once(self._load_and_draw_photo, 0.30)
             self._sync_all()
         except Exception as e:
             _log_crash("LOAD_PHOTO_CARD", e)
@@ -2895,7 +2950,7 @@ class MessageCard(BoxLayout):
 
         clean = _ui_safe_text(_safe_call(RedxChip.clip_safe, text, RedxChip.MAX_RENDER_CHARS) or text)
         if not clean and not has_visual:
-            clean = "Redex"
+            clean = "REDX"
 
         if clean and (bool(show_caption) or not has_visual):
             lines_est = max(1, sum(max(1, math.ceil(len(ln) / 26.0)) for ln in clean.split("\n")))
@@ -2959,7 +3014,7 @@ class MessageCard(BoxLayout):
 
 
 class ThinkingRow(BoxLayout):
-    def __init__(self, work_label="Redex काम चालू है...", **kwargs):
+    def __init__(self, work_label="REDX लोड हो रहा है...", **kwargs):
         super().__init__(orientation="horizontal", size_hint_y=None, height=dp(38), padding=[dp(10), dp(2)], spacing=dp(6), **kwargs)
         self.dots = FloatingDots()
         self.add_widget(self.dots)
@@ -3211,7 +3266,7 @@ class RedxScreen(FloatLayout):
     def _export_json_backup(self, silent=False):
         try:
             payload = {
-                "app": "Redex",
+                "app": "REDX",
                 "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "cast_lock": self.cast_mgr.state if self.cast_mgr else {},
                 "sessions": self._sessions[:12],
@@ -3372,7 +3427,7 @@ class RedxScreen(FloatLayout):
             "id": f"chat_{int(time.time())}",
             "title": "नई चैट",
             "lines": [],
-            "messages": [{"text": "Redex तैयार है।", "is_user": False}],
+            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
         }]
 
     def _save_sessions(self):
@@ -3449,7 +3504,7 @@ class RedxScreen(FloatLayout):
         self._active_session_id = session_id
         self.feed.clear_widgets()
         s = self._get_current_session()
-        msgs = s.get("messages") or [{"text": "Redex तैयार है।", "is_user": False}]
+        msgs = s.get("messages") or [{"text": "REDX तैयार है।", "is_user": False}]
         for m in msgs:
             is_u = bool(m.get("is_user", False))
             self._push_message(
@@ -3469,7 +3524,7 @@ class RedxScreen(FloatLayout):
         self._active_session_id = new_id
         self._sessions.insert(0, {
             "id": new_id, "title": "नई चैट", "lines": [],
-            "messages": [{"text": "Redex तैयार है।", "is_user": False}],
+            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
         })
         self._sessions = self._sessions[:12]
         self._save_sessions()
@@ -3480,7 +3535,7 @@ class RedxScreen(FloatLayout):
         if not remaining:
             remaining = [{
                 "id": f"chat_{int(time.time() * 1000)}", "title": "नई चैट", "lines": [],
-                "messages": [{"text": "Redex तैयार है।", "is_user": False}],
+                "messages": [{"text": "REDX तैयार है।", "is_user": False}],
             }]
         self._sessions = remaining[:12]
         self._save_sessions()
@@ -3503,7 +3558,7 @@ class RedxScreen(FloatLayout):
         list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
         list_box.bind(minimum_height=list_box.setter("height"))
 
-        pop = Popup(title="Redex | सेव बातचीत व बैकअप", content=box, size_hint=(0.90, 0.78), background_color=(0.05, 0.06, 0.09, 1))
+        pop = Popup(title="REDX | सेव बातचीत व बैकअप", content=box, size_hint=(0.90, 0.78), background_color=(0.05, 0.06, 0.09, 1))
 
         def _refresh_list():
             list_box.clear_widgets()
@@ -3589,12 +3644,12 @@ class RedxScreen(FloatLayout):
         _safe_call(self.feed.do_layout)
         _safe_call(setattr, self.scroll, "scroll_y", 0)
 
-    def _show_thinking(self, work_label="Redex काम चालू है..."):
+    def _show_thinking(self, work_label="REDX लोड हो रहा है..."):
         self._hide_thinking()
         row = ThinkingRow(work_label=work_label)
         self._thinking_row = row
         self.feed.add_widget(row)
-        _safe_call(self.notif.show_ongoing_work, "Redex", work_label)
+        _safe_call(self.notif.show_ongoing_work, "REDX", work_label)
         Clock.schedule_once(self._scroll_end, 0.06)
 
     def _hide_thinking(self):
@@ -3811,7 +3866,7 @@ class RedxScreen(FloatLayout):
         )
         menu_btn.bind(on_release=self._open_history_drawer)
 
-        title = make_label(text="Redex", font_size=22, bold=True, color=(1.0, 0.96, 0.96, 1), halign="left", size_hint_y=1)
+        title = make_label(text="REDX", font_size=22, bold=True, color=(1.0, 0.96, 0.96, 1), halign="left", size_hint_y=1)
         title.bind(size=lambda inst, s: setattr(inst, "text_size", s))
 
         self.stop_btn = PillButton(
@@ -3899,7 +3954,7 @@ class RedxScreen(FloatLayout):
                 self._push_message("Android Activity नहीं मिली।", is_user=False, speak=False, allow_download=False)
                 return
 
-            _request_media_permissions_if_needed(act)
+            _request_permissions_if_needed(act, include_audio=False)
 
             Intent = autoclass("android.content.Intent")
             picker_intent = Intent(Intent.ACTION_GET_CONTENT)
@@ -3929,18 +3984,32 @@ class RedxScreen(FloatLayout):
             if _is_call_active():
                 return
             if not (HAS_ANDROID and autoclass):
-                append_voice_to_input(self.txt_input, "Voice command")
+                append_voice_to_input(self.txt_input, "REDX आवाज")
                 return
-            Intent = autoclass("android.content.Intent")
-            RecognizerIntent = autoclass("android.speech.RecognizerIntent")
             act = _get_android_activity()
             if not act:
+                self._push_message("माइक चलाने के लिए Activity उपलब्ध नहीं है।", is_user=False, speak=False, allow_download=False)
                 return
+
+            _request_permissions_if_needed(act, include_audio=True)
+
+            Intent = autoclass("android.content.Intent")
+            RecognizerIntent = autoclass("android.speech.RecognizerIntent")
             intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Redex...")
-            act.startActivityForResult(intent, int(self._req_mic))
+            intent.putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", ["hi-IN", "en-IN"])
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX सुन रहा है...")
+
+            try:
+                act.startActivityForResult(intent, int(self._req_mic))
+            except Exception:
+                try:
+                    fb_intent = Intent(RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE)
+                    act.startActivityForResult(fb_intent, int(self._req_mic))
+                except Exception as e2:
+                    _log_crash("START_MIC_FALLBACK", e2)
+                    self._push_message("इस डिवाइस पर वॉइस रिकग्निशन सर्विस उपलब्ध नहीं मिली।", is_user=False, speak=False, allow_download=False)
         except Exception as e:
             _log_crash("START_MIC", e)
 
@@ -4103,11 +4172,11 @@ class RedxScreen(FloatLayout):
                 return
             render_root = os.path.join(_app_dir(), "redx_renders", f"job_{int(time.time() * 1000)}_{gen}")
             lines = [ln.strip() for ln in str(reply_text or "").splitlines() if len(ln.strip()) >= 6]
-            scenes = lines[:6] if lines else [prompt_text or "Redex दृश्य"]
-            frames = render_handdrawn_animation_frames(render_root, title=prompt_text or "Redex", scenes=scenes, width=720, height=1280)
+            scenes = lines[:6] if lines else [prompt_text or "REDX दृश्य"]
+            frames = render_handdrawn_animation_frames(render_root, title=prompt_text or "REDX", scenes=scenes, width=720, height=1280)
             out_file = ""
             if frames:
-                mp4_target = os.path.join(render_root, "redex_animation.mp4")
+                mp4_target = os.path.join(render_root, "redx_animation.mp4")
                 out_file = build_video_from_frames(frames, mp4_target, fps=2)
                 if not out_file:
                     out_file = frames[0]
@@ -4121,7 +4190,7 @@ class RedxScreen(FloatLayout):
             self._job_gen += 1
             gen = self._job_gen
             self._busy = True
-            work_lbl = str(job.get("work_label") or "Redex काम चालू है...")
+            work_lbl = str(job.get("work_label") or "REDX लोड हो रहा है...")
             _safe_call(self._show_thinking, work_lbl)
             self._clear_job_timeout()
             self._job_timeout_ev = Clock.schedule_once(
@@ -4150,7 +4219,13 @@ class RedxScreen(FloatLayout):
                             _safe_call(self.bridge.lock_photo, m_path)
 
                     reply_text = ""
-                    if has_text or m_path:
+                    low_p = brain_prompt.lower()
+                    if any(k in low_p for k in ("open ", "खोलो", "खोल दो", "चालू करो", "launch")):
+                        app_msg = _open_app_by_name_or_intent(brain_prompt)
+                        if app_msg:
+                            reply_text = app_msg
+
+                    if not reply_text and (has_text or m_path):
                         prompt_for_engine = brain_prompt if has_text else f"मीडिया ({m_name or m_kind}) भेजा गया है।"
                         if self.bridge is not None and hasattr(self.bridge, "ask"):
                             try:
@@ -4193,7 +4268,7 @@ class RedxScreen(FloatLayout):
 
                         reply_text = _strip_parrot_phrases(reply_text)
                         if not reply_text:
-                            reply_text = "Redex तैयार है। बताओ आगे क्या करना है?"
+                            reply_text = "REDX तैयार है। बताओ आगे क्या करना है?"
 
                     if want_media_gen:
                         reply_text = f"{reply_text}\n\nहैंड-ड्रॉन एनिमेशन फ़्रेम तैयार कर दिए गए हैं।"
@@ -4241,7 +4316,7 @@ class RedxScreen(FloatLayout):
                 )
 
             brain_prompt = _build_explicit_command_prompt(clean) if clean else ""
-            work_lbl = f"{m_name} पर काम चालू है..." if m_name else "Redex काम चालू है..."
+            work_lbl = f"{m_name} लोड हो रहा है..." if m_name else "REDX लोड हो रहा है..."
 
             job = {
                 "brain_prompt": brain_prompt, "m_path": m_path, "m_name": m_name,
@@ -4262,7 +4337,7 @@ class RedxScreen(FloatLayout):
             _safe_call(self.notif.clear_ongoing_work)
             self._busy = False
 
-            safe_reply = _ui_safe_text(reply) or "Redex तैयार है।"
+            safe_reply = _ui_safe_text(reply) or "REDX तैयार है।"
             if len(safe_reply) > 4000:
                 safe_reply = safe_reply[:4000]
 
@@ -4295,8 +4370,8 @@ class RedxScreen(FloatLayout):
                 show_caption=bool(shown_media), speak=True, allow_download=can_dl,
             )
             _safe_call(
-                self.notif.push_notification, title="Redex",
-                body="एनिमेशन/मीडिया तैयार हो गया है!" if can_dl else "Redex का जवाब तैयार है।",
+                self.notif.push_notification, title="REDX",
+                body="एनिमेशन/मीडिया तैयार हो गया है!" if can_dl else safe_reply[:120],
                 payload=safe_reply[:160], play_alert=True,
             )
         except Exception as e:
@@ -4351,7 +4426,7 @@ class RedxMainApp(App):
             _safe_call(self._screen._save_sessions)
             _safe_call(self._screen.bridge.save_notes)
             if getattr(self._screen, "_busy", False):
-                _safe_call(self._screen.notif.show_ongoing_work, "Redex", "बैकग्राउंड में काम चालू है...")
+                _safe_call(self._screen.notif.show_ongoing_work, "REDX", "लोड हो रहा है...")
         return True
 
     def on_stop(self):

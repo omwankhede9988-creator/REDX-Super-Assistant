@@ -63,9 +63,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v4-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-apk-v5-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
           restore-keys: |
-            redx-apk-v4-${{ runner.os }}-
+            redx-apk-v5-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -82,7 +82,7 @@ jobs:
           python -m pip install --upgrade pip wheel setuptools
           python -m pip install --upgrade "cython==0.29.36" buildozer
 
-      - name: Prepare assets and runtime config
+      - name: Prepare assets, manifest and runtime config
         run: |
           set -e
           mkdir -p assets redx_state
@@ -98,7 +98,17 @@ jobs:
             "part_duration_target_min": ${PART_MIN},
             "persistent_state": true,
             "voice_identity_lock": true,
+            "location_outfits": true,
             "stitch_without_cut": true
+          }
+          EOF
+          cat << EOF > redx_state/github_build_manifest.json
+          {
+            "pipeline": "REDX_GITHUB_HEAVY_WORKER",
+            "sequential_parts": true,
+            "stitch_without_cut": true,
+            "voice_identity_lock": true,
+            "location_outfits": true
           }
           EOF
           curl -fsSL --retry 2 --max-time 20 \
@@ -108,11 +118,11 @@ jobs:
             "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf" \
             -o assets/english.ttf || true
 
-      - name: Install Android SDK 33 & Build-Tools 33.0.2 + AIDL link
+      - name: Install Android SDK 33 + Legacy tools/bin sdkmanager + AIDL
         run: |
           set -e
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$SDK_DIR/cmdline-tools"
+          mkdir -p "$SDK_DIR/cmdline-tools" "$SDK_DIR/tools/bin"
           if [ ! -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
             curl -fsSL --retry 3 "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdtools.zip
             unzip -q -o /tmp/cmdtools.zip -d "$SDK_DIR/cmdline-tools"
@@ -120,11 +130,13 @@ jobs:
               mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
             fi
           fi
+
           SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
-          set +o pipefail
-          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
-          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
-          set -o pipefail
+          ln -sf "$SDKMANAGER" "$SDK_DIR/tools/bin/sdkmanager"
+          [ -x "$SDK_DIR/cmdline-tools/latest/bin/avdmanager" ] && ln -sf "$SDK_DIR/cmdline-tools/latest/bin/avdmanager" "$SDK_DIR/tools/bin/avdmanager" || true
+
+          (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+          (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
           AIDL_BIN="$(find "$SDK_DIR/build-tools" -name aidl -type f 2>/dev/null | head -n 1 || true)"
           if [ -n "$AIDL_BIN" ]; then
@@ -143,9 +155,7 @@ jobs:
       - name: Build APK
         run: |
           set -e
-          set +o pipefail
-          yes | buildozer android debug
-          set -o pipefail
+          buildozer android debug
           ls -lh bin/*.apk
 
       - name: Upload APK

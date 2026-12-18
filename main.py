@@ -314,6 +314,43 @@ def _log_crash(tag="REDX", exc=None):
         pass
 
 
+def _active_job_file_path():
+    return os.path.join(_app_dir(), "redx_active_job.json")
+
+
+def _save_active_job_state(payload: dict):
+    try:
+        path = _active_job_file_path()
+        tmp = f"{path}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except Exception as e:
+        _log_crash("SAVE_ACTIVE_JOB", e)
+
+
+def _load_active_job_state() -> dict:
+    try:
+        path = _active_job_file_path()
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _clear_active_job_state():
+    try:
+        path = _active_job_file_path()
+        if os.path.isfile(path):
+            os.remove(path)
+    except Exception:
+        pass
+
+
 def _get_android_activity():
     if not (HAS_ANDROID and autoclass):
         return None
@@ -1221,12 +1258,12 @@ class CopyableBubbleLabel(Label):
 class MessageCard(BoxLayout):
     def __init__(self, text="", is_user=False, output_path="", allow_download=False, on_download=None, **kwargs):
         super().__init__(
-            orientation="vertical", size_hint_y=None, height=dp(32),
-            padding=[dp(4), dp(2)], spacing=dp(6), **kwargs,
+            orientation="vertical", size_hint_y=None, height=dp(36),
+            padding=[dp(8), dp(6)], spacing=dp(6), **kwargs,
         )
         clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "REDX"
         lines_est = max(1, sum(max(1, math.ceil(len(ln) / 28.0)) for ln in clean.split("\n")))
-        box_h = min(dp(MAX_CARD_HEIGHT_DP), max(dp(26), dp(23) * lines_est + dp(8)))
+        box_h = min(dp(MAX_CARD_HEIGHT_DP), max(dp(28), dp(23) * lines_est + dp(10)))
         use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
         lbl_kw = {
             "text": _to_mixed_markup(clean) if use_markup else clean,
@@ -1246,7 +1283,7 @@ class MessageCard(BoxLayout):
         txt_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), None)))
         txt_lbl.bind(
             texture_size=lambda inst, ts: (
-                setattr(inst, "height", min(dp(MAX_CARD_HEIGHT_DP), max(dp(26), ts[1] + dp(6)))),
+                setattr(inst, "height", min(dp(MAX_CARD_HEIGHT_DP), max(dp(28), ts[1] + dp(8)))),
                 self._recompute_height(),
             )
         )
@@ -1281,17 +1318,17 @@ class MessageCard(BoxLayout):
 
     def _recompute_height(self, *args):
         if not self.children:
-            self.height = dp(30)
+            self.height = dp(34)
             return
-        total = dp(4) + dp(6) * (len(self.children) - 1)
+        total = dp(12) + dp(6) * (len(self.children) - 1)
         for ch in self.children:
-            total += min(dp(MAX_CARD_HEIGHT_DP), max(dp(20), float(ch.height or 0)))
-        self.height = min(dp(MAX_CARD_HEIGHT_DP + 46), max(dp(30), total))
+            total += min(dp(MAX_CARD_HEIGHT_DP), max(dp(24), float(ch.height or 0)))
+        self.height = min(dp(MAX_CARD_HEIGHT_DP + 54), max(dp(34), total))
 
 
 class ThinkingRow(BoxLayout):
     def __init__(self, work_label="REDX पार्ट्स चला रहा है...", **kwargs):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(36), padding=[dp(8), dp(2)], spacing=dp(6), **kwargs)
+        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(38), padding=[dp(8), dp(2)], spacing=dp(6), **kwargs)
         self.dots = FloatingDots()
         self.add_widget(self.dots)
         self.lbl = make_label(text=work_label, font_size=12, bold=True, color=(1.0, 0.72, 0.76, 1), size_hint_y=None, height=dp(32))
@@ -1306,16 +1343,28 @@ class ThinkingRow(BoxLayout):
 
 
 class SideChatRow(BoxLayout):
-    def __init__(self, card, is_user=False, **kwargs):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=card.height, **kwargs)
-        card.size_hint_x = 0.84
+    def __init__(self, card, is_user=False, on_resize=None, **kwargs):
+        super().__init__(
+            orientation="horizontal",
+            size_hint_y=None,
+            height=max(dp(40), float(card.height or 0) + dp(6)),
+            padding=[0, dp(2)],
+            **kwargs,
+        )
+        self._on_resize = on_resize
+        card.size_hint_x = 0.86
         if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.16))
+            self.add_widget(BoxLayout(size_hint_x=0.14))
             self.add_widget(card)
         else:
             self.add_widget(card)
-            self.add_widget(BoxLayout(size_hint_x=0.16))
-        card.bind(height=lambda inst, val: setattr(self, "height", val))
+            self.add_widget(BoxLayout(size_hint_x=0.14))
+        card.bind(height=self._sync_card_height)
+
+    def _sync_card_height(self, inst, val):
+        self.height = max(dp(40), float(val or 0) + dp(6))
+        if callable(self._on_resize):
+            _safe_call(self._on_resize)
 
 
 class _FallbackBridge:
@@ -1363,6 +1412,7 @@ class RedxScreen(FloatLayout):
         self._load_session_into_feed(start_id)
 
         Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.06)
+        Clock.schedule_once(lambda dt: self._resume_persisted_job_state(), 0.10)
         Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.16)
 
     def _default_sessions(self):
@@ -1391,8 +1441,22 @@ class RedxScreen(FloatLayout):
                 os.remove(self._sessions_file)
         except Exception:
             pass
+        _clear_active_job_state()
         if self.seq_brain:
             self.seq_brain.reset_state()
+
+    def _resume_persisted_job_state(self):
+        job = _load_active_job_state()
+        if not job or job.get("status") != "running":
+            return
+        total_p = max(1, int(job.get("total_parts") or 1))
+        cur_p = min(total_p, max(1, int(job.get("current_part") or 1)))
+        prompt = str(job.get("prompt") or "").strip()
+        if not self._busy and prompt:
+            self._busy = True
+            self._job_gen += 1
+            self._show_thinking(f"Part {cur_p}/{total_p} बैकग्राउंड में चल रहा है...")
+            self._run_sequential_job(prompt, resume_mode=True)
 
     def _init_runtime_services(self):
         try:
@@ -1438,6 +1502,7 @@ class RedxScreen(FloatLayout):
 
     def _force_reset_busy(self, msg="दोबारा भेजें।"):
         self._clear_job_timeout()
+        _clear_active_job_state()
         _safe_call(self.notif.clear_ongoing_work)
         _safe_call(self._hide_thinking)
         self._busy = False
@@ -1768,7 +1833,7 @@ class RedxScreen(FloatLayout):
         self.main_col.add_widget(top)
 
         self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
-        self.feed = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(12), padding=[0, dp(4)])
+        self.feed = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(14), padding=[0, dp(6)])
         self.feed.bind(minimum_height=self.feed.setter("height"))
         self.scroll.add_widget(self.feed)
         self.main_col.add_widget(self.scroll)
@@ -1811,9 +1876,9 @@ class RedxScreen(FloatLayout):
         self.add_widget(self.main_col)
 
         self.down_btn = PillButton(
-            text="Down", width=54, height=34,
+            text="Down", width=54, height=30,
             bg=(0.12, 0.13, 0.18, 0.95), border=(0.90, 0.25, 0.34, 0.75),
-            font_size=11, radius=17, pos_hint={"right": 0.96, "y": 0.11},
+            font_size=11, radius=15, pos_hint={"right": 0.97, "y": 0.095},
         )
         self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
         self.add_widget(self.down_btn)
@@ -1910,7 +1975,7 @@ class RedxScreen(FloatLayout):
                 text=text, is_user=is_user, output_path=output_path,
                 allow_download=safe_dl, on_download=(self._download_output if safe_dl else None),
             )
-            row = SideChatRow(card=card, is_user=is_user)
+            row = SideChatRow(card=card, is_user=is_user, on_resize=lambda: _safe_call(self.feed.do_layout))
             self.feed.add_widget(row)
             _safe_call(self.feed.do_layout)
             Clock.schedule_once(self._scroll_end, 0.04)
@@ -1922,9 +1987,10 @@ class RedxScreen(FloatLayout):
         except Exception as e:
             _log_crash("PUSH_MESSAGE", e)
 
-    def _run_sequential_job(self, raw_text: str):
+    def _run_sequential_job(self, raw_text: str, resume_mode: bool = False):
         try:
-            self._job_gen += 1
+            if not resume_mode:
+                self._job_gen += 1
             gen = self._job_gen
             self._busy = True
             self.bg_keeper.acquire_wake_lock()
@@ -1932,7 +1998,16 @@ class RedxScreen(FloatLayout):
             parts = self.seq_brain.split_sequential_parts(raw_text, lines_per_part=8)
             total_p = max(1, len(parts))
             initial_lbl = f"Part 1/{total_p} प्रोसेस हो रहा है..."
-            self._show_thinking(initial_lbl)
+            if not resume_mode:
+                self._show_thinking(initial_lbl)
+
+            _save_active_job_state({
+                "status": "running",
+                "started_at": int(time.time()),
+                "current_part": 1,
+                "total_parts": total_p,
+                "prompt": raw_text[:4000],
+            })
 
             self._clear_job_timeout()
             self._job_timeout_ev = Clock.schedule_once(
@@ -1946,6 +2021,13 @@ class RedxScreen(FloatLayout):
                         if gen != self._job_gen:
                             return
                         p_msg = f"Part {p_num}/{total_p} क्रमवार चल रहा है..."
+                        _save_active_job_state({
+                            "status": "running",
+                            "started_at": int(time.time()),
+                            "current_part": p_num,
+                            "total_parts": total_p,
+                            "prompt": raw_text[:4000],
+                        })
                         Clock.schedule_once(
                             lambda dt, m=p_msg, g=gen: (
                                 self._thinking_row.set_progress(m) if (self._job_gen == g and self._thinking_row) else None,
@@ -1979,6 +2061,7 @@ class RedxScreen(FloatLayout):
             if gen != self._job_gen:
                 return
             self._clear_job_timeout()
+            _clear_active_job_state()
             self._hide_thinking()
             self.notif.clear_ongoing_work()
             self._busy = False

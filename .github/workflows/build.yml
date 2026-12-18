@@ -63,9 +63,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v3-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-apk-v4-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
           restore-keys: |
-            redx-apk-v3-${{ runner.os }}-
+            redx-apk-v4-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -108,6 +108,31 @@ jobs:
             "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf" \
             -o assets/english.ttf || true
 
+      - name: Install Android SDK 33 & Build-Tools 33.0.2 + AIDL link
+        run: |
+          set -e
+          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK_DIR/cmdline-tools"
+          if [ ! -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            curl -fsSL --retry 3 "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdtools.zip
+            unzip -q -o /tmp/cmdtools.zip -d "$SDK_DIR/cmdline-tools"
+            if [ -d "$SDK_DIR/cmdline-tools/cmdline-tools" ] && [ ! -d "$SDK_DIR/cmdline-tools/latest" ]; then
+              mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
+            fi
+          fi
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
+          set -o pipefail
+
+          AIDL_BIN="$(find "$SDK_DIR/build-tools" -name aidl -type f 2>/dev/null | head -n 1 || true)"
+          if [ -n "$AIDL_BIN" ]; then
+            chmod +x "$AIDL_BIN"
+            sudo ln -sf "$AIDL_BIN" /usr/local/bin/aidl
+            echo "AIDL linked: $AIDL_BIN"
+          fi
+
       - name: Clean stale build folders if requested
         run: |
           if [ "${{ inputs.clean_cache }}" = "true" ]; then
@@ -118,7 +143,9 @@ jobs:
       - name: Build APK
         run: |
           set -e
+          set +o pipefail
           yes | buildozer android debug
+          set -o pipefail
           ls -lh bin/*.apk
 
       - name: Upload APK

@@ -16,7 +16,7 @@ source.dir = .
 source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,ttf,txt,yml
 
 # (list) List of inclusions using pattern matching
-source.include_patterns = assets/*.ttf,*.ttf,assets/gemini_key.txt,assets/redx_runtime.json,redx_assets_pack/**,redx_state/**,redx_scene_plan.json,redx_latest_plan.json
+source.include_patterns = assets/*.ttf,*.ttf,assets/gemini_key.txt,assets/redx_runtime.json,redx_assets_pack/**,redx_state/github_build_manifest.json,redx_scene_plan.json,redx_latest_plan.json
 
 # (list) Source files to exclude (let empty to not exclude anything)
 source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
@@ -28,13 +28,12 @@ version = 1.0.0
 requirements = python3,kivy,jnius,android,certifi,requests,urllib3,idna,charset-normalizer
 
 # (str) Presplash of the application
-#presplash.filename = %(source.dir)s/data/presplash.png
+#presplash.filename = %(source.dir)s/assets/presplash.png
 
 # (str) Icon of the application
-#icon.filename = %(source.dir)s/data/icon.png
+#icon.filename = %(source.dir)s/assets/icon.png
 
 # (list) Supported orientations
-# (one of landscape, sensorLandscape, portrait or all)
 orientation = portrait
 
 # (bool) Indicate if the application should be fullscreen or not
@@ -42,6 +41,9 @@ fullscreen = 0
 
 # (list) Permissions
 android.permissions = INTERNET,POST_NOTIFICATIONS,RECORD_AUDIO,WAKE_LOCK,VIBRATE,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MEDIA_PLAYBACK,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO
+
+# (str) python-for-android bootstrap
+p4a.bootstrap = sdl2
 
 # (int) Target Android API, should be as high as possible.
 android.api = 33

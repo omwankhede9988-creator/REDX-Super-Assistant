@@ -9,10 +9,15 @@ on:
         description: "Target part duration in minutes"
         required: false
         default: "3"
+      clean_cache:
+        description: "Clear stale buildozer libffi/cache folders before build (true/false)"
+        required: false
+        default: "false"
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
@@ -21,12 +26,33 @@ jobs:
       REDX_PART_MINUTES: "3"
       REDX_PERSISTENT_STATE: "1"
       REDX_VOICE_IDENTITY_LOCK: "1"
+      GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx3g"
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Validate Python syntax (main.py, bridge, brain)
+        run: |
+          python3 - << 'PY'
+          import ast, glob, os
+          files = sorted(set(glob.glob("*.py")))
+          failed = False
+          for f in files:
+              try:
+                  with open(f, "r", encoding="utf-8") as fh:
+                      src = fh.read()
+                  # Allow accidental capitalized 'Import ' only as a warning check, report clearly
+                  ast.parse(src, filename=f)
+                  print(f"OK: {f}")
+              except SyntaxError as e:
+                  print(f"SYNTAX_ERROR in {f}: {e}")
+                  failed = True
+          if failed:
+              raise SystemExit(1)
+          PY
+
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -37,17 +63,18 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Cache Buildozer and Android SDK
+      - name: Cache Buildozer, Android SDK and Gradle
         uses: actions/cache@v4
         with:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml', '*.py') }}
+          key: redx-buildozer-v2-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
           restore-keys: |
-            redx-buildozer-${{ runner.os }}-
+            redx-buildozer-v2-${{ runner.os }}-
+            redx-buildozer-
 
-      - name: Install system dependencies for Buildozer & media tools
+      - name: Install system dependencies
         run: |
           set -e
           sudo apt-get update -y
@@ -57,133 +84,90 @@ jobs:
 
           PKGS=(
             git zip unzip python3-pip autoconf automake libtool pkg-config
-            libncurses-dev cmake libssl-dev zlib1g-dev ffmpeg
+            libncurses-dev cmake libssl-dev zlib1g-dev ffmpeg curl file
           )
           for p in openjdk-17-jdk default-jdk libltdl-dev libltdl7 fonts-noto-hinted fonts-noto fonts-roboto-unhinted; do
             if apt-cache show "$p" >/dev/null 2>&1; then
               PKGS+=("$p")
             fi
           done
-
           sudo apt-get install -y "${PKGS[@]}"
 
       - name: Install Python build packages
         run: |
           set -e
-          python -m pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
+          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install --upgrade "cython==0.29.36" buildozer
 
-      - name: Prepare REDX creator asset pack & job manifest
+      - name: Prepare REDX assets, state and manifest
         run: |
           set -e
-          mkdir -p redx_assets_pack/sfx redx_assets_pack/scenes redx_state
+          mkdir -p assets redx_assets_pack/sfx redx_assets_pack/scenes redx_state
           if ls redx_assets_pack/*.zip >/dev/null 2>&1; then
             for z in redx_assets_pack/*.zip; do
-              unzip -o "$z" -d redx_assets_pack/
+              unzip -o "$z" -d redx_assets_pack/ || true
             done
           fi
           python - << 'PY'
-import json, os, time
-manifest_path = "redx_state/github_build_manifest.json"
-data = {
-    "pipeline": "REDX_GITHUB_HEAVY_WORKER",
-    "sequential_parts": True,
-    "stitch_without_cut": True,
-    "voice_identity_lock": True,
-    "location_outfits": True,
-    "updated_at": int(time.time()),
-}
-with open(manifest_path, "w", encoding="utf-8") as f:
-    json.dump(data, f, ensure_ascii=False, indent=2)
-print("Manifest written:", manifest_path)
-PY
-          ls -lh redx_assets_pack redx_state || true
+          import json, time
+          manifest = {
+              "pipeline": "REDX_GITHUB_HEAVY_WORKER",
+              "sequential_parts": True,
+              "stitch_without_cut": True,
+              "voice_identity_lock": True,
+              "location_outfits": True,
+              "updated_at": int(time.time()),
+          }
+          with open("redx_state/github_build_manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          PY
 
-      - name: Download and prepare Hindi + English + Digits fonts
+      - name: Download Hindi and English fonts (non-fatal fallback)
         run: |
-          set -e
+          set -u
           mkdir -p assets
 
-          HINDI_URLS=(
-            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf"
-            "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
-            "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"
-          )
-
-          HINDI_OK=0
-          for url in "${HINDI_URLS[@]}"; do
-            echo "Trying Hindi font: $url"
-            if curl -fsSL --max-time 25 -o /tmp/hi_font.ttf "$url"; then
-              BYTES=$(wc -c < /tmp/hi_font.ttf 2>/dev/null || echo 0)
-              if [ "$BYTES" -gt 50000 ]; then
-                echo "Hindi font downloaded: $BYTES bytes"
-                HINDI_OK=1
-                break
+          fetch_font() {
+            local out="$1"
+            shift
+            for url in "$@"; do
+              if curl -fsSL --retry 2 --max-time 25 -o "$out" "$url" && [ "$(wc -c < "$out" 2>/dev/null || echo 0)" -gt 50000 ]; then
+                return 0
               fi
-            fi
-            rm -f /tmp/hi_font.ttf
-          done
+              rm -f "$out"
+            done
+            return 1
+          }
 
-          if [ "$HINDI_OK" -eq 0 ]; then
+          if fetch_font /tmp/hi_font.ttf \
+            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf" \
+            "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf" \
+            "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"; then
+            cp /tmp/hi_font.ttf NotoSansDevanagari-Regular.ttf hindi.ttf assets/NotoSansDevanagari-Regular.ttf assets/hindi.ttf
+          else
             SYS_HI=$(find /usr/share/fonts -iname "*Devanagari*.ttf" 2>/dev/null | head -n 1 || true)
-            if [ -n "$SYS_HI" ] && [ -s "$SYS_HI" ]; then
-              cp "$SYS_HI" /tmp/hi_font.ttf
-              HINDI_OK=1
-            fi
+            [ -n "$SYS_HI" ] && cp "$SYS_HI" assets/hindi.ttf || true
           fi
 
-          if [ "$HINDI_OK" -eq 1 ] && [ -s /tmp/hi_font.ttf ]; then
-            cp /tmp/hi_font.ttf NotoSansDevanagari-Regular.ttf
-            cp /tmp/hi_font.ttf hindi.ttf
-            cp /tmp/hi_font.ttf assets/NotoSansDevanagari-Regular.ttf
-            cp /tmp/hi_font.ttf assets/hindi.ttf
+          if fetch_font /tmp/en_font.ttf \
+            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf" \
+            "https://github.com/google/fonts/raw/main/ofl/notosans/static/NotoSans-Regular.ttf" \
+            "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosans/static/NotoSans-Regular.ttf"; then
+            cp /tmp/en_font.ttf NotoSans-Regular.ttf english.ttf assets/NotoSans-Regular.ttf assets/english.ttf
+          else
+            SYS_EN=$(find /usr/share/fonts -iname "*Roboto*Regular*.ttf" -o -iname "*.ttf" 2>/dev/null | head -n 1 || true)
+            [ -n "$SYS_EN" ] && cp "$SYS_EN" assets/english.ttf || true
           fi
+          ls -lh assets/ || true
 
-          EN_URLS=(
-            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf"
-            "https://github.com/google/fonts/raw/main/ofl/notosans/static/NotoSans-Regular.ttf"
-            "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosans/static/NotoSans-Regular.ttf"
-          )
-
-          EN_OK=0
-          for url in "${EN_URLS[@]}"; do
-            echo "Trying English/Digits font: $url"
-            if curl -fsSL --max-time 25 -o /tmp/en_font.ttf "$url"; then
-              BYTES=$(wc -c < /tmp/en_font.ttf 2>/dev/null || echo 0)
-              if [ "$BYTES" -gt 50000 ]; then
-                echo "English/Digits font downloaded: $BYTES bytes"
-                EN_OK=1
-                break
-              fi
-            fi
-            rm -f /tmp/en_font.ttf
-          done
-
-          if [ "$EN_OK" -eq 0 ]; then
-            SYS_EN=$(find /usr/share/fonts -iname "*Roboto*Regular*.ttf" -o -iname "*NotoSans-Regular*.ttf" -o -iname "*.ttf" 2>/dev/null | head -n 1 || true)
-            if [ -n "$SYS_EN" ] && [ -s "$SYS_EN" ]; then
-              cp "$SYS_EN" /tmp/en_font.ttf
-              EN_OK=1
-            fi
-          fi
-
-          if [ "$EN_OK" -eq 1 ] && [ -s /tmp/en_font.ttf ]; then
-            cp /tmp/en_font.ttf NotoSans-Regular.ttf
-            cp /tmp/en_font.ttf english.ttf
-            cp /tmp/en_font.ttf assets/NotoSans-Regular.ttf
-            cp /tmp/en_font.ttf assets/english.ttf
-          fi
-
-          ls -lh NotoSansDevanagari-Regular.ttf hindi.ttf NotoSans-Regular.ttf english.ttf assets/ 2>/dev/null || true
-
-      - name: Inject GEMINI_API_KEY and runtime config into APK assets
+      - name: Inject GEMINI_API_KEY and runtime config
         run: |
           set -e
           mkdir -p assets
           if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
             printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
-            echo "GEMINI_API_KEY injected into assets/gemini_key.txt"
           else
-            echo "WARNING: secrets.GEMINI_API_KEY is empty!"
+            echo "WARNING: GEMINI_API_KEY secret is empty."
             : > assets/gemini_key.txt
           fi
           PART_MIN="${{ inputs.part_minutes || env.REDX_PART_MINUTES }}"
@@ -199,43 +183,40 @@ PY
           }
           EOF
 
-      - name: Fix libtool m4 macros before Buildozer run
+      - name: Repair Buildozer/libtool state & install Android SDK
         run: |
           set -e
+          if [ "${{ inputs.clean_cache }}" = "true" ]; then
+            rm -rf ~/.buildozer/android/platform/build-* .buildozer/android/platform/build-*
+          fi
+          rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi ~/.buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
+
           M4_DIR="/usr/share/aclocal"
           mkdir -p "$M4_DIR"
           LTV_FILE="$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1 || true)"
           if [ -n "$LTV_FILE" ]; then
             ALT_M4_DIR="$(dirname "$LTV_FILE")"
-            if [ -n "$ALT_M4_DIR" ] && [ "$ALT_M4_DIR" != "." ]; then
-              for f in "$ALT_M4_DIR"/*.m4; do
-                [ -e "$f" ] && ln -sf "$f" "$M4_DIR/$(basename "$f")" || true
-              done
-            fi
+            for f in "$ALT_M4_DIR"/*.m4; do
+              [ -e "$f" ] && ln -sf "$f" "$M4_DIR/$(basename "$f")" || true
+            done
           fi
-          rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi ~/.buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
 
-      - name: Install Android SDK Build-Tools, AIDL & sdkmanager
-        run: |
-          set -e
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
           mkdir -p "$SDK_DIR/cmdline-tools" "$SDK_DIR/tools/bin"
           if [ ! -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
-            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdtools.zip
+            curl -fsSL --retry 3 "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdtools.zip
             unzip -q -o /tmp/cmdtools.zip -d "$SDK_DIR/cmdline-tools"
             if [ -d "$SDK_DIR/cmdline-tools/cmdline-tools" ] && [ ! -d "$SDK_DIR/cmdline-tools/latest" ]; then
               mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
             fi
           fi
-          if [ ! -x "$SDK_DIR/tools/bin/sdkmanager" ]; then
-            ln -sf "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "$SDK_DIR/tools/bin/sdkmanager"
-          fi
+          ln -sf "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "$SDK_DIR/tools/bin/sdkmanager"
           (yes || true) | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
       - name: Build Android APK with Buildozer
         run: |
           set -e
-          buildozer android debug
+          yes | buildozer android debug
           ls -lh bin/*.apk
 
       - name: Upload APK Artifact
@@ -244,3 +225,13 @@ PY
           name: REDX-Studio-APK
           path: bin/*.apk
           if-no-files-found: error
+
+      - name: Upload crash/build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: REDX-Build-Diagnostics
+          path: |
+            .buildozer/android/platform/build-*/dists/*/*.log
+            **/redx_crash.log
+          if-no-files-found: ignore

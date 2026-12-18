@@ -62,7 +62,7 @@ except Exception:
 JOB_TIMEOUT_SEC = 86400.0
 MAX_RENDER_CHARS = 16000
 MAX_INPUT_CHARS = 32000
-MAX_CARD_HEIGHT_DP = 440
+MAX_CARD_HEIGHT_DP = 520
 
 VOICE_MODES = {
     "main_lead": "लीड वॉइस (स्मूथ)",
@@ -748,7 +748,7 @@ def _save_file_to_android_gallery(src_path, media_kind="video"):
 
 
 class AndroidNotificationHelper:
-    CHANNEL_ID = "redx_strong_work_channel_v8"
+    CHANNEL_ID = "redx_strong_work_channel_v9"
     ONGOING_ID = 8080
     NOTIF_ID = 8081
 
@@ -881,6 +881,7 @@ class AndroidNotificationHelper:
             pass
 
     def push_notification(self, title="REDX", body="सभी पार्ट्स पूरे हो गए हैं।", payload="", play_alert=True):
+        # काम पूरा होने पर ही ongoing नोटिफिकेशन हटाएँ
         self.clear_ongoing_work()
         act = self._get_activity()
         if not act:
@@ -1255,23 +1256,26 @@ class CopyableBubbleLabel(Label):
         return super().on_touch_up(touch)
 
 
-class MessageCard(BoxLayout):
+class MessageCard(RoundedCard):
     def __init__(self, text="", is_user=False, output_path="", allow_download=False, on_download=None, **kwargs):
+        bg = (0.11, 0.16, 0.24, 1) if is_user else (0.09, 0.09, 0.12, 1)
+        bd = (0.30, 0.56, 0.85, 0.55) if is_user else (0.85, 0.22, 0.30, 0.45)
         super().__init__(
-            orientation="vertical", size_hint_y=None, height=dp(36),
-            padding=[dp(8), dp(6)], spacing=dp(6), **kwargs,
+            bg_color=bg, border_color=bd, radius=16,
+            orientation="vertical", size_hint_y=None, height=dp(44),
+            padding=[dp(10), dp(8)], spacing=dp(6), **kwargs,
         )
         clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "REDX"
-        lines_est = max(1, sum(max(1, math.ceil(len(ln) / 28.0)) for ln in clean.split("\n")))
-        box_h = min(dp(MAX_CARD_HEIGHT_DP), max(dp(28), dp(23) * lines_est + dp(10)))
+        lines_est = max(1, sum(max(1, math.ceil(len(ln) / 30.0)) for ln in clean.split("\n")))
+        box_h = min(dp(MAX_CARD_HEIGHT_DP), max(dp(30), dp(22) * lines_est + dp(10)))
         use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
         lbl_kw = {
             "text": _to_mixed_markup(clean) if use_markup else clean,
             "markup": use_markup,
             "copy_text": clean,
-            "font_size": dp(15),
+            "font_size": dp(14),
             "bold": not is_user,
-            "color": (0.76, 0.90, 1.0, 1) if is_user else (0.98, 0.96, 0.96, 1),
+            "color": (0.82, 0.93, 1.0, 1) if is_user else (0.98, 0.96, 0.96, 1),
             "halign": "right" if is_user else "left",
             "valign": "top",
             "size_hint_y": None,
@@ -1279,15 +1283,10 @@ class MessageCard(BoxLayout):
         }
         if FONT_READY:
             lbl_kw["font_name"] = ENGLISH_FONT_NAME
-        txt_lbl = CopyableBubbleLabel(**lbl_kw)
-        txt_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), None)))
-        txt_lbl.bind(
-            texture_size=lambda inst, ts: (
-                setattr(inst, "height", min(dp(MAX_CARD_HEIGHT_DP), max(dp(28), ts[1] + dp(8)))),
-                self._recompute_height(),
-            )
-        )
-        self.add_widget(txt_lbl)
+        self.txt_lbl = CopyableBubbleLabel(**lbl_kw)
+        self.txt_lbl.bind(size=self._sync_lbl_width)
+        self.txt_lbl.bind(texture_size=self._sync_lbl_height)
+        self.add_widget(self.txt_lbl)
 
         can_download = (
             (not is_user)
@@ -1316,22 +1315,29 @@ class MessageCard(BoxLayout):
 
         self._recompute_height()
 
+    def _sync_lbl_width(self, inst, s):
+        inst.text_size = (max(dp(40), float(s[0] or 0) - dp(4)), None)
+
+    def _sync_lbl_height(self, inst, ts):
+        inst.height = min(dp(MAX_CARD_HEIGHT_DP), max(dp(30), float(ts[1] or 0) + dp(8)))
+        self._recompute_height()
+
     def _recompute_height(self, *args):
         if not self.children:
-            self.height = dp(34)
+            self.height = dp(42)
             return
-        total = dp(12) + dp(6) * (len(self.children) - 1)
+        total = dp(16) + dp(6) * (len(self.children) - 1)
         for ch in self.children:
-            total += min(dp(MAX_CARD_HEIGHT_DP), max(dp(24), float(ch.height or 0)))
-        self.height = min(dp(MAX_CARD_HEIGHT_DP + 54), max(dp(34), total))
+            total += min(dp(MAX_CARD_HEIGHT_DP), max(dp(26), float(ch.height or 0)))
+        self.height = min(dp(MAX_CARD_HEIGHT_DP + 64), max(dp(42), total))
 
 
 class ThinkingRow(BoxLayout):
     def __init__(self, work_label="REDX पार्ट्स चला रहा है...", **kwargs):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(38), padding=[dp(8), dp(2)], spacing=dp(6), **kwargs)
+        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(40), padding=[dp(8), dp(2)], spacing=dp(6), **kwargs)
         self.dots = FloatingDots()
         self.add_widget(self.dots)
-        self.lbl = make_label(text=work_label, font_size=12, bold=True, color=(1.0, 0.72, 0.76, 1), size_hint_y=None, height=dp(32))
+        self.lbl = make_label(text=work_label, font_size=12, bold=True, color=(1.0, 0.72, 0.76, 1), size_hint_y=None, height=dp(34))
         self.add_widget(self.lbl)
         self.add_widget(BoxLayout())
 
@@ -1347,22 +1353,22 @@ class SideChatRow(BoxLayout):
         super().__init__(
             orientation="horizontal",
             size_hint_y=None,
-            height=max(dp(40), float(card.height or 0) + dp(6)),
-            padding=[0, dp(2)],
+            height=max(dp(48), float(card.height or 0) + dp(8)),
+            padding=[0, dp(3)],
             **kwargs,
         )
         self._on_resize = on_resize
-        card.size_hint_x = 0.86
+        card.size_hint_x = 0.88
         if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.14))
+            self.add_widget(BoxLayout(size_hint_x=0.12))
             self.add_widget(card)
         else:
             self.add_widget(card)
-            self.add_widget(BoxLayout(size_hint_x=0.14))
+            self.add_widget(BoxLayout(size_hint_x=0.12))
         card.bind(height=self._sync_card_height)
 
     def _sync_card_height(self, inst, val):
-        self.height = max(dp(40), float(val or 0) + dp(6))
+        self.height = max(dp(48), float(val or 0) + dp(8))
         if callable(self._on_resize):
             _safe_call(self._on_resize)
 
@@ -1411,9 +1417,9 @@ class RedxScreen(FloatLayout):
         start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
         self._load_session_into_feed(start_id)
 
-        Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.06)
-        Clock.schedule_once(lambda dt: self._resume_persisted_job_state(), 0.10)
-        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.16)
+        Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.05)
+        Clock.schedule_once(lambda dt: self._resume_persisted_job_state(), 0.09)
+        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.14)
 
     def _default_sessions(self):
         return [{
@@ -1603,7 +1609,7 @@ class RedxScreen(FloatLayout):
         if focus_line:
             self.txt_input.text = focus_line
             _safe_call(setattr, self.txt_input, "cursor", (len(self.txt_input.text), 0))
-        Clock.schedule_once(self._scroll_end, 0.05)
+        Clock.schedule_once(self._scroll_end, 0.04)
 
     def _start_new_chat(self):
         new_id = f"chat_{int(time.time() * 1000)}"
@@ -1774,7 +1780,7 @@ class RedxScreen(FloatLayout):
                             f"नोटिफिकेशन: {p}" if not p.startswith("नोटिफिकेशन") else p,
                             is_user=False, allow_download=False,
                         ),
-                        0.06,
+                        0.05,
                     )
         except Exception:
             pass
@@ -1783,7 +1789,7 @@ class RedxScreen(FloatLayout):
         try:
             k = float(kh or 0)
             self.main_col.padding = [dp(10), dp(10), dp(10), max(dp(18), k + dp(18))] if k > dp(35) else [dp(10), dp(10), dp(10), dp(14)]
-            Clock.schedule_once(self._scroll_end, 0.06)
+            Clock.schedule_once(self._scroll_end, 0.05)
         except Exception:
             pass
 
@@ -1833,7 +1839,7 @@ class RedxScreen(FloatLayout):
         self.main_col.add_widget(top)
 
         self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
-        self.feed = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(14), padding=[0, dp(6)])
+        self.feed = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(12), padding=[0, dp(6)])
         self.feed.bind(minimum_height=self.feed.setter("height"))
         self.scroll.add_widget(self.feed)
         self.main_col.add_widget(self.scroll)
@@ -1855,7 +1861,7 @@ class RedxScreen(FloatLayout):
         if FONT_READY:
             inp_kw["font_name"] = input_font
         self.txt_input = TextInput(**inp_kw)
-        self.txt_input.bind(focus=lambda inst, f: Clock.schedule_once(self._scroll_end, 0.14) if f else None)
+        self.txt_input.bind(focus=lambda inst, f: Clock.schedule_once(self._scroll_end, 0.12) if f else None)
 
         self.mic_btn = PillButton(
             text="Mic", width=48, height=38,
@@ -1876,9 +1882,9 @@ class RedxScreen(FloatLayout):
         self.add_widget(self.main_col)
 
         self.down_btn = PillButton(
-            text="Down", width=54, height=30,
+            text="Down", width=54, height=28,
             bg=(0.12, 0.13, 0.18, 0.95), border=(0.90, 0.25, 0.34, 0.75),
-            font_size=11, radius=15, pos_hint={"right": 0.97, "y": 0.095},
+            font_size=11, radius=14, pos_hint={"right": 0.97, "y": 0.092},
         )
         self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
         self.add_widget(self.down_btn)
@@ -1964,7 +1970,7 @@ class RedxScreen(FloatLayout):
                 if res is not None and int(_safe_call(res.size) or 0) > 0:
                     spoken = (_clip_safe_text(str(res.get(0) or ""), 4000) or "").strip()
                     if spoken:
-                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.06)
+                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.05)
         except Exception as e:
             _log_crash("ON_RESULT", e)
 
@@ -2063,7 +2069,6 @@ class RedxScreen(FloatLayout):
             self._clear_job_timeout()
             _clear_active_job_state()
             self._hide_thinking()
-            self.notif.clear_ongoing_work()
             self._busy = False
             self._save_sessions()
 
@@ -2127,16 +2132,16 @@ class RedxMainApp(App):
             _safe_call(self._screen._touch_alive_marker)
             _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
             _safe_call(self._screen.bridge.set_app_foreground, True)
-            Clock.schedule_once(self._screen._scroll_end, 0.08)
-            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.16)
+            Clock.schedule_once(self._screen._scroll_end, 0.06)
+            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.12)
 
     def on_resume(self):
         if self._screen:
             _safe_call(self._screen._touch_alive_marker)
             _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
             _safe_call(self._screen.bridge.set_app_foreground, True)
-            Clock.schedule_once(self._screen._consume_notification_entry(), 0.10)
-            Clock.schedule_once(self._screen._scroll_end, 0.08)
+            Clock.schedule_once(self._screen._consume_notification_entry(), 0.08)
+            Clock.schedule_once(self._screen._scroll_end, 0.06)
 
     def on_pause(self):
         if self._screen:

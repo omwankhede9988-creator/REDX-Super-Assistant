@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -14,6 +15,8 @@ except Exception:
         "friend_energetic": {"label": "तेज़ व फ़नी आवाज़"},
         "girl_sweet": {"label": "कोमल व भावुक आवाज़"},
         "girl_sharp": {"label": "तीखी व बेबाक आवाज़"},
+        "elder_male": {"label": "बूढ़ा पुरुष आवाज़"},
+        "elder_female": {"label": "बूढ़ी महिला आवाज़"},
         "narrator_calm": {"label": "शांत नैरेटर आवाज़"},
     }
 
@@ -59,11 +62,13 @@ class RedxBridge:
         self.job_state = {
             "job_id": "",
             "script_text": "",
+            "script_hash": "",
             "profile_key": "main_lead",
             "total_parts": 0,
             "completed_parts": [],
             "part_outputs": {},
             "explicit_names": [],
+            "stitch_ready": False,
             "status": "idle",
             "updated_at": 0,
         }
@@ -103,7 +108,8 @@ class RedxBridge:
     def download_media_or_script(self, text="", media_path="", media_kind=""):
         if media_path and os.path.isfile(media_path):
             os.makedirs(self.media_dir, exist_ok=True)
-            safe_name = os.path.basename(media_path) or f"redx_output_{int(time.time())}"
+            raw_name = os.path.basename(media_path) or f"redx_output_{int(time.time())}"
+            safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name)
             dst = os.path.join(self.media_dir, safe_name)
             shutil.copy2(media_path, dst)
             self.last_output_path = dst
@@ -197,30 +203,33 @@ class RedxBridge:
         clean = str(text or "").strip()[:MAX_BRIDGE_SCRIPT_CHARS]
         if not clean:
             return []
-        raw_parts = [p.strip() for p in re.split(r"(?<=[।.!?;\n])\s*", clean) if p.strip()]
-        if not raw_parts:
+        lines = [ln.strip() for ln in clean.splitlines() if ln.strip()]
+        if not lines:
             return [clean]
         parts = []
-        cur = ""
-        for p in raw_parts:
-            if len(p) > max_chars:
+        cur = []
+        cur_len = 0
+        for ln in lines:
+            if len(ln) > max_chars:
                 if cur:
-                    parts.append(cur.strip())
-                    cur = ""
-                for i in range(0, len(p), max_chars):
-                    seg = p[i : i + max_chars].strip()
+                    parts.append("\n".join(cur))
+                    cur = []
+                    cur_len = 0
+                for i in range(0, len(ln), max_chars):
+                    seg = ln[i : i + max_chars].strip()
                     if seg:
                         parts.append(seg)
                 continue
-            if not cur:
-                cur = p
-            elif len(cur) + 1 + len(p) <= max_chars:
-                cur = f"{cur} {p}"
+            add_len = len(ln) + (1 if cur else 0)
+            if cur and cur_len + add_len > max_chars:
+                parts.append("\n".join(cur))
+                cur = [ln]
+                cur_len = len(ln)
             else:
-                parts.append(cur.strip())
-                cur = p
-        if cur.strip():
-            parts.append(cur.strip())
+                cur.append(ln)
+                cur_len += add_len
+        if cur:
+            parts.append("\n".join(cur))
         return parts
 
     def _collect_explicit_names(self, text: str) -> list:
@@ -263,6 +272,7 @@ class RedxBridge:
         if not text:
             return {"ok": False, "error": "स्क्रिप्ट खाली है", "parts": []}
 
+        script_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
         default_prof = profile_key or str(self.job_state.get("profile_key") or "main_lead")
         if default_prof not in self.voice_profiles:
             default_prof = "main_lead"
@@ -288,11 +298,13 @@ class RedxBridge:
         self.job_state = {
             "job_id": jid,
             "script_text": text,
+            "script_hash": script_hash,
             "profile_key": default_prof,
             "total_parts": len(parts),
             "completed_parts": sorted(done_set),
             "part_outputs": part_outputs,
             "explicit_names": explicit_names,
+            "stitch_ready": False,
             "status": "running",
             "updated_at": int(time.time()),
         }
@@ -306,6 +318,7 @@ class RedxBridge:
                     "total": len(parts),
                     "ok": True,
                     "skipped": True,
+                    "continuity_hash": script_hash,
                     "output": part_outputs.get(str(idx), ""),
                     "text": chunk,
                 })
@@ -325,6 +338,7 @@ class RedxBridge:
                 "total": len(parts),
                 "ok": True,
                 "skipped": False,
+                "continuity_hash": script_hash,
                 "output": part_out,
                 "text": chunk,
             })
@@ -332,7 +346,9 @@ class RedxBridge:
             self.job_state["part_outputs"] = part_outputs
             self._save_state()
 
-        self.job_state["status"] = "completed" if len(done_set) == len(parts) and len(parts) > 0 else "partial"
+        is_complete = len(done_set) == len(parts) and len(parts) > 0
+        self.job_state["status"] = "completed" if is_complete else "partial"
+        self.job_state["stitch_ready"] = is_complete
         self._save_state()
 
         if self.brain is not None:
@@ -344,8 +360,10 @@ class RedxBridge:
                     break
 
         return {
-            "ok": len(done_set) == len(parts) and len(parts) > 0,
+            "ok": is_complete,
             "job_id": jid,
+            "script_hash": script_hash,
+            "stitch_ready": is_complete,
             "status": self.job_state["status"],
             "total_parts": len(parts),
             "completed_count": len(done_set),

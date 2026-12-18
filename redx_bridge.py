@@ -33,7 +33,7 @@ MAX_BRIDGE_SCRIPT_CHARS = 32000
 
 class RedxBridge:
     """
-    A1 Redix का हल्का ब्रिज:
+    REDX का हल्का ब्रिज:
     - main.py और A1RedixBrain के बीच कनेक्शन व स्टेट सेविंग
     - लंबी स्क्रिप्ट के लिए सीक्वेंशियल पार्ट्स (Part 1, Part 2...) प्रोग्रेस और रिज़्यूम
     - बिना साफ़ नाम के कोई नाम न लेने का नियम
@@ -88,7 +88,9 @@ class RedxBridge:
         self._save_state()
 
     def clear_media(self):
-        pass
+        self.locked_photo = ""
+        self.last_output_path = ""
+        self._save_state()
 
     def set_media(self, path="", name="", kind="", thumb_path="", attachments=None):
         if kind == "photo" and path:
@@ -100,8 +102,11 @@ class RedxBridge:
     def download_media_or_script(self, text="", media_path="", media_kind=""):
         if media_path and os.path.isfile(media_path):
             os.makedirs(self.media_dir, exist_ok=True)
-            dst = os.path.join(self.media_dir, os.path.basename(media_path))
+            safe_name = os.path.basename(media_path) or f"redx_output_{int(time.time())}"
+            dst = os.path.join(self.media_dir, safe_name)
             shutil.copy2(media_path, dst)
+            self.last_output_path = dst
+            self._save_state()
             return dst
         return ""
 
@@ -157,8 +162,7 @@ class RedxBridge:
                 os.makedirs(self.media_dir, exist_ok=True)
                 ext = os.path.splitext(src)[1] or ".jpg"
                 target = os.path.join(self.media_dir, f"locked_character{ext}")
-                with open(src, "rb") as rf, open(target, "wb") as wf:
-                    wf.write(rf.read())
+                shutil.copy2(src, target)
                 dst = target
         except Exception:
             dst = src
@@ -271,11 +275,22 @@ class RedxBridge:
 
         part_records = []
         for idx, chunk in enumerate(parts, start=1):
+            if resume_only_pending and idx in done_set:
+                part_records.append({
+                    "part": idx,
+                    "total": len(parts),
+                    "ok": True,
+                    "skipped": True,
+                    "text": chunk,
+                })
+                continue
+
             done_set.add(idx)
             part_records.append({
                 "part": idx,
                 "total": len(parts),
                 "ok": True,
+                "skipped": False,
                 "text": chunk,
             })
             self.job_state["completed_parts"] = sorted(done_set)
@@ -283,6 +298,14 @@ class RedxBridge:
 
         self.job_state["status"] = "completed" if len(done_set) == len(parts) and len(parts) > 0 else "partial"
         self._save_state()
+
+        if self.brain is not None:
+            for attr in ("last_output_path", "output_media_path"):
+                cand = getattr(self.brain, attr, "")
+                if cand and os.path.isfile(cand):
+                    self.last_output_path = cand
+                    self._save_state()
+                    break
 
         return {
             "ok": len(done_set) == len(parts) and len(parts) > 0,

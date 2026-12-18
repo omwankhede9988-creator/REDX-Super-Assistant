@@ -13,26 +13,50 @@ VOICE_PROFILES = {
     "main_lead": {
         "label": "लीड वॉइस (स्मूथ व दमदार)",
         "tone_hint": "स्वाभाविक, जीवंत, बिना रोबोटिक ठहराव के",
+        "pitch": 1.00,
+        "rate": 1.00,
+        "energy": 1.00,
+        "breath_gap_ms": 180,
     },
     "hero_deep": {
         "label": "गंभीर पुरुष आवाज़",
         "tone_hint": "गंभीर, ठहराव भरा, आत्मविश्वासी पुरुष अंदाज़",
+        "pitch": 0.88,
+        "rate": 0.94,
+        "energy": 1.06,
+        "breath_gap_ms": 240,
     },
     "friend_energetic": {
         "label": "तेज़ व फ़नी पुरुष आवाज़",
         "tone_hint": "याराना, फुर्तीला, कॉमिक टाइमिंग और पंच के साथ",
+        "pitch": 1.10,
+        "rate": 1.12,
+        "energy": 1.15,
+        "breath_gap_ms": 120,
     },
     "girl_sweet": {
         "label": "कोमल व भावुक आवाज़",
         "tone_hint": "कोमल, सच्ची और इमोशनल आवाज़",
+        "pitch": 1.14,
+        "rate": 0.97,
+        "energy": 0.92,
+        "breath_gap_ms": 200,
     },
     "girl_sharp": {
         "label": "तीखी व बेबाक आवाज़",
         "tone_hint": "स्पष्ट, तेज़ और आत्मविश्वासी अंदाज़",
+        "pitch": 1.12,
+        "rate": 1.08,
+        "energy": 1.12,
+        "breath_gap_ms": 140,
     },
     "narrator_calm": {
         "label": "शांत नैरेटर आवाज़",
         "tone_hint": "कहानीकार की तरह बहावदार, साँस के नैचुरल ठहराव के साथ",
+        "pitch": 0.96,
+        "rate": 0.95,
+        "energy": 0.90,
+        "breath_gap_ms": 260,
     },
 }
 
@@ -148,7 +172,7 @@ class A1RedixBrain:
     A1 Redix दिमाग:
     - हल्का और तेज़ दिमाग (बिना भारी लोकल TTS/ऑडियो रेंडरिंग के)।
     - जब तक स्पष्ट नया नाम न दिया जाए, तब तक कोई नाम नहीं लेता।
-    - लंबी स्क्रिप्ट और GitHub एनिमेशन क्यू/वर्कफ़्लो के साथ काम करता है।
+    - लंबी स्क्रिप्ट, सीक्वेंशियल पार्ट्स और GitHub एनिमेशन क्यू/वर्कफ़्लो के साथ काम करता है।
     """
 
     def __init__(
@@ -167,6 +191,8 @@ class A1RedixBrain:
     ):
         self.project_name = "A1 Redix"
         self.memory_path = memory_path or "a1_redix_memory.json"
+        self.audio_dir = str(audio_dir or "a1_redix_audio")
+        self.main_voice_key = main_voice_key if main_voice_key in VOICE_PROFILES else "main_lead"
         self.api_key = str(api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
         self.model = str(model or os.environ.get("REDX_GEMINI_MODEL") or "gemini-2.5-flash").strip()
         self.endpoint = str(endpoint or os.environ.get("REDX_LLM_ENDPOINT") or "").strip()
@@ -179,6 +205,7 @@ class A1RedixBrain:
         self.locked_photo = ""
         self.active_script = ""
         self.pending_script = ""
+        self.last_output_path = ""
         self.awaiting_confirm = False
         self.last_error = ""
 
@@ -215,6 +242,7 @@ class A1RedixBrain:
                     self.locked_photo = str(data.get("locked_photo") or "")
                     self.active_script = str(data.get("active_script") or "")
                     self.pending_script = str(data.get("pending_script") or "")
+                    self.last_output_path = str(data.get("last_output_path") or "")
                     self.awaiting_confirm = bool(data.get("awaiting_confirm", False))
                     self.history = list(data.get("history") or [])
                     raw_chars = list(data.get("characters") or [])
@@ -233,13 +261,15 @@ class A1RedixBrain:
             parent = os.path.dirname(os.path.abspath(self.memory_path))
             if parent:
                 os.makedirs(parent, exist_ok=True)
-            with open(self.memory_path, "w", encoding="utf-8") as f:
+            tmp_path = f"{self.memory_path}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(
                     {
                         "project": self.project_name,
                         "locked_photo": self.locked_photo,
                         "active_script": self.active_script,
                         "pending_script": self.pending_script,
+                        "last_output_path": self.last_output_path,
                         "awaiting_confirm": self.awaiting_confirm,
                         "characters": [c.to_dict() for c in self.characters if c.name],
                         "history": self.history[-30:],
@@ -249,6 +279,7 @@ class A1RedixBrain:
                     ensure_ascii=False,
                     indent=2,
                 )
+            os.replace(tmp_path, self.memory_path)
         except Exception:
             pass
 
@@ -284,17 +315,41 @@ class A1RedixBrain:
             self._save_memory()
 
     def set_voice_profile(self, voice_key: str, char_index: int = 0):
-        if voice_key in VOICE_PROFILES and self.characters:
+        if voice_key not in VOICE_PROFILES:
+            return
+        if int(char_index) == 0:
+            self.main_voice_key = voice_key
+        if self.characters:
             idx = max(0, min(len(self.characters) - 1, int(char_index)))
             self.characters[idx].voice_key = voice_key
-            self._save_memory()
+        self._save_memory()
+
+    def process_part(self, part_num: int, total_parts: int, chunk: str, profile_key: str = "") -> str:
+        """Bridge से आने वाले एक पार्ट को वॉइस/मूड डायरेक्शन के साथ तैयार करता है।"""
+        vk = profile_key if profile_key in VOICE_PROFILES else self.main_voice_key
+        detected_vk, mood = _detect_line_voice_profile(chunk, fallback_voice=vk)
+        prof = VOICE_PROFILES.get(detected_vk, VOICE_PROFILES["main_lead"])
+        explicit_name = _extract_explicit_speaker_name(chunk)
+        if explicit_name:
+            self.set_explicit_name(explicit_name, voice_key=detected_vk)
+        name_part = f" | नाम: {explicit_name}" if explicit_name else ""
+        return (
+            f"Part {part_num}/{total_parts}{name_part} | {prof['label']} "
+            f"(pitch={prof['pitch']}, rate={prof['rate']}, gap={prof['breath_gap_ms']}ms, mood={mood}): "
+            f"{str(chunk or '').strip()[:180]}"
+        )
+
+    def synthesize_part(self, part_num: int, total_parts: int, chunk: str, profile_key: str = "") -> str:
+        return self.process_part(part_num, total_parts, chunk, profile_key)
 
     def dispatch_github_animation(self, script_text: str, voice_key: str) -> str:
         safe_script = str(script_text or "")[:MAX_SCRIPT_INPUT_CHARS]
+        prof = VOICE_PROFILES.get(voice_key, VOICE_PROFILES["main_lead"])
         job_payload = {
             "project": self.project_name,
             "ref": self.github_ref,
             "voice_key": voice_key,
+            "voice_spec": prof,
             "locked_photo": self.locked_photo,
             "names": [c.name for c in self.characters if c.name],
             "script": safe_script,
@@ -304,8 +359,10 @@ class A1RedixBrain:
         os.makedirs(queue_dir, exist_ok=True)
         queue_file = os.path.join(queue_dir, "github_animation_job.json")
         try:
-            with open(queue_file, "w", encoding="utf-8") as f:
+            tmp_q = f"{queue_file}.tmp"
+            with open(tmp_q, "w", encoding="utf-8") as f:
                 json.dump(job_payload, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_q, queue_file)
         except Exception:
             pass
 
@@ -381,10 +438,12 @@ class A1RedixBrain:
             explicit_name = _extract_explicit_speaker_name(ln)
             if explicit_name:
                 self.set_explicit_name(explicit_name)
-            v_key, l_mood = _detect_line_voice_profile(ln, fallback_voice="main_lead")
-            prof_lbl = VOICE_PROFILES.get(v_key, VOICE_PROFILES["main_lead"])["label"]
+            v_key, l_mood = _detect_line_voice_profile(ln, fallback_voice=self.main_voice_key)
+            prof = VOICE_PROFILES.get(v_key, VOICE_PROFILES["main_lead"])
             name_tag = f" | नाम: {explicit_name}" if explicit_name else ""
-            scene_lines.append(f"• दृश्य {idx}{name_tag} [{prof_lbl} | मूड: {l_mood}]: {ln[:110]}")
+            scene_lines.append(
+                f"• दृश्य {idx}{name_tag} [{prof['label']} | gap={prof['breath_gap_ms']}ms | मूड: {l_mood}]: {ln[:110]}"
+            )
 
         scenes_block = "\n".join(scene_lines) if scene_lines else f"• मुख्य दृश्य: {script_text[:140]}"
         return (
@@ -399,7 +458,7 @@ class A1RedixBrain:
         self.pending_script = ""
         self.awaiting_confirm = False
 
-        main_voice, mood = _detect_line_voice_profile(safe_script, fallback_voice="main_lead")
+        main_voice, mood = _detect_line_voice_profile(safe_script, fallback_voice=self.main_voice_key)
         gh_msg = self.dispatch_github_animation(safe_script, main_voice)
 
         llm_text = self._call_llm(
@@ -411,7 +470,8 @@ class A1RedixBrain:
         )
 
         direction_block = self._build_smooth_animation_direction(safe_script, mood)
-        status = f"प्रोफ़ाइल: {VOICE_PROFILES.get(main_voice, {}).get('label', main_voice)} | {gh_msg}"
+        prof = VOICE_PROFILES.get(main_voice, VOICE_PROFILES["main_lead"])
+        status = f"प्रोफ़ाइल: {prof['label']} (pitch={prof['pitch']}, rate={prof['rate']}) | {gh_msg}"
         parts = [p for p in (llm_text, direction_block, status) if p]
         self._save_memory()
         return "\n\n".join(parts)
@@ -447,7 +507,7 @@ class A1RedixBrain:
         contents.append({"role": "user", "parts": [{"text": prompt}]})
 
         payload = {
-            "system_instruction": {"parts": [{"text": self._build_prompt(animation_active)}]},
+            "systemInstruction": {"parts": [{"text": self._build_prompt(animation_active)}]},
             "contents": contents,
             "generationConfig": {"temperature": 0.85 if animation_active else 0.78},
         }
@@ -498,7 +558,7 @@ class A1RedixBrain:
                 f"बताओ, इसे किस तरह आगे बढ़ाना है?"
             )
 
-        v_key, mood = _detect_line_voice_profile(raw, fallback_voice="main_lead")
+        v_key, mood = _detect_line_voice_profile(raw, fallback_voice=self.main_voice_key)
         if mood == "emotional":
             return f"'{raw[:160]}' की गहराई समझ आ रही है। इसे हल्के ठहराव और सच्चे भाव के साथ संभालना सही रहेगा—आगे क्या करना है?"
         if mood == "funny":

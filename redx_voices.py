@@ -79,7 +79,11 @@ class SmoothDialoguePacket:
     speaker_id: str
     speaker_name: str
     voice_key: str
+    voice_identity_hash: str
+    delivery_style: str
     wardrobe_code: str
+    location_tag: str
+    outfit_desc: str
     mood: str
     raw_text: str
     smooth_text: str
@@ -88,6 +92,7 @@ class SmoothDialoguePacket:
     pause_before_ms: int
     pause_after_ms: int
     motion_tag: str
+    sfx_cues: List[str] = field(default_factory=list)
     mouth_cues: List[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -95,7 +100,7 @@ class SmoothDialoguePacket:
 
 
 class MouthAndMotionSync:
-    """हल्के माउथ/विज़ेम और मोशन क्यूज़ (बिना फ़ोन पर भारी रेंडरिंग के)."""
+    """हल्के माउथ/विज़ेम, लोकेशन-SFX और मोशन क्यूज़ (बिना फ़ोन पर भारी रेंडरिंग के)."""
 
     MOOD_MOTION_MAP = {
         "calm": "stand",
@@ -105,6 +110,56 @@ class MouthAndMotionSync:
         "sad": "kneel",
         "storyteller": "walk",
     }
+
+    LOCATION_OUTFIT_MAP = {
+        "school": "स्कूल यूनिफॉर्म (लोकेशन लॉक)",
+        "farm": "खेत/गाँव की पोशाक",
+        "market": "बाज़ार कैज़ुअल पोशाक",
+        "street": "बाहर घूमने का आउटफिट",
+        "room": "कमरे/घर की पोशाक",
+    }
+
+    @staticmethod
+    def detect_location(text: str) -> str:
+        low = (text or "").lower()
+        if any(k in low for k in ("स्कूल", "क्लास", "school", "classroom")):
+            return "school"
+        if any(k in low for k in ("खेत", "फसल", "गाँव", "गांव", "farm", "field")):
+            return "farm"
+        if any(k in low for k in ("बाज़ार", "बाजार", "market", "दुकान")):
+            return "market"
+        if any(k in low for k in ("सड़क", "रोड", "घूमने", "बाहर", "street")):
+            return "street"
+        return "room"
+
+    @staticmethod
+    def detect_delivery_style(text: str) -> str:
+        low = (text or "").lower()
+        if "!" in low or any(k in low for k in ("चिल्ला", "shout", "खबरदार", "भागो")):
+            return "shout_locked"
+        if any(k in low for k in ("उम्म", "hmm", "हम्म", "मुँह", "मूँह", "फुसफुस", "whisper")):
+            return "mumble_whisper_locked"
+        if any(k in low for k in ("रो", "आंसू", "दर्द", "सिसक", "cry")):
+            return "pain_locked"
+        if any(k in low for k in ("हंस", "हँस", "पंच", "joke", "रोस्ट")):
+            return "comic_locked"
+        return "natural_locked"
+
+    @staticmethod
+    def detect_sfx(text: str, location: str) -> List[str]:
+        low = (text or "").lower()
+        sfx = [f"footsteps_{location}"]
+        if any(k in low for k in ("दौड़", "भाग", "run", "sprint")):
+            sfx.append("fast_footsteps")
+        if any(k in low for k in ("दरवाज़ा", "gate", "door")):
+            sfx.append("door_creak_close")
+        if any(k in low for k in ("ट्रेन", "station", "train")):
+            sfx.append("distant_train_horn")
+        if any(k in low for k in ("पाद", "fart", "गैस")):
+            sfx.append("comic_whoosh_puff")
+        if any(k in low for k in ("थप्पड़", "चांटा", "slap")):
+            sfx.append("comic_slap_pop")
+        return sfx
 
     @staticmethod
     def build_mouth_cues(text: str, intensity: float = 1.0) -> List[dict]:
@@ -230,6 +285,8 @@ class RedxUltraVoiceEngine:
         "street_punch": {"pitch": 1.10, "rate": 1.12, "name": "Street Punch"},
         "deep_emotion": {"pitch": 0.90, "rate": 0.92, "name": "Deep Emotion"},
         "royal_swag": {"pitch": 0.88, "rate": 0.95, "name": "Royal Swag"},
+        "elder_male": {"pitch": 0.82, "rate": 0.88, "name": "Elder Male"},
+        "elder_female": {"pitch": 0.98, "rate": 0.90, "name": "Elder Female"},
     }
 
     def __init__(self, storage_dir: str = "."):
@@ -278,6 +335,8 @@ class RedxUltraVoiceEngine:
             self.main_lock.outfit_set = str(ml.get("outfit_set") or self.main_lock.outfit_set)
             self.main_lock.appearance_lock = str(ml.get("appearance_lock") or self.main_lock.appearance_lock)
             self.main_lock.wardrobe_code = str(ml.get("wardrobe_code") or self.active_wardrobe_code)
+            if ml.get("voice_fingerprint"):
+                self.main_lock.voice_fingerprint = str(ml["voice_fingerprint"])
 
     def save_state(self) -> None:
         _atomic_write_json(
@@ -317,6 +376,10 @@ class RedxUltraVoiceEngine:
 
     def detect_voice_key(self, text: str) -> str:
         t = (text or "").lower()
+        if any(k in t for k in ("दादी", "नानी", "बुढ़िया", "बूढ़ी")):
+            return "elder_female"
+        if any(k in t for k in ("दादा", "नाना", "बूढ़ा", "बुज़ुर्ग")):
+            return "elder_male"
         if any(k in t for k in ("रोस्ट", "पंच", "बवाल", "तेज़", "punch")):
             return "street_punch"
         if any(k in t for k in ("सैड", "sad", "दर्द", "आंसू", "भावुक")):
@@ -345,6 +408,10 @@ class RedxUltraVoiceEngine:
 
         vkey = force_voice if (force_voice in self.VOICE_BASELINES) else self.detect_voice_key(clean)
         mood = force_mood if (force_mood in MouthAndMotionSync.MOOD_MOTION_MAP) else self.detect_mood(clean)
+        delivery = self.sync_engine.detect_delivery_style(clean)
+        location = self.sync_engine.detect_location(clean)
+        outfit_desc = self.sync_engine.LOCATION_OUTFIT_MAP.get(location, self.main_lock.outfit_set)
+        sfx_cues = self.sync_engine.detect_sfx(clean, location)
         outfit = self.wardrobe.pick_wardrobe(clean, mood, current_code=self.active_wardrobe_code)
 
         self.active_voice_key = vkey
@@ -368,6 +435,7 @@ class RedxUltraVoiceEngine:
 
         safe_total = max(1, int(total_parts or 1))
         safe_part = max(1, min(safe_total, int(part_number or 1)))
+        id_hash = hashlib.sha1(f"{self.main_lock.voice_fingerprint}|{resolved_name}|{vkey}".encode("utf-8")).hexdigest()[:12]
 
         pkt = SmoothDialoguePacket(
             packet_id=f"PKT_P{safe_part}_{int(time.time() * 1000)}",
@@ -376,7 +444,11 @@ class RedxUltraVoiceEngine:
             speaker_id=str(speaker_id or "").strip(),
             speaker_name=resolved_name,
             voice_key=vkey,
+            voice_identity_hash=id_hash,
+            delivery_style=delivery,
             wardrobe_code=outfit.code,
+            location_tag=location,
+            outfit_desc=outfit_desc,
             mood=mood,
             raw_text=clean,
             smooth_text=smooth_text,
@@ -385,14 +457,22 @@ class RedxUltraVoiceEngine:
             pause_before_ms=75,
             pause_after_ms=outfit.breath_gap_ms,
             motion_tag=motion,
+            sfx_cues=sfx_cues,
             mouth_cues=mouth_cues,
         )
         self.save_state()
         return pkt
 
     def dispatch_packet(self, pkt: SmoothDialoguePacket) -> dict:
+        payload = pkt.to_dict()
+        out_file = os.path.join(self.export_dir, f"{pkt.packet_id}.json")
+        try:
+            _atomic_write_json(out_file, payload)
+        except Exception:
+            out_file = ""
         self.save_state()
         return {
             "ok": True,
-            "packet": pkt.to_dict(),
+            "packet_path": out_file,
+            "packet": payload,
         }

@@ -60,9 +60,10 @@ except Exception:
         return _decorator
 
 JOB_TIMEOUT_SEC = 86400.0
-MAX_RENDER_CHARS = 16000
-MAX_INPUT_CHARS = 32000
-MAX_CARD_HEIGHT_DP = 1600
+MAX_RENDER_CHARS = 36000
+MAX_INPUT_CHARS = 64000
+CHUNK_CHAR_LIMIT = 1400
+MAX_SINGLE_CARD_DP = 1400
 
 VOICE_MODES = {
     "main_lead": "लीड वॉइस (स्मूथ)",
@@ -198,7 +199,7 @@ def _build_ssl_context():
 _SSL_CTX = _build_ssl_context()
 
 
-def _http_post_json(url: str, payload: dict, headers: dict = None, timeout: int = 12) -> dict:
+def _http_post_json(url: str, payload: dict, headers: dict = None, timeout: int = 18) -> dict:
     req_headers = {"Content-Type": "application/json"}
     if isinstance(headers, dict):
         req_headers.update(headers)
@@ -466,7 +467,6 @@ def _strip_markdown_noise(text):
     t = re.sub(r"\*+", "", t)
     t = re.sub(r"(?m)^\s*#{1,6}\s*", "", t)
     t = re.sub(r"`{1,3}", "", t)
-    t = re.sub(r"[ \t]{2,}", " ", t)
     return _normalize_hindi_text(t).strip()
 
 
@@ -483,7 +483,8 @@ def _ui_safe_text(text):
         else:
             raw = raw.replace(bad, "")
     raw = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", raw)
-    raw = re.sub(r"[^\u0020-\u007E\u0900-\u097F\n]", "", raw)
+    raw = re.sub(r"[^\u0020-\u007E\u0900-\u097F\n\t]", "", raw)
+    raw = raw.replace("\t", "    ")
     return _normalize_hindi_text(raw)
 
 
@@ -493,6 +494,37 @@ def _clip_safe_text(text, max_chars=MAX_RENDER_CHARS):
     if len(s) <= limit:
         return s
     return s[:limit] + "\n...[लंबी स्क्रिप्ट ट्रिम की गई]"
+
+
+def _split_text_for_cards(text: str, chunk_chars: int = CHUNK_CHAR_LIMIT) -> List[str]:
+    clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS))
+    if not clean:
+        return ["REDX"]
+    if len(clean) <= chunk_chars:
+        return [clean]
+
+    chunks = []
+    buf = []
+    cur_len = 0
+    for line in clean.splitlines():
+        if len(line) > chunk_chars:
+            if buf:
+                chunks.append("\n".join(buf))
+                buf = []
+                cur_len = 0
+            for i in range(0, len(line), chunk_chars):
+                chunks.append(line[i : i + chunk_chars])
+            continue
+        if cur_len + len(line) + 1 > chunk_chars and buf:
+            chunks.append("\n".join(buf))
+            buf = [line]
+            cur_len = len(line)
+        else:
+            buf.append(line)
+            cur_len += len(line) + 1
+    if buf:
+        chunks.append("\n".join(buf))
+    return chunks or [clean]
 
 
 def _find_first_font(candidates):
@@ -1031,7 +1063,7 @@ else:
 
 
 class RedxSequentialBrain:
-    """सीक्वेंशियल चंकिंग (Part 1 -> Part N) — बिना साफ़ नाम के कोई नाम नहीं।"""
+    """सीक्वेंशियल चंकिंग (Part 1 -> Part N) — पूरा आउटपुट एक साथ क्रमवार।"""
 
     def __init__(self, cfg: dict):
         self.cfg = cfg or {}
@@ -1086,7 +1118,7 @@ class RedxSequentialBrain:
             except Exception as e:
                 _log_crash("SAVE_SEQ_STATE", e)
 
-    def split_sequential_parts(self, raw_script: str, lines_per_part: int = 8) -> List[Dict]:
+    def split_sequential_parts(self, raw_script: str, lines_per_part: int = 8, max_chars_per_part: int = 900) -> List[Dict]:
         lines = [ln.strip() for ln in str(raw_script or "").splitlines() if ln.strip()]
         if not lines:
             return []
@@ -1109,10 +1141,24 @@ class RedxSequentialBrain:
                 "dialogue": dialogue,
             })
 
+        buckets = []
+        cur_bucket = []
+        cur_chars = 0
+        for item in parsed:
+            add_len = len(item["dialogue"]) + 1
+            if cur_bucket and (len(cur_bucket) >= lines_per_part or cur_chars + add_len > max_chars_per_part):
+                buckets.append(cur_bucket)
+                cur_bucket = [item]
+                cur_chars = add_len
+            else:
+                cur_bucket.append(item)
+                cur_chars += add_len
+        if cur_bucket:
+            buckets.append(cur_bucket)
+
+        total = len(buckets)
         parts = []
-        total = (len(parsed) + lines_per_part - 1) // lines_per_part
-        for p_i in range(total):
-            chunk = parsed[p_i * lines_per_part : (p_i + 1) * lines_per_part]
+        for p_i, chunk in enumerate(buckets):
             parts.append({
                 "part_number": p_i + 1,
                 "total_parts": total,
@@ -1146,14 +1192,14 @@ class RedxSequentialBrain:
         sys_txt = (
             f"तुम REDX के सीक्वेंशियल ब्रेन, एनिमेशन डायरेक्टर ({anim_mode}), कपड़े/भाव ({ward_lbl}) और वॉइस गाइड ({voice_lbl}) हो। "
             "स्क्रिप्ट में नाम न हो या छूट जाए तो अपने-आप कोई नाम मत लो; केवल साफ़ नाम आने पर ही लो। "
-            "स्क्रिप्ट को क्रमवार हिस्सों (Part 1, Part 2...) में आगे बढ़ाओ और स्पष्ट हिंदी में उत्तर दो।"
+            "पूरा उत्तर एक साथ क्रमवार पार्ट्स (Part 1, Part 2...) में दो — आधा-अधूरा मत छोड़ो।"
         )
         payload = {
             "systemInstruction": {"parts": [{"text": sys_txt}]},
             "contents": contents,
-            "generationConfig": {"temperature": 0.78, "maxOutputTokens": 2048},
+            "generationConfig": {"temperature": 0.78, "maxOutputTokens": 4096},
         }
-        data = _http_post_json(url, payload, timeout=12)
+        data = _http_post_json(url, payload, timeout=18)
         cands = data.get("candidates") or []
         if cands:
             parts = ((cands[0].get("content") or {}).get("parts")) or []
@@ -1163,8 +1209,8 @@ class RedxSequentialBrain:
         return ""
 
     def process_script(self, raw_script: str) -> dict:
-        clean_p = " ".join(str(raw_script or "").split()).strip()[:MAX_INPUT_CHARS]
-        parts = self.split_sequential_parts(raw_script, lines_per_part=8)
+        clean_p = _clip_safe_text(str(raw_script or "").strip(), MAX_INPUT_CHARS)
+        parts = self.split_sequential_parts(raw_script, lines_per_part=8, max_chars_per_part=900)
         total_p = len(parts) if parts else 1
         voice_mode = str(self.state.get("voice_mode") or "main_lead")
         wardrobe_mode = str(self.state.get("wardrobe_mode") or "signature_core")
@@ -1180,16 +1226,14 @@ class RedxSequentialBrain:
             voice_lbl = VOICE_MODES.get(voice_mode, VOICE_MODES["main_lead"])
             ward_lbl = WARDROBE_MODES.get(wardrobe_mode, WARDROBE_MODES["signature_core"])
             if parts:
-                summary_lines = []
-                for p in parts[:6]:
+                blocks = [f"पूरा सीक्वेंशियल पैक ({total_p} पार्ट्स | वॉइस: {voice_lbl} | {ward_lbl})"]
+                for p in parts:
                     sp_tag = f" | {p['last_speaker']}" if p["last_speaker"] else ""
-                    summary_lines.append(f"Part {p['part_number']}/{p['total_parts']}{sp_tag} | {p['last_dialogue'][:70]}")
-                api_reply = (
-                    f"एनिमेशन/पार्ट्स तैयार ({total_p} पार्ट्स | वॉइस: {voice_lbl} | {ward_lbl}):\n"
-                    + "\n".join(summary_lines)
-                )
+                    joined_items = " / ".join(it["dialogue"] for it in p["items"][:4])
+                    blocks.append(f"Part {p['part_number']}/{p['total_parts']}{sp_tag}: {joined_items[:280]}")
+                api_reply = "\n\n".join(blocks)
             else:
-                api_reply = f"REDX ने दर्ज किया ({voice_lbl} | {ward_lbl}): {clean_p[:240]}"
+                api_reply = f"REDX ने दर्ज किया ({voice_lbl} | {ward_lbl}): {clean_p[:500]}"
 
         safe_reply = _ui_safe_text(api_reply) or "REDX तैयार है।"
 
@@ -1200,8 +1244,8 @@ class RedxSequentialBrain:
             if parts and parts[-1]["last_speaker"]:
                 self.state["last_character"] = parts[-1]["last_speaker"]
             hist = list(self.state.get("history") or [])
-            hist.append({"role": "user", "text": clean_p[:1200]})
-            hist.append({"role": "model", "text": safe_reply[:2500]})
+            hist.append({"role": "user", "text": clean_p[:1500]})
+            hist.append({"role": "model", "text": safe_reply[:3000]})
             self.state["history"] = hist[-12:]
         self.save_state()
 
@@ -1220,7 +1264,7 @@ class RoundedCard(BoxLayout):
             Color(*bg_color)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[self._radius])
             Color(*border_color)
-            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, self._radius), width=dp(1))
+            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, self._radius), width=dp(1.1))
         self.bind(pos=self._sync, size=self._sync)
 
     def _sync(self, *args):
@@ -1260,8 +1304,8 @@ class MessageCard(RoundedCard):
         bd = (0.30, 0.56, 0.85, 0.55) if is_user else (0.85, 0.22, 0.30, 0.45)
         super().__init__(
             bg_color=bg, border_color=bd, radius=16,
-            orientation="vertical", size_hint_x=1, size_hint_y=None, height=dp(44),
-            padding=[dp(10), dp(8)], spacing=dp(6), **kwargs,
+            orientation="vertical", size_hint_x=1, size_hint_y=None, height=dp(54),
+            padding=[dp(14), dp(12)], spacing=dp(8), **kwargs,
         )
         clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "REDX"
         use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
@@ -1269,14 +1313,15 @@ class MessageCard(RoundedCard):
             "text": _to_mixed_markup(clean) if use_markup else clean,
             "markup": use_markup,
             "copy_text": clean,
-            "font_size": dp(14),
+            "font_size": dp(15),
+            "line_height": 1.38,
             "bold": not is_user,
-            "color": (0.82, 0.93, 1.0, 1) if is_user else (0.98, 0.96, 0.96, 1),
+            "color": (0.86, 0.95, 1.0, 1) if is_user else (0.98, 0.96, 0.96, 1),
             "halign": "right" if is_user else "left",
             "valign": "top",
             "size_hint_x": 1,
             "size_hint_y": None,
-            "height": dp(34),
+            "height": dp(38),
         }
         if FONT_READY:
             lbl_kw["font_name"] = ENGLISH_FONT_NAME
@@ -1313,37 +1358,37 @@ class MessageCard(RoundedCard):
         self._recompute_height()
 
     def _sync_lbl_width(self, inst, w):
-        avail = max(dp(80), float(w or 0) - dp(4))
-        if abs(float(inst.text_size[0] or 0) - avail) > 1.0:
+        avail = max(dp(120), float(w or 0) - dp(6))
+        if abs(float(inst.text_size[0] or 0) - avail) > 1.5:
             inst.text_size = (avail, None)
 
     def _sync_lbl_height(self, inst, ts):
         tex_h = float(ts[1] or 0)
         if tex_h <= 0:
             return
-        new_h = min(dp(MAX_CARD_HEIGHT_DP), max(dp(30), tex_h + dp(8)))
-        if abs(float(inst.height or 0) - new_h) > 1.0:
+        new_h = min(dp(MAX_SINGLE_CARD_DP), max(dp(34), tex_h + dp(12)))
+        if abs(float(inst.height or 0) - new_h) > 1.5:
             inst.height = new_h
             self._recompute_height()
 
     def _recompute_height(self, *args):
         if not self.children:
-            self.height = dp(42)
+            self.height = dp(52)
             return
-        total = dp(16) + dp(6) * (len(self.children) - 1)
+        total = dp(24) + dp(8) * (len(self.children) - 1)
         for ch in self.children:
-            total += min(dp(MAX_CARD_HEIGHT_DP), max(dp(26), float(ch.height or 0)))
-        new_total = min(dp(MAX_CARD_HEIGHT_DP + 64), max(dp(42), total))
-        if abs(float(self.height or 0) - new_total) > 1.0:
+            total += min(dp(MAX_SINGLE_CARD_DP), max(dp(30), float(ch.height or 0)))
+        new_total = min(dp(MAX_SINGLE_CARD_DP + 72), max(dp(52), total))
+        if abs(float(self.height or 0) - new_total) > 1.5:
             self.height = new_total
 
 
 class ThinkingRow(BoxLayout):
     def __init__(self, work_label="REDX पार्ट्स चला रहा है...", **kwargs):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(40), padding=[dp(8), dp(2)], spacing=dp(6), **kwargs)
+        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(44), padding=[dp(8), dp(4)], spacing=dp(8), **kwargs)
         self.dots = FloatingDots()
         self.add_widget(self.dots)
-        self.lbl = make_label(text=work_label, font_size=12, bold=True, color=(1.0, 0.72, 0.76, 1), size_hint_y=None, height=dp(34))
+        self.lbl = make_label(text=work_label, font_size=13, bold=True, color=(1.0, 0.72, 0.76, 1), size_hint_y=None, height=dp(36))
         self.add_widget(self.lbl)
         self.add_widget(BoxLayout())
 
@@ -1360,14 +1405,14 @@ class SideChatRow(BoxLayout):
             orientation="horizontal",
             size_hint_x=1,
             size_hint_y=None,
-            height=max(dp(48), float(card.height or 0) + dp(12)),
-            padding=[0, dp(4)],
+            height=max(dp(56), float(card.height or 0) + dp(16)),
+            padding=[0, dp(6)],
             spacing=dp(6),
             **kwargs,
         )
         self._on_resize = on_resize
-        card.size_hint_x = 0.84
-        pad_box = BoxLayout(size_hint_x=0.16)
+        card.size_hint_x = 0.94
+        pad_box = BoxLayout(size_hint_x=0.06)
         if is_user:
             self.add_widget(pad_box)
             self.add_widget(card)
@@ -1377,8 +1422,8 @@ class SideChatRow(BoxLayout):
         card.bind(height=self._sync_card_height)
 
     def _sync_card_height(self, inst, val):
-        new_h = max(dp(48), float(val or 0) + dp(12))
-        if abs(float(self.height or 0) - new_h) > 1.0:
+        new_h = max(dp(56), float(val or 0) + dp(16))
+        if abs(float(self.height or 0) - new_h) > 1.5:
             self.height = new_h
             if callable(self._on_resize):
                 _safe_call(self._on_resize)
@@ -1538,12 +1583,12 @@ class RedxScreen(FloatLayout):
                     for s in data[:12]:
                         if isinstance(s, dict) and s.get("id"):
                             msgs = []
-                            for m in list(s.get("messages") or [])[-24:]:
+                            for m in list(s.get("messages") or [])[-36:]:
                                 if isinstance(m, dict):
                                     is_u = bool(m.get("is_user", False))
                                     op = m.get("output_path", "") if _valid_file(m.get("output_path", "")) else ""
                                     msgs.append({
-                                        "text": _ui_safe_text(m.get("text", ""))[:2000],
+                                        "text": _ui_safe_text(m.get("text", ""))[:3000],
                                         "is_user": is_u,
                                         "output_path": op,
                                         "allow_download": False if is_u else bool(m.get("allow_download", False)),
@@ -1569,7 +1614,7 @@ class RedxScreen(FloatLayout):
                     "id": s.get("id"),
                     "title": _ui_safe_text(s.get("title") or "चैट")[:26],
                     "lines": list(s.get("lines") or [])[-20:],
-                    "messages": list(s.get("messages") or [])[-24:],
+                    "messages": list(s.get("messages") or [])[-36:],
                 })
             tmp_file = f"{self._sessions_file}.tmp"
             with open(tmp_file, "w", encoding="utf-8") as f:
@@ -1589,7 +1634,7 @@ class RedxScreen(FloatLayout):
 
     def _record_session_message(self, text="", is_user=False, output_path="", allow_download=False):
         s = self._get_current_session()
-        clean_t = _ui_safe_text(text)[:2000]
+        clean_t = _ui_safe_text(text)[:3000]
         if is_user and clean_t:
             s["title"] = clean_t[:26]
             lines = list(s.get("lines") or [])
@@ -1603,7 +1648,7 @@ class RedxScreen(FloatLayout):
             "output_path": output_path if _valid_file(output_path) else "",
             "allow_download": False if is_user else bool(allow_download),
         })
-        s["messages"] = s["messages"][-24:]
+        s["messages"] = s["messages"][-36:]
         self._save_sessions()
 
     def _load_session_into_feed(self, session_id, focus_line=""):
@@ -1820,7 +1865,7 @@ class RedxScreen(FloatLayout):
             if scroll_to_end and not self._user_scrolling:
                 _safe_call(setattr, self.scroll, "scroll_y", 0)
 
-        self._layout_sync_ev = Clock.schedule_once(_apply, 0.05)
+        self._layout_sync_ev = Clock.schedule_once(_apply, 0.06)
 
     def _scroll_end(self, dt=0):
         self._user_scrolling = False
@@ -1880,7 +1925,7 @@ class RedxScreen(FloatLayout):
         top.add_widget(title)
         self.main_col.add_widget(top)
 
-        self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
+        self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(4))
         self.scroll.bind(on_touch_down=self._on_scroll_touch_down)
         self.scroll.bind(scroll_y=self._on_scroll_move)
 
@@ -1888,8 +1933,8 @@ class RedxScreen(FloatLayout):
             orientation="vertical",
             size_hint_x=1,
             size_hint_y=None,
-            spacing=dp(12),
-            padding=[0, dp(6)],
+            spacing=dp(16),
+            padding=[0, dp(8)],
         )
         self.feed.bind(minimum_height=self.feed.setter("height"))
         self.scroll.bind(width=lambda sc, w: setattr(self.feed, "width", w))
@@ -1898,7 +1943,7 @@ class RedxScreen(FloatLayout):
 
         composer = RoundedCard(
             bg_color=(0.08, 0.09, 0.13, 1), border_color=(0.85, 0.22, 0.30, 0.55),
-            radius=24, orientation="horizontal", size_hint_y=None, height=dp(52),
+            radius=24, orientation="horizontal", size_hint_y=None, height=dp(54),
             padding=[dp(8), dp(6)], spacing=dp(6),
         )
 
@@ -2029,12 +2074,19 @@ class RedxScreen(FloatLayout):
     def _push_message(self, text="", is_user=False, output_path="", allow_download=False, persist=True, auto_scroll=True):
         try:
             safe_dl = False if is_user else bool(allow_download)
-            card = MessageCard(
-                text=text, is_user=is_user, output_path=output_path,
-                allow_download=safe_dl, on_download=(self._download_output if safe_dl else None),
-            )
-            row = SideChatRow(card=card, is_user=is_user, on_resize=lambda: self._schedule_feed_layout(scroll_to_end=False))
-            self.feed.add_widget(row)
+            chunks = _split_text_for_cards(text, chunk_chars=CHUNK_CHAR_LIMIT)
+            for idx, chunk in enumerate(chunks):
+                is_last = idx == (len(chunks) - 1)
+                card = MessageCard(
+                    text=chunk,
+                    is_user=is_user,
+                    output_path=(output_path if is_last else ""),
+                    allow_download=(safe_dl and is_last),
+                    on_download=(self._download_output if (safe_dl and is_last) else None),
+                )
+                row = SideChatRow(card=card, is_user=is_user, on_resize=lambda: self._schedule_feed_layout(scroll_to_end=False))
+                self.feed.add_widget(row)
+
             self._schedule_feed_layout(scroll_to_end=bool(auto_scroll and not self._user_scrolling))
 
             if persist:
@@ -2052,7 +2104,7 @@ class RedxScreen(FloatLayout):
             self._busy = True
             self.bg_keeper.acquire_wake_lock()
 
-            parts = self.seq_brain.split_sequential_parts(raw_text, lines_per_part=8)
+            parts = self.seq_brain.split_sequential_parts(raw_text, lines_per_part=8, max_chars_per_part=900)
             total_p = max(1, len(parts))
             job = _load_active_job_state()
             start_part = min(total_p, max(1, int(job.get("current_part") or 1))) if resume_mode else 1
@@ -2097,7 +2149,7 @@ class RedxScreen(FloatLayout):
                             ),
                             0,
                         )
-                        time.sleep(0.16)
+                        time.sleep(0.14)
 
                     res = self.seq_brain.process_script(raw_text)
                     reply_txt = res.get("reply") or "REDX तैयार है।"
@@ -2150,7 +2202,7 @@ class RedxScreen(FloatLayout):
     def _handle_prompt(self, prompt: str):
         if self._busy:
             return
-        clean = " ".join(_clip_safe_text(prompt, MAX_RENDER_CHARS).split()).strip()
+        clean = _clip_safe_text(str(prompt or "").strip(), MAX_RENDER_CHARS)
         if not clean:
             return
         self._user_scrolling = False

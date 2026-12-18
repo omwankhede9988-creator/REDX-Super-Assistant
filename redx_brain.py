@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -8,7 +9,6 @@ import urllib.request
 
 MAX_SCRIPT_INPUT_CHARS = 32000
 
-
 VOICE_PROFILES = {
     "main_lead": {
         "label": "लीड वॉइस (स्मूथ व दमदार)",
@@ -17,6 +17,7 @@ VOICE_PROFILES = {
         "rate": 1.00,
         "energy": 1.00,
         "breath_gap_ms": 180,
+        "identity_lock": True,
     },
     "hero_deep": {
         "label": "गंभीर पुरुष आवाज़",
@@ -25,6 +26,7 @@ VOICE_PROFILES = {
         "rate": 0.94,
         "energy": 1.06,
         "breath_gap_ms": 240,
+        "identity_lock": True,
     },
     "friend_energetic": {
         "label": "तेज़ व फ़नी पुरुष आवाज़",
@@ -33,6 +35,7 @@ VOICE_PROFILES = {
         "rate": 1.12,
         "energy": 1.15,
         "breath_gap_ms": 120,
+        "identity_lock": True,
     },
     "girl_sweet": {
         "label": "कोमल व भावुक आवाज़",
@@ -41,6 +44,7 @@ VOICE_PROFILES = {
         "rate": 0.97,
         "energy": 0.92,
         "breath_gap_ms": 200,
+        "identity_lock": True,
     },
     "girl_sharp": {
         "label": "तीखी व बेबाक आवाज़",
@@ -49,6 +53,25 @@ VOICE_PROFILES = {
         "rate": 1.08,
         "energy": 1.12,
         "breath_gap_ms": 140,
+        "identity_lock": True,
+    },
+    "elder_male": {
+        "label": "बूढ़ा पुरुष आवाज़",
+        "tone_hint": "अनुभवी, स्पष्ट बुज़ुर्ग अंदाज़",
+        "pitch": 0.82,
+        "rate": 0.88,
+        "energy": 0.86,
+        "breath_gap_ms": 280,
+        "identity_lock": True,
+    },
+    "elder_female": {
+        "label": "बूढ़ी महिला आवाज़",
+        "tone_hint": "धीमी और अनुभवी दादी/नानी अंदाज़",
+        "pitch": 0.98,
+        "rate": 0.90,
+        "energy": 0.88,
+        "breath_gap_ms": 260,
+        "identity_lock": True,
     },
     "narrator_calm": {
         "label": "शांत नैरेटर आवाज़",
@@ -57,6 +80,7 @@ VOICE_PROFILES = {
         "rate": 0.95,
         "energy": 0.90,
         "breath_gap_ms": 260,
+        "identity_lock": True,
     },
 }
 
@@ -103,10 +127,6 @@ class LockedCharacter:
 
 
 def _extract_explicit_speaker_name(line_text: str) -> str:
-    """
-    केवल तभी नाम निकालता है जब लाइन में स्पष्ट रूप से 'नाम: संवाद' या 'नाम - संवाद' लिखा हो।
-    अन्यथा खाली स्ट्रिंग लौटाता है ताकि अपने-आप कोई नाम न लिया जाए।
-    """
     ln = str(line_text or "").strip()
     if not ln:
         return ""
@@ -124,9 +144,6 @@ def _extract_explicit_speaker_name(line_text: str) -> str:
 
 
 def _detect_line_voice_profile(line_text: str, fallback_voice: str = "main_lead") -> tuple:
-    """
-    वाक्य के भाव और संदर्भ के आधार पर आवाज़ प्रोफ़ाइल और मूड चुनता है (बिना कोई नाम गढ़े)।
-    """
     raw = str(line_text or "").strip()
     low = raw.lower()
 
@@ -138,6 +155,8 @@ def _detect_line_voice_profile(line_text: str, fallback_voice: str = "main_lead"
         "दर्द", "दुख", "रोना", "रोने", "आंसू", "तन्हा", "अकेला", "अकेली",
         "धोखा", "टूटा", "टूटी", "रुला", "sad", "emotional", "भावुक",
     )
+    elder_female_markers = ("दादी", "नानी", "बुढ़िया", "बूढ़ी", "grandmother")
+    elder_male_markers = ("दादा", "नाना", "बूढ़ा", "बुज़ुर्ग", "grandfather")
     female_markers = ("लड़की", "लडकी", "girl", "woman", "महिला")
     male_deep_markers = ("हीरो", "hero", "गंभीर", "आवाज़ भारी")
 
@@ -147,34 +166,37 @@ def _detect_line_voice_profile(line_text: str, fallback_voice: str = "main_lead"
     elif any(m in low for m in funny_markers):
         mood = "funny"
 
+    if any(m in low for m in elder_female_markers):
+        return "elder_female", mood
+    if any(m in low for m in elder_male_markers):
+        return "elder_male", mood
     if any(m in low for m in female_markers):
         if any(w in low for w in ("गुस्सा", "चिल्ला", "तेज़", "क्यों", "खबरदार", "sharp")):
             return "girl_sharp", mood
         return "girl_sweet", mood
-
     if any(m in low for m in male_deep_markers):
         return "hero_deep", mood
-
     if mood == "funny":
         return "friend_energetic", mood
-
     if mood == "emotional":
         return "narrator_calm", mood
-
     if any(k in low for k in ("सीन", "scene", "कहानी", "रास्ते", "सड़क", "वक्त", "समय")):
         return "narrator_calm", mood
 
     return (fallback_voice if fallback_voice in VOICE_PROFILES else "main_lead"), mood
 
 
-class A1RedixBrain:
-    """
-    A1 Redix दिमाग:
-    - हल्का और तेज़ दिमाग (बिना भारी लोकल TTS/ऑडियो रेंडरिंग के)।
-    - जब तक स्पष्ट नया नाम न दिया जाए, तब तक कोई नाम नहीं लेता।
-    - लंबी स्क्रिप्ट, सीक्वेंशियल पार्ट्स और GitHub एनिमेशन क्यू/वर्कफ़्लो के साथ काम करता है।
-    """
+def heal_script_text(text: str) -> tuple[str, str]:
+    src = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    src = re.sub(r"[ \t]+", " ", src)
+    src = re.sub(r"\n{3,}", "\n\n", src)
+    lines = [re.sub(r"([?!.।]){2,}", r"\1", ln.strip()) for ln in src.splitlines() if ln.strip()]
+    cleaned = "\n".join(lines)
+    digest = hashlib.sha1(cleaned.encode("utf-8")).hexdigest()[:12]
+    return cleaned, digest
 
+
+class A1RedixBrain:
     def __init__(
         self,
         memory_path=None,
@@ -192,6 +214,7 @@ class A1RedixBrain:
         self.project_name = "A1 Redix"
         self.memory_path = memory_path or "a1_redix_memory.json"
         self.audio_dir = str(audio_dir or "a1_redix_audio")
+        self.tts_api_key = str(tts_api_key or os.environ.get("REDX_TTS_API_KEY") or "").strip()
         self.main_voice_key = main_voice_key if main_voice_key in VOICE_PROFILES else "main_lead"
         self.api_key = str(api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
         self.model = str(model or os.environ.get("REDX_GEMINI_MODEL") or "gemini-2.5-flash").strip()
@@ -284,7 +307,6 @@ class A1RedixBrain:
             pass
 
     def set_explicit_name(self, name: str, voice_key: str = "main_lead", gender_role: str = "auto"):
-        """केवल तभी नाम सेट करता है जब यूज़र द्वारा स्पष्ट रूप से नया नाम दिया जाए।"""
         clean_name = str(name or "").strip()
         if not clean_name:
             return
@@ -325,7 +347,6 @@ class A1RedixBrain:
         self._save_memory()
 
     def process_part(self, part_num: int, total_parts: int, chunk: str, profile_key: str = "") -> str:
-        """Bridge से आने वाले एक पार्ट को वॉइस/मूड डायरेक्शन के साथ तैयार करता है।"""
         vk = profile_key if profile_key in VOICE_PROFILES else self.main_voice_key
         detected_vk, mood = _detect_line_voice_profile(chunk, fallback_voice=vk)
         prof = VOICE_PROFILES.get(detected_vk, VOICE_PROFILES["main_lead"])
@@ -343,7 +364,8 @@ class A1RedixBrain:
         return self.process_part(part_num, total_parts, chunk, profile_key)
 
     def dispatch_github_animation(self, script_text: str, voice_key: str) -> str:
-        safe_script = str(script_text or "")[:MAX_SCRIPT_INPUT_CHARS]
+        safe_script, script_hash = heal_script_text(script_text)
+        safe_script = safe_script[:MAX_SCRIPT_INPUT_CHARS]
         prof = VOICE_PROFILES.get(voice_key, VOICE_PROFILES["main_lead"])
         job_payload = {
             "project": self.project_name,
@@ -352,6 +374,7 @@ class A1RedixBrain:
             "voice_spec": prof,
             "locked_photo": self.locked_photo,
             "names": [c.name for c in self.characters if c.name],
+            "script_hash": script_hash,
             "script": safe_script,
             "created_at": int(time.time()),
         }
@@ -453,7 +476,8 @@ class A1RedixBrain:
         )
 
     def _activate_animation(self, script_text: str) -> str:
-        safe_script = str(script_text or "")[:MAX_SCRIPT_INPUT_CHARS]
+        healed_script, script_hash = heal_script_text(script_text)
+        safe_script = healed_script[:MAX_SCRIPT_INPUT_CHARS]
         self.active_script = safe_script
         self.pending_script = ""
         self.awaiting_confirm = False
@@ -471,7 +495,7 @@ class A1RedixBrain:
 
         direction_block = self._build_smooth_animation_direction(safe_script, mood)
         prof = VOICE_PROFILES.get(main_voice, VOICE_PROFILES["main_lead"])
-        status = f"प्रोफ़ाइल: {prof['label']} (pitch={prof['pitch']}, rate={prof['rate']}) | {gh_msg}"
+        status = f"प्रोफ़ाइल: {prof['label']} (pitch={prof['pitch']}, rate={prof['rate']}, hash={script_hash}) | {gh_msg}"
         parts = [p for p in (llm_text, direction_block, status) if p]
         self._save_memory()
         return "\n\n".join(parts)

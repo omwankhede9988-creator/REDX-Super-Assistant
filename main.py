@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import ssl
+import sys
 import threading
 import time
 import traceback
@@ -15,7 +16,7 @@ from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, Line, RoundedRectangle
+from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -63,7 +64,7 @@ JOB_TIMEOUT_SEC = 86400.0
 MAX_RENDER_CHARS = 36000
 MAX_INPUT_CHARS = 64000
 CHUNK_CHAR_LIMIT = 1400
-MAX_SINGLE_CARD_DP = 1400
+MAX_SINGLE_LINE_DP = 1600
 
 VOICE_MODES = {
     "main_lead": "लीड वॉइस (स्मूथ)",
@@ -81,7 +82,7 @@ WARDROBE_MODES = {
     "story_flow": "स्टोरी फ्लो",
 }
 
-Window.clearcolor = (0.015, 0.016, 0.022, 1)
+Window.clearcolor = (0.012, 0.013, 0.018, 1)
 Window.softinput_mode = "pan"
 
 
@@ -199,7 +200,7 @@ def _build_ssl_context():
 _SSL_CTX = _build_ssl_context()
 
 
-def _http_post_json(url: str, payload: dict, headers: dict = None, timeout: int = 18) -> dict:
+def _http_post_json(url: str, payload: dict, headers: dict = None, timeout: int = 20) -> dict:
     req_headers = {"Content-Type": "application/json"}
     if isinstance(headers, dict):
         req_headers.update(headers)
@@ -313,6 +314,23 @@ def _log_crash(tag="REDX", exc=None):
                     pass
     except Exception:
         pass
+
+
+def _install_global_excepthook():
+    prev_hook = sys.excepthook
+
+    def _hook(exc_type, exc_value, exc_tb):
+        try:
+            _log_crash("UNHANDLED_EXCEPTHOOK", exc_value)
+        except Exception:
+            pass
+        if callable(prev_hook):
+            _safe_call(prev_hook, exc_type, exc_value, exc_tb)
+
+    sys.excepthook = _hook
+
+
+_install_global_excepthook()
 
 
 def _active_job_file_path():
@@ -496,7 +514,7 @@ def _clip_safe_text(text, max_chars=MAX_RENDER_CHARS):
     return s[:limit] + "\n...[लंबी स्क्रिप्ट ट्रिम की गई]"
 
 
-def _split_text_for_cards(text: str, chunk_chars: int = CHUNK_CHAR_LIMIT) -> List[str]:
+def _split_text_for_lines(text: str, chunk_chars: int = CHUNK_CHAR_LIMIT) -> List[str]:
     clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS))
     if not clean:
         return ["REDX"]
@@ -956,7 +974,7 @@ class FloatingDots(FloatLayout):
                 ell = Ellipse(pos=self.pos, size=(dp(9), dp(9)))
                 self._dot_items.append((col, ell))
         self.bind(pos=self._update_dots, size=self._update_dots)
-        self._ev = Clock.schedule_interval(self._tick, 0.04)
+        self._ev = Clock.schedule_interval(self._tick, 0.05)
 
     def _update_dots(self, *args):
         self._tick(0)
@@ -1199,7 +1217,7 @@ class RedxSequentialBrain:
             "contents": contents,
             "generationConfig": {"temperature": 0.78, "maxOutputTokens": 4096},
         }
-        data = _http_post_json(url, payload, timeout=18)
+        data = _http_post_json(url, payload, timeout=20)
         cands = data.get("candidates") or []
         if cands:
             parts = ((cands[0].get("content") or {}).get("parts")) or []
@@ -1276,7 +1294,7 @@ class RoundedCard(BoxLayout):
             pass
 
 
-class CopyableBubbleLabel(Label):
+class CopyableOpenLabel(Label):
     def __init__(self, copy_text="", **kwargs):
         super().__init__(**kwargs)
         self._copy_text = _ui_safe_text(copy_text)
@@ -1298,34 +1316,52 @@ class CopyableBubbleLabel(Label):
         return super().on_touch_up(touch)
 
 
-class MessageCard(RoundedCard):
+class OpenChatLine(BoxLayout):
+    """बिना डब्बे (border/box) के खुला-खुला टेक्स्ट ब्लॉक — हल्की साइड-बार और डिवाइडर के साथ।"""
+
     def __init__(self, text="", is_user=False, output_path="", allow_download=False, on_download=None, **kwargs):
-        bg = (0.11, 0.16, 0.24, 1) if is_user else (0.09, 0.09, 0.12, 1)
-        bd = (0.30, 0.56, 0.85, 0.55) if is_user else (0.85, 0.22, 0.30, 0.45)
         super().__init__(
-            bg_color=bg, border_color=bd, radius=16,
-            orientation="vertical", size_hint_x=1, size_hint_y=None, height=dp(54),
-            padding=[dp(14), dp(12)], spacing=dp(8), **kwargs,
+            orientation="vertical",
+            size_hint_x=1,
+            size_hint_y=None,
+            height=dp(52),
+            padding=[dp(14) if not is_user else dp(28), dp(8), dp(28) if not is_user else dp(14), dp(10)],
+            spacing=dp(6),
+            **kwargs,
         )
+        accent = (0.35, 0.65, 0.98, 0.55) if is_user else (0.95, 0.25, 0.35, 0.55)
+        with self.canvas.before:
+            Color(0.03, 0.035, 0.05, 0.35 if not is_user else 0.22)
+            self._tint = Rectangle(pos=self.pos, size=self.size)
+            Color(*accent)
+            self._bar = Rectangle(
+                pos=(self.x + self.width - dp(3) if is_user else self.x, self.y + dp(4)),
+                size=(dp(3), max(dp(12), self.height - dp(8))),
+            )
+            Color(0.22, 0.24, 0.30, 0.25)
+            self._div = Rectangle(pos=(self.x + dp(12), self.y), size=(max(0, self.width - dp(24)), dp(1)))
+        self.bind(pos=self._sync_open, size=self._sync_open)
+
         clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "REDX"
         use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
         lbl_kw = {
             "text": _to_mixed_markup(clean) if use_markup else clean,
             "markup": use_markup,
             "copy_text": clean,
-            "font_size": dp(15),
-            "line_height": 1.38,
+            "font_size": dp(15.5),
+            "line_height": 1.45,
             "bold": not is_user,
-            "color": (0.86, 0.95, 1.0, 1) if is_user else (0.98, 0.96, 0.96, 1),
+            "color": (0.78, 0.92, 1.0, 1) if is_user else (0.98, 0.97, 0.97, 1),
             "halign": "right" if is_user else "left",
             "valign": "top",
             "size_hint_x": 1,
             "size_hint_y": None,
-            "height": dp(38),
+            "height": dp(36),
         }
         if FONT_READY:
             lbl_kw["font_name"] = ENGLISH_FONT_NAME
-        self.txt_lbl = CopyableBubbleLabel(**lbl_kw)
+        self.txt_lbl = CopyableOpenLabel(**lbl_kw)
+        self._is_user = bool(is_user)
         self.txt_lbl.bind(width=self._sync_lbl_width)
         self.txt_lbl.bind(texture_size=self._sync_lbl_height)
         self.add_widget(self.txt_lbl)
@@ -1357,8 +1393,20 @@ class MessageCard(RoundedCard):
 
         self._recompute_height()
 
+    def _sync_open(self, *args):
+        try:
+            self._tint.pos = self.pos
+            self._tint.size = self.size
+            bar_x = (self.x + self.width - dp(3)) if self._is_user else self.x
+            self._bar.pos = (bar_x, self.y + dp(4))
+            self._bar.size = (dp(3), max(dp(12), self.height - dp(8)))
+            self._div.pos = (self.x + dp(12), self.y)
+            self._div.size = (max(0, self.width - dp(24)), dp(1))
+        except Exception:
+            pass
+
     def _sync_lbl_width(self, inst, w):
-        avail = max(dp(120), float(w or 0) - dp(6))
+        avail = max(dp(140), float(w or 0) - dp(4))
         if abs(float(inst.text_size[0] or 0) - avail) > 1.5:
             inst.text_size = (avail, None)
 
@@ -1366,7 +1414,7 @@ class MessageCard(RoundedCard):
         tex_h = float(ts[1] or 0)
         if tex_h <= 0:
             return
-        new_h = min(dp(MAX_SINGLE_CARD_DP), max(dp(34), tex_h + dp(12)))
+        new_h = min(dp(MAX_SINGLE_LINE_DP), max(dp(34), tex_h + dp(12)))
         if abs(float(inst.height or 0) - new_h) > 1.5:
             inst.height = new_h
             self._recompute_height()
@@ -1375,17 +1423,17 @@ class MessageCard(RoundedCard):
         if not self.children:
             self.height = dp(52)
             return
-        total = dp(24) + dp(8) * (len(self.children) - 1)
+        total = dp(20) + dp(6) * (len(self.children) - 1)
         for ch in self.children:
-            total += min(dp(MAX_SINGLE_CARD_DP), max(dp(30), float(ch.height or 0)))
-        new_total = min(dp(MAX_SINGLE_CARD_DP + 72), max(dp(52), total))
+            total += min(dp(MAX_SINGLE_LINE_DP), max(dp(30), float(ch.height or 0)))
+        new_total = min(dp(MAX_SINGLE_LINE_DP + 72), max(dp(52), total))
         if abs(float(self.height or 0) - new_total) > 1.5:
             self.height = new_total
 
 
 class ThinkingRow(BoxLayout):
     def __init__(self, work_label="REDX पार्ट्स चला रहा है...", **kwargs):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(44), padding=[dp(8), dp(4)], spacing=dp(8), **kwargs)
+        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(44), padding=[dp(10), dp(4)], spacing=dp(8), **kwargs)
         self.dots = FloatingDots()
         self.add_widget(self.dots)
         self.lbl = make_label(text=work_label, font_size=13, bold=True, color=(1.0, 0.72, 0.76, 1), size_hint_y=None, height=dp(36))
@@ -1397,36 +1445,6 @@ class ThinkingRow(BoxLayout):
 
     def cleanup(self):
         _safe_call(self.dots.stop_spin)
-
-
-class SideChatRow(BoxLayout):
-    def __init__(self, card, is_user=False, on_resize=None, **kwargs):
-        super().__init__(
-            orientation="horizontal",
-            size_hint_x=1,
-            size_hint_y=None,
-            height=max(dp(56), float(card.height or 0) + dp(16)),
-            padding=[0, dp(6)],
-            spacing=dp(6),
-            **kwargs,
-        )
-        self._on_resize = on_resize
-        card.size_hint_x = 0.94
-        pad_box = BoxLayout(size_hint_x=0.06)
-        if is_user:
-            self.add_widget(pad_box)
-            self.add_widget(card)
-        else:
-            self.add_widget(card)
-            self.add_widget(pad_box)
-        card.bind(height=self._sync_card_height)
-
-    def _sync_card_height(self, inst, val):
-        new_h = max(dp(56), float(val or 0) + dp(16))
-        if abs(float(self.height or 0) - new_h) > 1.5:
-            self.height = new_h
-            if callable(self._on_resize):
-                _safe_call(self._on_resize)
 
 
 class _FallbackBridge:
@@ -1848,7 +1866,7 @@ class RedxScreen(FloatLayout):
     def _on_kb(self, win, kh):
         try:
             k = float(kh or 0)
-            self.main_col.padding = [dp(10), dp(10), dp(10), max(dp(18), k + dp(18))] if k > dp(35) else [dp(10), dp(10), dp(10), dp(14)]
+            self.main_col.padding = [dp(8), dp(8), dp(8), max(dp(18), k + dp(18))] if k > dp(35) else [dp(8), dp(8), dp(8), dp(12)]
             if not self._user_scrolling:
                 self._schedule_feed_layout(scroll_to_end=True)
         except Exception:
@@ -1865,7 +1883,7 @@ class RedxScreen(FloatLayout):
             if scroll_to_end and not self._user_scrolling:
                 _safe_call(setattr, self.scroll, "scroll_y", 0)
 
-        self._layout_sync_ev = Clock.schedule_once(_apply, 0.06)
+        self._layout_sync_ev = Clock.schedule_once(_apply, 0.05)
 
     def _scroll_end(self, dt=0):
         self._user_scrolling = False
@@ -1909,9 +1927,9 @@ class RedxScreen(FloatLayout):
     def _build(self):
         self.main_col = BoxLayout(
             orientation="vertical", size_hint=(1, 1), pos_hint={"x": 0, "y": 0},
-            padding=[dp(10), dp(10), dp(10), dp(14)], spacing=dp(8),
+            padding=[dp(8), dp(8), dp(8), dp(12)], spacing=dp(6),
         )
-        top = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
+        top = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
         menu_btn = PillButton(
             text="Menu", width=62, height=34,
             bg=(0.11, 0.12, 0.16, 1), border=(0.85, 0.22, 0.30, 0.60), font_size=12, radius=17,
@@ -1933,8 +1951,8 @@ class RedxScreen(FloatLayout):
             orientation="vertical",
             size_hint_x=1,
             size_hint_y=None,
-            spacing=dp(16),
-            padding=[0, dp(8)],
+            spacing=dp(6),
+            padding=[0, dp(4)],
         )
         self.feed.bind(minimum_height=self.feed.setter("height"))
         self.scroll.bind(width=lambda sc, w: setattr(self.feed, "width", w))
@@ -1958,7 +1976,7 @@ class RedxScreen(FloatLayout):
         if FONT_READY:
             inp_kw["font_name"] = input_font
         self.txt_input = TextInput(**inp_kw)
-        self.txt_input.bind(focus=lambda inst, f: self._schedule_feed_layout(scroll_to_end=True) if (f and not self._user_scrolling) else None)
+        self.txt_input.bind(focus=lambda inst, f: self._schedule_feed_layout(scroll_to_end=True) if f else None)
 
         self.mic_btn = PillButton(
             text="Mic", width=48, height=38,
@@ -2074,20 +2092,21 @@ class RedxScreen(FloatLayout):
     def _push_message(self, text="", is_user=False, output_path="", allow_download=False, persist=True, auto_scroll=True):
         try:
             safe_dl = False if is_user else bool(allow_download)
-            chunks = _split_text_for_cards(text, chunk_chars=CHUNK_CHAR_LIMIT)
+            chunks = _split_text_for_lines(text, chunk_chars=CHUNK_CHAR_LIMIT)
             for idx, chunk in enumerate(chunks):
                 is_last = idx == (len(chunks) - 1)
-                card = MessageCard(
+                line_widget = OpenChatLine(
                     text=chunk,
                     is_user=is_user,
                     output_path=(output_path if is_last else ""),
                     allow_download=(safe_dl and is_last),
                     on_download=(self._download_output if (safe_dl and is_last) else None),
                 )
-                row = SideChatRow(card=card, is_user=is_user, on_resize=lambda: self._schedule_feed_layout(scroll_to_end=False))
-                self.feed.add_widget(row)
+                self.feed.add_widget(line_widget)
 
-            self._schedule_feed_layout(scroll_to_end=bool(auto_scroll and not self._user_scrolling))
+            if auto_scroll:
+                self._user_scrolling = False
+            self._schedule_feed_layout(scroll_to_end=bool(auto_scroll))
 
             if persist:
                 self._record_session_message(
@@ -2188,7 +2207,7 @@ class RedxScreen(FloatLayout):
                     break
 
             can_dl = bool(out_path and _valid_file(out_path))
-            self._push_message(reply_text, is_user=False, output_path=out_path, allow_download=can_dl)
+            self._push_message(reply_text, is_user=False, output_path=out_path, allow_download=can_dl, auto_scroll=True)
             self.notif.push_notification(
                 title="REDX एनिमेशन तैयार है",
                 body="सभी सीक्वेंशियल पार्ट्स पूरे हो गए हैं।" if can_dl else reply_text[:120],
@@ -2206,7 +2225,7 @@ class RedxScreen(FloatLayout):
         if not clean:
             return
         self._user_scrolling = False
-        self._push_message(clean, is_user=True, allow_download=False)
+        self._push_message(clean, is_user=True, allow_download=False, auto_scroll=True)
         self._run_sequential_job(clean)
 
     def _send_text(self, instance=None):

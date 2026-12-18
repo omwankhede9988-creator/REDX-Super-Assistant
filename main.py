@@ -60,8 +60,9 @@ except Exception:
         return _decorator
 
 JOB_TIMEOUT_SEC = 86400.0
-MAX_RENDER_CHARS = 32000
+MAX_RENDER_CHARS = 16000
 MAX_INPUT_CHARS = 32000
+MAX_CARD_HEIGHT_DP = 440
 
 VOICE_MODES = {
     "main_lead": "लीड वॉइस (स्मूथ)",
@@ -69,6 +70,14 @@ VOICE_MODES = {
     "friend_energetic": "तेज़ / फ़नी",
     "girl_sweet": "कोमल भावुक",
     "narrator_calm": "शांत नैरेटर",
+}
+
+WARDROBE_MODES = {
+    "signature_core": "सिग्नेचर कोर",
+    "royal_swag": "रॉयल स्वैग",
+    "street_punch": "स्ट्रीट पंच",
+    "deep_emotion": "डीप इमोशन",
+    "story_flow": "स्टोरी फ्लो",
 }
 
 Window.clearcolor = (0.015, 0.016, 0.022, 1)
@@ -444,7 +453,9 @@ def _ui_safe_text(text):
 def _clip_safe_text(text, max_chars=MAX_RENDER_CHARS):
     limit = max(1, int(max_chars))
     s = "" if text is None else str(text)
-    return s[:limit] if len(s) > limit else s
+    if len(s) <= limit:
+        return s
+    return s[:limit] + "\n...[लंबी स्क्रिप्ट ट्रिम की गई]"
 
 
 def _find_first_font(candidates):
@@ -700,7 +711,7 @@ def _save_file_to_android_gallery(src_path, media_kind="video"):
 
 
 class AndroidNotificationHelper:
-    CHANNEL_ID = "redx_strong_work_channel_v7"
+    CHANNEL_ID = "redx_strong_work_channel_v8"
     ONGOING_ID = 8080
     NOTIF_ID = 8081
 
@@ -776,9 +787,9 @@ class AndroidNotificationHelper:
             if vib is not None:
                 if int(BuildVersion.SDK_INT) >= 26:
                     VibrationEffect = autoclass("android.os.VibrationEffect")
-                    vib.vibrate(VibrationEffect.createWaveform([0, 220, 100, 260], -1))
+                    vib.vibrate(VibrationEffect.createWaveform([0, 180, 90, 220], -1))
                 else:
-                    vib.vibrate([0, 220, 100, 260], -1)
+                    vib.vibrate([0, 180, 90, 220], -1)
         except Exception:
             pass
 
@@ -1007,6 +1018,7 @@ class RedxSequentialBrain:
             "total_parts": 0,
             "last_character": "",
             "voice_mode": "main_lead",
+            "wardrobe_mode": "signature_core",
             "animation_mode": "auto_timeline",
             "history": [],
         }
@@ -1019,6 +1031,7 @@ class RedxSequentialBrain:
                 "total_parts": 0,
                 "last_character": "",
                 "voice_mode": self.state.get("voice_mode", "main_lead"),
+                "wardrobe_mode": self.state.get("wardrobe_mode", "signature_core"),
                 "animation_mode": self.state.get("animation_mode", "auto_timeline"),
                 "history": [],
             }
@@ -1075,7 +1088,7 @@ class RedxSequentialBrain:
             })
         return parts
 
-    def _call_gemini(self, prompt: str, voice_mode: str, anim_mode: str) -> str:
+    def _call_gemini(self, prompt: str, voice_mode: str, wardrobe_mode: str, anim_mode: str) -> str:
         api_key = str(self.cfg.get("api_key") or "").strip()
         if not api_key:
             return ""
@@ -1093,8 +1106,9 @@ class RedxSequentialBrain:
         contents.append({"role": "user", "parts": [{"text": prompt}]})
 
         voice_lbl = VOICE_MODES.get(voice_mode, VOICE_MODES["main_lead"])
+        ward_lbl = WARDROBE_MODES.get(wardrobe_mode, WARDROBE_MODES["signature_core"])
         sys_txt = (
-            f"तुम REDX के सीक्वेंशियल ब्रेन, एनिमेशन डायरेक्टर ({anim_mode}) और वॉइस गाइड ({voice_lbl}) हो। "
+            f"तुम REDX के सीक्वेंशियल ब्रेन, एनिमेशन डायरेक्टर ({anim_mode}), कपड़े/भाव ({ward_lbl}) और वॉइस गाइड ({voice_lbl}) हो। "
             "स्क्रिप्ट में नाम न हो या छूट जाए तो अपने-आप कोई नाम मत लो; केवल साफ़ नाम आने पर ही लो। "
             "स्क्रिप्ट को क्रमवार हिस्सों (Part 1, Part 2...) में आगे बढ़ाओ और स्पष्ट हिंदी में उत्तर दो।"
         )
@@ -1117,27 +1131,29 @@ class RedxSequentialBrain:
         parts = self.split_sequential_parts(raw_script, lines_per_part=8)
         total_p = len(parts) if parts else 1
         voice_mode = str(self.state.get("voice_mode") or "main_lead")
+        wardrobe_mode = str(self.state.get("wardrobe_mode") or "signature_core")
         anim_mode = str(self.state.get("animation_mode") or "auto_timeline")
 
         api_reply = ""
         try:
-            api_reply = self._call_gemini(clean_p, voice_mode, anim_mode)
+            api_reply = self._call_gemini(clean_p, voice_mode, wardrobe_mode, anim_mode)
         except Exception as e:
             _log_crash("SEQ_BRAIN_GEMINI", e)
 
         if not api_reply:
             voice_lbl = VOICE_MODES.get(voice_mode, VOICE_MODES["main_lead"])
+            ward_lbl = WARDROBE_MODES.get(wardrobe_mode, WARDROBE_MODES["signature_core"])
             if parts:
                 summary_lines = []
                 for p in parts[:6]:
                     sp_tag = f" | {p['last_speaker']}" if p["last_speaker"] else ""
                     summary_lines.append(f"Part {p['part_number']}/{p['total_parts']}{sp_tag} | {p['last_dialogue'][:70]}")
                 api_reply = (
-                    f"एनिमेशन/पार्ट्स तैयार ({total_p} पार्ट्स | वॉइस: {voice_lbl}):\n"
+                    f"एनिमेशन/पार्ट्स तैयार ({total_p} पार्ट्स | वॉइस: {voice_lbl} | {ward_lbl}):\n"
                     + "\n".join(summary_lines)
                 )
             else:
-                api_reply = f"REDX ने दर्ज किया ({voice_lbl}): {clean_p[:240]}"
+                api_reply = f"REDX ने दर्ज किया ({voice_lbl} | {ward_lbl}): {clean_p[:240]}"
 
         safe_reply = _ui_safe_text(api_reply) or "REDX तैयार है।"
 
@@ -1210,7 +1226,7 @@ class MessageCard(BoxLayout):
         )
         clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "REDX"
         lines_est = max(1, sum(max(1, math.ceil(len(ln) / 28.0)) for ln in clean.split("\n")))
-        box_h = max(dp(26), dp(23) * lines_est + dp(8))
+        box_h = min(dp(MAX_CARD_HEIGHT_DP), max(dp(26), dp(23) * lines_est + dp(8)))
         use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
         lbl_kw = {
             "text": _to_mixed_markup(clean) if use_markup else clean,
@@ -1228,7 +1244,12 @@ class MessageCard(BoxLayout):
             lbl_kw["font_name"] = ENGLISH_FONT_NAME
         txt_lbl = CopyableBubbleLabel(**lbl_kw)
         txt_lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), None)))
-        txt_lbl.bind(texture_size=lambda inst, ts: (setattr(inst, "height", max(dp(26), ts[1] + dp(6))), self._recompute_height()))
+        txt_lbl.bind(
+            texture_size=lambda inst, ts: (
+                setattr(inst, "height", min(dp(MAX_CARD_HEIGHT_DP), max(dp(26), ts[1] + dp(6)))),
+                self._recompute_height(),
+            )
+        )
         self.add_widget(txt_lbl)
 
         can_download = (
@@ -1264,8 +1285,8 @@ class MessageCard(BoxLayout):
             return
         total = dp(4) + dp(6) * (len(self.children) - 1)
         for ch in self.children:
-            total += max(dp(20), float(ch.height or 0))
-        self.height = max(dp(30), total)
+            total += min(dp(MAX_CARD_HEIGHT_DP), max(dp(20), float(ch.height or 0)))
+        self.height = min(dp(MAX_CARD_HEIGHT_DP + 46), max(dp(30), total))
 
 
 class ThinkingRow(BoxLayout):
@@ -1328,8 +1349,7 @@ class RedxScreen(FloatLayout):
         self._backup_file = os.path.join(_app_dir(), "redx_full_backup.json")
         self._alive_marker = os.path.join(_app_dir(), "redx_session_alive.flag")
 
-        # यदि पिछली बार रिसेंट ऐप्स/बैकग्राउंड से साफ़ किया गया था तो सेशन फ्रेश रखें
-        if not fresh_start and not os.path.exists(self._alive_marker):
+        if fresh_start:
             self._sessions = self._default_sessions()
             self._save_sessions()
         else:
@@ -1339,14 +1359,11 @@ class RedxScreen(FloatLayout):
         self._build()
         self._bind_system()
 
-        if fresh_start:
-            self._start_new_chat()
-        else:
-            start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
-            self._load_session_into_feed(start_id)
+        start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
+        self._load_session_into_feed(start_id)
 
-        Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.12)
-        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.35)
+        Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.06)
+        Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.16)
 
     def _default_sessions(self):
         return [{
@@ -1521,7 +1538,7 @@ class RedxScreen(FloatLayout):
         if focus_line:
             self.txt_input.text = focus_line
             _safe_call(setattr, self.txt_input, "cursor", (len(self.txt_input.text), 0))
-        Clock.schedule_once(self._scroll_end, 0.08)
+        Clock.schedule_once(self._scroll_end, 0.05)
 
     def _start_new_chat(self):
         new_id = f"chat_{int(time.time() * 1000)}"
@@ -1593,6 +1610,13 @@ class RedxScreen(FloatLayout):
         voice_row.add_widget(vm_lbl)
         voice_row.add_widget(vm_btn)
 
+        ward_row = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(6))
+        cur_wd = self.seq_brain.state.get("wardrobe_mode", "signature_core")
+        wd_lbl = make_label(text=f"कपड़े/भाव: {WARDROBE_MODES.get(cur_wd, 'सिग्नेचर कोर')}", font_size=11, bold=True, color=(0.95, 0.85, 0.70, 1))
+        wd_btn = PillButton(text="बदलें", width=66, height=32, bg=(0.24, 0.17, 0.10, 1), border=(0.95, 0.68, 0.35, 0.65), font_size=11, radius=14)
+        ward_row.add_widget(wd_lbl)
+        ward_row.add_widget(wd_btn)
+
         io_row = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(8))
         bak_b = PillButton(text="JSON Backup", height=34, bg=(0.12, 0.20, 0.32, 1), border=(0.40, 0.65, 0.95, 0.65), font_size=11, radius=14)
         res_b = PillButton(text="JSON Restore", height=34, bg=(0.14, 0.24, 0.18, 1), border=(0.35, 0.80, 0.50, 0.65), font_size=11, radius=14)
@@ -1603,7 +1627,7 @@ class RedxScreen(FloatLayout):
         list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
         list_box.bind(minimum_height=list_box.setter("height"))
 
-        pop = Popup(title="REDX | चैट, वॉइस व बैकअप", content=box, size_hint=(0.90, 0.80), background_color=(0.05, 0.06, 0.09, 1))
+        pop = Popup(title="REDX | चैट, वॉइस, कपड़े व बैकअप", content=box, size_hint=(0.90, 0.82), background_color=(0.05, 0.06, 0.09, 1))
 
         def _cycle_voice(b):
             keys = list(VOICE_MODES.keys())
@@ -1613,7 +1637,16 @@ class RedxScreen(FloatLayout):
             self.seq_brain.save_state()
             _apply_mixed_label_text(vm_lbl, f"वॉइस: {VOICE_MODES.get(nxt_k, nxt_k)}")
 
+        def _cycle_wardrobe(b):
+            keys = list(WARDROBE_MODES.keys())
+            cur_k = self.seq_brain.state.get("wardrobe_mode", "signature_core")
+            nxt_k = keys[(keys.index(cur_k) + 1) % len(keys)] if cur_k in keys else "signature_core"
+            self.seq_brain.state["wardrobe_mode"] = nxt_k
+            self.seq_brain.save_state()
+            _apply_mixed_label_text(wd_lbl, f"कपड़े/भाव: {WARDROBE_MODES.get(nxt_k, nxt_k)}")
+
         vm_btn.bind(on_release=_cycle_voice)
+        wd_btn.bind(on_release=_cycle_wardrobe)
         bak_b.bind(on_release=lambda b: (self._export_json_backup(silent=False), _safe_call(pop.dismiss)))
         res_b.bind(on_release=lambda b: (self._restore_json_backup(), _safe_call(pop.dismiss)))
 
@@ -1646,6 +1679,7 @@ class RedxScreen(FloatLayout):
         new_b.bind(on_release=lambda b: (self._start_new_chat(), _safe_call(pop.dismiss)))
         box.add_widget(new_b)
         box.add_widget(voice_row)
+        box.add_widget(ward_row)
         box.add_widget(io_row)
         _refresh_list()
         list_scroll.add_widget(list_box)
@@ -1675,7 +1709,7 @@ class RedxScreen(FloatLayout):
                             f"नोटिफिकेशन: {p}" if not p.startswith("नोटिफिकेशन") else p,
                             is_user=False, allow_download=False,
                         ),
-                        0.08,
+                        0.06,
                     )
         except Exception:
             pass
@@ -1684,7 +1718,7 @@ class RedxScreen(FloatLayout):
         try:
             k = float(kh or 0)
             self.main_col.padding = [dp(10), dp(10), dp(10), max(dp(18), k + dp(18))] if k > dp(35) else [dp(10), dp(10), dp(10), dp(14)]
-            Clock.schedule_once(self._scroll_end, 0.08)
+            Clock.schedule_once(self._scroll_end, 0.06)
         except Exception:
             pass
 
@@ -1698,7 +1732,7 @@ class RedxScreen(FloatLayout):
         self._thinking_row = row
         self.feed.add_widget(row)
         _safe_call(self.notif.show_ongoing_work, "REDX", work_label)
-        Clock.schedule_once(self._scroll_end, 0.06)
+        Clock.schedule_once(self._scroll_end, 0.04)
 
     def _hide_thinking(self):
         if self._thinking_row is not None:
@@ -1756,7 +1790,7 @@ class RedxScreen(FloatLayout):
         if FONT_READY:
             inp_kw["font_name"] = input_font
         self.txt_input = TextInput(**inp_kw)
-        self.txt_input.bind(focus=lambda inst, f: Clock.schedule_once(self._scroll_end, 0.18) if f else None)
+        self.txt_input.bind(focus=lambda inst, f: Clock.schedule_once(self._scroll_end, 0.14) if f else None)
 
         self.mic_btn = PillButton(
             text="Mic", width=48, height=38,
@@ -1865,7 +1899,7 @@ class RedxScreen(FloatLayout):
                 if res is not None and int(_safe_call(res.size) or 0) > 0:
                     spoken = (_clip_safe_text(str(res.get(0) or ""), 4000) or "").strip()
                     if spoken:
-                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.08)
+                        Clock.schedule_once(lambda dt, sp=spoken: append_voice_to_input(self.txt_input, sp), 0.06)
         except Exception as e:
             _log_crash("ON_RESULT", e)
 
@@ -1879,7 +1913,7 @@ class RedxScreen(FloatLayout):
             row = SideChatRow(card=card, is_user=is_user)
             self.feed.add_widget(row)
             _safe_call(self.feed.do_layout)
-            Clock.schedule_once(self._scroll_end, 0.06)
+            Clock.schedule_once(self._scroll_end, 0.04)
 
             if persist:
                 self._record_session_message(
@@ -1919,7 +1953,7 @@ class RedxScreen(FloatLayout):
                             ),
                             0,
                         )
-                        time.sleep(0.18)
+                        time.sleep(0.16)
 
                     res = self.seq_brain.process_script(raw_text)
                     reply_txt = res.get("reply") or "REDX तैयार है।"
@@ -2010,16 +2044,16 @@ class RedxMainApp(App):
             _safe_call(self._screen._touch_alive_marker)
             _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
             _safe_call(self._screen.bridge.set_app_foreground, True)
-            Clock.schedule_once(self._screen._scroll_end, 0.12)
-            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.25)
+            Clock.schedule_once(self._screen._scroll_end, 0.08)
+            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.16)
 
     def on_resume(self):
         if self._screen:
             _safe_call(self._screen._touch_alive_marker)
             _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
             _safe_call(self._screen.bridge.set_app_foreground, True)
-            Clock.schedule_once(self._screen._consume_notification_entry(), 0.15)
-            Clock.schedule_once(self._screen._scroll_end, 0.1)
+            Clock.schedule_once(self._screen._consume_notification_entry(), 0.10)
+            Clock.schedule_once(self._screen._scroll_end, 0.08)
 
     def on_pause(self):
         if self._screen:
@@ -2039,12 +2073,6 @@ class RedxMainApp(App):
             _safe_call(self._screen.bridge.save_notes)
             if not getattr(self._screen, "_busy", False):
                 _safe_call(self._screen.notif.clear_ongoing_work)
-            # यदि ऐप को रिसेंट ऐप्स से हटाया गया है और काम चल नहीं रहा, तो अगली फ्रेश स्टार्ट के लिए मार्कर हटाएँ
-            try:
-                if not getattr(self._screen, "_busy", False) and os.path.exists(self._screen._alive_marker):
-                    os.remove(self._screen._alive_marker)
-            except Exception:
-                pass
 
 
 if __name__ == "__main__":

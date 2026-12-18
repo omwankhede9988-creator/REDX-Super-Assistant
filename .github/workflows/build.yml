@@ -10,7 +10,7 @@ on:
         required: false
         default: "3"
       clean_cache:
-        description: "Clear stale buildozer libffi/cache folders before build (true/false)"
+        description: "Clear stale buildozer cache before build (true/false)"
         required: false
         default: "false"
 
@@ -22,31 +22,25 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
       ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
-      REDX_SEQUENTIAL_PARTS: "1"
-      REDX_PART_MINUTES: "3"
-      REDX_PERSISTENT_STATE: "1"
-      REDX_VOICE_IDENTITY_LOCK: "1"
       GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx3g"
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate Python syntax (main.py, bridge, brain)
+      - name: Check Python files syntax
         run: |
           python3 - << 'PY'
-          import ast, glob, os
-          files = sorted(set(glob.glob("*.py")))
+          import ast, glob
+          files = sorted(glob.glob("*.py"))
           failed = False
           for f in files:
               try:
                   with open(f, "r", encoding="utf-8") as fh:
-                      src = fh.read()
-                  # Allow accidental capitalized 'Import ' only as a warning check, report clearly
-                  ast.parse(src, filename=f)
-                  print(f"OK: {f}")
+                      ast.parse(fh.read(), filename=f)
+                  print("OK:", f)
               except SyntaxError as e:
-                  print(f"SYNTAX_ERROR in {f}: {e}")
+                  print("SYNTAX ERROR:", f, e)
                   failed = True
           if failed:
               raise SystemExit(1)
@@ -63,174 +57,82 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Cache Buildozer, Android SDK and Gradle
+      - name: Cache Buildozer and Gradle
         uses: actions/cache@v4
         with:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-buildozer-v2-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
+          key: redx-apk-v3-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
           restore-keys: |
-            redx-buildozer-v2-${{ runner.os }}-
-            redx-buildozer-
+            redx-apk-v3-${{ runner.os }}-
 
-      - name: Install system dependencies
+      - name: Install system packages
         run: |
           set -e
           sudo apt-get update -y
-          sudo apt-get install -y software-properties-common || true
-          sudo add-apt-repository -y universe || true
-          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip python3-pip autoconf automake libtool pkg-config \
+            libncurses-dev cmake libssl-dev zlib1g-dev ffmpeg curl file \
+            openjdk-17-jdk libltdl-dev
 
-          PKGS=(
-            git zip unzip python3-pip autoconf automake libtool pkg-config
-            libncurses-dev cmake libssl-dev zlib1g-dev ffmpeg curl file
-          )
-          for p in openjdk-17-jdk default-jdk libltdl-dev libltdl7 fonts-noto-hinted fonts-noto fonts-roboto-unhinted; do
-            if apt-cache show "$p" >/dev/null 2>&1; then
-              PKGS+=("$p")
-            fi
-          done
-          sudo apt-get install -y "${PKGS[@]}"
-
-      - name: Install Python build packages
+      - name: Install Buildozer and Cython
         run: |
           set -e
           python -m pip install --upgrade pip wheel setuptools
           python -m pip install --upgrade "cython==0.29.36" buildozer
 
-      - name: Prepare REDX assets, state and manifest
+      - name: Prepare assets and runtime config
         run: |
           set -e
-          mkdir -p assets redx_assets_pack/sfx redx_assets_pack/scenes redx_state
-          if ls redx_assets_pack/*.zip >/dev/null 2>&1; then
-            for z in redx_assets_pack/*.zip; do
-              unzip -o "$z" -d redx_assets_pack/ || true
-            done
-          fi
-          python - << 'PY'
-          import json, time
-          manifest = {
-              "pipeline": "REDX_GITHUB_HEAVY_WORKER",
-              "sequential_parts": True,
-              "stitch_without_cut": True,
-              "voice_identity_lock": True,
-              "location_outfits": True,
-              "updated_at": int(time.time()),
-          }
-          with open("redx_state/github_build_manifest.json", "w", encoding="utf-8") as f:
-              json.dump(manifest, f, ensure_ascii=False, indent=2)
-          PY
-
-      - name: Download Hindi and English fonts (non-fatal fallback)
-        run: |
-          set -u
-          mkdir -p assets
-
-          fetch_font() {
-            local out="$1"
-            shift
-            for url in "$@"; do
-              if curl -fsSL --retry 2 --max-time 25 -o "$out" "$url" && [ "$(wc -c < "$out" 2>/dev/null || echo 0)" -gt 50000 ]; then
-                return 0
-              fi
-              rm -f "$out"
-            done
-            return 1
-          }
-
-          if fetch_font /tmp/hi_font.ttf \
-            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf" \
-            "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf" \
-            "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosansdevanagari/static/NotoSansDevanagari-Regular.ttf"; then
-            cp /tmp/hi_font.ttf NotoSansDevanagari-Regular.ttf hindi.ttf assets/NotoSansDevanagari-Regular.ttf assets/hindi.ttf
-          else
-            SYS_HI=$(find /usr/share/fonts -iname "*Devanagari*.ttf" 2>/dev/null | head -n 1 || true)
-            [ -n "$SYS_HI" ] && cp "$SYS_HI" assets/hindi.ttf || true
-          fi
-
-          if fetch_font /tmp/en_font.ttf \
-            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf" \
-            "https://github.com/google/fonts/raw/main/ofl/notosans/static/NotoSans-Regular.ttf" \
-            "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosans/static/NotoSans-Regular.ttf"; then
-            cp /tmp/en_font.ttf NotoSans-Regular.ttf english.ttf assets/NotoSans-Regular.ttf assets/english.ttf
-          else
-            SYS_EN=$(find /usr/share/fonts -iname "*Roboto*Regular*.ttf" -o -iname "*.ttf" 2>/dev/null | head -n 1 || true)
-            [ -n "$SYS_EN" ] && cp "$SYS_EN" assets/english.ttf || true
-          fi
-          ls -lh assets/ || true
-
-      - name: Inject GEMINI_API_KEY and runtime config
-        run: |
-          set -e
-          mkdir -p assets
+          mkdir -p assets redx_state
           if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
             printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
           else
-            echo "WARNING: GEMINI_API_KEY secret is empty."
             : > assets/gemini_key.txt
           fi
-          PART_MIN="${{ inputs.part_minutes || env.REDX_PART_MINUTES }}"
+          PART_MIN="${{ inputs.part_minutes || '3' }}"
           cat << EOF > assets/redx_runtime.json
           {
             "sequential_parts": true,
             "part_duration_target_min": ${PART_MIN},
             "persistent_state": true,
             "voice_identity_lock": true,
-            "location_outfits": true,
-            "stitch_without_cut": true,
-            "speak_character_name_by_default": false
+            "stitch_without_cut": true
           }
           EOF
+          curl -fsSL --retry 2 --max-time 20 \
+            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf" \
+            -o assets/hindi.ttf || true
+          curl -fsSL --retry 2 --max-time 20 \
+            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf" \
+            -o assets/english.ttf || true
 
-      - name: Repair Buildozer/libtool state & install Android SDK
+      - name: Clean stale build folders if requested
         run: |
-          set -e
           if [ "${{ inputs.clean_cache }}" = "true" ]; then
-            rm -rf ~/.buildozer/android/platform/build-* .buildozer/android/platform/build-*
+            rm -rf .buildozer/android/platform/build-* ~/.buildozer/android/platform/build-*
           fi
-          rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi ~/.buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
+          rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
 
-          M4_DIR="/usr/share/aclocal"
-          mkdir -p "$M4_DIR"
-          LTV_FILE="$(find /usr/share -name 'ltversion.m4' 2>/dev/null | head -n 1 || true)"
-          if [ -n "$LTV_FILE" ]; then
-            ALT_M4_DIR="$(dirname "$LTV_FILE")"
-            for f in "$ALT_M4_DIR"/*.m4; do
-              [ -e "$f" ] && ln -sf "$f" "$M4_DIR/$(basename "$f")" || true
-            done
-          fi
-
-          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$SDK_DIR/cmdline-tools" "$SDK_DIR/tools/bin"
-          if [ ! -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
-            curl -fsSL --retry 3 "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdtools.zip
-            unzip -q -o /tmp/cmdtools.zip -d "$SDK_DIR/cmdline-tools"
-            if [ -d "$SDK_DIR/cmdline-tools/cmdline-tools" ] && [ ! -d "$SDK_DIR/cmdline-tools/latest" ]; then
-              mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
-            fi
-          fi
-          ln -sf "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "$SDK_DIR/tools/bin/sdkmanager"
-          (yes || true) | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
-
-      - name: Build Android APK with Buildozer
+      - name: Build APK
         run: |
           set -e
           yes | buildozer android debug
           ls -lh bin/*.apk
 
-      - name: Upload APK Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: REDX-Studio-APK
           path: bin/*.apk
           if-no-files-found: error
 
-      - name: Upload crash/build logs on failure
+      - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: REDX-Build-Diagnostics
+          name: REDX-Build-Logs
           path: |
             .buildozer/android/platform/build-*/dists/*/*.log
             **/redx_crash.log

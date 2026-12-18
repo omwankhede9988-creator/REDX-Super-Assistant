@@ -770,10 +770,9 @@ class AndroidNotificationHelper:
                 channel = NotificationChannel(
                     self.CHANNEL_ID,
                     "REDX एनिमेशन व प्रोग्रेस",
-                    NotificationManager.IMPORTANCE_LOW,
+                    NotificationManager.IMPORTANCE_DEFAULT,
                 )
                 channel.setDescription("एनिमेशन/पार्ट्स पूरे होने तक नोटिफिकेशन बना रहता है")
-                channel.enableVibration(False)
                 nm.createNotificationChannel(channel)
             self._channel_ready = True
         except Exception:
@@ -840,7 +839,7 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-    def show_ongoing_work(self, title="REDX", body="एनिमेशन/पार्ट्स चल रहे हैं..."):
+    def show_ongoing_work(self, title="REDX", body="आपका एनिमेशन/पार्ट्स बन रहा है..."):
         act = self._get_activity()
         if not act:
             return
@@ -857,7 +856,7 @@ class AndroidNotificationHelper:
             builder = Notification.Builder(act, self.CHANNEL_ID) if int(BuildVersion.SDK_INT) >= 26 else Notification.Builder(act)
             builder.setSmallIcon(icon_id)
             builder.setContentTitle(_ui_safe_text(title) or "REDX")
-            builder.setContentText(_ui_safe_text(body) or "एनिमेशन/पार्ट्स चल रहे हैं...")
+            builder.setContentText(_ui_safe_text(body) or "आपका एनिमेशन/पार्ट्स बन रहा है...")
             builder.setContentIntent(pi)
             builder.setOngoing(True)
             builder.setAutoCancel(False)
@@ -881,7 +880,6 @@ class AndroidNotificationHelper:
             pass
 
     def push_notification(self, title="REDX", body="सभी पार्ट्स पूरे हो गए हैं।", payload="", play_alert=True):
-        # काम पूरा होने पर ही ongoing नोटिफिकेशन हटाएँ
         self.clear_ongoing_work()
         act = self._get_activity()
         if not act:
@@ -1797,7 +1795,7 @@ class RedxScreen(FloatLayout):
         _safe_call(self.feed.do_layout)
         _safe_call(setattr, self.scroll, "scroll_y", 0)
 
-    def _show_thinking(self, work_label="REDX पार्ट्स चला रहा है..."):
+    def _show_thinking(self, work_label="आपका एनिमेशन/पार्ट्स बन रहा है..."):
         self._hide_thinking()
         row = ThinkingRow(work_label=work_label)
         self._thinking_row = row
@@ -2003,14 +2001,19 @@ class RedxScreen(FloatLayout):
 
             parts = self.seq_brain.split_sequential_parts(raw_text, lines_per_part=8)
             total_p = max(1, len(parts))
-            initial_lbl = f"Part 1/{total_p} प्रोसेस हो रहा है..."
+            job = _load_active_job_state()
+            start_part = min(total_p, max(1, int(job.get("current_part") or 1))) if resume_mode else 1
+
+            initial_lbl = f"आपका एनिमेशन बन रहा है (Part {start_part}/{total_p})..."
             if not resume_mode:
                 self._show_thinking(initial_lbl)
+            else:
+                _safe_call(self.notif.show_ongoing_work, "REDX", initial_lbl)
 
             _save_active_job_state({
                 "status": "running",
                 "started_at": int(time.time()),
-                "current_part": 1,
+                "current_part": start_part,
                 "total_parts": total_p,
                 "prompt": raw_text[:4000],
             })
@@ -2023,10 +2026,10 @@ class RedxScreen(FloatLayout):
 
             def _worker():
                 try:
-                    for p_num in range(1, total_p + 1):
+                    for p_num in range(start_part, total_p + 1):
                         if gen != self._job_gen:
                             return
-                        p_msg = f"Part {p_num}/{total_p} क्रमवार चल रहा है..."
+                        p_msg = f"आपका एनिमेशन बन रहा है (Part {p_num}/{total_p})..."
                         _save_active_job_state({
                             "status": "running",
                             "started_at": int(time.time()),
@@ -2082,7 +2085,7 @@ class RedxScreen(FloatLayout):
             can_dl = bool(out_path and _valid_file(out_path))
             self._push_message(reply_text, is_user=False, output_path=out_path, allow_download=can_dl)
             self.notif.push_notification(
-                title="REDX पूरा हुआ",
+                title="REDX एनिमेशन तैयार है",
                 body="सभी सीक्वेंशियल पार्ट्स पूरे हो गए हैं।" if can_dl else reply_text[:120],
                 payload=reply_text[:160],
                 play_alert=True,
@@ -2140,8 +2143,9 @@ class RedxMainApp(App):
             _safe_call(self._screen._touch_alive_marker)
             _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
             _safe_call(self._screen.bridge.set_app_foreground, True)
-            Clock.schedule_once(self._screen._consume_notification_entry(), 0.08)
-            Clock.schedule_once(self._screen._scroll_end, 0.06)
+            Clock.schedule_once(lambda dt: self._screen._resume_persisted_job_state(), 0.05)
+            Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.10)
+            Clock.schedule_once(self._screen._scroll_end, 0.12)
 
     def on_pause(self):
         if self._screen:
@@ -2150,7 +2154,7 @@ class RedxMainApp(App):
             _safe_call(self._screen.bridge.save_notes)
             _safe_call(self._screen.bg_keeper.start_background_heartbeat, self._screen._save_sessions)
             if getattr(self._screen, "_busy", False):
-                _safe_call(self._screen.notif.show_ongoing_work, "REDX", "बैकग्राउंड में पार्ट्स चल रहे हैं...")
+                _safe_call(self._screen.notif.show_ongoing_work, "REDX", "आपका एनिमेशन बैकग्राउंड में बन रहा है...")
         return True
 
     def on_stop(self):

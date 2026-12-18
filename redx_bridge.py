@@ -33,9 +33,9 @@ MAX_BRIDGE_SCRIPT_CHARS = 32000
 
 class RedxBridge:
     """
-    REDX का हल्का ब्रिज:
+    REDX का ब्रिज:
     - main.py और A1RedixBrain के बीच कनेक्शन व स्टेट सेविंग
-    - लंबी स्क्रिप्ट के लिए सीक्वेंशियल पार्ट्स (Part 1, Part 2...) प्रोग्रेस और रिज़्यूम
+    - लंबी स्क्रिप्ट के लिए सीक्वेंशियल पार्ट्स (Part 1, Part 2...) प्रोग्रेस, आउटपुट और रिज़्यूम
     - बिना साफ़ नाम के कोई नाम न लेने का नियम
     """
 
@@ -62,6 +62,7 @@ class RedxBridge:
             "profile_key": "main_lead",
             "total_parts": 0,
             "completed_parts": [],
+            "part_outputs": {},
             "explicit_names": [],
             "status": "idle",
             "updated_at": 0,
@@ -230,12 +231,33 @@ class RedxBridge:
                 found.append(nm)
         return found
 
+    def _process_single_part(self, part_num: int, total_parts: int, chunk: str, profile_key: str) -> str:
+        if self.brain is not None:
+            for method_name in ("process_part", "synthesize_part", "reply"):
+                fn = getattr(self.brain, method_name, None)
+                if callable(fn):
+                    try:
+                        if method_name == "reply":
+                            return str(fn(f"[Part {part_num}/{total_parts} | {profile_key}] {chunk}") or "").strip()
+                        res = fn(part_num, total_parts, chunk, profile_key)
+                        return str(res or "").strip()
+                    except TypeError:
+                        try:
+                            res = fn(chunk)
+                            return str(res or "").strip()
+                        except Exception:
+                            pass
+                    except Exception as exc:
+                        return f"Part {part_num} त्रुटि: {exc}"
+        return chunk[:240]
+
     def process_long_script_job(
         self,
         script_text: str,
         profile_key: str = "",
         resume_only_pending: bool = False,
         job_id: str = "",
+        on_progress=None,
     ) -> dict:
         text = str(script_text or "").strip()[:MAX_BRIDGE_SCRIPT_CHARS]
         if not text:
@@ -257,9 +279,11 @@ class RedxBridge:
         if not resume_only_pending or self.job_state.get("script_text") != text:
             jid = job_id or f"job_{int(time.time())}"
             done_set = set()
+            part_outputs = {}
         else:
             jid = str(self.job_state.get("job_id") or f"job_{int(time.time())}")
             done_set = set(int(x) for x in (self.job_state.get("completed_parts") or []))
+            part_outputs = dict(self.job_state.get("part_outputs") or {})
 
         self.job_state = {
             "job_id": jid,
@@ -267,6 +291,7 @@ class RedxBridge:
             "profile_key": default_prof,
             "total_parts": len(parts),
             "completed_parts": sorted(done_set),
+            "part_outputs": part_outputs,
             "explicit_names": explicit_names,
             "status": "running",
             "updated_at": int(time.time()),
@@ -281,19 +306,30 @@ class RedxBridge:
                     "total": len(parts),
                     "ok": True,
                     "skipped": True,
+                    "output": part_outputs.get(str(idx), ""),
                     "text": chunk,
                 })
                 continue
 
+            if callable(on_progress):
+                try:
+                    on_progress(idx, len(parts), f"Part {idx}/{len(parts)} बन रहा है...")
+                except Exception:
+                    pass
+
+            part_out = self._process_single_part(idx, len(parts), chunk, default_prof)
             done_set.add(idx)
+            part_outputs[str(idx)] = part_out[:1000]
             part_records.append({
                 "part": idx,
                 "total": len(parts),
                 "ok": True,
                 "skipped": False,
+                "output": part_out,
                 "text": chunk,
             })
             self.job_state["completed_parts"] = sorted(done_set)
+            self.job_state["part_outputs"] = part_outputs
             self._save_state()
 
         self.job_state["status"] = "completed" if len(done_set) == len(parts) and len(parts) > 0 else "partial"
@@ -317,7 +353,7 @@ class RedxBridge:
             "parts": part_records,
         }
 
-    def resume_last_job(self) -> dict:
+    def resume_last_job(self, on_progress=None) -> dict:
         prev_script = str(self.job_state.get("script_text") or "").strip()
         if not prev_script:
             return {"ok": False, "error": "रिज़्यूम करने के लिए कोई पिछला स्क्रिप्ट जॉब नहीं मिला", "parts": []}
@@ -326,6 +362,7 @@ class RedxBridge:
             profile_key=str(self.job_state.get("profile_key") or "main_lead"),
             resume_only_pending=True,
             job_id=str(self.job_state.get("job_id") or ""),
+            on_progress=on_progress,
         )
 
     def ask(self, text: str) -> str:

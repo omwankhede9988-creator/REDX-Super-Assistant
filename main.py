@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 import os
@@ -67,11 +68,13 @@ CHUNK_CHAR_LIMIT = 1400
 MAX_SINGLE_LINE_DP = 1600
 
 VOICE_MODES = {
-    "main_lead": "लीड वॉइस (स्मूथ)",
-    "hero_deep": "गंभीर पुरुष",
-    "friend_energetic": "तेज़ / फ़नी",
-    "girl_sweet": "कोमल भावुक",
-    "narrator_calm": "शांत नैरेटर",
+    "main_lead": "लीड वॉइस (स्मूथ | लॉक)",
+    "hero_deep": "गंभीर पुरुष (लॉक)",
+    "friend_energetic": "तेज़ / फ़नी (लॉक)",
+    "girl_sweet": "कोमल भावुक (लॉक)",
+    "elder_male": "बूढ़ा पुरुष (लॉक)",
+    "elder_female": "बूढ़ी महिला (लॉक)",
+    "narrator_calm": "शांत नैरेटर (लॉक)",
 }
 
 WARDROBE_MODES = {
@@ -83,7 +86,7 @@ WARDROBE_MODES = {
 }
 
 Window.clearcolor = (0.012, 0.013, 0.018, 1)
-Window.softinput_mode = "pan"
+Window.softinput_mode = "resize"
 
 
 def _safe_call(fn, *args, **kwargs):
@@ -1081,7 +1084,7 @@ else:
 
 
 class RedxSequentialBrain:
-    """सीक्वेंशियल चंकिंग (Part 1 -> Part N) — पूरा आउटपुट एक साथ क्रमवार।"""
+    """सीक्वेंशियल चंकिंग (Part 1 -> Part N) — बिना कटे, continuity_hash और GitHub क्यू के साथ।"""
 
     def __init__(self, cfg: dict):
         self.cfg = cfg or {}
@@ -1102,6 +1105,8 @@ class RedxSequentialBrain:
             "turn_count": 0,
             "current_part": 0,
             "total_parts": 0,
+            "continuity_hash": "",
+            "stitch_ready": False,
             "last_character": "",
             "voice_mode": "main_lead",
             "wardrobe_mode": "signature_core",
@@ -1115,6 +1120,8 @@ class RedxSequentialBrain:
                 "turn_count": 0,
                 "current_part": 0,
                 "total_parts": 0,
+                "continuity_hash": "",
+                "stitch_ready": False,
                 "last_character": "",
                 "voice_mode": self.state.get("voice_mode", "main_lead"),
                 "wardrobe_mode": self.state.get("wardrobe_mode", "signature_core"),
@@ -1136,10 +1143,23 @@ class RedxSequentialBrain:
             except Exception as e:
                 _log_crash("SAVE_SEQ_STATE", e)
 
+    def _detect_location_sfx(self, text: str) -> tuple:
+        low = (text or "").lower()
+        if any(k in low for k in ("स्कूल", "क्लास", "school")):
+            return "school", "footsteps_corridor"
+        if any(k in low for k in ("खेत", "गाँव", "गांव", "farm")):
+            return "farm", "footsteps_soil_leaves"
+        if any(k in low for k in ("बाज़ार", "बाजार", "market")):
+            return "market", "crowd_ambience_light"
+        if any(k in low for k in ("सड़क", "रोड", "घूमने", "street")):
+            return "street", "footsteps_asphalt"
+        return "room", "footsteps_room"
+
     def split_sequential_parts(self, raw_script: str, lines_per_part: int = 8, max_chars_per_part: int = 900) -> List[Dict]:
         lines = [ln.strip() for ln in str(raw_script or "").splitlines() if ln.strip()]
         if not lines:
             return []
+        script_hash = hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:12]
         parsed = []
         cur_char = ""
         for idx, ln in enumerate(lines):
@@ -1152,10 +1172,13 @@ class RedxSequentialBrain:
             else:
                 cur_char = ""
                 dialogue = ln
+            loc, sfx = self._detect_location_sfx(dialogue)
             parsed.append({
                 "index": idx,
                 "speaker": cur_char,
                 "speak_name": False,
+                "location": loc,
+                "sfx": sfx,
                 "dialogue": dialogue,
             })
 
@@ -1180,6 +1203,8 @@ class RedxSequentialBrain:
             parts.append({
                 "part_number": p_i + 1,
                 "total_parts": total,
+                "continuity_hash": script_hash,
+                "stitch_ready": True,
                 "start_index": chunk[0]["index"],
                 "end_index": chunk[-1]["index"],
                 "last_speaker": chunk[-1]["speaker"],
@@ -1226,13 +1251,18 @@ class RedxSequentialBrain:
                 return out
         return ""
 
-    def process_script(self, raw_script: str) -> dict:
+    def process_script(self, raw_script: str, ext_brain=None) -> dict:
         clean_p = _clip_safe_text(str(raw_script or "").strip(), MAX_INPUT_CHARS)
         parts = self.split_sequential_parts(raw_script, lines_per_part=8, max_chars_per_part=900)
         total_p = len(parts) if parts else 1
+        script_hash = parts[0]["continuity_hash"] if parts else hashlib.sha1(clean_p.encode("utf-8")).hexdigest()[:12]
         voice_mode = str(self.state.get("voice_mode") or "main_lead")
         wardrobe_mode = str(self.state.get("wardrobe_mode") or "signature_core")
         anim_mode = str(self.state.get("animation_mode") or "auto_timeline")
+
+        gh_msg = ""
+        if ext_brain is not None and hasattr(ext_brain, "dispatch_github_animation"):
+            gh_msg = _safe_call(ext_brain.dispatch_github_animation, clean_p, voice_mode) or ""
 
         api_reply = ""
         try:
@@ -1244,11 +1274,14 @@ class RedxSequentialBrain:
             voice_lbl = VOICE_MODES.get(voice_mode, VOICE_MODES["main_lead"])
             ward_lbl = WARDROBE_MODES.get(wardrobe_mode, WARDROBE_MODES["signature_core"])
             if parts:
-                blocks = [f"पूरा सीक्वेंशियल पैक ({total_p} पार्ट्स | वॉइस: {voice_lbl} | {ward_lbl})"]
+                blocks = [f"पूरा सीक्वेंशियल पैक ({total_p} पार्ट्स | hash={script_hash} | {voice_lbl} | {ward_lbl})"]
                 for p in parts:
                     sp_tag = f" | {p['last_speaker']}" if p["last_speaker"] else ""
+                    loc_sfx = f"{p['items'][0]['location']}/{p['items'][0]['sfx']}" if p["items"] else "room/footsteps_room"
                     joined_items = " / ".join(it["dialogue"] for it in p["items"][:4])
-                    blocks.append(f"Part {p['part_number']}/{p['total_parts']}{sp_tag}: {joined_items[:280]}")
+                    blocks.append(f"Part {p['part_number']}/{p['total_parts']}{sp_tag} [{loc_sfx}]: {joined_items[:280]}")
+                if gh_msg:
+                    blocks.append(f"GitHub: {gh_msg}")
                 api_reply = "\n\n".join(blocks)
             else:
                 api_reply = f"REDX ने दर्ज किया ({voice_lbl} | {ward_lbl}): {clean_p[:500]}"
@@ -1259,6 +1292,8 @@ class RedxSequentialBrain:
             self.state["turn_count"] = int(self.state.get("turn_count", 0) or 0) + 1
             self.state["current_part"] = total_p
             self.state["total_parts"] = total_p
+            self.state["continuity_hash"] = script_hash
+            self.state["stitch_ready"] = True
             if parts and parts[-1]["last_speaker"]:
                 self.state["last_character"] = parts[-1]["last_speaker"]
             hist = list(self.state.get("history") or [])
@@ -1271,6 +1306,8 @@ class RedxSequentialBrain:
             "reply": safe_reply,
             "current_part": total_p,
             "total_parts": total_p,
+            "continuity_hash": script_hash,
+            "stitch_ready": True,
         }
 
 
@@ -2170,7 +2207,7 @@ class RedxScreen(FloatLayout):
                         )
                         time.sleep(0.14)
 
-                    res = self.seq_brain.process_script(raw_text)
+                    res = self.seq_brain.process_script(raw_text, ext_brain=self.brain)
                     reply_txt = res.get("reply") or "REDX तैयार है।"
 
                     Clock.schedule_once(

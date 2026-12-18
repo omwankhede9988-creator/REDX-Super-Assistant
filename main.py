@@ -1260,12 +1260,10 @@ class MessageCard(RoundedCard):
         bd = (0.30, 0.56, 0.85, 0.55) if is_user else (0.85, 0.22, 0.30, 0.45)
         super().__init__(
             bg_color=bg, border_color=bd, radius=16,
-            orientation="vertical", size_hint_y=None, height=dp(44),
+            orientation="vertical", size_hint_x=1, size_hint_y=None, height=dp(44),
             padding=[dp(10), dp(8)], spacing=dp(6), **kwargs,
         )
         clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "REDX"
-        lines_est = max(1, sum(max(1, math.ceil(len(ln) / 30.0)) for ln in clean.split("\n")))
-        box_h = min(dp(MAX_CARD_HEIGHT_DP), max(dp(30), dp(22) * lines_est + dp(10)))
         use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
         lbl_kw = {
             "text": _to_mixed_markup(clean) if use_markup else clean,
@@ -1276,13 +1274,14 @@ class MessageCard(RoundedCard):
             "color": (0.82, 0.93, 1.0, 1) if is_user else (0.98, 0.96, 0.96, 1),
             "halign": "right" if is_user else "left",
             "valign": "top",
+            "size_hint_x": 1,
             "size_hint_y": None,
-            "height": box_h,
+            "height": dp(34),
         }
         if FONT_READY:
             lbl_kw["font_name"] = ENGLISH_FONT_NAME
         self.txt_lbl = CopyableBubbleLabel(**lbl_kw)
-        self.txt_lbl.bind(size=self._sync_lbl_width)
+        self.txt_lbl.bind(width=self._sync_lbl_width)
         self.txt_lbl.bind(texture_size=self._sync_lbl_height)
         self.add_widget(self.txt_lbl)
 
@@ -1313,8 +1312,9 @@ class MessageCard(RoundedCard):
 
         self._recompute_height()
 
-    def _sync_lbl_width(self, inst, s):
-        inst.text_size = (max(dp(40), float(s[0] or 0) - dp(4)), None)
+    def _sync_lbl_width(self, inst, w):
+        avail = max(dp(80), float(w or 0) - dp(4))
+        inst.text_size = (avail, None)
 
     def _sync_lbl_height(self, inst, ts):
         inst.height = min(dp(MAX_CARD_HEIGHT_DP), max(dp(30), float(ts[1] or 0) + dp(8)))
@@ -1350,19 +1350,22 @@ class SideChatRow(BoxLayout):
     def __init__(self, card, is_user=False, on_resize=None, **kwargs):
         super().__init__(
             orientation="horizontal",
+            size_hint_x=1,
             size_hint_y=None,
             height=max(dp(48), float(card.height or 0) + dp(8)),
             padding=[0, dp(3)],
+            spacing=dp(6),
             **kwargs,
         )
         self._on_resize = on_resize
-        card.size_hint_x = 0.88
+        card.size_hint_x = 0.84
+        pad_box = BoxLayout(size_hint_x=0.16)
         if is_user:
-            self.add_widget(BoxLayout(size_hint_x=0.12))
+            self.add_widget(pad_box)
             self.add_widget(card)
         else:
             self.add_widget(card)
-            self.add_widget(BoxLayout(size_hint_x=0.12))
+            self.add_widget(pad_box)
         card.bind(height=self._sync_card_height)
 
     def _sync_card_height(self, inst, val):
@@ -1459,7 +1462,7 @@ class RedxScreen(FloatLayout):
         if not self._busy and prompt:
             self._busy = True
             self._job_gen += 1
-            self._show_thinking(f"Part {cur_p}/{total_p} बैकग्राउंड में चल रहा है...")
+            self._show_thinking(f"आपका एनिमेशन बन रहा है (Part {cur_p}/{total_p})...")
             self._run_sequential_job(prompt, resume_mode=True)
 
     def _init_runtime_services(self):
@@ -1837,8 +1840,15 @@ class RedxScreen(FloatLayout):
         self.main_col.add_widget(top)
 
         self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(3))
-        self.feed = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(12), padding=[0, dp(6)])
+        self.feed = BoxLayout(
+            orientation="vertical",
+            size_hint_x=1,
+            size_hint_y=None,
+            spacing=dp(12),
+            padding=[0, dp(6)],
+        )
         self.feed.bind(minimum_height=self.feed.setter("height"))
+        self.scroll.bind(width=lambda sc, w: setattr(self.feed, "width", w))
         self.scroll.add_widget(self.feed)
         self.main_col.add_widget(self.scroll)
 

@@ -4,11 +4,10 @@ import os
 import re
 import shutil
 import ssl
-import subprocess
 import threading
 import time
 import traceback
-from typing import Dict, List, Tuple
+from typing import Dict, List
 from urllib import request as urllib_request
 
 from kivy.app import App
@@ -16,7 +15,7 @@ from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
+from kivy.graphics import Color, Ellipse, Line, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -62,7 +61,15 @@ except Exception:
 
 JOB_TIMEOUT_SEC = 86400.0
 MAX_RENDER_CHARS = 32000
-MAX_INPUT_CHARS = 16000
+MAX_INPUT_CHARS = 32000
+
+VOICE_MODES = {
+    "main_lead": "लीड वॉइस (स्मूथ)",
+    "hero_deep": "गंभीर पुरुष",
+    "friend_energetic": "तेज़ / फ़नी",
+    "girl_sweet": "कोमल भावुक",
+    "narrator_calm": "शांत नैरेटर",
+}
 
 Window.clearcolor = (0.015, 0.016, 0.022, 1)
 Window.softinput_mode = "pan"
@@ -693,7 +700,7 @@ def _save_file_to_android_gallery(src_path, media_kind="video"):
 
 
 class AndroidNotificationHelper:
-    CHANNEL_ID = "redx_live_alert_channel_v6"
+    CHANNEL_ID = "redx_strong_work_channel_v7"
     ONGOING_ID = 8080
     NOTIF_ID = 8081
 
@@ -712,27 +719,13 @@ class AndroidNotificationHelper:
             if int(BuildVersion.SDK_INT) >= 26:
                 NotificationChannel = autoclass("android.app.NotificationChannel")
                 NotificationManager = autoclass("android.app.NotificationManager")
-                AudioAttributes = autoclass("android.media.AudioAttributes")
-                RingtoneManager = autoclass("android.media.RingtoneManager")
-
-                channel = NotificationChannel(self.CHANNEL_ID, "REDX लाइव व अलर्ट", NotificationManager.IMPORTANCE_HIGH)
-                channel.setDescription("REDX सीक्वेंशियल पार्ट्स प्रोग्रेस और पूरा होने का अलर्ट")
-                channel.enableVibration(True)
-                try:
-                    channel.setVibrationPattern([0, 260, 120, 300, 120, 360])
-                except Exception:
-                    pass
-                try:
-                    sound_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                    attrs = (
-                        AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                    )
-                    channel.setSound(sound_uri, attrs)
-                except Exception:
-                    pass
+                channel = NotificationChannel(
+                    self.CHANNEL_ID,
+                    "REDX एनिमेशन व प्रोग्रेस",
+                    NotificationManager.IMPORTANCE_LOW,
+                )
+                channel.setDescription("एनिमेशन/पार्ट्स पूरे होने तक नोटिफिकेशन बना रहता है")
+                channel.enableVibration(False)
                 nm.createNotificationChannel(channel)
             self._channel_ready = True
         except Exception:
@@ -783,15 +776,15 @@ class AndroidNotificationHelper:
             if vib is not None:
                 if int(BuildVersion.SDK_INT) >= 26:
                     VibrationEffect = autoclass("android.os.VibrationEffect")
-                    vib.vibrate(VibrationEffect.createWaveform([0, 260, 120, 300, 120, 360], -1))
+                    vib.vibrate(VibrationEffect.createWaveform([0, 220, 100, 260], -1))
                 else:
-                    vib.vibrate([0, 260, 120, 300, 120, 360], -1)
+                    vib.vibrate([0, 220, 100, 260], -1)
         except Exception:
             pass
 
         try:
             RingtoneManager = autoclass("android.media.RingtoneManager")
-            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) or RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             if uri is not None:
                 rt = RingtoneManager.getRingtone(act.getApplicationContext(), uri)
                 if rt is not None:
@@ -799,7 +792,7 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-    def show_ongoing_work(self, title="REDX", body="पार्ट्स क्रमवार चल रहे हैं..."):
+    def show_ongoing_work(self, title="REDX", body="एनिमेशन/पार्ट्स चल रहे हैं..."):
         act = self._get_activity()
         if not act:
             return
@@ -816,10 +809,12 @@ class AndroidNotificationHelper:
             builder = Notification.Builder(act, self.CHANNEL_ID) if int(BuildVersion.SDK_INT) >= 26 else Notification.Builder(act)
             builder.setSmallIcon(icon_id)
             builder.setContentTitle(_ui_safe_text(title) or "REDX")
-            builder.setContentText(_ui_safe_text(body) or "पार्ट्स क्रमवार चल रहे हैं...")
+            builder.setContentText(_ui_safe_text(body) or "एनिमेशन/पार्ट्स चल रहे हैं...")
             builder.setContentIntent(pi)
             builder.setOngoing(True)
             builder.setAutoCancel(False)
+            if hasattr(builder, "setOnlyAlertOnce"):
+                builder.setOnlyAlertOnce(True)
             notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
             nm.notify(self.ONGOING_ID, notif)
         except Exception:
@@ -989,7 +984,7 @@ else:
 
 
 class RedxSequentialBrain:
-    """सीक्वेंशियल चंकिंग (Part 1 -> Part N), नाम-डायलॉग अलगाव, और सेल्फ़-फ़ॉलबैक ब्रेन।"""
+    """सीक्वेंशियल चंकिंग (Part 1 -> Part N) — बिना साफ़ नाम के कोई नाम नहीं।"""
 
     def __init__(self, cfg: dict):
         self.cfg = cfg or {}
@@ -1010,10 +1005,24 @@ class RedxSequentialBrain:
             "turn_count": 0,
             "current_part": 0,
             "total_parts": 0,
-            "last_character": "REDX",
-            "last_dialogue_end": "",
+            "last_character": "",
+            "voice_mode": "main_lead",
+            "animation_mode": "auto_timeline",
             "history": [],
         }
+
+    def reset_state(self):
+        with self._lock:
+            self.state = {
+                "turn_count": 0,
+                "current_part": 0,
+                "total_parts": 0,
+                "last_character": "",
+                "voice_mode": self.state.get("voice_mode", "main_lead"),
+                "animation_mode": self.state.get("animation_mode", "auto_timeline"),
+                "history": [],
+            }
+        self.save_state()
 
     def save_state(self):
         with self._lock:
@@ -1033,13 +1042,16 @@ class RedxSequentialBrain:
         if not lines:
             return []
         parsed = []
-        cur_char = str(self.state.get("last_character") or "REDX")
+        cur_char = ""
         for idx, ln in enumerate(lines):
             m = re.match(r"^([^:\-–—]{1,24})\s*[:\-–—]\s*(.+)$", ln)
             if m and len(m.group(1).strip().split()) <= 3:
-                cur_char = m.group(1).strip()
+                cand = m.group(1).strip()
+                if cand.lower() not in ("सीन", "scene", "पार्ट", "part", "संवाद", "dialogue"):
+                    cur_char = cand
                 dialogue = m.group(2).strip()
             else:
+                cur_char = ""
                 dialogue = ln
             parsed.append({
                 "index": idx,
@@ -1063,7 +1075,7 @@ class RedxSequentialBrain:
             })
         return parts
 
-    def _call_gemini(self, prompt: str) -> str:
+    def _call_gemini(self, prompt: str, voice_mode: str, anim_mode: str) -> str:
         api_key = str(self.cfg.get("api_key") or "").strip()
         if not api_key:
             return ""
@@ -1080,10 +1092,11 @@ class RedxSequentialBrain:
                 contents.append({"role": h["role"], "parts": [{"text": h["text"]}]})
         contents.append({"role": "user", "parts": [{"text": prompt}]})
 
+        voice_lbl = VOICE_MODES.get(voice_mode, VOICE_MODES["main_lead"])
         sys_txt = (
-            "तुम REDX के मुख्य सीक्वेंशियल ब्रेन और डायरेक्टर हो। "
-            "स्क्रिप्ट में 'किरदार: डायलॉग' होने पर नाम को स्पीकर/लुक के लिए अलग रखो और वॉइस में नाम अपने-आप मत बोलो। "
-            "स्क्रिप्ट को बिना टूटे क्रमवार हिस्सों (Part 1, Part 2...) में आगे बढ़ाओ, कमी खुद सुधारो, और स्पष्ट व प्रभावी हिंदी में उत्तर दो।"
+            f"तुम REDX के सीक्वेंशियल ब्रेन, एनिमेशन डायरेक्टर ({anim_mode}) और वॉइस गाइड ({voice_lbl}) हो। "
+            "स्क्रिप्ट में नाम न हो या छूट जाए तो अपने-आप कोई नाम मत लो; केवल साफ़ नाम आने पर ही लो। "
+            "स्क्रिप्ट को क्रमवार हिस्सों (Part 1, Part 2...) में आगे बढ़ाओ और स्पष्ट हिंदी में उत्तर दो।"
         )
         payload = {
             "systemInstruction": {"parts": [{"text": sys_txt}]},
@@ -1103,25 +1116,28 @@ class RedxSequentialBrain:
         clean_p = " ".join(str(raw_script or "").split()).strip()[:MAX_INPUT_CHARS]
         parts = self.split_sequential_parts(raw_script, lines_per_part=8)
         total_p = len(parts) if parts else 1
+        voice_mode = str(self.state.get("voice_mode") or "main_lead")
+        anim_mode = str(self.state.get("animation_mode") or "auto_timeline")
 
         api_reply = ""
         try:
-            api_reply = self._call_gemini(clean_p)
+            api_reply = self._call_gemini(clean_p, voice_mode, anim_mode)
         except Exception as e:
             _log_crash("SEQ_BRAIN_GEMINI", e)
 
         if not api_reply:
+            voice_lbl = VOICE_MODES.get(voice_mode, VOICE_MODES["main_lead"])
             if parts:
-                summary_lines = [
-                    f"Part {p['part_number']}/{p['total_parts']} (किरदार: {p['last_speaker']} | अंतिम लाइन: {p['last_dialogue'][:60]})"
-                    for p in parts[:6]
-                ]
+                summary_lines = []
+                for p in parts[:6]:
+                    sp_tag = f" | {p['last_speaker']}" if p["last_speaker"] else ""
+                    summary_lines.append(f"Part {p['part_number']}/{p['total_parts']}{sp_tag} | {p['last_dialogue'][:70]}")
                 api_reply = (
-                    f"स्क्रिप्ट {total_p} क्रमवार हिस्सों में तैयार है (किरदार नाम लेबल में अलग रखा गया है):\n"
+                    f"एनिमेशन/पार्ट्स तैयार ({total_p} पार्ट्स | वॉइस: {voice_lbl}):\n"
                     + "\n".join(summary_lines)
                 )
             else:
-                api_reply = f"REDX ब्रेन ने स्क्रिप्ट/कमांड दर्ज कर ली है: {clean_p[:240]}"
+                api_reply = f"REDX ने दर्ज किया ({voice_lbl}): {clean_p[:240]}"
 
         safe_reply = _ui_safe_text(api_reply) or "REDX तैयार है।"
 
@@ -1129,9 +1145,8 @@ class RedxSequentialBrain:
             self.state["turn_count"] = int(self.state.get("turn_count", 0) or 0) + 1
             self.state["current_part"] = total_p
             self.state["total_parts"] = total_p
-            if parts:
+            if parts and parts[-1]["last_speaker"]:
                 self.state["last_character"] = parts[-1]["last_speaker"]
-                self.state["last_dialogue_end"] = parts[-1]["last_dialogue"]
             hist = list(self.state.get("history") or [])
             hist.append({"role": "user", "text": clean_p[:1200]})
             hist.append({"role": "model", "text": safe_reply[:2500]})
@@ -1311,8 +1326,16 @@ class RedxScreen(FloatLayout):
 
         self._sessions_file = os.path.join(_app_dir(), "redx_sessions.json")
         self._backup_file = os.path.join(_app_dir(), "redx_full_backup.json")
-        self._sessions = self._load_sessions()
+        self._alive_marker = os.path.join(_app_dir(), "redx_session_alive.flag")
 
+        # यदि पिछली बार रिसेंट ऐप्स/बैकग्राउंड से साफ़ किया गया था तो सेशन फ्रेश रखें
+        if not fresh_start and not os.path.exists(self._alive_marker):
+            self._sessions = self._default_sessions()
+            self._save_sessions()
+        else:
+            self._sessions = self._load_sessions()
+
+        self._touch_alive_marker()
         self._build()
         self._bind_system()
 
@@ -1324,6 +1347,35 @@ class RedxScreen(FloatLayout):
 
         Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.12)
         Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.35)
+
+    def _default_sessions(self):
+        return [{
+            "id": f"chat_{int(time.time())}",
+            "title": "नई चैट",
+            "lines": [],
+            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
+        }]
+
+    def _touch_alive_marker(self):
+        try:
+            with open(self._alive_marker, "w", encoding="utf-8") as f:
+                f.write(str(int(time.time())))
+        except Exception:
+            pass
+
+    def clear_alive_marker_and_sessions(self):
+        try:
+            if os.path.exists(self._alive_marker):
+                os.remove(self._alive_marker)
+        except Exception:
+            pass
+        try:
+            if os.path.exists(self._sessions_file):
+                os.remove(self._sessions_file)
+        except Exception:
+            pass
+        if self.seq_brain:
+            self.seq_brain.reset_state()
 
     def _init_runtime_services(self):
         try:
@@ -1405,15 +1457,11 @@ class RedxScreen(FloatLayout):
                         return valid
         except Exception as e:
             _log_crash("LOAD_SESSIONS", e)
-        return [{
-            "id": f"chat_{int(time.time())}",
-            "title": "नई चैट",
-            "lines": [],
-            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
-        }]
+        return self._default_sessions()
 
     def _save_sessions(self):
         try:
+            self._touch_alive_marker()
             trimmed = []
             for s in self._sessions[:12]:
                 trimmed.append({
@@ -1480,7 +1528,7 @@ class RedxScreen(FloatLayout):
         self._active_session_id = new_id
         self._sessions.insert(0, {
             "id": new_id, "title": "नई चैट", "lines": [],
-            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
+            "messages": [{"text": "नई चैट तैयार है।", "is_user": False}],
         })
         self._sessions = self._sessions[:12]
         self._save_sessions()
@@ -1489,10 +1537,7 @@ class RedxScreen(FloatLayout):
     def _delete_session(self, target_id):
         remaining = [s for s in self._sessions if s.get("id") != target_id]
         if not remaining:
-            remaining = [{
-                "id": f"chat_{int(time.time() * 1000)}", "title": "नई चैट", "lines": [],
-                "messages": [{"text": "REDX तैयार है।", "is_user": False}],
-            }]
+            remaining = self._default_sessions()
         self._sessions = remaining[:12]
         self._save_sessions()
         if self._active_session_id == target_id:
@@ -1539,13 +1584,18 @@ class RedxScreen(FloatLayout):
 
     def _open_history_drawer(self, btn=None):
         box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
-        new_b = PillButton(text="+ नई चैट", height=38, bg=(0.55, 0.11, 0.17, 1), border=(1.0, 0.30, 0.38, 0.75), font_size=12, radius=16)
+        new_b = PillButton(text="+ नई चैट (साफ़)", height=38, bg=(0.55, 0.11, 0.17, 1), border=(1.0, 0.30, 0.38, 0.75), font_size=12, radius=16)
+
+        voice_row = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(6))
+        cur_vm = self.seq_brain.state.get("voice_mode", "main_lead")
+        vm_lbl = make_label(text=f"वॉइस: {VOICE_MODES.get(cur_vm, 'लीड वॉइस')}", font_size=11, bold=True, color=(0.85, 0.92, 1.0, 1))
+        vm_btn = PillButton(text="बदलें", width=66, height=32, bg=(0.14, 0.20, 0.32, 1), border=(0.40, 0.65, 0.95, 0.65), font_size=11, radius=14)
+        voice_row.add_widget(vm_lbl)
+        voice_row.add_widget(vm_btn)
 
         io_row = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(8))
         bak_b = PillButton(text="JSON Backup", height=34, bg=(0.12, 0.20, 0.32, 1), border=(0.40, 0.65, 0.95, 0.65), font_size=11, radius=14)
-        bak_b.bind(on_release=lambda b: (self._export_json_backup(silent=False), _safe_call(pop.dismiss)))
         res_b = PillButton(text="JSON Restore", height=34, bg=(0.14, 0.24, 0.18, 1), border=(0.35, 0.80, 0.50, 0.65), font_size=11, radius=14)
-        res_b.bind(on_release=lambda b: (self._restore_json_backup(), _safe_call(pop.dismiss)))
         io_row.add_widget(bak_b)
         io_row.add_widget(res_b)
 
@@ -1553,7 +1603,19 @@ class RedxScreen(FloatLayout):
         list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
         list_box.bind(minimum_height=list_box.setter("height"))
 
-        pop = Popup(title="REDX | सेव स्टेट व बैकअप", content=box, size_hint=(0.90, 0.78), background_color=(0.05, 0.06, 0.09, 1))
+        pop = Popup(title="REDX | चैट, वॉइस व बैकअप", content=box, size_hint=(0.90, 0.80), background_color=(0.05, 0.06, 0.09, 1))
+
+        def _cycle_voice(b):
+            keys = list(VOICE_MODES.keys())
+            cur_k = self.seq_brain.state.get("voice_mode", "main_lead")
+            nxt_k = keys[(keys.index(cur_k) + 1) % len(keys)] if cur_k in keys else "main_lead"
+            self.seq_brain.state["voice_mode"] = nxt_k
+            self.seq_brain.save_state()
+            _apply_mixed_label_text(vm_lbl, f"वॉइस: {VOICE_MODES.get(nxt_k, nxt_k)}")
+
+        vm_btn.bind(on_release=_cycle_voice)
+        bak_b.bind(on_release=lambda b: (self._export_json_backup(silent=False), _safe_call(pop.dismiss)))
+        res_b.bind(on_release=lambda b: (self._restore_json_backup(), _safe_call(pop.dismiss)))
 
         def _refresh_list():
             list_box.clear_widgets()
@@ -1578,21 +1640,12 @@ class RedxScreen(FloatLayout):
                 top_row.add_widget(item_b)
                 top_row.add_widget(del_b)
                 row_wrap.add_widget(top_row)
-
-                saved_lines = list(s.get("lines") or [])[-3:]
-                for ln in saved_lines:
-                    ln_btn = PillButton(
-                        text=f"-> {ln}", height=30,
-                        bg=(0.08, 0.09, 0.13, 1), border=(0.28, 0.34, 0.46, 0.45), font_size=11, radius=12,
-                    )
-                    ln_btn.bind(on_release=lambda b, target_id=sid, line_txt=ln: (self._load_session_into_feed(target_id, focus_line=line_txt), _safe_call(pop.dismiss)))
-                    row_wrap.add_widget(ln_btn)
-
-                row_wrap.height = dp(36) + (dp(34) * len(saved_lines))
+                row_wrap.height = dp(38)
                 list_box.add_widget(row_wrap)
 
         new_b.bind(on_release=lambda b: (self._start_new_chat(), _safe_call(pop.dismiss)))
         box.add_widget(new_b)
+        box.add_widget(voice_row)
         box.add_widget(io_row)
         _refresh_list()
         list_scroll.add_widget(list_box)
@@ -1954,6 +2007,7 @@ class RedxMainApp(App):
 
     def on_start(self):
         if self._screen:
+            _safe_call(self._screen._touch_alive_marker)
             _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
             _safe_call(self._screen.bridge.set_app_foreground, True)
             Clock.schedule_once(self._screen._scroll_end, 0.12)
@@ -1961,6 +2015,7 @@ class RedxMainApp(App):
 
     def on_resume(self):
         if self._screen:
+            _safe_call(self._screen._touch_alive_marker)
             _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
             _safe_call(self._screen.bridge.set_app_foreground, True)
             Clock.schedule_once(self._screen._consume_notification_entry(), 0.15)
@@ -1982,6 +2037,14 @@ class RedxMainApp(App):
             _safe_call(self._screen.bridge.set_app_foreground, False)
             _safe_call(self._screen._save_sessions)
             _safe_call(self._screen.bridge.save_notes)
+            if not getattr(self._screen, "_busy", False):
+                _safe_call(self._screen.notif.clear_ongoing_work)
+            # यदि ऐप को रिसेंट ऐप्स से हटाया गया है और काम चल नहीं रहा, तो अगली फ्रेश स्टार्ट के लिए मार्कर हटाएँ
+            try:
+                if not getattr(self._screen, "_busy", False) and os.path.exists(self._screen._alive_marker):
+                    os.remove(self._screen._alive_marker)
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":

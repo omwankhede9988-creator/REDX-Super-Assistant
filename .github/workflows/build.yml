@@ -4,6 +4,11 @@ on:
   push:
     branches: ["main", "master"]
   workflow_dispatch:
+    inputs:
+      part_minutes:
+        description: "Target part duration in minutes"
+        required: false
+        default: "3"
 
 jobs:
   build:
@@ -15,6 +20,7 @@ jobs:
       REDX_SEQUENTIAL_PARTS: "1"
       REDX_PART_MINUTES: "3"
       REDX_PERSISTENT_STATE: "1"
+      REDX_VOICE_IDENTITY_LOCK: "1"
 
     steps:
       - name: Checkout repository
@@ -66,7 +72,7 @@ jobs:
           set -e
           python -m pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
 
-      - name: Prepare REDX creator asset pack
+      - name: Prepare REDX creator asset pack & job manifest
         run: |
           set -e
           mkdir -p redx_assets_pack/sfx redx_assets_pack/scenes redx_state
@@ -75,7 +81,22 @@ jobs:
               unzip -o "$z" -d redx_assets_pack/
             done
           fi
-          ls -lh redx_assets_pack || true
+          python - << 'PY'
+import json, os, time
+manifest_path = "redx_state/github_build_manifest.json"
+data = {
+    "pipeline": "REDX_GITHUB_HEAVY_WORKER",
+    "sequential_parts": True,
+    "stitch_without_cut": True,
+    "voice_identity_lock": True,
+    "location_outfits": True,
+    "updated_at": int(time.time()),
+}
+with open(manifest_path, "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False, indent=2)
+print("Manifest written:", manifest_path)
+PY
+          ls -lh redx_assets_pack redx_state || true
 
       - name: Download and prepare Hindi + English + Digits fonts
         run: |
@@ -165,11 +186,15 @@ jobs:
             echo "WARNING: secrets.GEMINI_API_KEY is empty!"
             : > assets/gemini_key.txt
           fi
-          cat << 'EOF' > assets/redx_runtime.json
+          PART_MIN="${{ inputs.part_minutes || env.REDX_PART_MINUTES }}"
+          cat << EOF > assets/redx_runtime.json
           {
             "sequential_parts": true,
-            "part_duration_target_min": 3,
+            "part_duration_target_min": ${PART_MIN},
             "persistent_state": true,
+            "voice_identity_lock": true,
+            "location_outfits": true,
+            "stitch_without_cut": true,
             "speak_character_name_by_default": false
           }
           EOF
@@ -218,3 +243,4 @@ jobs:
         with:
           name: REDX-Studio-APK
           path: bin/*.apk
+          if-no-files-found: error

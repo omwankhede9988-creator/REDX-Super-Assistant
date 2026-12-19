@@ -78,8 +78,21 @@ MAX_INPUT_CHARS = 64000
 CHUNK_CHAR_LIMIT = 1400
 MAX_SINGLE_LINE_DP = 1600
 
+GITHUB_REPO_SLUG = "omwankhede9988-creator/REDX-Super-Assistant"
+GITHUB_RELEASE_TAG = "redx-latest"
+GITHUB_VIDEO_ASSET = "redx_final.mp4"
+
 DARK_BG = (0.016, 0.019, 0.028, 1.0)
 SURFACE_BG = (0.032, 0.037, 0.052, 1.0)
+
+TEXT_FIXES: Dict[str, str] = {
+    "दलि के अंदर": "दिल के अंदर",
+    "साँसे ज़दि": "साँसें ज़िंदा",
+    "दन थक जाता": "दिन थक जाता",
+    "जस इंसान": "जिस इंसान",
+    "बना लय था": "बना लिया था",
+    "बल तो": "बिल तो",
+}
 
 VOICE_MODES = {
     "main_lead": "लीड वॉइस (स्मूथ | लॉक)",
@@ -655,6 +668,10 @@ class RedxBackgroundKeeper:
 
 def _normalize_hindi_text(text: str) -> str:
     t = str(text or "")
+    t = re.sub(r"\[[^\]]*NATURAL_AI[^\]]*\]", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\([^\)]*NATURAL_AI[^\)]*\)", "", t, flags=re.IGNORECASE)
+    for bad, good in TEXT_FIXES.items():
+        t = t.replace(bad, good)
     t = t.replace("लिपसिंक", "लिप-सिंक")
     return re.sub(r"\n{3,}", "\n\n", t)
 
@@ -788,7 +805,6 @@ if ENGLISH_FONT:
     except Exception:
         ENGLISH_FONT_NAME = "Roboto"
 
-# हिंदी-फ़र्स्ट लॉक: Devanagari/mixed में मात्रा टूटने से बचाने के लिए RedxHindi को प्राथमिकता दें
 PRIMARY_FONT_NAME = HINDI_FONT_NAME if HINDI_FONT_NAME != "Roboto" else ENGLISH_FONT_NAME
 
 
@@ -998,7 +1014,7 @@ class AndroidNotificationHelper:
                 channel = NotificationChannel(
                     self.CHANNEL_ID,
                     "REDX एनिमेशन व प्रोग्रेस",
-                    NotificationManager.IMPORTANCE_DEFAULT,
+                    NotificationManager.IMPORTANCE_HIGH,
                 )
                 channel.setDescription("एनिमेशन/पार्ट्स पूरे होने तक नोटिफिकेशन बना रहता है")
                 nm.createNotificationChannel(channel)
@@ -1051,9 +1067,9 @@ class AndroidNotificationHelper:
             if vib is not None:
                 if int(BuildVersion.SDK_INT) >= 26:
                     VibrationEffect = autoclass("android.os.VibrationEffect")
-                    vib.vibrate(VibrationEffect.createWaveform([0, 180, 90, 220], -1))
+                    vib.vibrate(VibrationEffect.createWaveform([0, 260, 110, 320], -1))
                 else:
-                    vib.vibrate([0, 180, 90, 220], -1)
+                    vib.vibrate([0, 260, 110, 320], -1)
         except Exception:
             pass
 
@@ -1067,7 +1083,7 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-    def show_ongoing_work(self, title="REDX", body="आपका एनिमेशन/पार्ट्स बन रहा है..."):
+    def show_ongoing_work(self, title="REDX", body="आपका एनिमेशन/पार्ट्स बन रहा है...", percent: int = -1):
         act = self._get_activity()
         if not act:
             return
@@ -1088,6 +1104,8 @@ class AndroidNotificationHelper:
             builder.setContentIntent(pi)
             builder.setOngoing(True)
             builder.setAutoCancel(False)
+            if 0 <= int(percent) <= 100 and hasattr(builder, "setProgress"):
+                builder.setProgress(100, int(percent), False)
             if hasattr(builder, "setOnlyAlertOnce"):
                 builder.setOnlyAlertOnce(True)
             notif = builder.build() if hasattr(builder, "build") else builder.getNotification()
@@ -1343,7 +1361,8 @@ class RedxSequentialBrain:
         return "room", "room_core", "footsteps_room"
 
     def split_sequential_parts(self, raw_script: str, lines_per_part: int = 8, max_chars_per_part: int = 900) -> List[Dict]:
-        lines = [ln.strip() for ln in str(raw_script or "").splitlines() if ln.strip()]
+        cleaned_script = _normalize_hindi_text(raw_script)
+        lines = [ln.strip() for ln in cleaned_script.splitlines() if ln.strip()]
         if not lines:
             return []
         voice_mode = str(self.state.get("voice_mode") or "main_lead")
@@ -1523,8 +1542,8 @@ class RedxSequentialBrain:
         return ""
 
     def process_script(self, raw_script: str, ext_brain=None) -> dict:
-        clean_p = _clip_safe_text(str(raw_script or "").strip(), MAX_INPUT_CHARS)
-        parts = self.split_sequential_parts(raw_script, lines_per_part=8, max_chars_per_part=900)
+        clean_p = _clip_safe_text(_normalize_hindi_text(str(raw_script or "").strip()), MAX_INPUT_CHARS)
+        parts = self.split_sequential_parts(clean_p, lines_per_part=8, max_chars_per_part=900)
         total_p = len(parts) if parts else 1
         script_hash = parts[0]["continuity_hash"] if parts else hashlib.sha1(clean_p.encode("utf-8")).hexdigest()[:12]
         voice_mode = str(self.state.get("voice_mode") or "main_lead")
@@ -1703,7 +1722,7 @@ class OpenChatLine(BoxLayout):
             def _do_dl(btn):
                 try:
                     saved = on_download(clean, output_path)
-                    btn.set_label("Saved" if saved else "डाउनलोड / सेव करें")
+                    btn.set_label("Saved (100%)" if saved else "डाउनलोड / सेव करें")
                 except Exception:
                     pass
 
@@ -1754,16 +1773,39 @@ class OpenChatLine(BoxLayout):
 
 
 class ThinkingRow(BoxLayout):
-    def __init__(self, work_label="REDX पार्ट्स चला रहा है...", **kwargs):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(46), padding=[dp(12), dp(6)], spacing=dp(8), **kwargs)
+    def __init__(self, work_label="REDX पार्ट्स चला रहा है... 1%", **kwargs):
+        super().__init__(orientation="vertical", size_hint_y=None, height=dp(62), padding=[dp(12), dp(6)], spacing=dp(6), **kwargs)
+        top_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(36), spacing=dp(8))
         self.dots = FloatingDots()
-        self.add_widget(self.dots)
-        self.lbl = make_label(text=work_label, font_size=13, bold=True, color=(1.0, 0.72, 0.76, 1), size_hint_y=None, height=dp(36))
-        self.add_widget(self.lbl)
-        self.add_widget(BoxLayout())
+        top_row.add_widget(self.dots)
+        self.lbl = make_label(text=work_label, font_size=13, bold=True, color=(1.0, 0.72, 0.76, 1), size_hint_y=None, height=dp(34))
+        top_row.add_widget(self.lbl)
+        self.add_widget(top_row)
 
-    def set_progress(self, txt):
+        self._pct = 1
+        with self.canvas.before:
+            Color(0.16, 0.18, 0.24, 1.0)
+            self._bar_bg = RoundedRectangle(pos=(self.x + dp(12), self.y + dp(4)), size=(dp(200), dp(7)), radius=[dp(3.5)])
+            Color(0.98, 0.24, 0.35, 1.0)
+            self._bar_fg = RoundedRectangle(pos=(self.x + dp(12), self.y + dp(4)), size=(dp(8), dp(7)), radius=[dp(3.5)])
+        self.bind(pos=self._sync_bar, size=self._sync_bar)
+
+    def _sync_bar(self, *args):
+        try:
+            w = max(dp(40), self.width - dp(24))
+            self._bar_bg.pos = (self.x + dp(12), self.y + dp(4))
+            self._bar_bg.size = (w, dp(7))
+            pct = max(1, min(100, int(self._pct)))
+            self._bar_fg.pos = (self.x + dp(12), self.y + dp(4))
+            self._bar_fg.size = (max(dp(8), w * (pct / 100.0)), dp(7))
+        except Exception:
+            pass
+
+    def set_progress(self, txt, percent: int = -1):
         _apply_mixed_label_text(self.lbl, txt)
+        if 0 <= int(percent) <= 100:
+            self._pct = int(percent)
+            self._sync_bar()
 
     def cleanup(self):
         _safe_call(self.dots.stop_spin)
@@ -1864,11 +1906,12 @@ class RedxScreen(FloatLayout):
             return
         total_p = max(1, int(job.get("total_parts") or 1))
         cur_p = min(total_p, max(1, int(job.get("current_part") or 1)))
+        pct = max(1, min(99, int(job.get("percent") or ((cur_p * 100) // total_p))))
         prompt = str(job.get("prompt") or "").strip()
         if not self._busy and prompt:
             self._busy = True
             self._job_gen += 1
-            self._show_thinking(f"आपका एनिमेशन बन रहा है (Part {cur_p}/{total_p})...")
+            self._show_thinking(f"आपका एनिमेशन बन रहा है (Part {cur_p}/{total_p})... {pct}%", percent=pct)
             self._run_sequential_job(prompt, resume_mode=True)
 
     def _init_runtime_services(self):
@@ -1893,6 +1936,7 @@ class RedxScreen(FloatLayout):
                     self.bridge = RedxBridge(
                         brain=self.brain,
                         memory_path=os.path.join(_app_dir(), "redx_bridge_state.json"),
+                        repo_slug=GITHUB_REPO_SLUG,
                     )
                 except TypeError:
                     self.bridge = RedxBridge()
@@ -2248,12 +2292,13 @@ class RedxScreen(FloatLayout):
         except Exception:
             pass
 
-    def _show_thinking(self, work_label="आपका एनिमेशन/पार्ट्स बन रहा है..."):
+    def _show_thinking(self, work_label="आपका एनिमेशन/पार्ट्स बन रहा है... 1%", percent: int = 1):
         self._hide_thinking()
         row = ThinkingRow(work_label=work_label)
+        row.set_progress(work_label, percent=percent)
         self._thinking_row = row
         self.feed.add_widget(row)
-        _safe_call(self.notif.show_ongoing_work, "REDX", work_label)
+        _safe_call(self.notif.show_ongoing_work, "REDX", work_label, percent)
         self._schedule_feed_layout(scroll_to_end=not self._user_scrolling)
 
     def _hide_thinking(self):
@@ -2488,18 +2533,20 @@ class RedxScreen(FloatLayout):
             total_p = max(1, len(parts))
             job = _load_active_job_state()
             start_part = min(total_p, max(1, int(job.get("current_part") or 1))) if resume_mode else 1
+            start_pct = max(1, min(95, int(job.get("percent") or 1))) if resume_mode else 1
 
-            initial_lbl = f"आपका एनिमेशन बन रहा है (Part {start_part}/{total_p})..."
+            initial_lbl = f"आपका एनिमेशन बन रहा है (Part {start_part}/{total_p})... {start_pct}%"
             if not resume_mode:
-                self._show_thinking(initial_lbl)
+                self._show_thinking(initial_lbl, percent=start_pct)
             else:
-                _safe_call(self.notif.show_ongoing_work, "REDX", initial_lbl)
+                _safe_call(self.notif.show_ongoing_work, "REDX", initial_lbl, start_pct)
 
             _save_active_job_state({
                 "status": "running",
                 "started_at": int(time.time()),
                 "current_part": start_part,
                 "total_parts": total_p,
+                "percent": start_pct,
                 "prompt": raw_text[:4000],
             })
 
@@ -2514,18 +2561,20 @@ class RedxScreen(FloatLayout):
                     for p_num in range(start_part, total_p + 1):
                         if gen != self._job_gen:
                             return
-                        p_msg = f"आपका एनिमेशन बन रहा है (Part {p_num}/{total_p})..."
+                        pct = max(1, min(80, int((p_num / total_p) * 80)))
+                        p_msg = f"आपका एनिमेशन बन रहा है (Part {p_num}/{total_p})... {pct}%"
                         _save_active_job_state({
                             "status": "running",
                             "started_at": int(time.time()),
                             "current_part": p_num,
                             "total_parts": total_p,
+                            "percent": pct,
                             "prompt": raw_text[:4000],
                         })
                         Clock.schedule_once(
-                            lambda dt, m=p_msg, g=gen: (
-                                self._thinking_row.set_progress(m) if (self._job_gen == g and self._thinking_row) else None,
-                                self.notif.show_ongoing_work("REDX", m),
+                            lambda dt, m=p_msg, pr=pct, g=gen: (
+                                self._thinking_row.set_progress(m, percent=pr) if (self._job_gen == g and self._thinking_row) else None,
+                                self.notif.show_ongoing_work("REDX", m, pr),
                             ),
                             0,
                         )
@@ -2534,12 +2583,33 @@ class RedxScreen(FloatLayout):
                     res = self.seq_brain.process_script(raw_text, ext_brain=self.brain)
                     reply_txt = res.get("reply") or "REDX तैयार है।"
                     video_p = res.get("video_path") or ""
+
+                    if not _valid_file(video_p) and hasattr(self.bridge, "download_latest_release_video"):
+                        def _on_dl_prog(dl_pct, dl_msg):
+                            mapped = max(81, min(99, 80 + int(dl_pct * 0.19)))
+                            Clock.schedule_once(
+                                lambda dt, m=f"{dl_msg} ({mapped}%)", pr=mapped, g=gen: (
+                                    self._thinking_row.set_progress(m, percent=pr) if (self._job_gen == g and self._thinking_row) else None,
+                                    self.notif.show_ongoing_work("REDX", m, pr),
+                                ),
+                                0,
+                            )
+
+                        dl_path = _safe_call(
+                            self.bridge.download_latest_release_video,
+                            tag=GITHUB_RELEASE_TAG,
+                            asset_name=GITHUB_VIDEO_ASSET,
+                            on_progress=_on_dl_prog,
+                        )
+                        if _valid_file(dl_path):
+                            video_p = dl_path
+
                     if _valid_file(video_p):
                         _safe_call(setattr, self.bridge, "last_output_path", video_p)
                         _safe_call(setattr, self.bridge, "output_media_path", video_p)
 
                     Clock.schedule_once(
-                        lambda dt, r=reply_txt, g=gen: self._finish_job(r, g),
+                        lambda dt, r=reply_txt, vp=video_p, g=gen: self._finish_job(r, g, forced_video=vp),
                         0,
                     )
                 except Exception as e_w:
@@ -2554,18 +2624,21 @@ class RedxScreen(FloatLayout):
             _log_crash("RUN_SEQ_JOB", e)
             self._force_reset_busy("दोबारा भेजें।")
 
-    def _finish_job(self, reply_text: str, gen: int):
+    def _finish_job(self, reply_text: str, gen: int, forced_video: str = ""):
         try:
             if gen != self._job_gen:
                 return
             self._clear_job_timeout()
             _clear_active_job_state()
+            if self._thinking_row is not None:
+                _safe_call(self._thinking_row.set_progress, "तैयार! 100%", 100)
             self._hide_thinking()
             self._busy = False
             self._save_sessions()
 
             out_path = ""
             for cand in (
+                forced_video,
                 getattr(self.seq_brain, "last_rendered_video", ""),
                 getattr(self.bridge, "last_output_path", "") if hasattr(self.bridge, "last_output_path") else "",
                 getattr(self.bridge, "output_media_path", "") if hasattr(self.bridge, "output_media_path") else "",
@@ -2575,11 +2648,14 @@ class RedxScreen(FloatLayout):
                     break
 
             can_dl = bool(out_path and _valid_file(out_path))
-            self._push_message(reply_text, is_user=False, output_path=out_path, allow_download=can_dl, auto_scroll=True)
+            final_reply = reply_text
+            if can_dl and "100%" not in final_reply:
+                final_reply = f"{final_reply}\n\nवीडियो तैयार (100%): {out_path}"
+            self._push_message(final_reply, is_user=False, output_path=out_path, allow_download=can_dl, auto_scroll=True)
             self.notif.push_notification(
-                title="REDX एनिमेशन तैयार है",
-                body="सभी सीक्वेंशियल पार्ट्स पूरे हो गए हैं।" if can_dl else reply_text[:120],
-                payload=reply_text[:160],
+                title="REDX एनिमेशन तैयार है (100%)",
+                body="वीडियो तैयार है — डाउनलोड बटन से सेव करें।" if can_dl else reply_text[:120],
+                payload=final_reply[:160],
                 play_alert=True,
             )
         except Exception as e:
@@ -2589,7 +2665,7 @@ class RedxScreen(FloatLayout):
     def _handle_prompt(self, prompt: str):
         if self._busy:
             return
-        clean = _clip_safe_text(str(prompt or "").strip(), MAX_RENDER_CHARS)
+        clean = _clip_safe_text(_normalize_hindi_text(str(prompt or "").strip()), MAX_RENDER_CHARS)
         if not clean:
             return
         self._user_scrolling = False
@@ -2652,7 +2728,7 @@ class RedxMainApp(App):
             _safe_call(self._screen.bridge.save_notes)
             _safe_call(self._screen.bg_keeper.start_background_heartbeat, self._screen._save_sessions)
             if getattr(self._screen, "_busy", False):
-                _safe_call(self._screen.notif.show_ongoing_work, "REDX", "आपका एनिमेशन बैकग्राउंड में बन रहा है...")
+                _safe_call(self._screen.notif.show_ongoing_work, "REDX", "आपका एनिमेशन बैकग्राउंड में बन रहा है...", 50)
         return True
 
     def on_stop(self):

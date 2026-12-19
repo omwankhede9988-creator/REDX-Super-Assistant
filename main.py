@@ -92,6 +92,13 @@ TEXT_FIXES: Dict[str, str] = {
     "जस इंसान": "जिस इंसान",
     "बना लय था": "बना लिया था",
     "बल तो": "बिल तो",
+    "मलिता": "मिलता",
+    "नकिल": "निकल",
+    "सरिफ़": "सिर्फ़",
+    "जसि": "जिसे",
+    "कसी": "किसी",
+    "हस्सा": "हिस्सा",
+    "लए": "लिए",
 }
 
 VOICE_MODES = {
@@ -247,6 +254,16 @@ def _http_post_json(url: str, payload: dict, headers: dict = None, timeout: int 
                 raw2 = resp2.read().decode("utf-8", errors="replace")
                 return json.loads(raw2) if raw2 else {}
         raise
+
+
+def _http_get_json(url: str, headers: dict = None, timeout: int = 15) -> dict:
+    req_headers = {"Accept": "application/vnd.github+json"}
+    if isinstance(headers, dict):
+        req_headers.update(headers)
+    req = urllib_request.Request(url=url, headers=req_headers, method="GET")
+    with urllib_request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+        return json.loads(raw) if raw else {}
 
 
 def _read_secret_file(filename: str) -> str:
@@ -670,6 +687,7 @@ def _normalize_hindi_text(text: str) -> str:
     t = str(text or "")
     t = re.sub(r"\[[^\]]*NATURAL_AI[^\]]*\]", "", t, flags=re.IGNORECASE)
     t = re.sub(r"\([^\)]*NATURAL_AI[^\)]*\)", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\[\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\]", "", t)
     for bad, good in TEXT_FIXES.items():
         t = t.replace(bad, good)
     t = t.replace("लिपसिंक", "लिप-सिंक")
@@ -1415,7 +1433,7 @@ class RedxSequentialBrain:
             speaker_tags = []
             for it in chunk:
                 vr = it.get("voice_route") or {}
-                tag = f"{it['speaker']}({'REDX_CLONE' if vr.get('locked_to_user') else 'NATURAL_AI'}/{vr.get('mood', 'calm')})"
+                tag = f"{it['speaker']}({'REDX_CLONE' if vr.get('locked_to_user') else 'NPC'}/{vr.get('mood', 'calm')})"
                 if tag not in speaker_tags:
                     speaker_tags.append(tag)
             parts.append({
@@ -1577,7 +1595,7 @@ class RedxSequentialBrain:
                     line_bits = []
                     for it in p["items"][:6]:
                         vr = it.get("voice_route") or {}
-                        v_tag = "REDX_CLONE" if vr.get("locked_to_user") else "NATURAL_AI"
+                        v_tag = "REDX_CLONE" if vr.get("locked_to_user") else "NPC"
                         line_bits.append(f"{it['speaker']}[{v_tag}]: {it['dialogue']}")
                     blocks.append(f"Part {p['part_number']}/{p['total_parts']} [{loc_tag}]\n" + " | ".join(line_bits))
                 if rendered_video:
@@ -2301,6 +2319,13 @@ class RedxScreen(FloatLayout):
         _safe_call(self.notif.show_ongoing_work, "REDX", work_label, percent)
         self._schedule_feed_layout(scroll_to_end=not self._user_scrolling)
 
+    def _update_thinking_ui(self, msg: str, percent: int, gen: int):
+        if gen != self._job_gen:
+            return
+        if self._thinking_row is not None:
+            _safe_call(self._thinking_row.set_progress, msg, percent)
+        _safe_call(self.notif.show_ongoing_work, "REDX", msg, percent)
+
     def _hide_thinking(self):
         if self._thinking_row is not None:
             _safe_call(self._thinking_row.cleanup)
@@ -2521,6 +2546,44 @@ class RedxScreen(FloatLayout):
         except Exception as e:
             _log_crash("PUSH_MESSAGE", e)
 
+    def _poll_github_actions_progress(self, gen: int, start_part: int, total_p: int, raw_text: str):
+        repo = str(getattr(self.brain, "github_repo", "") or GITHUB_REPO_SLUG).strip()
+        token = str(getattr(self.brain, "github_token", "") or "").strip()
+        if not (repo and token):
+            return
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+        }
+        url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=3"
+        for poll_idx in range(12):
+            if gen != self._job_gen:
+                return
+            try:
+                data = _http_get_json(url, headers=headers, timeout=12)
+                runs = data.get("workflow_runs") or []
+                active_run = None
+                for r in runs:
+                    if str(r.get("status") or "") in ("queued", "in_progress"):
+                        active_run = r
+                        break
+                if not active_run:
+                    return
+                pct = min(96, 82 + poll_idx)
+                msg = f"GitHub रेंडर चल रहा है ({active_run.get('status')})... {pct}%"
+                _save_active_job_state({
+                    "status": "running",
+                    "started_at": int(time.time()),
+                    "current_part": total_p,
+                    "total_parts": total_p,
+                    "percent": pct,
+                    "prompt": raw_text[:4000],
+                })
+                Clock.schedule_once(lambda dt, m=msg, pr=pct, g=gen: self._update_thinking_ui(m, pr, g), 0)
+                time.sleep(15.0)
+            except Exception:
+                return
+
     def _run_sequential_job(self, raw_text: str, resume_mode: bool = False):
         try:
             if not resume_mode:
@@ -2572,10 +2635,7 @@ class RedxScreen(FloatLayout):
                             "prompt": raw_text[:4000],
                         })
                         Clock.schedule_once(
-                            lambda dt, m=p_msg, pr=pct, g=gen: (
-                                self._thinking_row.set_progress(m, percent=pr) if (self._job_gen == g and self._thinking_row) else None,
-                                self.notif.show_ongoing_work("REDX", m, pr),
-                            ),
+                            lambda dt, m=p_msg, pr=pct, g=gen: self._update_thinking_ui(m, pr, g),
                             0,
                         )
                         time.sleep(0.14)
@@ -2584,14 +2644,13 @@ class RedxScreen(FloatLayout):
                     reply_txt = res.get("reply") or "REDX तैयार है।"
                     video_p = res.get("video_path") or ""
 
+                    self._poll_github_actions_progress(gen, start_part, total_p, raw_text)
+
                     if not _valid_file(video_p) and hasattr(self.bridge, "download_latest_release_video"):
                         def _on_dl_prog(dl_pct, dl_msg):
                             mapped = max(81, min(99, 80 + int(dl_pct * 0.19)))
                             Clock.schedule_once(
-                                lambda dt, m=f"{dl_msg} ({mapped}%)", pr=mapped, g=gen: (
-                                    self._thinking_row.set_progress(m, percent=pr) if (self._job_gen == g and self._thinking_row) else None,
-                                    self.notif.show_ongoing_work("REDX", m, pr),
-                                ),
+                                lambda dt, m=f"{dl_msg} ({mapped}%)", pr=mapped, g=gen: self._update_thinking_ui(m, pr, g),
                                 0,
                             )
 

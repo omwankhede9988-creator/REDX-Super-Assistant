@@ -84,8 +84,11 @@ class RedxBridge:
             self.brain = None
 
         self._load_state()
-        if self.brain is not None and getattr(self.brain, "locked_photo", ""):
-            self.locked_photo = self.brain.locked_photo
+        if self.brain is not None:
+            if getattr(self.brain, "locked_photo", ""):
+                self.locked_photo = self.brain.locked_photo
+            if getattr(self.brain, "last_output_path", ""):
+                self.last_output_path = self.brain.last_output_path
 
     def set_app_foreground(self, fg: bool):
         self.is_paused = not bool(fg)
@@ -103,19 +106,32 @@ class RedxBridge:
             self.lock_photo(path)
 
     def has_saveable_media(self, media_path="", media_kind=""):
-        return bool(media_path and os.path.isfile(media_path) and os.path.getsize(media_path) > 0)
+        cand = media_path or self.last_output_path
+        return bool(cand and os.path.isfile(cand) and os.path.getsize(cand) > 0)
 
     def download_media_or_script(self, text="", media_path="", media_kind=""):
-        if media_path and os.path.isfile(media_path):
+        src = media_path or self.last_output_path
+        if src and os.path.isfile(src):
             os.makedirs(self.media_dir, exist_ok=True)
-            raw_name = os.path.basename(media_path) or f"redx_output_{int(time.time())}"
+            raw_name = os.path.basename(src) or f"redx_output_{int(time.time())}"
             safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name)
             dst = os.path.join(self.media_dir, safe_name)
-            shutil.copy2(media_path, dst)
+            shutil.copy2(src, dst)
             self.last_output_path = dst
             self._save_state()
             return dst
         return ""
+
+    def bind_voice_reference(self, voice_key: str, audio_path: str) -> bool:
+        if voice_key not in self.voice_profiles or not audio_path:
+            return False
+        if self.brain is not None and hasattr(self.brain, "bind_voice_reference"):
+            try:
+                self.brain.bind_voice_reference(voice_key, audio_path)
+                return True
+            except Exception:
+                return False
+        return False
 
     def _load_state(self):
         try:
@@ -368,6 +384,7 @@ class RedxBridge:
             "total_parts": len(parts),
             "completed_count": len(done_set),
             "explicit_names": explicit_names,
+            "last_output_path": self.last_output_path,
             "parts": part_records,
         }
 

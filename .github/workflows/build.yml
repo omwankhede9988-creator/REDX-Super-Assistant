@@ -64,9 +64,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v6-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-apk-v7-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
           restore-keys: |
-            redx-apk-v6-${{ runner.os }}-
+            redx-apk-v7-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -75,7 +75,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             git zip unzip python3-pip autoconf automake libtool pkg-config \
             libncurses-dev cmake libssl-dev zlib1g-dev ffmpeg curl file \
-            openjdk-17-jdk libltdl-dev
+            openjdk-17-jdk libltdl-dev fonts-noto-core fonts-noto-extra
 
       - name: Install Buildozer and Cython
         run: |
@@ -83,17 +83,19 @@ jobs:
           python3 -m pip install --upgrade pip wheel setuptools
           python3 -m pip install --upgrade "cython==0.29.36" buildozer
 
-      - name: Prepare assets, manifest and runtime config
+      - name: Prepare assets, fonts, manifest and runtime config
         run: |
           set -e
-          mkdir -p assets redx_state
+          mkdir -p assets redx_state redx_render_output
           if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
             printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
           else
             : > assets/gemini_key.txt
           fi
+
           PART_MIN="${{ inputs.part_minutes }}"
           [ -n "$PART_MIN" ] || PART_MIN="3"
+
           cat << EOF > assets/redx_runtime.json
           {
             "sequential_parts": true,
@@ -107,6 +109,7 @@ jobs:
             "stitch_without_cut": true
           }
           EOF
+
           cat << EOF > redx_state/github_build_manifest.json
           {
             "pipeline": "REDX_GITHUB_HEAVY_WORKER",
@@ -119,18 +122,25 @@ jobs:
             "location_outfits": true
           }
           EOF
+
+          # System Noto Devanagari / Sans fonts copy (reliable fallback)
+          SYS_HI="$(find /usr/share/fonts -name '*Devanagari*Regular*.ttf' -o -name '*NotoSansDevanagari*.ttf' 2>/dev/null | head -n 1 || true)"
+          if [ -n "$SYS_HI" ] && [ -f "$SYS_HI" ]; then
+            cp -f "$SYS_HI" assets/hindi.ttf
+            echo "Copied Hindi font: $SYS_HI"
+          fi
+          SYS_EN="$(find /usr/share/fonts -name 'NotoSans-Regular.ttf' 2>/dev/null | head -n 1 || true)"
+          if [ -n "$SYS_EN" ] && [ -f "$SYS_EN" ]; then
+            cp -f "$SYS_EN" assets/english.ttf
+            echo "Copied English font: $SYS_EN"
+          fi
+
           if [ -f "redx_worker.py" ]; then
             python3 -m py_compile redx_worker.py
             if [ -f "github_animation_job.json" ]; then
               python3 redx_worker.py --job github_animation_job.json --out-dir redx_render_output --repo-root . || true
             fi
           fi
-          curl -fsSL --retry 2 --max-time 20 \
-            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf" \
-            -o assets/hindi.ttf || true
-          curl -fsSL --retry 2 --max-time 20 \
-            "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf" \
-            -o assets/english.ttf || true
 
       - name: Install Android SDK 33 + Legacy tools/bin sdkmanager + AIDL
         run: |
@@ -178,6 +188,14 @@ jobs:
           name: REDX-Studio-APK
           path: bin/*.apk
           if-no-files-found: error
+
+      - name: Upload worker render output (if generated)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: REDX-Worker-Output
+          path: redx_render_output/**
+          if-no-files-found: ignore
 
       - name: Upload logs on failure
         if: failure()

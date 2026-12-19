@@ -1,7 +1,6 @@
 import argparse
 import hashlib
 import json
-import math
 import os
 import re
 import shutil
@@ -18,6 +17,27 @@ except Exception:
     ImageFilter = None
     ImageFont = None
     HAS_PIL = False
+
+try:
+    from scene_planner import is_lead_speaker, parse_line_speaker, plan_script_shots
+    HAS_PLANNER = True
+except Exception:
+    HAS_PLANNER = False
+
+try:
+    from character_rig import draw_character_rig_layer
+    HAS_RIG = True
+except Exception:
+    draw_character_rig_layer = None
+    HAS_RIG = False
+
+try:
+    from bg_director import collect_background_pool, render_background_frame
+    HAS_BG = True
+except Exception:
+    collect_background_pool = None
+    render_background_frame = None
+    HAS_BG = False
 
 
 MAX_SCRIPT_CHARS = 32000
@@ -43,17 +63,6 @@ EMOTION_MODS: Dict[str, Dict[str, float]] = {
     "roast": {"pitch": 1.03, "rate": 1.06, "gap": 0.95},
     "serious": {"pitch": 0.94, "rate": 0.93, "gap": 1.15},
 }
-
-BG_PALETTES: Dict[str, List[Tuple[int, int, int]]] = {
-    "room": [(16, 18, 26), (28, 20, 26), (14, 24, 30), (36, 16, 24)],
-    "school": [(20, 24, 34), (34, 30, 24), (16, 30, 34), (42, 24, 24)],
-    "farm": [(18, 30, 22), (34, 32, 18), (14, 24, 20), (48, 34, 16)],
-    "market": [(32, 20, 24), (20, 26, 36), (44, 24, 18), (24, 18, 32)],
-    "street": [(14, 16, 22), (30, 18, 24), (18, 26, 36), (42, 18, 26)],
-    "flashback_childhood": [(38, 32, 24), (26, 24, 20), (48, 38, 26), (22, 20, 26)],
-}
-
-LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix", "a1 killu", "रेडिक्स", "रेडक्स"}
 
 
 def _now_str() -> str:
@@ -95,15 +104,6 @@ def _resolve_asset(repo_root: str, rel_or_abs: str) -> str:
     return cand if os.path.isfile(cand) else ""
 
 
-def is_lead_speaker(speaker: str) -> bool:
-    cleaned = re.sub(r"\s+", " ", str(speaker or "").strip().lower())
-    if not cleaned:
-        return False
-    if cleaned in LEAD_ALIASES:
-        return True
-    return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
-
-
 def heal_script(raw_text: str) -> Tuple[str, str]:
     src = str(raw_text or "").replace("\r\n", "\n").replace("\r", "\n")
     src = re.sub(r"[ \t]+", " ", src)
@@ -116,6 +116,23 @@ def heal_script(raw_text: str) -> Tuple[str, str]:
     cleaned = "\n".join(lines)[:MAX_SCRIPT_CHARS]
     digest = hashlib.sha1(cleaned.encode("utf-8")).hexdigest()[:12]
     return cleaned, digest
+
+
+def _fallback_parse_speaker(line: str) -> Tuple[str, str]:
+    if HAS_PLANNER:
+        return parse_line_speaker(line)
+    ln = str(line or "").strip()
+    m = re.match(r"^([^\s:\-–—]{1,24}(?:\s+[^\s:\-–—]{1,24}){0,2})\s*[:：\-–—]\s*(.+)$", ln)
+    if not m:
+        return "REDX", ln
+    return m.group(1).strip(), m.group(2).strip()
+
+
+def _fallback_is_lead(speaker: str) -> bool:
+    if HAS_PLANNER:
+        return is_lead_speaker(speaker)
+    low = str(speaker or "").strip().lower()
+    return any(tok in low for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
 
 
 def detect_location_outfit_sfx(text: str) -> Tuple[str, str, str]:
@@ -137,52 +154,17 @@ def detect_mood(text: str) -> str:
     low = str(text or "").lower()
     if "!" in low or any(k in low for k in ("चिल्ला", "चीख", "shout", "खबरदार")):
         return "shout"
-    if any(k in low for k in ("उम्म", "hmm", "हम्म", "बड़बड़ा", "mumble")):
-        return "mumble"
-    if any(k in low for k in ("फुसफुस", "धीमे", "whisper")):
-        return "whisper"
     if any(k in low for k in ("रोस्ट", "roast", "ताने", "धज्जियां")):
         return "roast"
-    if any(k in low for k in ("दर्द", "दुख", "रोना", "आंसू", "टूटा", "sad", "emotional")):
-        return "emotional"
     if any(k in low for k in ("हंस", "हँस", "मज़ाक", "मजाक", "कॉमेडी", "funny", "पंच")):
         return "funny"
+    if any(k in low for k in ("दर्द", "दुख", "रोना", "आंसू", "टूटा", "sad", "emotional")):
+        return "emotional"
+    if any(k in low for k in ("फुसफुस", "धीमे", "whisper")):
+        return "whisper"
     if any(k in low for k in ("सीरियस", "गंभीर", "serious", "फैसला")):
         return "serious"
     return "neutral"
-
-
-def extract_explicit_name(line: str) -> str:
-    ln = str(line or "").strip()
-    m = re.match(r"^([^\s:\-–—]{1,20}(?:\s+[^\s:\-–—]{1,20}){0,2})\s*[:：\-–—]\s*(.+)$", ln)
-    if not m:
-        return ""
-    cand = m.group(1).strip()
-    blocked = ("सीन", "scene", "दृश्य", "पार्ट", "part", "संवाद", "dialogue", "स्क्रिप्ट", "script", "मूड", "sfx", "bgm")
-    if cand.lower() in blocked or re.match(r"^(सीन|scene|दृश्य|पार्ट|part)\s*\d+$", cand.lower()):
-        return ""
-    return cand
-
-
-def auto_split_parts(script: str, max_chars: int = 900) -> List[str]:
-    lines = [ln.strip() for ln in script.splitlines() if ln.strip()]
-    if not lines:
-        return []
-    parts: List[str] = []
-    buf: List[str] = []
-    cur = 0
-    for ln in lines:
-        add = len(ln) + (1 if buf else 0)
-        if buf and cur + add > max_chars:
-            parts.append("\n".join(buf))
-            buf = [ln]
-            cur = len(ln)
-        else:
-            buf.append(ln)
-            cur += add
-    if buf:
-        parts.append("\n".join(buf))
-    return parts
 
 
 def build_voice_plan(voice_key: str, mood: str, ref_path: str, is_lead: bool) -> Dict[str, Any]:
@@ -202,106 +184,78 @@ def build_voice_plan(voice_key: str, mood: str, ref_path: str, is_lead: bool) ->
     }
 
 
-def build_micro_cuts(part_idx: int, loc: str, mood: str, duration_sec: float = 3.0) -> List[Dict[str, Any]]:
-    """1 सेकंड में 8-12 बैकग्राउंड/स्केच कट्स (RJ Bucket List / Not Your Type स्टाइल)."""
-    cuts_per_sec = 10 if mood in ("funny", "roast", "shout") else 8
-    total_cuts = max(6, min(36, int(round(duration_sec * cuts_per_sec))))
-    step = round(duration_sec / total_cuts, 3)
-    modes = ["sketch_bg", "paper_grain", "impact_flash", "camera_zoom", "silhouette_cut"]
-    out: List[Dict[str, Any]] = []
-    for i in range(total_cuts):
-        mode = modes[(i + part_idx) % len(modes)]
-        out.append({
-            "cut_index": i,
-            "start_sec": round(i * step, 3),
-            "duration_sec": step,
-            "location": loc,
-            "cut_mode": mode,
-            "shake_px": 14 if mood in ("shout", "roast") else 6,
-        })
-    return out
+def _collect_bg_pool(repo_root: str) -> List[str]:
+    if HAS_BG and callable(collect_background_pool):
+        return collect_background_pool(repo_root)
+    return []
 
 
-def _collect_pool_backgrounds(repo_root: str) -> List[str]:
-    found: List[str] = []
-    bg_dirs = [
-        os.path.join(repo_root, "assets", "backgrounds"),
-        os.path.join(repo_root, "assets", "bg"),
-        os.path.join(repo_root, "assets"),
-    ]
-    for d in bg_dirs:
-        if not os.path.isdir(d):
-            continue
-        for root, _, files in os.walk(d):
-            for fn in sorted(files):
-                if fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-                    p = os.path.join(root, fn)
-                    if os.path.isfile(p) and os.path.getsize(p) > 0 and p not in found:
-                        found.append(p)
-    return found
-
-
-def _render_hand_drawn_frame_pil(
+def _render_shot_frame(
     out_png: str,
     width: int,
     height: int,
-    loc: str,
-    speaker: str,
-    dialogue: str,
-    cut_mode: str,
-    seed_val: int,
+    shot: Dict[str, Any],
+    frame_idx: int,
     font_path: str,
     bg_pool: List[str],
 ) -> bool:
     if not HAS_PIL:
         return False
     try:
-        palette = BG_PALETTES.get(loc, BG_PALETTES["room"])
-        base_col = palette[seed_val % len(palette)]
+        loc = str(shot.get("location") or "room")
+        emotion = str(shot.get("emotion") or "neutral")
+        camera_move = str(shot.get("camera_move") or "handheld_drift")
+        hair_motion = str(shot.get("hair_motion") or "soft_breeze")
+        speaker = str(shot.get("speaker") or "REDX")
+        dialogue = str(shot.get("dialogue") or "")
+        is_lead = shot.get("voice_mode") == "REDX_CLONE"
 
-        if bg_pool:
-            bg_src = bg_pool[seed_val % len(bg_pool)]
-            img = Image.open(bg_src).convert("RGB").resize((width, height))
-            tint = Image.new("RGB", (width, height), base_col)
-            img = Image.blend(img, tint, 0.42)
+        if HAS_BG and callable(render_background_frame):
+            img = render_background_frame(width, height, loc, emotion, frame_idx, camera_move, bg_pool)
         else:
-            img = Image.new("RGB", (width, height), base_col)
+            img = Image.new("RGBA", (width, height), (16, 18, 28, 255))
 
-        draw = ImageDraw.Draw(img)
+        if img is None:
+            img = Image.new("RGBA", (width, height), (16, 18, 28, 255))
 
-        # रफ हैंड-ड्रॉन स्केच लाइन्स (non-AI लुक)
-        stroke_col = (235, 65, 85) if cut_mode == "impact_flash" else (210, 215, 228)
-        for i in range(18):
-            x0 = ((seed_val * 73 + i * 197) % width)
-            y0 = ((seed_val * 41 + i * 131) % height)
-            x1 = (x0 + ((i * 59) % 240) - 120)
-            y1 = (y0 + ((i * 47) % 180) - 90)
-            draw.line([(x0, y0), (x1, y1)], fill=stroke_col, width=2)
+        if HAS_RIG and callable(draw_character_rig_layer):
+            img = draw_character_rig_layer(
+                img=img,
+                frame_idx=frame_idx,
+                emotion=emotion,
+                hair_motion=hair_motion,
+                is_lead=is_lead,
+                speaker=speaker,
+                anchor=(width // 2, int(height * 0.56)),
+                scale=1.0,
+            )
 
-        # स्पीकर बैज + डायलॉग पट्टी
-        banner_top = int(height * 0.72)
-        draw.rectangle([48, banner_top, width - 48, height - 72], fill=(12, 14, 22), outline=stroke_col, width=3)
+        draw = ImageDraw.Draw(img, "RGBA")
+        banner_top = int(height * 0.77)
+        accent = (235, 62, 86, 255) if is_lead else (72, 200, 178, 255)
+        draw.rectangle([42, banner_top, width - 42, height - 38], fill=(10, 12, 18, 225), outline=accent, width=3)
 
         font_title = None
         font_body = None
         if font_path and os.path.isfile(font_path):
             try:
-                font_title = ImageFont.truetype(font_path, 36)
-                font_body = ImageFont.truetype(font_path, 42)
+                font_title = ImageFont.truetype(font_path, 32)
+                font_body = ImageFont.truetype(font_path, 40)
             except Exception:
                 font_title = None
                 font_body = None
 
-        tag_txt = f"{speaker} | {loc} | {cut_mode}"
-        draw.text((74, banner_top + 18), tag_txt, fill=(255, 110, 125), font=font_title)
-        wrapped = "\n".join(re.findall(r".{1,26}(?:\s+|$)", dialogue.strip()))[:180] or dialogue[:120]
-        draw.text((74, banner_top + 74), wrapped, fill=(246, 248, 252), font=font_body)
+        tag_txt = f"{speaker} [{shot.get('voice_mode')}] | {loc} | {emotion}"
+        draw.text((66, banner_top + 12), tag_txt, fill=accent, font=font_title)
+        wrapped = "\n".join(re.findall(r".{1,28}(?:\s+|$)", dialogue.strip()))[:180] or dialogue[:120]
+        draw.text((66, banner_top + 56), wrapped, fill=(246, 248, 252, 255), font=font_body)
 
-        if cut_mode == "paper_grain":
-            img = img.filter(ImageFilter.SMOOTH_MORE)
+        rgb = img.convert("RGB")
+        if emotion == "emotional" and (frame_idx % 6 == 0):
+            rgb = rgb.filter(ImageFilter.SMOOTH)
 
         os.makedirs(os.path.dirname(os.path.abspath(out_png)), exist_ok=True)
-        img.save(out_png, "PNG")
+        rgb.save(out_png, "PNG")
         return os.path.isfile(out_png) and os.path.getsize(out_png) > 0
     except Exception:
         return False
@@ -387,87 +341,75 @@ def main() -> int:
             "exists": bool(found),
         }
 
-    explicit_names: List[str] = []
-    for nm in list(job.get("names") or []):
-        s = str(nm or "").strip()
-        if s and s not in explicit_names:
-            explicit_names.append(s)
-    for ln in healed_script.splitlines():
-        nm = extract_explicit_name(ln)
-        if nm and nm not in explicit_names:
-            explicit_names.append(nm)
-
-    raw_parts = list(job.get("parts") or [])
-    if raw_parts:
-        part_texts = [str(p.get("text") or "").strip() or healed_script for p in raw_parts]
+    if HAS_PLANNER:
+        shots = plan_script_shots(healed_script, default_duration_sec=2.5)
     else:
-        part_texts = auto_split_parts(healed_script) or [healed_script]
+        shots = []
+        for idx, ln in enumerate(healed_script.splitlines(), start=1):
+            spk, dlg = _fallback_parse_speaker(ln)
+            loc, _, _ = detect_location_outfit_sfx(dlg)
+            emo = detect_mood(dlg)
+            lead = _fallback_is_lead(spk)
+            shots.append({
+                "shot_index": idx,
+                "speaker": spk,
+                "voice_mode": "REDX_CLONE" if lead else "NPC_NATURAL_AI",
+                "dialogue": dlg,
+                "emotion": emo,
+                "location": loc,
+                "total_cuts": 20,
+                "camera_move": "punch_zoom_shake" if emo in ("roast", "shout", "funny") else "handheld_drift",
+                "hair_motion": "wild_wind" if emo in ("shout", "roast") else "soft_breeze",
+            })
 
     font_path = _resolve_asset(repo_root, "assets/hindi.ttf")
-    bg_pool = _collect_pool_backgrounds(repo_root)
+    bg_pool = _collect_bg_pool(repo_root)
 
-    total_parts = len(part_texts)
-    rendered_parts: List[Dict[str, Any]] = []
-    found_audio_clips: List[str] = []
     frame_counter = 0
+    found_audio_clips: List[str] = []
+    rendered_parts: List[Dict[str, Any]] = []
+    explicit_names: List[str] = []
 
-    for idx, p_text in enumerate(part_texts, start=1):
-        speaker = extract_explicit_name(p_text) or "REDX"
-        is_lead = is_lead_speaker(speaker)
-        loc, outfit, sfx_name = detect_location_outfit_sfx(p_text)
-        mood = detect_mood(p_text)
+    for sh in shots:
+        spk = str(sh.get("speaker") or "REDX")
+        if spk not in explicit_names:
+            explicit_names.append(spk)
+        is_lead = sh.get("voice_mode") == "REDX_CLONE"
+        loc, outfit, sfx_name = detect_location_outfit_sfx(str(sh.get("dialogue") or ""))
+        emo = str(sh.get("emotion") or "neutral")
         ref_path = resolved_refs.get(default_voice_key, {}).get("resolved_path", "")
-        voice_plan = build_voice_plan(default_voice_key, mood, ref_path, is_lead=is_lead)
+        voice_plan = build_voice_plan(default_voice_key, emo, ref_path, is_lead=is_lead)
         sfx_path = _resolve_asset(repo_root, os.path.join("assets", "sfx", f"{sfx_name}.wav"))
 
+        idx = int(sh.get("shot_index") or (len(rendered_parts) + 1))
         part_audio_candidate = _resolve_asset(
             repo_root, os.path.join("assets", "voices", f"part_{idx}_{script_hash}.wav")
         )
         if part_audio_candidate:
             found_audio_clips.append(part_audio_candidate)
 
-        cuts = build_micro_cuts(idx, loc, mood, duration_sec=3.0)
-        part_frames: List[str] = []
-        for c in cuts:
+        cuts = int(sh.get("total_cuts") or 20)
+        part_frames = 0
+        for c in range(cuts):
             frame_counter += 1
             f_path = os.path.join(frames_dir, f"frame_{frame_counter:04d}.png")
-            ok_f = _render_hand_drawn_frame_pil(
-                out_png=f_path,
-                width=1280,
-                height=720,
-                loc=loc,
-                speaker=speaker,
-                dialogue=p_text,
-                cut_mode=c["cut_mode"],
-                seed_val=idx * 100 + c["cut_index"],
-                font_path=font_path,
-                bg_pool=bg_pool,
-            )
-            if ok_f:
-                part_frames.append(f_path)
-
-        camera_note = (
-            "धीमा कैमरा पैन व इमोशनल क्लोज़-अप"
-            if mood in ("emotional", "whisper")
-            else "तेज़ पंच कट व डायनामिक ज़ूम"
-            if mood in ("funny", "roast", "shout")
-            else "स्मूथ ईज़-इन/ईज़-आउट मोशन"
-        )
+            if _render_shot_frame(f_path, 1280, 720, sh, frame_counter, font_path, bg_pool):
+                part_frames += 1
 
         rendered_parts.append({
             "part": idx,
-            "total_parts": total_parts,
+            "total_parts": len(shots),
             "continuity_hash": script_hash,
-            "speaker": speaker,
+            "speaker": spk,
             "location": loc,
             "outfit": outfit,
             "sfx": sfx_name,
             "sfx_found": bool(sfx_path),
-            "micro_cuts_count": len(cuts),
-            "frames_generated": len(part_frames),
-            "camera_note": camera_note,
+            "frames_generated": part_frames,
+            "camera_move": sh.get("camera_move"),
+            "hair_motion": sh.get("hair_motion"),
             "voice_plan": voice_plan,
-            "healed_preview": p_text[:280],
+            "healed_preview": str(sh.get("dialogue") or "")[:280],
         })
 
     stitched_wav = os.path.join(out_dir, f"redx_audio_{script_hash}.wav")
@@ -479,16 +421,14 @@ def main() -> int:
     summary_txt = os.path.join(out_dir, f"redx_render_{script_hash}.txt")
     with open(summary_txt, "w", encoding="utf-8") as f:
         f.write(
-            f"REDX RENDER | hash={script_hash} | parts={total_parts} | "
+            f"REDX RENDER | hash={script_hash} | parts={len(rendered_parts)} | "
             f"frames={frame_counter} | video={video_rendered} | stitched_wav={audio_stitched}\n"
         )
-        f.write(f"Names: {', '.join(explicit_names) if explicit_names else '(none/locked)'}\n")
         for rp in rendered_parts:
             vp = rp["voice_plan"]
             f.write(
-                f"- Part {rp['part']}/{rp['total_parts']} [{rp['speaker']}/{vp['voice_mode']}] "
-                f"[{rp['location']}/{rp['outfit']}/{rp['sfx']}] cuts={rp['micro_cuts_count']} "
-                f"mood={vp['mood']} pitch={vp['pitch']} rate={vp['rate']} | {rp['healed_preview']}\n"
+                f"- Shot {rp['part']}/{rp['total_parts']} [{rp['speaker']}/{vp['voice_mode']}] "
+                f"[{rp['location']}/{rp['hair_motion']}/{rp['camera_move']}] frames={rp['frames_generated']} | {rp['healed_preview']}\n"
             )
 
     manifest = {
@@ -497,12 +437,9 @@ def main() -> int:
         "script_hash": script_hash,
         "healed_script": healed_script,
         "explicit_names": explicit_names,
-        "default_voice_key": default_voice_key,
-        "voice_refs": resolved_refs,
-        "packets_count": len(list(job.get("packets") or [])),
-        "parts_count": total_parts,
+        "modules": {"planner": HAS_PLANNER, "rig": HAS_RIG, "bg_director": HAS_BG, "pil": HAS_PIL},
+        "parts_count": len(rendered_parts),
         "frames_count": frame_counter,
-        "pil_available": HAS_PIL,
         "ffmpeg_available": _has_ffmpeg(),
         "audio_stitched": audio_stitched,
         "stitched_audio_path": stitched_wav if audio_stitched else "",
@@ -521,7 +458,7 @@ def main() -> int:
         notif_path,
         {
             "title": "A1 Redix रेंडर तैयार",
-            "body": f"{total_parts} पार्ट्स, {frame_counter} फ़्रेम्स प्रोसेस हुए (video={video_rendered})",
+            "body": f"{len(rendered_parts)} शॉट्स, {frame_counter} फ़्रेम्स (video={video_rendered})",
             "manifest_path": manifest_path,
             "output_video": final_mp4 if video_rendered else "",
             "output_file": summary_txt,
@@ -539,7 +476,10 @@ def main() -> int:
             gh_out.write(f"audio_stitched={'true' if audio_stitched else 'false'}\n")
             gh_out.write(f"video_rendered={'true' if video_rendered else 'false'}\n")
 
-    print(f"REDX_WORKER_OK hash={script_hash} parts={total_parts} frames={frame_counter} video={video_rendered}")
+    print(
+        f"REDX_WORKER_OK hash={script_hash} parts={len(rendered_parts)} "
+        f"frames={frame_counter} video={video_rendered} mods={HAS_PLANNER}/{HAS_RIG}/{HAS_BG}"
+    )
     return 0
 
 

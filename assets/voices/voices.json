@@ -1,0 +1,17 @@
+{
+  "lead_character": {
+    "name": "REDX",
+    "voice_mode": "user_clone",
+    "samples": {
+      "calm": "assets/voices/base_calm.m4a",
+      "fast_funny": "assets/voices/lead_fast_funny.m4a",
+      "laugh": "assets/voices/laugh_short.m4a",
+      "serious_rough": "assets/voices/serious_rough.m4a"
+    }
+  },
+  "supporting_characters": {
+    "voice_mode": "natural_non_robotic_ai",
+    "avoid_robotic_tts": true,
+    "allow_per_character_profiles": true
+  }
+}

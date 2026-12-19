@@ -2,10 +2,15 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import time
 import urllib.error
 import urllib.request
 
+try:
+    import certifi
+except Exception:
+    certifi = None
 
 MAX_SCRIPT_INPUT_CHARS = 32000
 
@@ -18,6 +23,7 @@ VOICE_PROFILES = {
         "energy": 1.00,
         "breath_gap_ms": 180,
         "identity_lock": True,
+        "voice_ref": "",
     },
     "hero_deep": {
         "label": "गंभीर पुरुष आवाज़",
@@ -27,6 +33,7 @@ VOICE_PROFILES = {
         "energy": 1.06,
         "breath_gap_ms": 240,
         "identity_lock": True,
+        "voice_ref": "",
     },
     "friend_energetic": {
         "label": "तेज़ व फ़नी पुरुष आवाज़",
@@ -36,6 +43,7 @@ VOICE_PROFILES = {
         "energy": 1.15,
         "breath_gap_ms": 120,
         "identity_lock": True,
+        "voice_ref": "",
     },
     "girl_sweet": {
         "label": "कोमल व भावुक आवाज़",
@@ -45,6 +53,7 @@ VOICE_PROFILES = {
         "energy": 0.92,
         "breath_gap_ms": 200,
         "identity_lock": True,
+        "voice_ref": "",
     },
     "girl_sharp": {
         "label": "तीखी व बेबाक आवाज़",
@@ -54,6 +63,7 @@ VOICE_PROFILES = {
         "energy": 1.12,
         "breath_gap_ms": 140,
         "identity_lock": True,
+        "voice_ref": "",
     },
     "elder_male": {
         "label": "बूढ़ा पुरुष आवाज़",
@@ -63,6 +73,7 @@ VOICE_PROFILES = {
         "energy": 0.86,
         "breath_gap_ms": 280,
         "identity_lock": True,
+        "voice_ref": "",
     },
     "elder_female": {
         "label": "बूढ़ी महिला आवाज़",
@@ -72,6 +83,7 @@ VOICE_PROFILES = {
         "energy": 0.88,
         "breath_gap_ms": 260,
         "identity_lock": True,
+        "voice_ref": "",
     },
     "narrator_calm": {
         "label": "शांत नैरेटर आवाज़",
@@ -81,26 +93,51 @@ VOICE_PROFILES = {
         "energy": 0.90,
         "breath_gap_ms": 260,
         "identity_lock": True,
+        "voice_ref": "",
     },
 }
+
+EMOTION_MODIFIERS = {
+    "neutral": {"pitch_mul": 1.00, "rate_mul": 1.00, "energy_mul": 1.00, "gap_mul": 1.0},
+    "whisper": {"pitch_mul": 0.96, "rate_mul": 0.86, "energy_mul": 0.65, "gap_mul": 1.3},
+    "shout": {"pitch_mul": 1.08, "rate_mul": 1.12, "energy_mul": 1.35, "gap_mul": 0.8},
+    "mumble": {"pitch_mul": 0.95, "rate_mul": 0.90, "energy_mul": 0.72, "gap_mul": 1.2},
+    "emotional": {"pitch_mul": 0.97, "rate_mul": 0.90, "energy_mul": 0.85, "gap_mul": 1.35},
+    "funny": {"pitch_mul": 1.05, "rate_mul": 1.08, "energy_mul": 1.18, "gap_mul": 0.9},
+    "roast": {"pitch_mul": 1.03, "rate_mul": 1.06, "energy_mul": 1.22, "gap_mul": 0.95},
+    "serious": {"pitch_mul": 0.94, "rate_mul": 0.93, "energy_mul": 1.02, "gap_mul": 1.15},
+}
+
+
+def _ssl_ctx():
+    try:
+        if certifi is not None:
+            ca = certifi.where()
+            if ca and os.path.isfile(ca):
+                return ssl.create_default_context(cafile=ca)
+        return ssl.create_default_context()
+    except Exception:
+        return ssl._create_unverified_context()
 
 
 class LockedCharacter:
     def __init__(
         self,
         name: str = "",
-        outfit: str = "फिक्स पोशाक (बिल्कुल नहीं बदलेगी)",
+        outfit: str = "फिक्स पोशाक (लोकेशन के हिसाब से अपडेट होगा)",
         look: str = "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)",
         voice_key: str = "main_lead",
         photo_ref: str = "",
         gender_role: str = "auto",
+        voice_ref: str = "",
     ):
         self.name = str(name or "").strip()
-        self.outfit = str(outfit or "फिक्स पोशाक (बिल्कुल नहीं बदलेगी)").strip()
+        self.outfit = str(outfit or "फिक्स पोशाक (लोकेशन के हिसाब से अपडेट होगा)").strip()
         self.look = str(look or "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)").strip()
         self.voice_key = voice_key if voice_key in VOICE_PROFILES else "main_lead"
         self.photo_ref = str(photo_ref or "").strip()
         self.gender_role = str(gender_role or "auto").strip()
+        self.voice_ref = str(voice_ref or "").strip()
 
     def to_dict(self):
         return {
@@ -110,6 +147,7 @@ class LockedCharacter:
             "voice_key": self.voice_key,
             "photo_ref": self.photo_ref,
             "gender_role": self.gender_role,
+            "voice_ref": self.voice_ref,
         }
 
     @classmethod
@@ -118,11 +156,12 @@ class LockedCharacter:
         vk = str(d.get("voice_key") or "main_lead")
         return cls(
             name=str(d.get("name") or "").strip(),
-            outfit=str(d.get("outfit") or "फिक्स पोशाक (बिल्कुल नहीं बदलेगी)"),
+            outfit=str(d.get("outfit") or "फिक्स पोशाक (लोकेशन के हिसाब से अपडेट होगा)"),
             look=str(d.get("look") or "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)"),
             voice_key=vk if vk in VOICE_PROFILES else "main_lead",
             photo_ref=str(d.get("photo_ref") or ""),
             gender_role=str(d.get("gender_role") or "auto"),
+            voice_ref=str(d.get("voice_ref") or ""),
         )
 
 
@@ -136,47 +175,62 @@ def _extract_explicit_speaker_name(line_text: str) -> str:
     cand = m.group(1).strip()
     blocked_prefixes = (
         "सीन", "scene", "दृश्य", "पार्ट", "part", "संवाद", "dialogue",
-        "स्क्रिप्ट", "script", "मूड", "mood", "भाव", "ऑडियो", "audio", "bgm", "vgm",
+        "स्क्रिप्ट", "script", "मूड", "mood", "भाव", "ऑडियो", "audio", "bgm", "vgm", "sfx",
     )
     if cand.lower() in blocked_prefixes or re.match(r"^(सीन|scene|दृश्य|पार्ट|part)\s*\d+$", cand.lower()):
         return ""
     return cand
 
 
+def _detect_location_outfit_sfx(text: str) -> tuple:
+    low = str(text or "").lower()
+    if any(k in low for k in ("स्कूल", "क्लास", "school")):
+        return "school", "school_uniform", "footsteps_corridor"
+    if any(k in low for k in ("खेत", "गाँव", "गांव", "farm")):
+        return "farm", "farm_wear", "footsteps_soil_leaves"
+    if any(k in low for k in ("बाज़ार", "बाजार", "market")):
+        return "market", "market_wear", "crowd_ambience_light"
+    if any(k in low for k in ("सड़क", "रोड", "घूमने", "street")):
+        return "street", "street_wear", "footsteps_asphalt"
+    return "room", "room_core", "footsteps_room"
+
+
 def _detect_line_voice_profile(line_text: str, fallback_voice: str = "main_lead") -> tuple:
     raw = str(line_text or "").strip()
     low = raw.lower()
 
-    funny_markers = (
-        "हंस", "हँस", "मज़ाक", "मजाक", "कॉमेडी", "funny", "joke", "जोक्स",
-        "पंच", "पागल", "लफड़ा", "बवाल", "ड्रामा",
-    )
-    sad_markers = (
-        "दर्द", "दुख", "रोना", "रोने", "आंसू", "तन्हा", "अकेला", "अकेली",
-        "धोखा", "टूटा", "टूटी", "रुला", "sad", "emotional", "भावुक",
-    )
+    mood = "neutral"
+    if any(m in low for m in ("चिल्ला", "चीख", "shout", "scream", "खबरदार")):
+        mood = "shout"
+    elif any(m in low for m in ("उम्म", "hmm", "hmmm", "बड़बड़ा", "मुंह में", "mumble")):
+        mood = "mumble"
+    elif any(m in low for m in ("बारीक", "धीमे", "फुसफुस", "whisper")):
+        mood = "whisper"
+    elif any(m in low for m in ("रोस्ट", "बेइज़्ज़ती", "धज्जियां", "roast", "ताने")):
+        mood = "roast"
+    elif any(m in low for m in ("दर्द", "दुख", "रोना", "रोने", "आंसू", "तन्हा", "अकेला", "धोखा", "टूटा", "रुला", "sad", "emotional", "भावुक")):
+        mood = "emotional"
+    elif any(m in low for m in ("हंस", "हँस", "मज़ाक", "मजाक", "कॉमेडी", "funny", "joke", "पंच", "बवाल")):
+        mood = "funny"
+    elif any(m in low for m in ("सीरियस", "गंभीर", "serious", "चेतावनी")):
+        mood = "serious"
+
     elder_female_markers = ("दादी", "नानी", "बुढ़िया", "बूढ़ी", "grandmother")
     elder_male_markers = ("दादा", "नाना", "बूढ़ा", "बुज़ुर्ग", "grandfather")
     female_markers = ("लड़की", "लडकी", "girl", "woman", "महिला")
     male_deep_markers = ("हीरो", "hero", "गंभीर", "आवाज़ भारी")
-
-    mood = "neutral"
-    if any(m in low for m in sad_markers):
-        mood = "emotional"
-    elif any(m in low for m in funny_markers):
-        mood = "funny"
 
     if any(m in low for m in elder_female_markers):
         return "elder_female", mood
     if any(m in low for m in elder_male_markers):
         return "elder_male", mood
     if any(m in low for m in female_markers):
-        if any(w in low for w in ("गुस्सा", "चिल्ला", "तेज़", "क्यों", "खबरदार", "sharp")):
+        if mood in ("shout", "roast") or any(w in low for w in ("गुस्सा", "तेज़", "sharp")):
             return "girl_sharp", mood
         return "girl_sweet", mood
     if any(m in low for m in male_deep_markers):
         return "hero_deep", mood
-    if mood == "funny":
+    if mood in ("funny", "roast"):
         return "friend_energetic", mood
     if mood == "emotional":
         return "narrator_calm", mood
@@ -233,6 +287,7 @@ class A1RedixBrain:
         self.last_error = ""
 
         self.characters: list[LockedCharacter] = []
+        self.voice_refs: dict[str, str] = {}
         self.history = []
         self._load_memory()
 
@@ -267,6 +322,7 @@ class A1RedixBrain:
                     self.pending_script = str(data.get("pending_script") or "")
                     self.last_output_path = str(data.get("last_output_path") or "")
                     self.awaiting_confirm = bool(data.get("awaiting_confirm", False))
+                    self.voice_refs = dict(data.get("voice_refs") or {})
                     self.history = list(data.get("history") or [])
                     raw_chars = list(data.get("characters") or [])
                     self.characters = [
@@ -294,6 +350,7 @@ class A1RedixBrain:
                         "pending_script": self.pending_script,
                         "last_output_path": self.last_output_path,
                         "awaiting_confirm": self.awaiting_confirm,
+                        "voice_refs": self.voice_refs,
                         "characters": [c.to_dict() for c in self.characters if c.name],
                         "history": self.history[-30:],
                         "updated_at": int(time.time()),
@@ -306,6 +363,14 @@ class A1RedixBrain:
         except Exception:
             pass
 
+    def bind_voice_reference(self, voice_key: str, audio_path: str):
+        vk = str(voice_key or "").strip()
+        ap = str(audio_path or "").strip()
+        if vk in VOICE_PROFILES and ap:
+            self.voice_refs[vk] = ap
+            VOICE_PROFILES[vk]["voice_ref"] = ap
+            self._save_memory()
+
     def set_explicit_name(self, name: str, voice_key: str = "main_lead", gender_role: str = "auto"):
         clean_name = str(name or "").strip()
         if not clean_name:
@@ -316,6 +381,8 @@ class A1RedixBrain:
                 ch.voice_key = vk
                 if gender_role != "auto":
                     ch.gender_role = gender_role
+                if vk in self.voice_refs:
+                    ch.voice_ref = self.voice_refs[vk]
                 self._save_memory()
                 return
         self.characters.append(
@@ -324,6 +391,7 @@ class A1RedixBrain:
                 voice_key=vk,
                 photo_ref=self.locked_photo,
                 gender_role=gender_role,
+                voice_ref=self.voice_refs.get(vk, ""),
             )
         )
         self._save_memory()
@@ -346,35 +414,95 @@ class A1RedixBrain:
             self.characters[idx].voice_key = voice_key
         self._save_memory()
 
+    def _compute_emotion_voice_spec(self, voice_key: str, mood: str) -> dict:
+        base = VOICE_PROFILES.get(voice_key, VOICE_PROFILES["main_lead"])
+        mod = EMOTION_MODIFIERS.get(mood, EMOTION_MODIFIERS["neutral"])
+        return {
+            "voice_key": voice_key,
+            "voice_ref": self.voice_refs.get(voice_key) or base.get("voice_ref", ""),
+            "mood": mood,
+            "identity_lock": True,
+            "pitch": round(base["pitch"] * mod["pitch_mul"], 3),
+            "rate": round(base["rate"] * mod["rate_mul"], 3),
+            "energy": round(base["energy"] * mod["energy_mul"], 3),
+            "breath_gap_ms": int(base["breath_gap_ms"] * mod["gap_mul"]),
+        }
+
     def process_part(self, part_num: int, total_parts: int, chunk: str, profile_key: str = "") -> str:
         vk = profile_key if profile_key in VOICE_PROFILES else self.main_voice_key
         detected_vk, mood = _detect_line_voice_profile(chunk, fallback_voice=vk)
+        spec = self._compute_emotion_voice_spec(detected_vk, mood)
         prof = VOICE_PROFILES.get(detected_vk, VOICE_PROFILES["main_lead"])
+        loc, outfit, sfx = _detect_location_outfit_sfx(chunk)
         explicit_name = _extract_explicit_speaker_name(chunk)
         if explicit_name:
             self.set_explicit_name(explicit_name, voice_key=detected_vk)
         name_part = f" | नाम: {explicit_name}" if explicit_name else ""
         return (
-            f"Part {part_num}/{total_parts}{name_part} | {prof['label']} "
-            f"(pitch={prof['pitch']}, rate={prof['rate']}, gap={prof['breath_gap_ms']}ms, mood={mood}): "
+            f"Part {part_num}/{total_parts}{name_part} [{loc}/{outfit}/{sfx}] | {prof['label']} "
+            f"(pitch={spec['pitch']}, rate={spec['rate']}, gap={spec['breath_gap_ms']}ms, mood={mood}): "
             f"{str(chunk or '').strip()[:180]}"
         )
 
     def synthesize_part(self, part_num: int, total_parts: int, chunk: str, profile_key: str = "") -> str:
         return self.process_part(part_num, total_parts, chunk, profile_key)
 
+    def build_sequential_chunks(self, script_text: str, max_chars: int = 900) -> list[dict]:
+        healed, script_hash = heal_script_text(script_text)
+        lines = [ln.strip() for ln in healed.splitlines() if ln.strip()]
+        if not lines:
+            return []
+        chunks = []
+        buf = []
+        cur_len = 0
+        for ln in lines:
+            if buf and (cur_len + len(ln) + 1 > max_chars):
+                chunks.append("\n".join(buf))
+                buf = [ln]
+                cur_len = len(ln)
+            else:
+                buf.append(ln)
+                cur_len += len(ln) + 1
+        if buf:
+            chunks.append("\n".join(buf))
+
+        out = []
+        total = len(chunks)
+        for i, ch_txt in enumerate(chunks, start=1):
+            vk, mood = _detect_line_voice_profile(ch_txt, fallback_voice=self.main_voice_key)
+            loc, outfit, sfx = _detect_location_outfit_sfx(ch_txt)
+            out.append({
+                "part": i,
+                "total_parts": total,
+                "continuity_hash": script_hash,
+                "stitch_ready": True,
+                "location": loc,
+                "outfit": outfit,
+                "sfx": sfx,
+                "voice_spec": self._compute_emotion_voice_spec(vk, mood),
+                "text": ch_txt,
+            })
+        return out
+
     def dispatch_github_animation(self, script_text: str, voice_key: str) -> str:
         safe_script, script_hash = heal_script_text(script_text)
         safe_script = safe_script[:MAX_SCRIPT_INPUT_CHARS]
-        prof = VOICE_PROFILES.get(voice_key, VOICE_PROFILES["main_lead"])
+        vk = voice_key if voice_key in VOICE_PROFILES else self.main_voice_key
+        prof = VOICE_PROFILES.get(vk, VOICE_PROFILES["main_lead"])
+        parts_plan = self.build_sequential_chunks(safe_script)
+
         job_payload = {
             "project": self.project_name,
             "ref": self.github_ref,
-            "voice_key": voice_key,
+            "voice_key": vk,
             "voice_spec": prof,
+            "voice_refs": self.voice_refs,
             "locked_photo": self.locked_photo,
+            "characters": [c.to_dict() for c in self.characters if c.name],
             "names": [c.name for c in self.characters if c.name],
             "script_hash": script_hash,
+            "total_parts": len(parts_plan) or 1,
+            "parts": parts_plan,
             "script": safe_script,
             "created_at": int(time.time()),
         }
@@ -398,7 +526,8 @@ class A1RedixBrain:
                 {
                     "ref": self.github_ref,
                     "inputs": {
-                        "voice_key": voice_key,
+                        "voice_key": vk,
+                        "script_hash": script_hash,
                         "script_preview": safe_script[:800],
                     },
                 },
@@ -415,7 +544,7 @@ class A1RedixBrain:
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=12) as resp:
+                with urllib.request.urlopen(req, timeout=12, context=_ssl_ctx()) as resp:
                     if resp.status in (200, 201, 204):
                         return f"GitHub Workflow ट्रिगर हो गया ({self.github_repo})."
             except Exception as exc:
@@ -448,12 +577,12 @@ class A1RedixBrain:
         )
 
     def _build_smooth_animation_direction(self, script_text: str, mood: str) -> str:
-        if mood == "emotional":
+        if mood in ("emotional", "whisper"):
             motion_note = "धीमा, साँस के साथ बहता हुआ कैमरा पैन, आँखों और कंधों का हल्का झुकना, और संवेदनशील बैकग्राउंड म्यूज़िक।"
-        elif mood == "funny":
-            motion_note = "तेज़ और चुलबुली मोशन टाइमिंग, अचानक ज़ूम-इन/रिएक्शन कट, और मज़ेदार पंच के हिसाब से साउंड व बीजीएम।"
+        elif mood in ("funny", "roast", "shout"):
+            motion_note = "तेज़ और चुलबुली मोशन टाइमिंग, अचानक ज़ूम-इन/रिएक्शन कट, और पंच के हिसाब से SFX व BGM।"
         else:
-            motion_note = "स्मूथ ईज़-इन/ईज़-आउट मोशन, साफ एक्सप्रेशन बदलाव, और कहानी के उतार-चढ़ाव के साथ संतुलित बीजीएम।"
+            motion_note = "स्मूथ ईज़-इन/ईज़-आउट मोशन, साफ एक्सप्रेशन बदलाव, और कहानी के उतार-चढ़ाव के साथ संतुलित BGM।"
 
         lines = [ln.strip() for ln in str(script_text or "").splitlines() if ln.strip()]
         scene_lines = []
@@ -462,10 +591,12 @@ class A1RedixBrain:
             if explicit_name:
                 self.set_explicit_name(explicit_name)
             v_key, l_mood = _detect_line_voice_profile(ln, fallback_voice=self.main_voice_key)
+            spec = self._compute_emotion_voice_spec(v_key, l_mood)
             prof = VOICE_PROFILES.get(v_key, VOICE_PROFILES["main_lead"])
+            loc, outfit, sfx = _detect_location_outfit_sfx(ln)
             name_tag = f" | नाम: {explicit_name}" if explicit_name else ""
             scene_lines.append(
-                f"• दृश्य {idx}{name_tag} [{prof['label']} | gap={prof['breath_gap_ms']}ms | मूड: {l_mood}]: {ln[:110]}"
+                f"• दृश्य {idx}{name_tag} [{loc}/{outfit}/{sfx}] [{prof['label']} | gap={spec['breath_gap_ms']}ms | मूड: {l_mood}]: {ln[:110]}"
             )
 
         scenes_block = "\n".join(scene_lines) if scene_lines else f"• मुख्य दृश्य: {script_text[:140]}"
@@ -489,13 +620,14 @@ class A1RedixBrain:
             f"A1 Redix प्रोजेक्ट के लिए इस स्क्रिप्ट पर स्वाभाविक, जीवंत और बिना बनावटी AI झलक के "
             f"स्मूथ एनिमेशन और BGM/VGM डायरेक्शन दो. "
             f"स्क्रिप्ट में कोई नाम न हो या छूट जाए तो अपने-आप कोई नाम मत गढ़ो—केवल तभी नाम लो जब साफ़ दिया गया हो. "
-            f"कपड़े और हुलिया बिल्कुल फिक्स रखें:\n{safe_script[:8000]}",
+            f"कपड़े लोकेशन के हिसाब से बदलें पर पात्र का चेहरा और आवाज़ पहचान फिक्स रखें:\n{safe_script[:8000]}",
             animation_active=True,
         )
 
         direction_block = self._build_smooth_animation_direction(safe_script, mood)
+        spec = self._compute_emotion_voice_spec(main_voice, mood)
         prof = VOICE_PROFILES.get(main_voice, VOICE_PROFILES["main_lead"])
-        status = f"प्रोफ़ाइल: {prof['label']} (pitch={prof['pitch']}, rate={prof['rate']}, hash={script_hash}) | {gh_msg}"
+        status = f"प्रोफ़ाइल: {prof['label']} (pitch={spec['pitch']}, rate={spec['rate']}, hash={script_hash}) | {gh_msg}"
         parts = [p for p in (llm_text, direction_block, status) if p]
         self._save_memory()
         return "\n\n".join(parts)
@@ -508,8 +640,8 @@ class A1RedixBrain:
                 "जब तक यूज़र खुद एनिमेशन, कहानी या स्क्रिप्ट न कहे, तब तक एनिमेशन की बात मत करो।"
             )
         return (
-            "तुम A1 Redix के एनिमेशन डायरेक्टर हो। हर भाव (फ़नी, दर्दनाक या शांत) के हिसाब से स्मूथ मोशन, "
-            "कैमरा, एक्सप्रेशन और BGM/VGM का स्पष्ट डायरेक्शन दो, और पात्रों के कपड़े व हुलिया फिक्स रखो। "
+            "तुम A1 Redix के एनिमेशन डायरेक्टर हो। हर भाव (फ़नी, दर्दनाक, रोस्ट, चिल्लाना या शांत) के हिसाब से स्मूथ मोशन, "
+            "कैमरा, एक्सप्रेशन और BGM/VGM का स्पष्ट डायरेक्शन दो, और पात्रों की आवाज़ पहचान व हुलिया फिक्स रखो। "
             "महत्वपूर्ण: यदि स्क्रिप्ट में नाम छूट जाए या न दिया जाए, तो अपने-आप कोई नाम मत लो; "
             "जब साफ़ या नया नाम दिया जाए तभी नाम लो।"
         )
@@ -549,7 +681,7 @@ class A1RedixBrain:
 
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=14) as resp:
+            with urllib.request.urlopen(req, timeout=14, context=_ssl_ctx()) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
             if isinstance(data, dict):
                 if isinstance(data.get("reply"), str) and data["reply"].strip():
@@ -583,9 +715,9 @@ class A1RedixBrain:
             )
 
         v_key, mood = _detect_line_voice_profile(raw, fallback_voice=self.main_voice_key)
-        if mood == "emotional":
+        if mood in ("emotional", "whisper"):
             return f"'{raw[:160]}' की गहराई समझ आ रही है। इसे हल्के ठहराव और सच्चे भाव के साथ संभालना सही रहेगा—आगे क्या करना है?"
-        if mood == "funny":
+        if mood in ("funny", "roast", "shout"):
             return f"'{raw[:160]}' सुनकर पूरा कॉमिक अंदाज़ बन रहा है! टाइमिंग और पंच सही बैठा दें तो मज़ा आ जाएगा—आगे क्या जोड़ना है?"
         return f"'{raw[:160]}' नोट हो गया है ({VOICE_PROFILES.get(v_key, {}).get('label', 'लीड वॉइस')})। बताओ, इसमें अगला कदम क्या रखना है?"
 

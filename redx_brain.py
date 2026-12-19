@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import os
@@ -13,6 +14,24 @@ except Exception:
     certifi = None
 
 MAX_SCRIPT_INPUT_CHARS = 32000
+DEFAULT_GITHUB_REPO = "omwankhede9988-creator/REDX-Super-Assistant"
+DEFAULT_GITHUB_WORKFLOW = "build.yml"
+
+TEXT_FIXES = {
+    "दलि के अंदर": "दिल के अंदर",
+    "साँसे ज़दि": "साँसें ज़िंदा",
+    "दन थक जाता": "दिन थक जाता",
+    "जस इंसान": "जिस इंसान",
+    "बना लय था": "बना लिया था",
+    "बल तो": "बिल तो",
+    "मलिता": "मिलता",
+    "नकिल": "निकल",
+    "सरिफ़": "सिर्फ़",
+    "जसि": "जिसे",
+    "कसी": "किसी",
+    "हस्सा": "हिस्सा",
+    "लए": "लिए",
+}
 
 VOICE_PROFILES = {
     "main_lead": {
@@ -242,6 +261,11 @@ def _detect_line_voice_profile(line_text: str, fallback_voice: str = "main_lead"
 
 def heal_script_text(text: str) -> tuple[str, str]:
     src = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    src = re.sub(r"\[[^\]]*NATURAL_AI[^\]]*\]", "", src, flags=re.IGNORECASE)
+    src = re.sub(r"\([^\)]*NATURAL_AI[^\)]*\)", "", src, flags=re.IGNORECASE)
+    src = re.sub(r"\[\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\]", "", src)
+    for bad, good in TEXT_FIXES.items():
+        src = src.replace(bad, good)
     src = re.sub(r"[ \t]+", " ", src)
     src = re.sub(r"\n{3,}", "\n\n", src)
     lines = [re.sub(r"([?!.।]){2,}", r"\1", ln.strip()) for ln in src.splitlines() if ln.strip()]
@@ -274,8 +298,8 @@ class A1RedixBrain:
         self.model = str(model or os.environ.get("REDX_GEMINI_MODEL") or "gemini-2.5-flash").strip()
         self.endpoint = str(endpoint or os.environ.get("REDX_LLM_ENDPOINT") or "").strip()
 
-        self.github_repo = str(github_repo or os.environ.get("REDX_GITHUB_REPO") or "").strip()
-        self.github_workflow = str(github_workflow or os.environ.get("REDX_GITHUB_WORKFLOW") or "").strip()
+        self.github_repo = str(github_repo or os.environ.get("REDX_GITHUB_REPO") or DEFAULT_GITHUB_REPO).strip()
+        self.github_workflow = str(github_workflow or os.environ.get("REDX_GITHUB_WORKFLOW") or DEFAULT_GITHUB_WORKFLOW).strip()
         self.github_token = str(github_token or os.environ.get("REDX_GITHUB_TOKEN") or "").strip()
         self.github_ref = str(github_ref or os.environ.get("REDX_GITHUB_REF") or "main").strip()
 
@@ -293,6 +317,8 @@ class A1RedixBrain:
 
         if not self.api_key:
             self.api_key = self._load_key("gemini_key.txt")
+        if not self.github_token:
+            self.github_token = self._load_key("github_token.txt")
 
     def _load_key(self, filename: str) -> str:
         paths = [
@@ -484,6 +510,42 @@ class A1RedixBrain:
             })
         return out
 
+    def _push_job_file_to_github(self, job_payload: dict, remote_path: str = "github_animation_job.json") -> bool:
+        if not (self.github_repo and self.github_token):
+            return False
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {self.github_token}",
+            "Content-Type": "application/json",
+        }
+        api_url = f"https://api.github.com/repos/{self.github_repo}/contents/{remote_path}"
+        sha = ""
+        try:
+            get_req = urllib.request.Request(f"{api_url}?ref={self.github_ref}", headers=headers, method="GET")
+            with urllib.request.urlopen(get_req, timeout=10, context=_ssl_ctx()) as resp:
+                existing = json.loads(resp.read().decode("utf-8", errors="replace"))
+                if isinstance(existing, dict):
+                    sha = str(existing.get("sha") or "")
+        except Exception:
+            sha = ""
+
+        encoded = base64.b64encode(json.dumps(job_payload, ensure_ascii=False, indent=2).encode("utf-8")).decode("ascii")
+        body = {
+            "message": f"REDX job {job_payload.get('script_hash', '')}",
+            "content": encoded,
+            "branch": self.github_ref,
+        }
+        if sha:
+            body["sha"] = sha
+        put_req = urllib.request.Request(
+            api_url,
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="PUT",
+        )
+        with urllib.request.urlopen(put_req, timeout=15, context=_ssl_ctx()) as resp:
+            return resp.status in (200, 201)
+
     def dispatch_github_animation(self, script_text: str, voice_key: str) -> str:
         safe_script, script_hash = heal_script_text(script_text)
         safe_script = safe_script[:MAX_SCRIPT_INPUT_CHARS]
@@ -517,39 +579,46 @@ class A1RedixBrain:
         except Exception:
             pass
 
-        if self.github_repo and self.github_workflow and self.github_token:
-            url = (
-                f"https://api.github.com/repos/{self.github_repo}"
-                f"/actions/workflows/{self.github_workflow}/dispatches"
-            )
-            body = json.dumps(
-                {
-                    "ref": self.github_ref,
-                    "inputs": {
-                        "voice_key": vk,
-                        "script_hash": script_hash,
-                        "script_preview": safe_script[:800],
-                    },
-                },
-                ensure_ascii=False,
-            ).encode("utf-8")
-            req = urllib.request.Request(
-                url,
-                data=body,
-                headers={
-                    "Accept": "application/vnd.github+json",
-                    "Authorization": f"Bearer {self.github_token}",
-                    "Content-Type": "application/json",
-                },
-                method="POST",
-            )
+        pushed = False
+        if self.github_repo and self.github_token:
             try:
-                with urllib.request.urlopen(req, timeout=12, context=_ssl_ctx()) as resp:
-                    if resp.status in (200, 201, 204):
-                        return f"GitHub Workflow ट्रिगर हो गया ({self.github_repo})."
+                pushed = self._push_job_file_to_github(job_payload)
             except Exception as exc:
-                self.last_error = f"GitHub dispatch error: {exc}"
-                return f"GitHub जॉब क्यू में सेव है ({queue_file})."
+                self.last_error = f"GitHub push error: {exc}"
+
+            if self.github_workflow:
+                url = (
+                    f"https://api.github.com/repos/{self.github_repo}"
+                    f"/actions/workflows/{self.github_workflow}/dispatches"
+                )
+                body = json.dumps(
+                    {
+                        "ref": self.github_ref,
+                        "inputs": {
+                            "part_minutes": "5",
+                            "clean_cache": "false",
+                        },
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                req = urllib.request.Request(
+                    url,
+                    data=body,
+                    headers={
+                        "Accept": "application/vnd.github+json",
+                        "Authorization": f"Bearer {self.github_token}",
+                        "Content-Type": "application/json",
+                    },
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=12, context=_ssl_ctx()) as resp:
+                        if resp.status in (200, 201, 204):
+                            return f"GitHub पुश व Workflow ट्रिगर हो गया ({self.github_repo})."
+                except Exception as exc:
+                    self.last_error = f"GitHub dispatch error: {exc}"
+            if pushed:
+                return f"GitHub पर जॉब पुश हो गया ({self.github_repo})."
 
         return f"GitHub एनिमेशन जॉब क्यू में तैयार है ({queue_file})."
 

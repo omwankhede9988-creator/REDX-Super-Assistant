@@ -22,6 +22,7 @@ from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.image import Image as KivyImage
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
@@ -381,10 +382,7 @@ _install_global_excepthook()
 
 
 class RedxVoiceRouter:
-    """
-    REDX के लिए वॉइस लॉक और अन्य कैरेक्टर्स के लिए नेचुरल/नॉन-रोबोटिक AI वॉइस राउटर।
-    assets/voices/voices.json से ऑटो-हीलिंग के साथ काम करता है।
-    """
+    """REDX वॉइस लॉक और अन्य कैरेक्टर्स के लिए नेचुरल वॉइस राउटर।"""
 
     LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स"}
 
@@ -623,8 +621,6 @@ def _request_permissions_if_needed(act, include_audio=False):
 
 
 class RedxBackgroundKeeper:
-    """बैकग्राउंड और स्क्रीन लॉक में काम की स्थिति सुरक्षित रखने के लिए हल्का कीपर।"""
-
     def __init__(self):
         self._wake_lock = None
         self._bg_timer = None
@@ -1009,6 +1005,34 @@ def _save_file_to_android_gallery(src_path, media_kind="video"):
     return ""
 
 
+def _open_video_externally(src_path):
+    if not _valid_file(src_path):
+        return False
+    real_src = src_path[7:] if str(src_path).startswith("file://") else src_path
+    if HAS_ANDROID and autoclass:
+        act = _get_android_activity()
+        if act:
+            try:
+                Intent = autoclass("android.content.Intent")
+                Uri = autoclass("android.net.Uri")
+                File = autoclass("java.io.File")
+                intent = Intent(Intent.ACTION_VIEW)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                try:
+                    FileProvider = autoclass("androidx.core.content.FileProvider")
+                    auth = f"{act.getPackageName()}.fileprovider"
+                    uri = FileProvider.getUriForFile(act, auth, File(real_src))
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                except Exception:
+                    uri = Uri.fromFile(File(real_src))
+                intent.setDataAndType(uri, "video/mp4")
+                act.startActivity(intent)
+                return True
+            except Exception as e:
+                _log_crash("OPEN_VIDEO_EXT", e)
+    return False
+
+
 class AndroidNotificationHelper:
     CHANNEL_ID = "redx_strong_work_channel_v9"
     ONGOING_ID = 8080
@@ -1218,6 +1242,154 @@ class FloatingDots(FloatLayout):
             self.stop_spin()
 
 
+class AnimationPreviewCard(BoxLayout):
+    """तैयार एनिमेशन/वीडियो को सीधे चैट में प्ले करने वाला कार्ड (फ़्रेम एनीमेशन + एक्सटर्नल प्लेयर + सेव)।"""
+
+    def __init__(self, video_path="", on_download=None, **kwargs):
+        super().__init__(
+            orientation="vertical",
+            size_hint_x=1,
+            size_hint_y=None,
+            height=dp(238),
+            padding=[dp(10), dp(10)],
+            spacing=dp(8),
+            **kwargs,
+        )
+        self.video_path = video_path
+        self._on_download = on_download
+        self._playing = True
+        self._frame_idx = 0
+        self._frames = self._discover_frames()
+
+        with self.canvas.before:
+            Color(0.05, 0.06, 0.09, 1.0)
+            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
+            Color(0.95, 0.25, 0.35, 0.55)
+            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1))
+        self.bind(pos=self._sync_card, size=self._sync_card)
+
+        self.stage = FloatLayout(size_hint_y=None, height=dp(168))
+        with self.stage.canvas.before:
+            Color(0.02, 0.025, 0.04, 1.0)
+            self._st_bg = Rectangle(pos=self.stage.pos, size=self.stage.size)
+        self.stage.bind(
+            pos=lambda *_: setattr(self._st_bg, "pos", self.stage.pos),
+            size=lambda *_: setattr(self._st_bg, "size", self.stage.size),
+        )
+
+        self.img_view = KivyImage(
+            source=self._frames[0] if self._frames else "",
+            allow_stretch=True,
+            keep_ratio=True,
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
+        )
+        self.stage.add_widget(self.img_view)
+
+        self._pulse_phase = 0.0
+        with self.stage.canvas.after:
+            self._glow_col = Color(0.95, 0.25, 0.38, 0.55)
+            self._glow_ring = Ellipse(pos=(0, 0), size=(dp(28), dp(28)))
+
+        self.overlay_lbl = make_label(
+            text="REDX एनिमेशन लाइव (100%)",
+            font_size=12,
+            bold=True,
+            color=(1.0, 0.92, 0.94, 1),
+            halign="left",
+            size_hint_y=None,
+            height=dp(24),
+        )
+        self.overlay_lbl.pos_hint = {"x": 0.03, "top": 0.96}
+        self.stage.add_widget(self.overlay_lbl)
+        self.add_widget(self.stage)
+
+        ctrl = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(8))
+        self.play_btn = PillButton(
+            text="Pause", width=86, height=34,
+            bg=(0.55, 0.11, 0.17, 1), border=(1.0, 0.28, 0.36, 0.75), font_size=11, radius=16,
+        )
+        self.play_btn.bind(on_release=self._toggle_play)
+
+        open_btn = PillButton(
+            text="Player खोलें", width=102, height=34,
+            bg=(0.14, 0.22, 0.36, 1), border=(0.35, 0.65, 0.98, 0.65), font_size=11, radius=16,
+        )
+        open_btn.bind(on_release=lambda b: _open_video_externally(self.video_path))
+
+        self.dl_btn = PillButton(
+            text="सेव करें", width=92, height=34,
+            bg=(0.12, 0.30, 0.22, 1), border=(0.30, 0.85, 0.55, 0.65), font_size=11, radius=16,
+        )
+        self.dl_btn.bind(on_release=self._do_save)
+
+        ctrl.add_widget(self.play_btn)
+        ctrl.add_widget(open_btn)
+        ctrl.add_widget(self.dl_btn)
+        self.add_widget(ctrl)
+
+        self._ev = Clock.schedule_interval(self._tick_anim, 0.12)
+
+    def _discover_frames(self) -> List[str]:
+        frames = []
+        for root in _candidate_roots():
+            for rel_dir in ("redx_render_output/frames", "output/frames", "assets"):
+                d = os.path.join(root, rel_dir)
+                if os.path.isdir(d):
+                    for fn in sorted(os.listdir(d)):
+                        if fn.lower().endswith((".png", ".jpg", ".jpeg")):
+                            p = os.path.join(d, fn)
+                            if _valid_file(p) and p not in frames:
+                                frames.append(p)
+        return frames[:24]
+
+    def _sync_card(self, *args):
+        try:
+            self._bg.pos = self.pos
+            self._bg.size = self.size
+            self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
+        except Exception:
+            pass
+
+    def _toggle_play(self, btn=None):
+        self._playing = not self._playing
+        self.play_btn.set_label("Pause" if self._playing else "Play")
+
+    def _do_save(self, btn=None):
+        if callable(self._on_download):
+            saved = self._on_download("", self.video_path)
+            if saved:
+                self.dl_btn.set_label("Saved 100%")
+
+    def _tick_anim(self, dt):
+        try:
+            if not self._playing:
+                return
+            self._pulse_phase += 0.25
+            r = dp(24 + 10 * (0.5 + 0.5 * math.sin(self._pulse_phase)))
+            cx = self.stage.x + self.stage.width * 0.5 - r * 0.5
+            cy = self.stage.y + self.stage.height * 0.5 - r * 0.5
+            self._glow_ring.pos = (cx, cy)
+            self._glow_ring.size = (r, r)
+            self._glow_col.rgba = (0.98, 0.26, 0.38, 0.25 + 0.35 * (0.5 + 0.5 * math.sin(self._pulse_phase)))
+            if self._frames:
+                self._frame_idx = (self._frame_idx + 1) % len(self._frames)
+                self.img_view.source = self._frames[self._frame_idx]
+                self.img_view.reload()
+        except Exception:
+            pass
+
+    def cleanup(self):
+        self._playing = False
+        if getattr(self, "_ev", None):
+            _safe_call(self._ev.cancel)
+            self._ev = None
+
+    def on_parent(self, widget, parent):
+        if parent is None:
+            self.cleanup()
+
+
 if HAS_ANDROID and autoclass:
     class _LiveRecognitionListener(PythonJavaClass):
         __javainterfaces__ = ["android/speech/RecognitionListener"]
@@ -1295,8 +1467,6 @@ else:
 
 
 class RedxSequentialBrain:
-    """सीक्वेंशियल चंकिंग (Part 1 -> Part N) — REDX वॉइस लॉक, नेचुरल NPC वॉइस और animation_editor.py पाइपलाइन के साथ।"""
-
     def __init__(self, cfg: dict):
         self.cfg = cfg or {}
         self.memory_file = os.path.join(_app_dir(), "redx_sequential_state.json")
@@ -1732,23 +1902,8 @@ class OpenChatLine(BoxLayout):
             and _valid_file(output_path)
         )
         if can_download:
-            dl_btn = PillButton(
-                text="डाउनलोड / सेव करें", width=156, height=34,
-                bg=(0.13, 0.24, 0.42, 1), border=(0.35, 0.65, 0.98, 0.65), font_size=11, radius=17,
-            )
-
-            def _do_dl(btn):
-                try:
-                    saved = on_download(clean, output_path)
-                    btn.set_label("Saved (100%)" if saved else "डाउनलोड / सेव करें")
-                except Exception:
-                    pass
-
-            dl_btn.bind(on_release=_do_dl)
-            row_dl = BoxLayout(size_hint_y=None, height=dp(34))
-            row_dl.add_widget(dl_btn)
-            row_dl.add_widget(BoxLayout())
-            self.add_widget(row_dl)
+            self.anim_card = AnimationPreviewCard(video_path=output_path, on_download=on_download)
+            self.add_widget(self.anim_card)
 
         self._recompute_height()
 
@@ -1785,14 +1940,14 @@ class OpenChatLine(BoxLayout):
         total = dp(28) + dp(8) * (len(self.children) - 1)
         for ch in self.children:
             total += min(dp(MAX_SINGLE_LINE_DP), max(dp(34), float(ch.height or 0)))
-        new_total = min(dp(MAX_SINGLE_LINE_DP + 84), max(dp(60), total))
+        new_total = min(dp(MAX_SINGLE_LINE_DP + 260), max(dp(60), total))
         if abs(float(self.height or 0) - new_total) > 1.5:
             self.height = new_total
 
 
 class ThinkingRow(BoxLayout):
     def __init__(self, work_label="REDX पार्ट्स चला रहा है... 1%", **kwargs):
-        super().__init__(orientation="vertical", size_hint_y=None, height=dp(62), padding=[dp(12), dp(6)], spacing=dp(6), **kwargs)
+        super().__init__(orientation="vertical", size_hint_y=None, height=dp(66), padding=[dp(12), dp(6)], spacing=dp(6), **kwargs)
         top_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(36), spacing=dp(8))
         self.dots = FloatingDots()
         top_row.add_widget(self.dots)
@@ -1803,24 +1958,28 @@ class ThinkingRow(BoxLayout):
         self._pct = 1
         with self.canvas.before:
             Color(0.16, 0.18, 0.24, 1.0)
-            self._bar_bg = RoundedRectangle(pos=(self.x + dp(12), self.y + dp(4)), size=(dp(200), dp(7)), radius=[dp(3.5)])
+            self._bar_bg = RoundedRectangle(pos=(self.x + dp(12), self.y + dp(4)), size=(dp(200), dp(8)), radius=[dp(4)])
             Color(0.98, 0.24, 0.35, 1.0)
-            self._bar_fg = RoundedRectangle(pos=(self.x + dp(12), self.y + dp(4)), size=(dp(8), dp(7)), radius=[dp(3.5)])
+            self._bar_fg = RoundedRectangle(pos=(self.x + dp(12), self.y + dp(4)), size=(dp(10), dp(8)), radius=[dp(4)])
         self.bind(pos=self._sync_bar, size=self._sync_bar)
 
     def _sync_bar(self, *args):
         try:
             w = max(dp(40), self.width - dp(24))
             self._bar_bg.pos = (self.x + dp(12), self.y + dp(4))
-            self._bar_bg.size = (w, dp(7))
+            self._bar_bg.size = (w, dp(8))
             pct = max(1, min(100, int(self._pct)))
             self._bar_fg.pos = (self.x + dp(12), self.y + dp(4))
-            self._bar_fg.size = (max(dp(8), w * (pct / 100.0)), dp(7))
+            self._bar_fg.size = (max(dp(10), w * (pct / 100.0)), dp(8))
         except Exception:
             pass
 
     def set_progress(self, txt, percent: int = -1):
-        _apply_mixed_label_text(self.lbl, txt)
+        pct_val = int(percent) if 0 <= int(percent) <= 100 else int(self._pct)
+        clean_txt = _ui_safe_text(txt)
+        if "%" not in clean_txt:
+            clean_txt = f"{clean_txt} ({pct_val}%)"
+        _apply_mixed_label_text(self.lbl, clean_txt)
         if 0 <= int(percent) <= 100:
             self._pct = int(percent)
             self._sync_bar()
@@ -1848,6 +2007,7 @@ class RedxScreen(FloatLayout):
         )
 
         self._busy = False
+        self._current_percent = 0
         self._job_gen = 0
         self._job_timeout_ev = None
         self._thinking_row = None
@@ -1928,6 +2088,7 @@ class RedxScreen(FloatLayout):
         prompt = str(job.get("prompt") or "").strip()
         if not self._busy and prompt:
             self._busy = True
+            self._current_percent = pct
             self._job_gen += 1
             self._show_thinking(f"आपका एनिमेशन बन रहा है (Part {cur_p}/{total_p})... {pct}%", percent=pct)
             self._run_sequential_job(prompt, resume_mode=True)
@@ -1981,6 +2142,7 @@ class RedxScreen(FloatLayout):
         _safe_call(self.notif.clear_ongoing_work)
         _safe_call(self._hide_thinking)
         self._busy = False
+        self._current_percent = 0
         if msg:
             _safe_call(self._push_message, msg, is_user=False, allow_download=False)
 
@@ -2312,19 +2474,22 @@ class RedxScreen(FloatLayout):
 
     def _show_thinking(self, work_label="आपका एनिमेशन/पार्ट्स बन रहा है... 1%", percent: int = 1):
         self._hide_thinking()
+        self._current_percent = max(1, min(100, int(percent)))
         row = ThinkingRow(work_label=work_label)
-        row.set_progress(work_label, percent=percent)
+        row.set_progress(work_label, percent=self._current_percent)
         self._thinking_row = row
         self.feed.add_widget(row)
-        _safe_call(self.notif.show_ongoing_work, "REDX", work_label, percent)
+        _safe_call(self.notif.show_ongoing_work, "REDX", work_label, self._current_percent)
         self._schedule_feed_layout(scroll_to_end=not self._user_scrolling)
 
     def _update_thinking_ui(self, msg: str, percent: int, gen: int):
         if gen != self._job_gen:
             return
+        pct_val = max(1, min(100, int(percent)))
+        self._current_percent = pct_val
         if self._thinking_row is not None:
-            _safe_call(self._thinking_row.set_progress, msg, percent)
-        _safe_call(self.notif.show_ongoing_work, "REDX", msg, percent)
+            _safe_call(self._thinking_row.set_progress, msg, pct_val)
+        _safe_call(self.notif.show_ongoing_work, "REDX", f"{msg} ({pct_val}%)", pct_val)
 
     def _hide_thinking(self):
         if self._thinking_row is not None:
@@ -2337,7 +2502,7 @@ class RedxScreen(FloatLayout):
             return ""
         saved_path = _save_file_to_android_gallery(out_path, media_kind="video")
         if saved_path:
-            self._push_message("तैयार फ़ाइल सेव हो गई है।", is_user=False, allow_download=False)
+            self._push_message("तैयार फ़ाइल सेव हो गई है (100%)।", is_user=False, allow_download=False)
         return saved_path
 
     def _build(self):
@@ -2597,6 +2762,7 @@ class RedxScreen(FloatLayout):
             job = _load_active_job_state()
             start_part = min(total_p, max(1, int(job.get("current_part") or 1))) if resume_mode else 1
             start_pct = max(1, min(95, int(job.get("percent") or 1))) if resume_mode else 1
+            self._current_percent = start_pct
 
             initial_lbl = f"आपका एनिमेशन बन रहा है (Part {start_part}/{total_p})... {start_pct}%"
             if not resume_mode:
@@ -2693,6 +2859,7 @@ class RedxScreen(FloatLayout):
                 _safe_call(self._thinking_row.set_progress, "तैयार! 100%", 100)
             self._hide_thinking()
             self._busy = False
+            self._current_percent = 100
             self._save_sessions()
 
             out_path = ""
@@ -2713,7 +2880,7 @@ class RedxScreen(FloatLayout):
             self._push_message(final_reply, is_user=False, output_path=out_path, allow_download=can_dl, auto_scroll=True)
             self.notif.push_notification(
                 title="REDX एनिमेशन तैयार है (100%)",
-                body="वीडियो तैयार है — डाउनलोड बटन से सेव करें।" if can_dl else reply_text[:120],
+                body="वीडियो तैयार है — एनिमेशन प्लेयर या सेव बटन से देखें।" if can_dl else reply_text[:120],
                 payload=final_reply[:160],
                 play_alert=True,
             )
@@ -2787,7 +2954,8 @@ class RedxMainApp(App):
             _safe_call(self._screen.bridge.save_notes)
             _safe_call(self._screen.bg_keeper.start_background_heartbeat, self._screen._save_sessions)
             if getattr(self._screen, "_busy", False):
-                _safe_call(self._screen.notif.show_ongoing_work, "REDX", "आपका एनिमेशन बैकग्राउंड में बन रहा है...", 50)
+                pct = max(1, min(99, int(getattr(self._screen, "_current_percent", 1) or 1)))
+                _safe_call(self._screen.notif.show_ongoing_work, "REDX", f"आपका एनिमेशन बैकग्राउंड में बन रहा है... {pct}%", pct)
         return True
 
     def on_stop(self):

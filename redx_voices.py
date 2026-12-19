@@ -3,11 +3,27 @@ import json
 import os
 import re
 import time
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional
 
 
 MAX_PACKET_TEXT_CHARS = 32000
+
+VOICE_KEY_ALIAS_MAP = {
+    "main_lead": "redx_main",
+    "hero_deep": "royal_swag",
+    "friend_energetic": "street_punch",
+    "girl_sweet": "story_flow",
+    "girl_sharp": "street_punch",
+    "narrator_calm": "story_flow",
+    "elder_male": "elder_male",
+    "elder_female": "elder_female",
+    "redx_main": "redx_main",
+    "story_flow": "story_flow",
+    "street_punch": "street_punch",
+    "deep_emotion": "deep_emotion",
+    "royal_swag": "royal_swag",
+}
 
 
 def _now_str() -> str:
@@ -39,6 +55,7 @@ def _read_json_safe(path: str) -> Optional[dict]:
 @dataclass
 class VoiceWardrobeOutfit:
     """भाव/डिलीवरी स्टाइल लेयर (बिना किसी भारी ऑडियो रेंडरिंग के)."""
+
     code: str
     hindi_name: str
     pitch_shift: float
@@ -61,6 +78,8 @@ class CharacterLockSpec:
     wardrobe_code: str
     outfit_set: str
     appearance_lock: str
+    voice_ref_path: str = ""
+    identity_lock: bool = True
     mouth_style: str = "expressive_natural"
     motion_capabilities: List[str] = field(
         default_factory=lambda: ["stand", "walk", "run", "kneel", "hop", "gesture", "react"]
@@ -79,6 +98,8 @@ class SmoothDialoguePacket:
     speaker_id: str
     speaker_name: str
     voice_key: str
+    voice_ref_path: str
+    identity_lock: bool
     voice_identity_hash: str
     delivery_style: str
     wardrobe_code: str
@@ -106,7 +127,10 @@ class MouthAndMotionSync:
         "calm": "stand",
         "serious": "kneel",
         "comedy": "hop",
+        "roast": "gesture",
         "shout": "hop",
+        "whisper": "stand",
+        "mumble": "stand",
         "sad": "kneel",
         "storyteller": "walk",
     }
@@ -137,11 +161,15 @@ class MouthAndMotionSync:
         low = (text or "").lower()
         if "!" in low or any(k in low for k in ("चिल्ला", "shout", "खबरदार", "भागो")):
             return "shout_locked"
-        if any(k in low for k in ("उम्म", "hmm", "हम्म", "मुँह", "मूँह", "फुसफुस", "whisper")):
-            return "mumble_whisper_locked"
+        if any(k in low for k in ("उम्म", "hmm", "हम्म", "मुँह", "मूँह", "बड़बड़ा", "mumble")):
+            return "mumble_locked"
+        if any(k in low for k in ("फुसफुस", "धीमे", "whisper")):
+            return "whisper_locked"
         if any(k in low for k in ("रो", "आंसू", "दर्द", "सिसक", "cry")):
             return "pain_locked"
-        if any(k in low for k in ("हंस", "हँस", "पंच", "joke", "रोस्ट")):
+        if any(k in low for k in ("रोस्ट", "roast", "ताने", "धज्जियां")):
+            return "roast_locked"
+        if any(k in low for k in ("हंस", "हँस", "पंच", "joke")):
             return "comic_locked"
         return "natural_locked"
 
@@ -155,8 +183,6 @@ class MouthAndMotionSync:
             sfx.append("door_creak_close")
         if any(k in low for k in ("ट्रेन", "station", "train")):
             sfx.append("distant_train_horn")
-        if any(k in low for k in ("पाद", "fart", "गैस")):
-            sfx.append("comic_whoosh_puff")
         if any(k in low for k in ("थप्पड़", "चांटा", "slap")):
             sfx.append("comic_slap_pop")
         return sfx
@@ -181,14 +207,16 @@ class MouthAndMotionSync:
             else:
                 shape = "mid_speak"
                 openness = round(min(0.8, 0.62 * intensity), 2)
-            cues.append({
-                "idx": idx,
-                "word": w[:24],
-                "t_ms": cursor_ms,
-                "dur_ms": dur_ms,
-                "shape": shape,
-                "openness": openness,
-            })
+            cues.append(
+                {
+                    "idx": idx,
+                    "word": w[:24],
+                    "t_ms": cursor_ms,
+                    "dur_ms": dur_ms,
+                    "shape": shape,
+                    "openness": openness,
+                }
+            )
             cursor_ms += dur_ms + 35
         return cues
 
@@ -264,9 +292,9 @@ class VocalWardrobeBank:
         low = (text or "").lower()
         if any(k in low for k in ("स्वैग", "swag", "राजा", "रॉयल", "दमदार")):
             return self.outfits["royal_swag"]
-        if any(k in low for k in ("रोस्ट", "पंच", "बवाल", "तेज़", "punch", "स्ट्रीट")):
+        if mood in ("roast", "shout") or any(k in low for k in ("रोस्ट", "पंच", "बवाल", "तेज़", "punch", "स्ट्रीट")):
             return self.outfits["street_punch"]
-        if mood in ("sad", "serious") or any(k in low for k in ("सैड", "sad", "दर्द", "आंसू", "भावुक")):
+        if mood in ("sad", "serious", "whisper") or any(k in low for k in ("सैड", "sad", "दर्द", "आंसू", "भावुक")):
             return self.outfits["deep_emotion"]
         if any(k in low for k in ("कहानी", "story", "किस्सा")):
             return self.outfits["story_flow"]
@@ -303,6 +331,7 @@ class RedxUltraVoiceEngine:
         self.active_mood = "calm"
         self._last_pitch = 1.00
         self._last_rate = 1.00
+        self.voice_refs: Dict[str, str] = {}
 
         self.main_lock = CharacterLockSpec(
             character_id="CHAR_LOCK",
@@ -312,29 +341,52 @@ class RedxUltraVoiceEngine:
             wardrobe_code="signature_core",
             outfit_set="REDX_LOCKED_OUTFIT",
             appearance_lock="REDX_LOCKED_BODY_FACE",
+            voice_ref_path="",
+            identity_lock=True,
             locked=True,
         )
         self._load_state()
+
+    @staticmethod
+    def normalize_voice_key(voice_key: str) -> str:
+        k = str(voice_key or "").strip()
+        mapped = VOICE_KEY_ALIAS_MAP.get(k, "redx_main")
+        return mapped if mapped in RedxUltraVoiceEngine.VOICE_BASELINES else "redx_main"
+
+    def bind_voice_reference(self, voice_key: str, audio_path: str) -> None:
+        vk = self.normalize_voice_key(voice_key)
+        ap = str(audio_path or "").strip()
+        if ap:
+            self.voice_refs[vk] = ap
+            if self.main_lock.voice_key == vk:
+                self.main_lock.voice_ref_path = ap
+            self.save_state()
 
     def _load_state(self) -> None:
         data = _read_json_safe(self.state_path)
         if not data:
             return
-        vk = str(data.get("active_voice_key") or "redx_main")
-        if vk in self.VOICE_BASELINES:
-            self.active_voice_key = vk
+        self.active_voice_key = self.normalize_voice_key(str(data.get("active_voice_key") or "redx_main"))
         wc = str(data.get("active_wardrobe_code") or "signature_core")
         if wc in self.wardrobe.outfits:
             self.active_wardrobe_code = wc
         self.active_mood = str(data.get("active_mood") or "calm")
         self._last_pitch = float(data.get("last_pitch") or 1.0)
         self._last_rate = float(data.get("last_rate") or 1.0)
+        if isinstance(data.get("voice_refs"), dict):
+            self.voice_refs = {
+                self.normalize_voice_key(k): str(v)
+                for k, v in data["voice_refs"].items()
+                if str(v or "").strip()
+            }
         if isinstance(data.get("main_lock"), dict):
             ml = data["main_lock"]
             self.main_lock.name = str(ml.get("name") or "").strip()
             self.main_lock.outfit_set = str(ml.get("outfit_set") or self.main_lock.outfit_set)
             self.main_lock.appearance_lock = str(ml.get("appearance_lock") or self.main_lock.appearance_lock)
             self.main_lock.wardrobe_code = str(ml.get("wardrobe_code") or self.active_wardrobe_code)
+            self.main_lock.voice_ref_path = str(ml.get("voice_ref_path") or self.voice_refs.get(self.active_voice_key, ""))
+            self.main_lock.identity_lock = bool(ml.get("identity_lock", True))
             if ml.get("voice_fingerprint"):
                 self.main_lock.voice_fingerprint = str(ml["voice_fingerprint"])
 
@@ -347,6 +399,7 @@ class RedxUltraVoiceEngine:
                 "active_mood": self.active_mood,
                 "last_pitch": self._last_pitch,
                 "last_rate": self._last_rate,
+                "voice_refs": self.voice_refs,
                 "main_lock": self.main_lock.to_dict(),
                 "updated_at": _now_str(),
             },
@@ -366,9 +419,15 @@ class RedxUltraVoiceEngine:
         t = (text or "").lower()
         if any(k in t for k in ("सैड", "sad", "रो", "आंसू", "दुख", "दर्द", "अकेला")):
             return "sad"
+        if any(k in t for k in ("फुसफुस", "whisper")):
+            return "whisper"
+        if any(k in t for k in ("उम्म", "hmm", "हम्म", "बड़बड़ा", "mumble")):
+            return "mumble"
+        if any(k in t for k in ("रोस्ट", "roast", "ताने", "धज्जियां")):
+            return "roast"
         if any(k in t for k in ("हंस", "हँस", "कॉमेडी", "comedy", "मज़ाक", "मजाक", "फनी", "जोक्स")):
             return "comedy"
-        if any(k in t for k in ("चिल्ला", "गुस्सा", "रोस्ट", "shout", "बवाल", "क्या बकवास")):
+        if any(k in t for k in ("चिल्ला", "गुस्सा", "shout", "बवाल", "क्या बकवास")):
             return "shout"
         if any(k in t for k in ("सीरियस", "serious", "गंभीर", "सच्चाई", "फैसला")):
             return "serious"
@@ -406,7 +465,7 @@ class RedxUltraVoiceEngine:
             self.main_lock.name = explicit_nm
         resolved_name = explicit_nm or self.main_lock.name
 
-        vkey = force_voice if (force_voice in self.VOICE_BASELINES) else self.detect_voice_key(clean)
+        vkey = self.normalize_voice_key(force_voice) if force_voice else self.detect_voice_key(clean)
         mood = force_mood if (force_mood in MouthAndMotionSync.MOOD_MOTION_MAP) else self.detect_mood(clean)
         delivery = self.sync_engine.detect_delivery_style(clean)
         location = self.sync_engine.detect_location(clean)
@@ -417,6 +476,7 @@ class RedxUltraVoiceEngine:
         self.active_voice_key = vkey
         self.active_wardrobe_code = outfit.code
         self.active_mood = mood
+        self.main_lock.voice_key = vkey
         self.main_lock.wardrobe_code = outfit.code
 
         base = self.VOICE_BASELINES.get(vkey, self.VOICE_BASELINES["redx_main"])
@@ -435,7 +495,10 @@ class RedxUltraVoiceEngine:
 
         safe_total = max(1, int(total_parts or 1))
         safe_part = max(1, min(safe_total, int(part_number or 1)))
-        id_hash = hashlib.sha1(f"{self.main_lock.voice_fingerprint}|{resolved_name}|{vkey}".encode("utf-8")).hexdigest()[:12]
+        voice_ref = self.voice_refs.get(vkey) or self.main_lock.voice_ref_path
+        id_hash = hashlib.sha1(
+            f"{self.main_lock.voice_fingerprint}|{resolved_name}|{vkey}|{voice_ref}".encode("utf-8")
+        ).hexdigest()[:12]
 
         pkt = SmoothDialoguePacket(
             packet_id=f"PKT_P{safe_part}_{int(time.time() * 1000)}",
@@ -444,6 +507,8 @@ class RedxUltraVoiceEngine:
             speaker_id=str(speaker_id or "").strip(),
             speaker_name=resolved_name,
             voice_key=vkey,
+            voice_ref_path=voice_ref,
+            identity_lock=True,
             voice_identity_hash=id_hash,
             delivery_style=delivery,
             wardrobe_code=outfit.code,
@@ -463,13 +528,25 @@ class RedxUltraVoiceEngine:
         self.save_state()
         return pkt
 
-    def dispatch_packet(self, pkt: SmoothDialoguePacket) -> dict:
+    def dispatch_packet(self, pkt: SmoothDialoguePacket, job_queue_path: Optional[str] = None) -> dict:
         payload = pkt.to_dict()
         out_file = os.path.join(self.export_dir, f"{pkt.packet_id}.json")
         try:
             _atomic_write_json(out_file, payload)
         except Exception:
             out_file = ""
+
+        if job_queue_path:
+            existing = _read_json_safe(job_queue_path) or {}
+            packets = list(existing.get("packets") or [])
+            packets.append(payload)
+            existing["packets"] = packets[-120:]
+            existing["updated_at"] = int(time.time())
+            try:
+                _atomic_write_json(job_queue_path, existing)
+            except Exception:
+                pass
+
         self.save_state()
         return {
             "ok": True,

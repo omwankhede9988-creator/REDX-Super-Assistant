@@ -47,6 +47,11 @@ except Exception:
     RedxBridge = None
 
 try:
+    from redx_animator import RedxAnimationDirector as ExternalAnimationDirector
+except Exception:
+    ExternalAnimationDirector = None
+
+try:
     from jnius import autoclass, PythonJavaClass, java_method
     from android import activity as android_activity
     HAS_ANDROID = True
@@ -1104,13 +1109,14 @@ else:
 
 
 class RedxSequentialBrain:
-    """सीक्वेंशियल चंकिंग (Part 1 -> Part N) — बिना कटे, continuity_hash और GitHub क्यू के साथ।"""
+    """सीक्वेंशियल चंकिंग (Part 1 -> Part N) — बिना कटे, continuity_hash, डायरेक्टर हैंडऑफ़ और GitHub क्यू के साथ।"""
 
     def __init__(self, cfg: dict):
         self.cfg = cfg or {}
         self.memory_file = os.path.join(_app_dir(), "redx_sequential_state.json")
         self.state = self._load_state()
         self._lock = threading.Lock()
+        self.director = ExternalAnimationDirector() if callable(ExternalAnimationDirector) else None
 
     def _load_state(self) -> dict:
         try:
@@ -1165,6 +1171,8 @@ class RedxSequentialBrain:
 
     def _detect_location_outfit_sfx(self, text: str) -> tuple:
         low = (text or "").lower()
+        if any(k in low for k in ("बचपन", "छोटा था", "फ्लैशबैक", "flashback", "childhood")):
+            return "flashback_childhood", "childhood_core", "footsteps_corridor"
         if any(k in low for k in ("स्कूल", "क्लास", "school")):
             return "school", "school_uniform", "footsteps_corridor"
         if any(k in low for k in ("खेत", "गाँव", "गांव", "farm")):
@@ -1197,6 +1205,8 @@ class RedxSequentialBrain:
                 "index": idx,
                 "speaker": cur_char,
                 "speak_name": False,
+                "max_simultaneous_speakers": 1,
+                "overlap_allowed": False,
                 "location": loc,
                 "outfit": outfit,
                 "sfx": sfx,
@@ -1234,6 +1244,29 @@ class RedxSequentialBrain:
             })
         return parts
 
+    def _export_director_job(self, raw_script: str, voice_mode: str, wardrobe_mode: str) -> str:
+        if self.director is None:
+            return ""
+        try:
+            pkg = self.director.build_animation_package(
+                script_text=raw_script,
+                character_lock={
+                    "identity_lock": True,
+                    "voice_mode": voice_mode,
+                    "wardrobe_mode": wardrobe_mode,
+                    "max_simultaneous_speakers": 1,
+                    "overlap_allowed": False,
+                    "name_repeat_rule": "skip_first_redix_allow_second_or_explicit",
+                },
+                project_title="REDX_Animation",
+            )
+            job_dir = os.path.join(_app_dir(), "redx_anim_out")
+            out = self.director.export_files(pkg, out_dir=job_dir)
+            return str(out.get("worker_job_path") or "") if isinstance(out, dict) else ""
+        except Exception as e:
+            _log_crash("DIRECTOR_EXPORT", e)
+            return ""
+
     def _call_gemini(self, prompt: str, voice_mode: str, wardrobe_mode: str, anim_mode: str) -> str:
         api_key = str(self.cfg.get("api_key") or "").strip()
         if not api_key:
@@ -1255,7 +1288,7 @@ class RedxSequentialBrain:
         ward_lbl = WARDROBE_MODES.get(wardrobe_mode, WARDROBE_MODES["signature_core"])
         sys_txt = (
             f"तुम REDX के सीक्वेंशियल ब्रेन, एनिमेशन डायरेक्टर ({anim_mode}), कपड़े/भाव ({ward_lbl}) और वॉइस गाइड ({voice_lbl}) हो। "
-            "स्क्रिप्ट में नाम न हो या छूट जाए तो अपने-आप कोई नाम मत लो; केवल साफ़ नाम आने पर ही लो। "
+            "पहली बार रेडिक्स आए तो नाम न लो; दोबारा या साफ़ नाम आने पर ही लो। एक वक़्त पर 1 मुख्य वक्ता रखो। "
             "पूरा उत्तर एक साथ क्रमवार पार्ट्स (Part 1, Part 2...) में दो — आधा-अधूरा मत छोड़ो।"
         )
         payload = {
@@ -1281,6 +1314,8 @@ class RedxSequentialBrain:
         wardrobe_mode = str(self.state.get("wardrobe_mode") or "signature_core")
         anim_mode = str(self.state.get("animation_mode") or "auto_timeline")
 
+        job_path = self._export_director_job(clean_p, voice_mode, wardrobe_mode)
+
         gh_msg = ""
         if ext_brain is not None and hasattr(ext_brain, "dispatch_github_animation"):
             gh_msg = _safe_call(ext_brain.dispatch_github_animation, clean_p, voice_mode) or ""
@@ -1302,6 +1337,8 @@ class RedxSequentialBrain:
                     loc_tag = f"{first_it['location']}/{first_it['outfit']}/{first_it['sfx']}"
                     joined_items = " / ".join(it["dialogue"] for it in p["items"][:4])
                     blocks.append(f"Part {p['part_number']}/{p['total_parts']}{sp_tag} [{loc_tag}]: {joined_items[:280]}")
+                if job_path:
+                    blocks.append(f"डायरेक्टर जॉब: {job_path}")
                 if gh_msg:
                     blocks.append(f"GitHub: {gh_msg}")
                 api_reply = "\n\n".join(blocks)
@@ -1330,6 +1367,7 @@ class RedxSequentialBrain:
             "total_parts": total_p,
             "continuity_hash": script_hash,
             "stitch_ready": True,
+            "job_path": job_path,
         }
 
 

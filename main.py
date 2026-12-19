@@ -78,6 +78,9 @@ MAX_INPUT_CHARS = 64000
 CHUNK_CHAR_LIMIT = 1400
 MAX_SINGLE_LINE_DP = 1600
 
+DARK_BG = (0.016, 0.019, 0.028, 1.0)
+SURFACE_BG = (0.032, 0.037, 0.052, 1.0)
+
 VOICE_MODES = {
     "main_lead": "लीड वॉइस (स्मूथ | लॉक)",
     "hero_deep": "गंभीर पुरुष (लॉक)",
@@ -96,7 +99,7 @@ WARDROBE_MODES = {
     "story_flow": "स्टोरी फ्लो",
 }
 
-Window.clearcolor = (0.012, 0.013, 0.018, 1)
+Window.clearcolor = DARK_BG
 Window.softinput_mode = "resize"
 
 
@@ -422,7 +425,7 @@ class RedxVoiceRouter:
             return False
         if cleaned in cls.LEAD_ALIASES:
             return True
-        return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स"))
+        return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
 
     @staticmethod
     def detect_mood(text: str, voice_mode: str = "main_lead") -> str:
@@ -464,7 +467,8 @@ class RedxVoiceRouter:
                 "sample_ready": bool(sample_path),
             }
 
-        key = (str(speaker or "npc").strip().lower() or "npc")
+        clean_speaker = re.sub(r"\s+", " ", str(speaker or "NPC").strip()) or "NPC"
+        key = clean_speaker.lower()
         if key not in self._npc_profiles:
             presets = (self.config.get("supporting_characters") or {}).get("presets") or self.DEFAULT_CONFIG["supporting_characters"]["presets"]
             preset_keys = list(presets.keys()) or ["default"]
@@ -480,7 +484,7 @@ class RedxVoiceRouter:
             self._npc_profiles[key] = base
 
         return {
-            "speaker": speaker or "NPC",
+            "speaker": clean_speaker,
             "locked_to_user": False,
             "voice_mode": "natural_non_robotic_ai",
             "mood": mood,
@@ -735,11 +739,11 @@ def _find_hindi_font():
     cwd = os.getcwd()
     app_d = _app_dir()
     candidates = [
-        "hindi.ttf", "NotoSansDevanagari-Regular.ttf",
         "assets/hindi.ttf", "assets/NotoSansDevanagari-Regular.ttf",
-        os.path.join(base, "hindi.ttf"), os.path.join(base, "NotoSansDevanagari-Regular.ttf"),
-        os.path.join(app_d, "hindi.ttf"), os.path.join(app_d, "NotoSansDevanagari-Regular.ttf"),
-        os.path.join(cwd, "hindi.ttf"), os.path.join(cwd, "NotoSansDevanagari-Regular.ttf"),
+        "hindi.ttf", "NotoSansDevanagari-Regular.ttf",
+        os.path.join(base, "assets", "hindi.ttf"), os.path.join(base, "hindi.ttf"),
+        os.path.join(app_d, "assets", "hindi.ttf"), os.path.join(app_d, "hindi.ttf"),
+        os.path.join(cwd, "assets", "hindi.ttf"), os.path.join(cwd, "hindi.ttf"),
         "/system/fonts/NotoSansDevanagari-Regular.ttf",
         "/system/fonts/DroidSansDevanagari-Regular.ttf",
     ]
@@ -751,10 +755,10 @@ def _find_english_font():
     cwd = os.getcwd()
     app_d = _app_dir()
     candidates = [
-        "english.ttf", "NotoSans-Regular.ttf", "Roboto-Regular.ttf",
-        os.path.join(base, "english.ttf"), os.path.join(base, "NotoSans-Regular.ttf"),
-        os.path.join(app_d, "english.ttf"), os.path.join(app_d, "NotoSans-Regular.ttf"),
-        os.path.join(cwd, "english.ttf"), os.path.join(cwd, "NotoSans-Regular.ttf"),
+        "assets/english.ttf", "english.ttf", "NotoSans-Regular.ttf", "Roboto-Regular.ttf",
+        os.path.join(base, "english.ttf"),
+        os.path.join(app_d, "english.ttf"),
+        os.path.join(cwd, "english.ttf"),
         "/system/fonts/Roboto-Regular.ttf",
         "/system/fonts/NotoSans-Regular.ttf",
     ]
@@ -784,10 +788,8 @@ if ENGLISH_FONT:
     except Exception:
         ENGLISH_FONT_NAME = "Roboto"
 
-if HINDI_FONT_NAME == "RedxHindi" and ENGLISH_FONT_NAME == "Roboto":
-    ENGLISH_FONT_NAME = "RedxHindi"
-elif ENGLISH_FONT_NAME == "RedxEnglish" and HINDI_FONT_NAME == "Roboto":
-    HINDI_FONT_NAME = "RedxEnglish"
+# हिंदी-फ़र्स्ट लॉक: Devanagari/mixed में मात्रा टूटने से बचाने के लिए RedxHindi को प्राथमिकता दें
+PRIMARY_FONT_NAME = HINDI_FONT_NAME if HINDI_FONT_NAME != "Roboto" else ENGLISH_FONT_NAME
 
 
 def append_voice_to_input(text_input, spoken_text, separator=" "):
@@ -803,7 +805,7 @@ def _to_mixed_markup(text):
     clean = _ui_safe_text(text)
     if not clean:
         return ""
-    if HINDI_FONT_NAME == ENGLISH_FONT_NAME:
+    if HINDI_FONT_NAME == "Roboto" or ENGLISH_FONT_NAME == "Roboto" or HINDI_FONT_NAME == ENGLISH_FONT_NAME:
         return escape_markup(clean)
 
     parts = []
@@ -823,18 +825,19 @@ def _to_mixed_markup(text):
 
 def _apply_mixed_label_text(widget, text):
     clean = _ui_safe_text(text)
-    widget.font_name = ENGLISH_FONT_NAME
-    if HINDI_FONT_NAME != ENGLISH_FONT_NAME:
+    if HINDI_FONT_NAME != "Roboto" and ENGLISH_FONT_NAME != "Roboto" and HINDI_FONT_NAME != ENGLISH_FONT_NAME:
+        widget.font_name = ENGLISH_FONT_NAME
         widget.markup = True
         widget.text = _to_mixed_markup(clean)
     else:
+        widget.font_name = PRIMARY_FONT_NAME
         widget.markup = False
         widget.text = clean
 
 
 def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), halign="left", size_hint_y=None, height=None):
     shown = _ui_safe_text(text)
-    use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
+    use_markup = FONT_READY and (HINDI_FONT_NAME != "Roboto") and (ENGLISH_FONT_NAME != "Roboto") and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
     kw = {
         "text": _to_mixed_markup(shown) if use_markup else shown,
         "markup": use_markup,
@@ -848,7 +851,7 @@ def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), h
     if height is not None:
         kw["height"] = height
     if FONT_READY:
-        kw["font_name"] = ENGLISH_FONT_NAME
+        kw["font_name"] = ENGLISH_FONT_NAME if use_markup else PRIMARY_FONT_NAME
     lbl = Label(**kw)
     lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), s[1] if size_hint_y is not None else None)))
     return lbl
@@ -857,7 +860,7 @@ def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), h
 class PillButton(Button):
     def __init__(self, text="", width=None, height=38, bg=(0.14, 0.16, 0.22, 1), border=(0.30, 0.38, 0.52, 0.55), fg=(0.97, 0.98, 1.0, 1), font_size=13, radius=19, **kwargs):
         shown = _ui_safe_text(text)
-        use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
+        use_markup = FONT_READY and (HINDI_FONT_NAME != "Roboto") and (ENGLISH_FONT_NAME != "Roboto") and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
         kw = {
             "text": _to_mixed_markup(shown) if use_markup else shown,
             "markup": use_markup,
@@ -873,7 +876,7 @@ class PillButton(Button):
         if width is not None:
             kw["width"] = dp(width)
         if FONT_READY:
-            kw["font_name"] = ENGLISH_FONT_NAME
+            kw["font_name"] = ENGLISH_FONT_NAME if use_markup else PRIMARY_FONT_NAME
         super().__init__(**kw, **kwargs)
         self._bg_col = list(bg)
         self._bd_col = list(border)
@@ -1346,16 +1349,15 @@ class RedxSequentialBrain:
         voice_mode = str(self.state.get("voice_mode") or "main_lead")
         script_hash = hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:12]
         parsed = []
-        cur_char = ""
+        cur_char = "REDX"
         for idx, ln in enumerate(lines):
-            m = re.match(r"^([^:\-–—]{1,24})\s*[:\-–—]\s*(.+)$", ln)
+            m = re.match(r"^([^:\-–—]{1,24})\s*[:：\-–—]\s*(.+)$", ln)
             if m and len(m.group(1).strip().split()) <= 3:
                 cand = m.group(1).strip()
                 if cand.lower() not in ("सीन", "scene", "पार्ट", "part", "संवाद", "dialogue"):
                     cur_char = cand
                 dialogue = m.group(2).strip()
             else:
-                cur_char = "REDX" if self.voice_router.is_redx_speaker(cur_char) else (cur_char or "REDX")
                 dialogue = ln
             loc, outfit, sfx = self._detect_location_outfit_sfx(dialogue)
             route = self.voice_router.route_line(cur_char, dialogue, voice_mode=voice_mode)
@@ -1391,6 +1393,12 @@ class RedxSequentialBrain:
         total = len(buckets)
         parts = []
         for p_i, chunk in enumerate(buckets):
+            speaker_tags = []
+            for it in chunk:
+                vr = it.get("voice_route") or {}
+                tag = f"{it['speaker']}({'REDX_CLONE' if vr.get('locked_to_user') else 'NATURAL_AI'}/{vr.get('mood', 'calm')})"
+                if tag not in speaker_tags:
+                    speaker_tags.append(tag)
             parts.append({
                 "part_number": p_i + 1,
                 "total_parts": total,
@@ -1398,6 +1406,7 @@ class RedxSequentialBrain:
                 "stitch_ready": True,
                 "start_index": chunk[0]["index"],
                 "end_index": chunk[-1]["index"],
+                "speakers_summary": ", ".join(speaker_tags),
                 "last_speaker": chunk[-1]["speaker"],
                 "last_dialogue": chunk[-1]["dialogue"],
                 "items": chunk,
@@ -1545,12 +1554,13 @@ class RedxSequentialBrain:
                         "location": "room", "outfit": "room_core", "sfx": "footsteps_room",
                         "voice_route": {"voice_mode": "user_clone", "mood": "calm"},
                     }
-                    vr = first_it.get("voice_route") or {}
-                    v_tag = "REDX_CLONE" if vr.get("locked_to_user") else "NATURAL_AI"
-                    sp_tag = f" | {p['last_speaker']} ({v_tag}/{vr.get('mood', 'calm')})" if p["last_speaker"] else ""
                     loc_tag = f"{first_it['location']}/{first_it['outfit']}/{first_it['sfx']}"
-                    joined_items = " / ".join(it["dialogue"] for it in p["items"][:4])
-                    blocks.append(f"Part {p['part_number']}/{p['total_parts']}{sp_tag} [{loc_tag}]: {joined_items[:280]}")
+                    line_bits = []
+                    for it in p["items"][:6]:
+                        vr = it.get("voice_route") or {}
+                        v_tag = "REDX_CLONE" if vr.get("locked_to_user") else "NATURAL_AI"
+                        line_bits.append(f"{it['speaker']}[{v_tag}]: {it['dialogue']}")
+                    blocks.append(f"Part {p['part_number']}/{p['total_parts']} [{loc_tag}]\n" + " | ".join(line_bits))
                 if rendered_video:
                     blocks.append(f"वीडियो तैयार: {rendered_video}")
                 if job_path:
@@ -1636,42 +1646,42 @@ class OpenChatLine(BoxLayout):
             orientation="vertical",
             size_hint_x=1,
             size_hint_y=None,
-            height=dp(52),
-            padding=[dp(14) if not is_user else dp(28), dp(8), dp(28) if not is_user else dp(14), dp(10)],
-            spacing=dp(6),
+            height=dp(60),
+            padding=[dp(18) if not is_user else dp(28), dp(12), dp(28) if not is_user else dp(18), dp(14)],
+            spacing=dp(8),
             **kwargs,
         )
-        accent = (0.35, 0.65, 0.98, 0.55) if is_user else (0.95, 0.25, 0.35, 0.55)
+        accent = (0.35, 0.65, 0.98, 0.65) if is_user else (0.95, 0.25, 0.35, 0.65)
         with self.canvas.before:
-            Color(0.03, 0.035, 0.05, 0.35 if not is_user else 0.22)
+            Color(*SURFACE_BG)
             self._tint = Rectangle(pos=self.pos, size=self.size)
             Color(*accent)
             self._bar = Rectangle(
                 pos=(self.x + self.width - dp(3) if is_user else self.x, self.y + dp(4)),
                 size=(dp(3), max(dp(12), self.height - dp(8))),
             )
-            Color(0.22, 0.24, 0.30, 0.25)
-            self._div = Rectangle(pos=(self.x + dp(12), self.y), size=(max(0, self.width - dp(24)), dp(1)))
+            Color(0.22, 0.24, 0.30, 0.28)
+            self._div = Rectangle(pos=(self.x + dp(14), self.y), size=(max(0, self.width - dp(28)), dp(1)))
         self.bind(pos=self._sync_open, size=self._sync_open)
 
         clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "REDX"
-        use_markup = FONT_READY and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
+        use_markup = FONT_READY and (HINDI_FONT_NAME != "Roboto") and (ENGLISH_FONT_NAME != "Roboto") and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
         lbl_kw = {
             "text": _to_mixed_markup(clean) if use_markup else clean,
             "markup": use_markup,
             "copy_text": clean,
             "font_size": dp(15.5),
-            "line_height": 1.45,
+            "line_height": 1.55,
             "bold": not is_user,
-            "color": (0.78, 0.92, 1.0, 1) if is_user else (0.98, 0.97, 0.97, 1),
+            "color": (0.80, 0.92, 1.0, 1) if is_user else (0.98, 0.97, 0.97, 1),
             "halign": "right" if is_user else "left",
             "valign": "top",
             "size_hint_x": 1,
             "size_hint_y": None,
-            "height": dp(36),
+            "height": dp(42),
         }
         if FONT_READY:
-            lbl_kw["font_name"] = ENGLISH_FONT_NAME
+            lbl_kw["font_name"] = ENGLISH_FONT_NAME if use_markup else PRIMARY_FONT_NAME
         self.txt_lbl = CopyableOpenLabel(**lbl_kw)
         self._is_user = bool(is_user)
         self.txt_lbl.bind(width=self._sync_lbl_width)
@@ -1686,7 +1696,7 @@ class OpenChatLine(BoxLayout):
         )
         if can_download:
             dl_btn = PillButton(
-                text="डाउनलोड / सेव करें", width=152, height=34,
+                text="डाउनलोड / सेव करें", width=156, height=34,
                 bg=(0.13, 0.24, 0.42, 1), border=(0.35, 0.65, 0.98, 0.65), font_size=11, radius=17,
             )
 
@@ -1712,13 +1722,13 @@ class OpenChatLine(BoxLayout):
             bar_x = (self.x + self.width - dp(3)) if self._is_user else self.x
             self._bar.pos = (bar_x, self.y + dp(4))
             self._bar.size = (dp(3), max(dp(12), self.height - dp(8)))
-            self._div.pos = (self.x + dp(12), self.y)
-            self._div.size = (max(0, self.width - dp(24)), dp(1))
+            self._div.pos = (self.x + dp(14), self.y)
+            self._div.size = (max(0, self.width - dp(28)), dp(1))
         except Exception:
             pass
 
     def _sync_lbl_width(self, inst, w):
-        avail = max(dp(140), float(w or 0) - dp(4))
+        avail = max(dp(140), float(w or 0) - dp(10))
         if abs(float(inst.text_size[0] or 0) - avail) > 1.5:
             inst.text_size = (avail, None)
 
@@ -1726,26 +1736,26 @@ class OpenChatLine(BoxLayout):
         tex_h = float(ts[1] or 0)
         if tex_h <= 0:
             return
-        new_h = min(dp(MAX_SINGLE_LINE_DP), max(dp(34), tex_h + dp(12)))
+        new_h = min(dp(MAX_SINGLE_LINE_DP), max(dp(40), tex_h + dp(18)))
         if abs(float(inst.height or 0) - new_h) > 1.5:
             inst.height = new_h
             self._recompute_height()
 
     def _recompute_height(self, *args):
         if not self.children:
-            self.height = dp(52)
+            self.height = dp(60)
             return
-        total = dp(20) + dp(6) * (len(self.children) - 1)
+        total = dp(28) + dp(8) * (len(self.children) - 1)
         for ch in self.children:
-            total += min(dp(MAX_SINGLE_LINE_DP), max(dp(30), float(ch.height or 0)))
-        new_total = min(dp(MAX_SINGLE_LINE_DP + 72), max(dp(52), total))
+            total += min(dp(MAX_SINGLE_LINE_DP), max(dp(34), float(ch.height or 0)))
+        new_total = min(dp(MAX_SINGLE_LINE_DP + 84), max(dp(60), total))
         if abs(float(self.height or 0) - new_total) > 1.5:
             self.height = new_total
 
 
 class ThinkingRow(BoxLayout):
     def __init__(self, work_label="REDX पार्ट्स चला रहा है...", **kwargs):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(44), padding=[dp(10), dp(4)], spacing=dp(8), **kwargs)
+        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(46), padding=[dp(12), dp(6)], spacing=dp(8), **kwargs)
         self.dots = FloatingDots()
         self.add_widget(self.dots)
         self.lbl = make_label(text=work_label, font_size=13, bold=True, color=(1.0, 0.72, 0.76, 1), size_hint_y=None, height=dp(36))
@@ -1769,6 +1779,14 @@ class _FallbackBridge:
 class RedxScreen(FloatLayout):
     def __init__(self, fresh_start=False, **kwargs):
         super().__init__(**kwargs)
+        with self.canvas.before:
+            Color(*DARK_BG)
+            self._bg_rect = Rectangle(pos=self.pos, size=self.size)
+        self.bind(
+            pos=lambda *_: setattr(self._bg_rect, "pos", self.pos),
+            size=lambda *_: setattr(self._bg_rect, "size", self.size),
+        )
+
         self._busy = False
         self._job_gen = 0
         self._job_timeout_ev = None
@@ -2257,6 +2275,14 @@ class RedxScreen(FloatLayout):
             orientation="vertical", size_hint=(1, 1), pos_hint={"x": 0, "y": 0},
             padding=[dp(8), dp(8), dp(8), dp(12)], spacing=dp(6),
         )
+        with self.main_col.canvas.before:
+            Color(*DARK_BG)
+            self._main_bg = Rectangle(pos=self.main_col.pos, size=self.main_col.size)
+        self.main_col.bind(
+            pos=lambda *_: setattr(self._main_bg, "pos", self.main_col.pos),
+            size=lambda *_: setattr(self._main_bg, "size", self.main_col.size),
+        )
+
         top = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
         menu_btn = PillButton(
             text="Menu", width=62, height=34,
@@ -2272,6 +2298,13 @@ class RedxScreen(FloatLayout):
         self.main_col.add_widget(top)
 
         self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(4))
+        with self.scroll.canvas.before:
+            Color(*DARK_BG)
+            self._scroll_bg = Rectangle(pos=self.scroll.pos, size=self.scroll.size)
+        self.scroll.bind(
+            pos=lambda *_: setattr(self._scroll_bg, "pos", self.scroll.pos),
+            size=lambda *_: setattr(self._scroll_bg, "size", self.scroll.size),
+        )
         self.scroll.bind(on_touch_down=self._on_scroll_touch_down)
         self.scroll.bind(scroll_y=self._on_scroll_move)
 
@@ -2279,7 +2312,7 @@ class RedxScreen(FloatLayout):
             orientation="vertical",
             size_hint_x=1,
             size_hint_y=None,
-            spacing=dp(6),
+            spacing=dp(8),
             padding=[0, dp(4)],
         )
         self.feed.bind(minimum_height=self.feed.setter("height"))
@@ -2293,7 +2326,7 @@ class RedxScreen(FloatLayout):
             padding=[dp(8), dp(6)], spacing=dp(6),
         )
 
-        input_font = HINDI_FONT_NAME if HINDI_FONT_NAME != "Roboto" else ENGLISH_FONT_NAME
+        input_font = PRIMARY_FONT_NAME if PRIMARY_FONT_NAME != "Roboto" else ENGLISH_FONT_NAME
         input_hint = "यहाँ स्क्रिप्ट लिखें या पेस्ट करें..." if input_font == "RedxHindi" else "Paste or type script here..."
         inp_kw = {
             "hint_text": input_hint, "multiline": True, "allow_copy": True,

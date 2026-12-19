@@ -52,6 +52,12 @@ except Exception:
     ExternalAnimationDirector = None
 
 try:
+    from animation_editor import AnimationEditor, SceneLine
+except Exception:
+    AnimationEditor = None
+    SceneLine = None
+
+try:
     from jnius import autoclass, PythonJavaClass, java_method
     from android import activity as android_activity
     HAS_ANDROID = True
@@ -339,6 +345,147 @@ def _install_global_excepthook():
 
 
 _install_global_excepthook()
+
+
+class RedxVoiceRouter:
+    """
+    REDX के लिए वॉइस लॉक और अन्य कैरेक्टर्स के लिए नेचुरल/नॉन-रोबोटिक AI वॉइस राउटर।
+    assets/voices/voices.json से ऑटो-हीलिंग के साथ काम करता है।
+    """
+
+    LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स"}
+
+    DEFAULT_CONFIG = {
+        "lead_character": {
+            "name": "REDX",
+            "voice_mode": "user_clone",
+            "samples": {
+                "calm": "assets/voices/base_calm.m4a",
+                "fast_funny": "assets/voices/lead_fast_funny.m4a",
+                "laugh": "assets/voices/laugh_short.m4a",
+                "serious_rough": "assets/voices/serious_rough.m4a",
+            },
+        },
+        "supporting_characters": {
+            "voice_mode": "natural_non_robotic_ai",
+            "avoid_robotic_tts": True,
+            "allow_per_character_profiles": True,
+            "presets": {
+                "default": {"style": "conversational_warm", "pitch_shift": 0.0, "pace": 1.0},
+                "hero_deep": {"style": "deep_cinematic", "pitch_shift": -2.0, "pace": 0.94},
+                "friend_energetic": {"style": "expressive_buddy", "pitch_shift": 1.5, "pace": 1.06},
+                "girl_sweet": {"style": "warm_expressive", "pitch_shift": 3.0, "pace": 1.02},
+                "elder_male": {"style": "textured_elder", "pitch_shift": -2.8, "pace": 0.90},
+                "elder_female": {"style": "soft_elder_human", "pitch_shift": 1.2, "pace": 0.92},
+                "narrator_calm": {"style": "documentary_human", "pitch_shift": -0.4, "pace": 0.98},
+            },
+        },
+    }
+
+    def __init__(self):
+        self.repo_root = self._find_repo_root()
+        self.voices_json_path = os.path.join(self.repo_root, "assets", "voices", "voices.json")
+        self.config = self._load_config()
+        self._npc_profiles: Dict[str, Dict] = {}
+
+    def _find_repo_root(self) -> str:
+        for root in _candidate_roots():
+            cand = os.path.join(root, "assets", "voices", "voices.json")
+            if os.path.isfile(cand):
+                return root
+        return _candidate_roots()[0] if _candidate_roots() else "."
+
+    def _load_config(self) -> dict:
+        cfg = json.loads(json.dumps(self.DEFAULT_CONFIG))
+        if not os.path.isfile(self.voices_json_path):
+            return cfg
+        try:
+            with open(self.voices_json_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                lead = loaded.get("lead_character")
+                if isinstance(lead, dict):
+                    cfg["lead_character"]["name"] = str(lead.get("name") or "REDX")
+                    if isinstance(lead.get("samples"), dict):
+                        cfg["lead_character"]["samples"].update(lead["samples"])
+                supp = loaded.get("supporting_characters")
+                if isinstance(supp, dict):
+                    cfg["supporting_characters"].update(supp)
+        except Exception as e:
+            _log_crash("VOICES_JSON_LOAD", e)
+        return cfg
+
+    @classmethod
+    def is_redx_speaker(cls, speaker: str) -> bool:
+        cleaned = re.sub(r"\s+", " ", str(speaker or "").strip().lower())
+        if not cleaned:
+            return False
+        if cleaned in cls.LEAD_ALIASES:
+            return True
+        return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स"))
+
+    @staticmethod
+    def detect_mood(text: str, voice_mode: str = "main_lead") -> str:
+        low = str(text or "").lower()
+        if any(k in low for k in ("हाहा", "haha", "hehe", "हँसी", "हंसी", "lol", "😂")):
+            return "laugh"
+        if any(k in low for k in ("खतरा", "बदला", "सीरियस", "सख्त", "मर", "युद्ध", "धमकी", "serious", "rough")):
+            return "serious_rough"
+        if any(k in low for k in ("मज़ाक", "मजाक", "फनी", "अरे भाई", "पागल", "रोस्ट", "funny", "fast")):
+            return "fast_funny"
+        if voice_mode == "hero_deep":
+            return "serious_rough"
+        if voice_mode == "friend_energetic":
+            return "fast_funny"
+        return "calm"
+
+    def resolve_sample_path(self, mood: str) -> str:
+        samples = (self.config.get("lead_character") or {}).get("samples") or {}
+        ordered = [samples.get(mood), samples.get("calm")] + list(samples.values())
+        for rel in ordered:
+            if not rel:
+                continue
+            for root in [self.repo_root] + _candidate_roots():
+                p = rel if os.path.isabs(rel) else os.path.join(root, rel)
+                if _valid_file(p):
+                    return p
+        return ""
+
+    def route_line(self, speaker: str, text: str, voice_mode: str = "main_lead") -> dict:
+        mood = self.detect_mood(text, voice_mode=voice_mode)
+        if self.is_redx_speaker(speaker):
+            sample_path = self.resolve_sample_path(mood)
+            return {
+                "speaker": "REDX",
+                "locked_to_user": True,
+                "voice_mode": "user_clone",
+                "mood": mood,
+                "reference_sample": sample_path,
+                "sample_ready": bool(sample_path),
+            }
+
+        key = (str(speaker or "npc").strip().lower() or "npc")
+        if key not in self._npc_profiles:
+            presets = (self.config.get("supporting_characters") or {}).get("presets") or self.DEFAULT_CONFIG["supporting_characters"]["presets"]
+            preset_keys = list(presets.keys()) or ["default"]
+            h = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16)
+            preset_name = preset_keys[h % len(preset_keys)]
+            base = dict(presets.get(preset_name, {"style": "conversational_warm", "pitch_shift": 0.0, "pace": 1.0}))
+            base.update({
+                "preset": preset_name,
+                "avoid_robotic_tts": True,
+                "humanize_jitter": True,
+                "natural_breath": True,
+            })
+            self._npc_profiles[key] = base
+
+        return {
+            "speaker": speaker or "NPC",
+            "locked_to_user": False,
+            "voice_mode": "natural_non_robotic_ai",
+            "mood": mood,
+            "profile": self._npc_profiles[key],
+        }
 
 
 def _active_job_file_path():
@@ -1109,7 +1256,7 @@ else:
 
 
 class RedxSequentialBrain:
-    """सीक्वेंशियल चंकिंग (Part 1 -> Part N) — बिना कटे, continuity_hash, डायरेक्टर हैंडऑफ़ और GitHub क्यू के साथ।"""
+    """सीक्वेंशियल चंकिंग (Part 1 -> Part N) — REDX वॉइस लॉक, नेचुरल NPC वॉइस और animation_editor.py पाइपलाइन के साथ।"""
 
     def __init__(self, cfg: dict):
         self.cfg = cfg or {}
@@ -1117,6 +1264,15 @@ class RedxSequentialBrain:
         self.state = self._load_state()
         self._lock = threading.Lock()
         self.director = ExternalAnimationDirector() if callable(ExternalAnimationDirector) else None
+        self.voice_router = RedxVoiceRouter()
+        self.editor = None
+        if callable(AnimationEditor):
+            try:
+                self.editor = AnimationEditor(repo_root=self.voice_router.repo_root)
+            except Exception as e:
+                _log_crash("ANIM_EDITOR_INIT", e)
+                self.editor = None
+        self.last_rendered_video = ""
 
     def _load_state(self) -> dict:
         try:
@@ -1187,6 +1343,7 @@ class RedxSequentialBrain:
         lines = [ln.strip() for ln in str(raw_script or "").splitlines() if ln.strip()]
         if not lines:
             return []
+        voice_mode = str(self.state.get("voice_mode") or "main_lead")
         script_hash = hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:12]
         parsed = []
         cur_char = ""
@@ -1198,18 +1355,21 @@ class RedxSequentialBrain:
                     cur_char = cand
                 dialogue = m.group(2).strip()
             else:
-                cur_char = ""
+                cur_char = "REDX" if self.voice_router.is_redx_speaker(cur_char) else (cur_char or "REDX")
                 dialogue = ln
             loc, outfit, sfx = self._detect_location_outfit_sfx(dialogue)
+            route = self.voice_router.route_line(cur_char, dialogue, voice_mode=voice_mode)
             parsed.append({
                 "index": idx,
-                "speaker": cur_char,
+                "speaker": route["speaker"],
                 "speak_name": False,
                 "max_simultaneous_speakers": 1,
                 "overlap_allowed": False,
                 "location": loc,
                 "outfit": outfit,
                 "sfx": sfx,
+                "mood": route["mood"],
+                "voice_route": route,
                 "dialogue": dialogue,
             })
 
@@ -1254,6 +1414,8 @@ class RedxSequentialBrain:
                     "identity_lock": True,
                     "voice_mode": voice_mode,
                     "wardrobe_mode": wardrobe_mode,
+                    "lead_voice_lock": "REDX",
+                    "supporting_voice_mode": "natural_non_robotic_ai",
                     "max_simultaneous_speakers": 1,
                     "overlap_allowed": False,
                     "name_repeat_rule": "skip_first_redix_allow_second_or_explicit",
@@ -1266,6 +1428,50 @@ class RedxSequentialBrain:
         except Exception as e:
             _log_crash("DIRECTOR_EXPORT", e)
             return ""
+
+    def _run_animation_editor(self, parts: List[Dict], script_hash: str) -> str:
+        if self.editor is None or SceneLine is None or not parts:
+            return ""
+        try:
+            scene_lines = []
+            for p in parts:
+                for it in p.get("items") or []:
+                    scene_lines.append(SceneLine(
+                        speaker=it.get("speaker") or "REDX",
+                        text=it.get("dialogue") or "",
+                        mood=it.get("mood") or "calm",
+                    ))
+            if not scene_lines:
+                return ""
+
+            visuals = []
+            for root in [self.voice_router.repo_root] + _candidate_roots():
+                for rel in ("assets/bg1.png", "assets/bg2.png", "assets/redx_bg.png"):
+                    cand = os.path.join(root, rel)
+                    if _valid_file(cand) and cand not in visuals:
+                        visuals.append(cand)
+
+            out_rel = f"output/redx_{script_hash}.mp4"
+            plan = self.editor.build_plan(scene_lines, visual_assets=visuals, output_path=out_rel)
+            plan_save = os.path.join(_app_dir(), "redx_render_plan.json")
+            try:
+                with open(plan_save, "w", encoding="utf-8") as f:
+                    json.dump({
+                        "output_path": plan.output_path,
+                        "warnings": plan.warnings,
+                        "scenes": plan.scenes,
+                    }, f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
+
+            if shutil.which("ffmpeg"):
+                ok, res_path = self.editor.render_video(plan, temp_dir=os.path.join(_app_dir(), ".build_tmp"))
+                if ok and _valid_file(res_path):
+                    self.last_rendered_video = res_path
+                    return res_path
+        except Exception as e:
+            _log_crash("ANIM_EDITOR_RUN", e)
+        return ""
 
     def _call_gemini(self, prompt: str, voice_mode: str, wardrobe_mode: str, anim_mode: str) -> str:
         api_key = str(self.cfg.get("api_key") or "").strip()
@@ -1288,6 +1494,8 @@ class RedxSequentialBrain:
         ward_lbl = WARDROBE_MODES.get(wardrobe_mode, WARDROBE_MODES["signature_core"])
         sys_txt = (
             f"तुम REDX के सीक्वेंशियल ब्रेन, एनिमेशन डायरेक्टर ({anim_mode}), कपड़े/भाव ({ward_lbl}) और वॉइस गाइड ({voice_lbl}) हो। "
+            "REDX के डायलॉग पर हमेशा यूज़र की क्लोन आवाज़ (assets/voices/voices.json) लॉक रखो; "
+            "अन्य कैरेक्टर्स के लिए नेचुरल, नॉन-रोबोटिक इंसानी-जैसी AI आवाज़ रखो। "
             "पहली बार रेडिक्स आए तो नाम न लो; दोबारा या साफ़ नाम आने पर ही लो। एक वक़्त पर 1 मुख्य वक्ता रखो। "
             "पूरा उत्तर एक साथ क्रमवार पार्ट्स (Part 1, Part 2...) में दो — आधा-अधूरा मत छोड़ो।"
         )
@@ -1315,6 +1523,7 @@ class RedxSequentialBrain:
         anim_mode = str(self.state.get("animation_mode") or "auto_timeline")
 
         job_path = self._export_director_job(clean_p, voice_mode, wardrobe_mode)
+        rendered_video = self._run_animation_editor(parts, script_hash)
 
         gh_msg = ""
         if ext_brain is not None and hasattr(ext_brain, "dispatch_github_animation"):
@@ -1332,11 +1541,18 @@ class RedxSequentialBrain:
             if parts:
                 blocks = [f"पूरा सीक्वेंशियल पैक ({total_p} पार्ट्स | hash={script_hash} | {voice_lbl} | {ward_lbl})"]
                 for p in parts:
-                    sp_tag = f" | {p['last_speaker']}" if p["last_speaker"] else ""
-                    first_it = p["items"][0] if p["items"] else {"location": "room", "outfit": "room_core", "sfx": "footsteps_room"}
+                    first_it = p["items"][0] if p["items"] else {
+                        "location": "room", "outfit": "room_core", "sfx": "footsteps_room",
+                        "voice_route": {"voice_mode": "user_clone", "mood": "calm"},
+                    }
+                    vr = first_it.get("voice_route") or {}
+                    v_tag = "REDX_CLONE" if vr.get("locked_to_user") else "NATURAL_AI"
+                    sp_tag = f" | {p['last_speaker']} ({v_tag}/{vr.get('mood', 'calm')})" if p["last_speaker"] else ""
                     loc_tag = f"{first_it['location']}/{first_it['outfit']}/{first_it['sfx']}"
                     joined_items = " / ".join(it["dialogue"] for it in p["items"][:4])
                     blocks.append(f"Part {p['part_number']}/{p['total_parts']}{sp_tag} [{loc_tag}]: {joined_items[:280]}")
+                if rendered_video:
+                    blocks.append(f"वीडियो तैयार: {rendered_video}")
                 if job_path:
                     blocks.append(f"डायरेक्टर जॉब: {job_path}")
                 if gh_msg:
@@ -1368,6 +1584,7 @@ class RedxSequentialBrain:
             "continuity_hash": script_hash,
             "stitch_ready": True,
             "job_path": job_path,
+            "video_path": rendered_video,
         }
 
 
@@ -2283,6 +2500,10 @@ class RedxScreen(FloatLayout):
 
                     res = self.seq_brain.process_script(raw_text, ext_brain=self.brain)
                     reply_txt = res.get("reply") or "REDX तैयार है।"
+                    video_p = res.get("video_path") or ""
+                    if _valid_file(video_p):
+                        _safe_call(setattr, self.bridge, "last_output_path", video_p)
+                        _safe_call(setattr, self.bridge, "output_media_path", video_p)
 
                     Clock.schedule_once(
                         lambda dt, r=reply_txt, g=gen: self._finish_job(r, g),
@@ -2311,8 +2532,11 @@ class RedxScreen(FloatLayout):
             self._save_sessions()
 
             out_path = ""
-            for attr in ("last_output_path", "output_media_path"):
-                cand = getattr(self.bridge, attr, "") if hasattr(self.bridge, attr) else ""
+            for cand in (
+                getattr(self.seq_brain, "last_rendered_video", ""),
+                getattr(self.bridge, "last_output_path", "") if hasattr(self.bridge, "last_output_path") else "",
+                getattr(self.bridge, "output_media_path", "") if hasattr(self.bridge, "output_media_path") else "",
+            ):
                 if _valid_file(cand):
                     out_path = cand
                     break

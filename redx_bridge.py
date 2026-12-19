@@ -4,6 +4,8 @@ import os
 import re
 import shutil
 import time
+import urllib.request
+from typing import Any, Callable, Dict, List
 
 try:
     from redx_brain import A1RedixBrain, VOICE_PROFILES, _extract_explicit_speaker_name
@@ -33,13 +35,30 @@ except Exception:
 
 MAX_BRIDGE_SCRIPT_CHARS = 32000
 
+TEXT_FIXES: Dict[str, str] = {
+    "दलि के अंदर": "दिल के अंदर",
+    "साँसे ज़दि": "साँसें ज़िंदा",
+    "दन थक जाता": "दिन थक जाता",
+    "जस इंसान": "जिस इंसान",
+    "बना लय था": "बना लिया था",
+    "बल तो": "बिल तो",
+}
+
+
+def _clean_script_text(raw: str) -> str:
+    txt = str(raw or "").replace("\r\n", "\n").replace("\r", "\n")
+    txt = re.sub(r"\[[^\]]*NATURAL_AI[^\]]*\]", "", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"\([^\)]*NATURAL_AI[^\)]*\)", "", txt, flags=re.IGNORECASE)
+    for bad, good in TEXT_FIXES.items():
+        txt = txt.replace(bad, good)
+    return txt.strip()[:MAX_BRIDGE_SCRIPT_CHARS]
+
 
 class RedxBridge:
     """
     REDX का ब्रिज:
     - main.py और A1RedixBrain के बीच कनेक्शन व स्टेट सेविंग
-    - लंबी स्क्रिप्ट के लिए सीक्वेंशियल पार्ट्स (Part 1, Part 2...) प्रोग्रेस, आउटपुट और रिज़्यूम
-    - बिना साफ़ नाम के कोई नाम न लेने का नियम
+    - 1-100% प्रोग्रेस, मात्रा क्लीनअप, रिज़्यूम और GitHub Release से सीधा डाउनलोड
     """
 
     def __init__(
@@ -48,10 +67,12 @@ class RedxBridge:
         memory_path: str = "a1_redix_bridge_state.json",
         media_dir: str = "a1_redix_media",
         audio_dir: str = "a1_redix_audio",
+        repo_slug: str = "omwankhede9988-creator/REDX-Super-Assistant",
     ):
         self.memory_path = str(memory_path or "a1_redix_bridge_state.json")
         self.media_dir = str(media_dir or "a1_redix_media")
         self.audio_dir = str(audio_dir or "a1_redix_audio")
+        self.repo_slug = str(repo_slug or "omwankhede9988-creator/REDX-Super-Assistant").strip()
 
         self.locked_photo = ""
         self.last_reply = ""
@@ -59,7 +80,7 @@ class RedxBridge:
         self.is_paused = False
         self.voice_profiles = dict(VOICE_PROFILES)
 
-        self.job_state = {
+        self.job_state: Dict[str, Any] = {
             "job_id": "",
             "script_text": "",
             "script_hash": "",
@@ -69,6 +90,8 @@ class RedxBridge:
             "part_outputs": {},
             "explicit_names": [],
             "stitch_ready": False,
+            "progress_percent": 0,
+            "status_message": "तैयार",
             "status": "idle",
             "updated_at": 0,
         }
@@ -112,14 +135,75 @@ class RedxBridge:
     def download_media_or_script(self, text="", media_path="", media_kind=""):
         src = media_path or self.last_output_path
         if src and os.path.isfile(src):
+            try:
+                os.makedirs(self.media_dir, exist_ok=True)
+                raw_name = os.path.basename(src) or f"redx_output_{int(time.time())}.mp4"
+                safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name)
+                dst = os.path.join(self.media_dir, safe_name)
+                if os.path.abspath(src) != os.path.abspath(dst):
+                    shutil.copy2(src, dst)
+                self.last_output_path = dst
+                self._save_state()
+                return dst
+            except Exception:
+                return src
+        return ""
+
+    def download_latest_release_video(
+        self,
+        tag: str = "redx-latest",
+        asset_name: str = "redx_final.mp4",
+        on_progress: Callable[[int, str], None] = None,
+    ) -> str:
+        url = f"https://github.com/{self.repo_slug}/releases/download/{tag}/{asset_name}"
+        try:
             os.makedirs(self.media_dir, exist_ok=True)
-            raw_name = os.path.basename(src) or f"redx_output_{int(time.time())}"
-            safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name)
-            dst = os.path.join(self.media_dir, safe_name)
-            shutil.copy2(src, dst)
-            self.last_output_path = dst
-            self._save_state()
-            return dst
+            dst = os.path.join(self.media_dir, asset_name)
+            tmp = f"{dst}.part"
+            req = urllib.request.Request(url, headers={"User-Agent": "REDX-Studio/1.0"})
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                total_hdr = resp.headers.get("Content-Length") or "0"
+                total = int(total_hdr) if total_hdr.isdigit() else 0
+                downloaded = 0
+                last_pct = -1
+                with open(tmp, "wb") as out:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        downloaded += len(chunk)
+                        pct = int((downloaded / total) * 100) if total > 0 else min(95, 10 + (downloaded // 131072))
+                        pct = max(1, min(99, pct))
+                        if pct != last_pct:
+                            last_pct = pct
+                            self.job_state["progress_percent"] = pct
+                            self.job_state["status_message"] = f"वीडियो डाउनलोड हो रहा है... {pct}%"
+                            if callable(on_progress):
+                                try:
+                                    on_progress(pct, self.job_state["status_message"])
+                                except Exception:
+                                    pass
+            if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+                os.replace(tmp, dst)
+                self.last_output_path = dst
+                self.job_state["progress_percent"] = 100
+                self.job_state["status_message"] = "वीडियो डाउनलोड पूरा (100%)"
+                self.job_state["status"] = "completed"
+                self._save_state()
+                if callable(on_progress):
+                    try:
+                        on_progress(100, self.job_state["status_message"])
+                    except Exception:
+                        pass
+                return dst
+        except Exception:
+            try:
+                tmp = os.path.join(self.media_dir, f"{asset_name}.part")
+                if os.path.isfile(tmp):
+                    os.remove(tmp)
+            except Exception:
+                pass
         return ""
 
     def bind_voice_reference(self, voice_key: str, audio_path: str) -> bool:
@@ -216,7 +300,7 @@ class RedxBridge:
         return True
 
     def _split_script_parts(self, text: str, max_chars: int = 1200) -> list:
-        clean = str(text or "").strip()[:MAX_BRIDGE_SCRIPT_CHARS]
+        clean = _clean_script_text(text)
         if not clean:
             return []
         lines = [ln.strip() for ln in clean.splitlines() if ln.strip()]
@@ -250,7 +334,7 @@ class RedxBridge:
 
     def _collect_explicit_names(self, text: str) -> list:
         found = []
-        for ln in str(text or "").splitlines():
+        for ln in _clean_script_text(text).splitlines():
             nm = _extract_explicit_speaker_name(ln)
             if nm and nm not in found:
                 found.append(nm)
@@ -284,7 +368,7 @@ class RedxBridge:
         job_id: str = "",
         on_progress=None,
     ) -> dict:
-        text = str(script_text or "").strip()[:MAX_BRIDGE_SCRIPT_CHARS]
+        text = _clean_script_text(script_text)
         if not text:
             return {"ok": False, "error": "स्क्रिप्ट खाली है", "parts": []}
 
@@ -321,12 +405,15 @@ class RedxBridge:
             "part_outputs": part_outputs,
             "explicit_names": explicit_names,
             "stitch_ready": False,
+            "progress_percent": 1,
+            "status_message": "जॉब शुरू हो रहा है... 1%",
             "status": "running",
             "updated_at": int(time.time()),
         }
         self._save_state()
 
         part_records = []
+        total_p = max(1, len(parts))
         for idx, chunk in enumerate(parts, start=1):
             if resume_only_pending and idx in done_set:
                 part_records.append({
@@ -340,9 +427,13 @@ class RedxBridge:
                 })
                 continue
 
+            pct = max(1, min(95, int(((idx - 1) / total_p) * 90) + 5))
+            msg = f"Part {idx}/{len(parts)} बन रहा है... {pct}%"
+            self.job_state["progress_percent"] = pct
+            self.job_state["status_message"] = msg
             if callable(on_progress):
                 try:
-                    on_progress(idx, len(parts), f"Part {idx}/{len(parts)} बन रहा है...")
+                    on_progress(idx, len(parts), msg)
                 except Exception:
                     pass
 
@@ -360,11 +451,14 @@ class RedxBridge:
             })
             self.job_state["completed_parts"] = sorted(done_set)
             self.job_state["part_outputs"] = part_outputs
+            self.job_state["progress_percent"] = max(1, min(98, int((len(done_set) / total_p) * 95)))
             self._save_state()
 
         is_complete = len(done_set) == len(parts) and len(parts) > 0
         self.job_state["status"] = "completed" if is_complete else "partial"
         self.job_state["stitch_ready"] = is_complete
+        self.job_state["progress_percent"] = 100 if is_complete else self.job_state.get("progress_percent", 0)
+        self.job_state["status_message"] = "तैयार (100%)" if is_complete else "अधूरा"
         self._save_state()
 
         if self.brain is not None:
@@ -380,6 +474,7 @@ class RedxBridge:
             "job_id": jid,
             "script_hash": script_hash,
             "stitch_ready": is_complete,
+            "progress_percent": self.job_state["progress_percent"],
             "status": self.job_state["status"],
             "total_parts": len(parts),
             "completed_count": len(done_set),
@@ -401,7 +496,7 @@ class RedxBridge:
         )
 
     def ask(self, text: str) -> str:
-        raw = str(text or "").strip()[:MAX_BRIDGE_SCRIPT_CHARS]
+        raw = _clean_script_text(text)
         if not raw:
             return "बोलो ओम, क्या कहना या बनाना है?"
 

@@ -8,7 +8,7 @@ on:
       part_minutes:
         description: "Target part duration in minutes"
         required: false
-        default: "3"
+        default: "5"
       clean_cache:
         description: "Clear stale buildozer cache before build (true/false)"
         required: false
@@ -67,9 +67,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v8-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-apk-v9-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
           restore-keys: |
-            redx-apk-v8-${{ runner.os }}-
+            redx-apk-v9-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -97,7 +97,7 @@ jobs:
           fi
 
           PART_MIN="${{ inputs.part_minutes }}"
-          [ -n "$PART_MIN" ] || PART_MIN="3"
+          [ -n "$PART_MIN" ] || PART_MIN="5"
 
           cat << EOF > assets/redx_runtime.json
           {
@@ -140,7 +140,6 @@ jobs:
             echo "Copied English font: $SYS_EN"
           fi
 
-          # Job JSON मिले तो टैग/मात्रा के आम टाइपोज़ साफ़ करके वर्कर को दो
           JOB_SRC=""
           for cand in "github_animation_job.json" "redx_state/github_animation_job.json" "assets/github_animation_job.json"; do
             if [ -f "$cand" ]; then
@@ -162,11 +161,19 @@ jobs:
               "जस इंसान": "जिस इंसान",
               "बना लय था": "बना लिया था",
               "बल तो": "बिल तो",
+              "मलिता": "मिलता",
+              "नकिल": "निकल",
+              "सरिफ़": "सिर्फ़",
+              "जसि": "जिसे",
+              "कसी": "किसी",
+              "हस्सा": "हिस्सा",
+              "लए": "लिए",
           }
           for k, v in replacements.items():
               raw = raw.replace(k, v)
-          raw = re.sub(r"\[[^\]]*NATURAL_AI[^\]]*\]", "", raw)
-          raw = re.sub(r"\([^\)]*NATURAL_AI[^\)]*\)", "", raw)
+          raw = re.sub(r"\[[^\]]*NATURAL_AI[^\]]*\]", "", raw, flags=re.IGNORECASE)
+          raw = re.sub(r"\([^\)]*NATURAL_AI[^\)]*\)", "", raw, flags=re.IGNORECASE)
+          raw = re.sub(r"\[\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\]", "", raw)
           try:
               data = json.loads(raw)
               with open(dst, "w", encoding="utf-8") as out:
@@ -187,12 +194,13 @@ jobs:
             fi
           fi
 
-          # अगर वर्कर ने mp4 नहीं बनाया तो 16:9 YouTube fallback वीडियो तैयार रखो ताकि पाइपलाइन खाली न रहे
-          if ! ls redx_render_output/*.mp4 >/dev/null 2>&1; then
+          if [ ! -s "redx_render_output/redx_final.mp4" ]; then
             ffmpeg -y -f lavfi -i color=c=0x0b0c10:s=1280x720:r=24 -t 5 \
               -f lavfi -i anullsrc=r=44100:cl=mono -shortest \
               -c:v libx264 -pix_fmt yuv420p -c:a aac redx_render_output/redx_final.mp4 >/dev/null 2>&1 || true
           fi
+          rm -rf redx_render_output/frames
+          ls -lh redx_render_output/
 
       - name: Install Android SDK 33 + Legacy tools/bin sdkmanager + AIDL
         run: |
@@ -246,19 +254,23 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: REDX-Worker-Output
-          path: redx_render_output/**
+          path: |
+            redx_render_output/*.mp4
+            redx_render_output/*.json
+            redx_render_output/*.txt
           if-no-files-found: ignore
 
       - name: Publish latest video to GitHub Release (for in-app download)
         if: success()
         run: |
           set -e
-          VIDEO_FILE="$(ls redx_render_output/*.mp4 2>/dev/null | head -n 1 || true)"
-          if [ -n "$VIDEO_FILE" ] && command -v gh >/dev/null 2>&1; then
+          VIDEO_FILE="redx_render_output/redx_final.mp4"
+          if [ -s "$VIDEO_FILE" ] && command -v gh >/dev/null 2>&1; then
             export GH_TOKEN="${{ secrets.GITHUB_TOKEN }}"
+            ls -lh "$VIDEO_FILE"
             gh release create redx-latest "$VIDEO_FILE" --repo "${{ github.repository }}" \
-              --title "REDX Latest Render" --notes "Latest YouTube 16:9 render" 2>/dev/null || \
-            gh release upload redx-latest "$VIDEO_FILE" --repo "${{ github.repository }}" --clobber || true
+              --title "REDX Latest Render" --notes "Latest YouTube 16:9 render" || \
+            gh release upload redx-latest "$VIDEO_FILE" --repo "${{ github.repository }}" --clobber
           fi
 
       - name: Upload logs on failure

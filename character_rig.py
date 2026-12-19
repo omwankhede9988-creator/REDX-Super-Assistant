@@ -1,194 +1,198 @@
 import math
-from typing import Any, Tuple
+import os
+from typing import Any, Dict, Tuple
 
 try:
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFilter, ImageOps
     HAS_PIL = True
 except Exception:
     Image = None
     ImageDraw = None
+    ImageFilter = None
+    ImageOps = None
     HAS_PIL = False
 
-
-def _speaker_palette(is_lead: bool, speaker: str) -> dict:
-    if is_lead:
-        return {
-            "skin": (232, 198, 174),
-            "hair": (22, 24, 30),
-            "hair_hi": (68, 76, 96),
-            "outfit": (28, 34, 48),
-            "accent": (235, 62, 86),
-            "ink": (10, 12, 18),
-        }
-    low = (speaker or "").lower()
-    if any(k in low for k in ("villain", "विलन", "दुश्मन", "boss")):
-        return {
-            "skin": (214, 178, 162),
-            "hair": (46, 18, 22),
-            "hair_hi": (128, 36, 48),
-            "outfit": (38, 16, 22),
-            "accent": (255, 130, 40),
-            "ink": (14, 8, 12),
-        }
-    return {
-        "skin": (226, 192, 168),
-        "hair": (38, 32, 28),
-        "hair_hi": (95, 84, 74),
-        "outfit": (24, 42, 48),
-        "accent": (72, 200, 178),
-        "ink": (12, 14, 18),
-    }
+_CHAR_CACHE: Dict[str, Any] = {}
 
 
-def _draw_rough_poly(draw: "ImageDraw.ImageDraw", pts: list, fill, outline, width: int = 3, jitter: float = 0.0) -> None:
-    if jitter > 0:
-        pts = [(x + math.sin(i * 2.7 + jitter) * 2.2, y + math.cos(i * 1.9 + jitter) * 2.2) for i, (x, y) in enumerate(pts)]
-    draw.polygon(pts, fill=fill, outline=outline)
-    if width > 1 and len(pts) >= 2:
-        for i in range(len(pts)):
-            p1 = pts[i]
-            p2 = pts[(i + 1) % len(pts)]
-            draw.line([p1, p2], fill=outline, width=width)
+def _find_repo_root() -> str:
+    here = os.path.abspath(os.path.dirname(__file__))
+    candidates = [
+        here,
+        os.getcwd(),
+        "/github/workspace",
+    ]
+    for root in candidates:
+        if os.path.isfile(os.path.join(root, "assets", "characters", "redx_main.png")):
+            return root
+    return here
 
 
-def draw_character_rig_layer(
-    img: "Image.Image",
-    frame_idx: int,
-    emotion: str,
-    hair_motion: str,
-    is_lead: bool,
-    speaker: str,
-    anchor: Tuple[int, int] = (640, 460),
-    scale: float = 1.0,
-) -> Any:
-    """रफ-स्केच कैरेक्टर रिग: बाल, आँख, भौंह, लिप-सिंक, हाथ और बॉडी मोशन।"""
+def _load_locked_redx_image() -> Any:
+    if not HAS_PIL:
+        return None
+
+    cache_key = "redx_main_rgba"
+    if cache_key in _CHAR_CACHE:
+        return _CHAR_CACHE[cache_key]
+
+    root = _find_repo_root()
+    img_path = os.path.join(root, "assets", "characters", "redx_main.png")
+    if not os.path.isfile(img_path):
+        return None
+
+    try:
+        img = Image.open(img_path).convert("RGBA")
+        w, h = img.size
+        px = img.load()
+
+        # सफ़ेद / लगभग सफ़ेद बैकग्राउंड को साफ़ करो ताकि बॉक्स जैसा न चिपके
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                if a > 0 and r >= 244 and g >= 244 and b >= 244:
+                    px[x, y] = (r, g, b, 0)
+
+        # बड़े रेज़ोल्यूशन पर स्पीड ठीक रखने के लिए लिमिट
+        max_side = 1200
+        if max(w, h) > max_side:
+            ratio = max_side / float(max(w, h))
+            img = img.resize(
+                (max(1, int(w * ratio)), max(1, int(h * ratio))),
+                Image.Resampling.LANCZOS,
+            )
+
+        _CHAR_CACHE[cache_key] = img
+        return img
+    except Exception:
+        return None
+
+
+def _apply_sketch_feel(img: Any, frame_idx: int, is_lead: bool) -> Any:
     if not HAS_PIL or img is None:
         return img
 
-    draw = ImageDraw.Draw(img, "RGBA")
-    pal = _speaker_palette(is_lead, speaker)
+    try:
+        rgba = img.convert("RGBA")
+        alpha = rgba.split()[3]
+        gray = ImageOps.grayscale(rgba)
+        edges = ImageOps.autocontrast(gray.filter(ImageFilter.FIND_EDGES))
 
-    ax, ay = anchor
-    t = frame_idx * 0.42
+        edge_overlay = Image.new("RGBA", rgba.size, (15, 15, 20, 0))
+        e_px = edge_overlay.load()
+        ed_px = edges.load()
+        a_px = alpha.load()
+        w, h = rgba.size
 
-    # बॉडी-बाउंस और ब्रीदिंग
-    bounce_y = math.sin(t * 1.35) * (14.0 if emotion in ("shout", "roast", "funny") else 6.0) * scale
-    lean_x = math.sin(t * 0.7) * (12.0 if emotion == "roast" else 5.0) * scale
-    cx = int(ax + lean_x)
-    cy = int(ay + bounce_y)
+        step = 2 if (w * h) > 450000 else 1
+        base_alpha = 95 if is_lead else 60
 
-    ink = (*pal["ink"], 255)
-    skin = (*pal["skin"], 255)
-    hair = (*pal["hair"], 255)
-    hair_hi = (*pal["hair_hi"], 255)
-    outfit = (*pal["outfit"], 255)
-    accent = (*pal["accent"], 255)
+        for y in range(0, h, step):
+            for x in range(0, w, step):
+                if a_px[x, y] > 35 and ed_px[x, y] > 100:
+                    for dy in range(step):
+                        ny = y + dy
+                        if ny >= h:
+                            break
+                        for dx in range(step):
+                            nx = x + dx
+                            if nx >= w:
+                                break
+                            e_px[nx, ny] = (15, 15, 20, base_alpha)
 
-    # 1. धड़ / कंधे (रफ स्केच टॉर्सो)
-    torso_w = int(155 * scale)
-    torso_h = int(195 * scale)
-    torso_pts = [
-        (cx - torso_w, cy + int(215 * scale)),
-        (cx - int(torso_w * 0.72), cy + int(35 * scale)),
-        (cx + int(torso_w * 0.72), cy + int(35 * scale)),
-        (cx + torso_w, cy + int(215 * scale)),
-    ]
-    _draw_rough_poly(draw, torso_pts, fill=outfit, outline=ink, width=4, jitter=t * 0.3)
+        out = Image.alpha_composite(rgba, edge_overlay)
+        if frame_idx % 3 == 0:
+            out = out.filter(ImageFilter.SMOOTH_MORE)
+        return out
+    except Exception:
+        return img
 
-    # कॉलर / एक्सीडेंट स्ट्राइप
-    draw.line([(cx - int(45 * scale), cy + int(42 * scale)), (cx, cy + int(115 * scale))], fill=accent, width=max(3, int(6 * scale)))
-    draw.line([(cx + int(45 * scale), cy + int(42 * scale)), (cx, cy + int(115 * scale))], fill=accent, width=max(3, int(6 * scale)))
 
-    # 2. हाथ और जेस्चर (रोस्ट/शाउट में हाथ ऊपर)
-    arm_lift = (-48 if emotion in ("shout", "roast") else -18 if emotion == "funny" else 8) * scale
-    arm_wave_l = math.sin(t * 2.4) * (24 if emotion in ("shout", "roast") else 10) * scale
-    arm_wave_r = math.cos(t * 2.1) * (24 if emotion in ("shout", "roast") else 10) * scale
+def draw_character_rig_layer(
+    img: Any,
+    frame_idx: int,
+    emotion: str = "neutral",
+    hair_motion: str = "soft_breeze",
+    is_lead: bool = True,
+    speaker: str = "REDX",
+    anchor: Tuple[int, int] = (640, 400),
+    scale: float = 1.0,
+) -> Any:
+    if not HAS_PIL or img is None:
+        return img
 
-    l_hand = (cx - int(185 * scale), int(cy + int(110 * scale) + arm_lift + arm_wave_l))
-    r_hand = (cx + int(185 * scale), int(cy + int(110 * scale) + arm_lift + arm_wave_r))
-    draw.line([(cx - int(110 * scale), cy + int(78 * scale)), l_hand], fill=outfit, width=max(10, int(34 * scale)))
-    draw.line([(cx - int(110 * scale), cy + int(78 * scale)), l_hand], fill=ink, width=3)
-    draw.ellipse([l_hand[0] - 18, l_hand[1] - 18, l_hand[0] + 18, l_hand[1] + 18], fill=skin, outline=ink, width=3)
+    base = img.convert("RGBA")
+    w, h = base.size
+    cx, cy = anchor
 
-    draw.line([(cx + int(110 * scale), cy + int(78 * scale)), r_hand], fill=outfit, width=max(10, int(34 * scale)))
-    draw.line([(cx + int(110 * scale), cy + int(78 * scale)), r_hand], fill=ink, width=3)
-    draw.ellipse([r_hand[0] - 18, r_hand[1] - 18, r_hand[0] + 18, r_hand[1] + 18], fill=skin, outline=ink, width=3)
+    emo = str(emotion or "neutral").strip().lower()
+    phase = float(frame_idx) * 0.35
 
-    # 3. गर्दन + सिर
-    head_y = cy - int(68 * scale)
-    head_rx = int(84 * scale)
-    head_ry = int(98 * scale)
-    draw.rectangle([cx - int(28 * scale), cy + int(5 * scale), cx + int(28 * scale), cy + int(55 * scale)], fill=skin, outline=ink, width=3)
-    draw.ellipse([cx - head_rx, head_y - head_ry, cx + head_rx, head_y + head_ry], fill=skin, outline=ink, width=4)
+    # मूवमेंट, स्पीड और पल्स (AI-स्टैटिक लुक तोड़ने के लिए)
+    bob_amp = 10 if emo in ("shout", "roast", "funny") else 5
+    tilt_amp = 3.2 if emo in ("emotional", "whisper") else 5.5
 
-    # 4. बाल हिलना (Hair Physics — स्पाइक्स/लटें हवा में लहराती हुई)
-    wind_amp = (28.0 if hair_motion == "wild_wind" else 11.0) * scale
-    hair_pts = []
-    segments = 9
-    for i in range(segments + 1):
-        frac = i / segments
-        angle = math.pi + frac * math.pi
-        hx = cx + math.cos(angle) * (head_rx + 18 * scale)
-        hy = head_y + math.sin(angle) * (head_ry + 22 * scale)
-        wave = math.sin(t * 3.1 + frac * 5.2) * wind_amp * (0.4 + 0.6 * frac)
-        if i in (0, segments):
-            hy += 45 * scale + wave * 0.7
-            hx += (-1 if i == 0 else 1) * wind_amp * 0.8
-        else:
-            hy += wave - 14 * scale * math.sin(frac * math.pi)
-        hair_pts.append((hx, hy))
-    hair_poly = hair_pts + [(cx + head_rx, head_y - 10 * scale), (cx - head_rx, head_y - 10 * scale)]
-    _draw_rough_poly(draw, hair_poly, fill=hair, outline=ink, width=4, jitter=t * 0.9)
+    bob_y = int(math.sin(phase) * bob_amp)
+    tilt_deg = math.sin(phase * 0.7) * tilt_amp
+    pulse = 1.0 + (0.035 * math.sin(phase * 1.3))
 
-    # बाल पर रफ हाइलाइट
-    hi_shift = math.sin(t * 2.6) * 12 * scale
-    draw.arc(
-        [cx - head_rx + 16 + hi_shift, head_y - head_ry + 18, cx + head_rx - 16 + hi_shift, head_y - 8],
-        start=200,
-        end=330,
-        fill=hair_hi,
-        width=max(3, int(7 * scale)),
+    shake_x = 0
+    shake_y = 0
+    if emo in ("roast", "shout"):
+        shake_x = int(math.sin(frame_idx * 2.7) * 9)
+        shake_y = int(math.cos(frame_idx * 3.1) * 5)
+    elif emo == "funny":
+        shake_x = int(math.sin(frame_idx * 1.9) * 5)
+
+    locked_lead = _load_locked_redx_image() if is_lead else None
+
+    if locked_lead is not None:
+        safe_scale = max(0.6, min(1.3, float(scale)))
+        target_h = max(60, int(h * 0.68 * safe_scale * pulse))
+        lw, lh = locked_lead.size
+        target_w = max(40, int(lw * (target_h / float(max(1, lh)))))
+
+        char_img = locked_lead.resize((target_w, target_h), Image.Resampling.LANCZOS)
+        char_img = _apply_sketch_feel(char_img, frame_idx, is_lead=True)
+        char_img = char_img.rotate(
+            tilt_deg,
+            resample=Image.Resampling.BICUBIC,
+            expand=True,
+        )
+
+        px = cx + shake_x - (char_img.width // 2)
+        py = int(h * 0.82) + bob_y + shake_y - char_img.height
+        base.alpha_composite(char_img, (px, py))
+        return base
+
+    # Fallback (NPC या फोटो न मिलने की स्थिति में)
+    draw = ImageDraw.Draw(base, "RGBA")
+    accent = (235, 62, 86, 235) if is_lead else (72, 200, 178, 235)
+
+    body_w = int(170 * scale)
+    body_h = int(210 * scale)
+    bx = cx + shake_x - (body_w // 2)
+    by = cy + bob_y + shake_y
+    draw.rounded_rectangle([bx, by, bx + body_w, by + body_h], radius=28, fill=accent)
+
+    head_r = int(56 * scale)
+    hx = cx + shake_x
+    hy = by - head_r + 12
+    draw.ellipse(
+        [hx - head_r, hy - head_r, hx + head_r, hy + head_r],
+        fill=(235, 190, 162, 255),
     )
 
-    # 5. आँख झपकना + भौंह (Emotion)
-    blink_cycle = frame_idx % (15 if emotion == "shout" else 10)
-    is_blinking = blink_cycle == 0
-
-    eye_y = head_y - int(8 * scale)
-    eye_dx = int(34 * scale)
-    for side in (-1, 1):
-        ex = cx + side * eye_dx
-        if is_blinking:
-            draw.line([(ex - 18, eye_y), (ex + 18, eye_y)], fill=ink, width=4)
-        else:
-            draw.ellipse([ex - 18, eye_y - 14, ex + 18, eye_y + 14], fill=(248, 248, 252, 255), outline=ink, width=3)
-            pupil_dx = math.sin(t * 1.4) * 5
-            draw.ellipse([ex - 8 + pupil_dx, eye_y - 8, ex + 8 + pupil_dx, eye_y + 8], fill=ink)
-            draw.ellipse([ex - 4 + pupil_dx, eye_y - 7, ex + 1 + pupil_dx, eye_y - 2], fill=(255, 255, 255, 255))
-
-        # भौंह
-        brow_y = eye_y - int(24 * scale)
-        if emotion in ("roast", "shout", "serious"):
-            p_start = (ex - 22, brow_y + (8 if side == -1 else -10))
-            p_end = (ex + 22, brow_y + (-10 if side == -1 else 8))
-        elif emotion == "emotional":
-            p_start = (ex - 22, brow_y - (8 if side == -1 else 6))
-            p_end = (ex + 22, brow_y + (6 if side == -1 else -8))
-        else:
-            p_start = (ex - 22, brow_y - 4)
-            p_end = (ex + 22, brow_y - 4)
-        draw.line([p_start, p_end], fill=ink, width=5)
-
-    # 6. लिप-सिंक / मुँह
-    mouth_y = head_y + int(46 * scale)
-    mouth_open = abs(math.sin(t * (5.2 if emotion in ("shout", "roast") else 3.2)))
-    if emotion == "emotional":
-        draw.arc([cx - 22, mouth_y - 6, cx + 22, mouth_y + 24], start=190, end=350, fill=ink, width=4)
-    elif mouth_open > 0.35:
-        mh = int((10 + mouth_open * 24) * scale)
-        mw = int((18 + (1 - mouth_open) * 14) * scale)
-        draw.ellipse([cx - mw, mouth_y - mh // 2, cx + mw, mouth_y + mh // 2], fill=(120, 26, 38, 255), outline=ink, width=3)
+    if frame_idx % 24 == 0:
+        draw.line([hx - 24, hy - 4, hx - 8, hy - 4], fill=(20, 20, 25, 255), width=3)
+        draw.line([hx + 8, hy - 4, hx + 24, hy - 4], fill=(20, 20, 25, 255), width=3)
     else:
-        draw.line([(cx - 20, mouth_y), (cx + 20, mouth_y)], fill=ink, width=4)
+        draw.ellipse([hx - 22, hy - 12, hx - 10, hy + 2], fill=(20, 20, 25, 255))
+        draw.ellipse([hx + 10, hy - 12, hx + 22, hy + 2], fill=(20, 20, 25, 255))
 
-    return img
+    mouth_h = 6 + int(abs(math.sin(frame_idx * 0.9)) * (16 if emo in ("shout", "roast") else 9))
+    draw.ellipse(
+        [hx - 14, hy + 18, hx + 14, hy + 18 + mouth_h],
+        fill=(120, 35, 45, 255),
+    )
+    return base

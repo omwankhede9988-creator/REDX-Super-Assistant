@@ -386,6 +386,26 @@ def _get_android_activity():
         return None
 
 
+def _ensure_android_softinput_resize():
+    if not (HAS_ANDROID and autoclass):
+        return
+    try:
+        act = _get_android_activity()
+        if not act:
+            return
+        WindowManagerLayoutParams = autoclass("android.view.WindowManager$LayoutParams")
+        mode = WindowManagerLayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManagerLayoutParams.SOFT_INPUT_STATE_UNCHANGED
+
+        def _set_mode():
+            win = act.getWindow()
+            if win is not None:
+                win.setSoftInputMode(mode)
+
+        act.runOnUiThread(_set_mode)
+    except Exception:
+        pass
+
+
 def _request_permissions_if_needed(act, include_audio=False):
     if not (HAS_ANDROID and autoclass and act):
         return
@@ -1143,17 +1163,17 @@ class RedxSequentialBrain:
             except Exception as e:
                 _log_crash("SAVE_SEQ_STATE", e)
 
-    def _detect_location_sfx(self, text: str) -> tuple:
+    def _detect_location_outfit_sfx(self, text: str) -> tuple:
         low = (text or "").lower()
         if any(k in low for k in ("स्कूल", "क्लास", "school")):
-            return "school", "footsteps_corridor"
+            return "school", "school_uniform", "footsteps_corridor"
         if any(k in low for k in ("खेत", "गाँव", "गांव", "farm")):
-            return "farm", "footsteps_soil_leaves"
+            return "farm", "farm_wear", "footsteps_soil_leaves"
         if any(k in low for k in ("बाज़ार", "बाजार", "market")):
-            return "market", "crowd_ambience_light"
+            return "market", "market_wear", "crowd_ambience_light"
         if any(k in low for k in ("सड़क", "रोड", "घूमने", "street")):
-            return "street", "footsteps_asphalt"
-        return "room", "footsteps_room"
+            return "street", "street_wear", "footsteps_asphalt"
+        return "room", "room_core", "footsteps_room"
 
     def split_sequential_parts(self, raw_script: str, lines_per_part: int = 8, max_chars_per_part: int = 900) -> List[Dict]:
         lines = [ln.strip() for ln in str(raw_script or "").splitlines() if ln.strip()]
@@ -1172,12 +1192,13 @@ class RedxSequentialBrain:
             else:
                 cur_char = ""
                 dialogue = ln
-            loc, sfx = self._detect_location_sfx(dialogue)
+            loc, outfit, sfx = self._detect_location_outfit_sfx(dialogue)
             parsed.append({
                 "index": idx,
                 "speaker": cur_char,
                 "speak_name": False,
                 "location": loc,
+                "outfit": outfit,
                 "sfx": sfx,
                 "dialogue": dialogue,
             })
@@ -1277,9 +1298,10 @@ class RedxSequentialBrain:
                 blocks = [f"पूरा सीक्वेंशियल पैक ({total_p} पार्ट्स | hash={script_hash} | {voice_lbl} | {ward_lbl})"]
                 for p in parts:
                     sp_tag = f" | {p['last_speaker']}" if p["last_speaker"] else ""
-                    loc_sfx = f"{p['items'][0]['location']}/{p['items'][0]['sfx']}" if p["items"] else "room/footsteps_room"
+                    first_it = p["items"][0] if p["items"] else {"location": "room", "outfit": "room_core", "sfx": "footsteps_room"}
+                    loc_tag = f"{first_it['location']}/{first_it['outfit']}/{first_it['sfx']}"
                     joined_items = " / ".join(it["dialogue"] for it in p["items"][:4])
-                    blocks.append(f"Part {p['part_number']}/{p['total_parts']}{sp_tag} [{loc_sfx}]: {joined_items[:280]}")
+                    blocks.append(f"Part {p['part_number']}/{p['total_parts']}{sp_tag} [{loc_tag}]: {joined_items[:280]}")
                 if gh_msg:
                     blocks.append(f"GitHub: {gh_msg}")
                 api_reply = "\n\n".join(blocks)
@@ -1354,8 +1376,6 @@ class CopyableOpenLabel(Label):
 
 
 class OpenChatLine(BoxLayout):
-    """बिना डब्बे (border/box) के खुला-खुला टेक्स्ट ब्लॉक — हल्की साइड-बार और डिवाइडर के साथ।"""
-
     def __init__(self, text="", is_user=False, output_path="", allow_download=False, on_download=None, **kwargs):
         super().__init__(
             orientation="vertical",
@@ -1530,6 +1550,7 @@ class RedxScreen(FloatLayout):
         start_id = self._sessions[0]["id"] if self._sessions else f"chat_{int(time.time())}"
         self._load_session_into_feed(start_id)
 
+        Clock.schedule_once(lambda dt: _ensure_android_softinput_resize(), 0.02)
         Clock.schedule_once(lambda dt: self._init_runtime_services(), 0.05)
         Clock.schedule_once(lambda dt: self._resume_persisted_job_state(), 0.09)
         Clock.schedule_once(lambda dt: self._consume_notification_entry(), 0.14)
@@ -1902,12 +1923,27 @@ class RedxScreen(FloatLayout):
 
     def _on_kb(self, win, kh):
         try:
-            k = float(kh or 0)
-            self.main_col.padding = [dp(8), dp(8), dp(8), max(dp(18), k + dp(18))] if k > dp(35) else [dp(8), dp(8), dp(8), dp(12)]
+            k = max(0.0, float(kh or 0))
+            win_h = max(1.0, float(Window.height or 1))
+            if k > dp(35):
+                lift_pad = k + dp(16)
+                self.main_col.padding = [dp(8), dp(8), dp(8), lift_pad]
+                down_y = min(0.65, (lift_pad + dp(62)) / win_h)
+                self.down_btn.pos_hint = {"right": 0.97, "y": down_y}
+            else:
+                self.main_col.padding = [dp(8), dp(8), dp(8), dp(12)]
+                self.down_btn.pos_hint = {"right": 0.97, "y": 0.092}
             if not self._user_scrolling:
                 self._schedule_feed_layout(scroll_to_end=True)
         except Exception:
             pass
+
+    def _on_input_focus(self, inst, focused):
+        if focused:
+            _ensure_android_softinput_resize()
+            self._user_scrolling = False
+            self._schedule_feed_layout(scroll_to_end=True)
+            Clock.schedule_once(lambda dt: self._on_kb(Window, getattr(Window, "keyboard_height", 0)), 0.18)
 
     def _schedule_feed_layout(self, scroll_to_end=False):
         if self._layout_sync_ev is not None:
@@ -2013,7 +2049,7 @@ class RedxScreen(FloatLayout):
         if FONT_READY:
             inp_kw["font_name"] = input_font
         self.txt_input = TextInput(**inp_kw)
-        self.txt_input.bind(focus=lambda inst, f: self._schedule_feed_layout(scroll_to_end=True) if f else None)
+        self.txt_input.bind(focus=self._on_input_focus)
 
         self.mic_btn = PillButton(
             text="Mic", width=48, height=38,
@@ -2293,6 +2329,7 @@ class RedxMainApp(App):
             return box
 
     def on_start(self):
+        _ensure_android_softinput_resize()
         if self._screen:
             _safe_call(self._screen._touch_alive_marker)
             _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
@@ -2301,10 +2338,14 @@ class RedxMainApp(App):
             Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.12)
 
     def on_resume(self):
+        _ensure_android_softinput_resize()
         if self._screen:
             _safe_call(self._screen._touch_alive_marker)
             _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
             _safe_call(self._screen.bridge.set_app_foreground, True)
+            if not getattr(self._screen.feed, "children", None):
+                start_id = self._screen._sessions[0]["id"] if self._screen._sessions else self._screen._active_session_id
+                _safe_call(self._screen._load_session_into_feed, start_id)
             Clock.schedule_once(lambda dt: self._screen._resume_persisted_job_state(), 0.05)
             Clock.schedule_once(lambda dt: self._screen._consume_notification_entry(), 0.10)
             Clock.schedule_once(self._screen._scroll_end, 0.12)
@@ -2321,11 +2362,11 @@ class RedxMainApp(App):
 
     def on_stop(self):
         if self._screen:
-            _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
             _safe_call(self._screen.bridge.set_app_foreground, False)
             _safe_call(self._screen._save_sessions)
             _safe_call(self._screen.bridge.save_notes)
             if not getattr(self._screen, "_busy", False):
+                _safe_call(self._screen.bg_keeper.stop_background_heartbeat)
                 _safe_call(self._screen.notif.clear_ongoing_work)
 
 

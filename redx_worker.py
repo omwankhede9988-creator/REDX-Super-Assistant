@@ -42,6 +42,15 @@ except Exception:
 
 MAX_SCRIPT_CHARS = 32000
 
+TEXT_FIXES: Dict[str, str] = {
+    "दलि के अंदर": "दिल के अंदर",
+    "साँसे ज़दि": "साँसें ज़िंदा",
+    "दन थक जाता": "दिन थक जाता",
+    "जस इंसान": "जिस इंसान",
+    "बना लय था": "बना लिया था",
+    "बल तो": "बिल तो",
+}
+
 VOICE_PROFILES: Dict[str, Dict[str, Any]] = {
     "main_lead": {"label": "लीड वॉइस", "pitch": 1.00, "rate": 1.00, "gap_ms": 180},
     "hero_deep": {"label": "गंभीर पुरुष", "pitch": 0.88, "rate": 0.94, "gap_ms": 240},
@@ -90,6 +99,27 @@ def _write_json(path: str, payload: Dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def _update_progress(out_dir: str, percent: int, stage: str, detail: str = "") -> None:
+    pct = max(0, min(100, int(percent)))
+    payload = {
+        "percent": pct,
+        "stage": stage,
+        "detail": detail,
+        "updated_at": _now_str(),
+    }
+    _write_json(os.path.join(out_dir, "progress.json"), payload)
+    _write_json(
+        os.path.join(out_dir, "worker_notification.json"),
+        {
+            "title": f"REDX रेंडर {pct}%",
+            "body": detail or stage,
+            "percent": pct,
+            "stage": stage,
+            "timestamp": int(time.time()),
+        },
+    )
+
+
 def _has_ffmpeg() -> bool:
     return shutil.which("ffmpeg") is not None
 
@@ -106,8 +136,13 @@ def _resolve_asset(repo_root: str, rel_or_abs: str) -> str:
 
 def heal_script(raw_text: str) -> Tuple[str, str]:
     src = str(raw_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    src = re.sub(r"\[[^\]]*NATURAL_AI[^\]]*\]", "", src, flags=re.IGNORECASE)
+    src = re.sub(r"\([^\)]*NATURAL_AI[^\)]*\)", "", src, flags=re.IGNORECASE)
+    for bad, good in TEXT_FIXES.items():
+        src = src.replace(bad, good)
     src = re.sub(r"[ \t]+", " ", src)
     src = re.sub(r"\n{3,}", "\n\n", src)
+
     lines: List[str] = []
     for ln in src.splitlines():
         s = re.sub(r"([?!.।]){2,}", r"\1", ln.strip())
@@ -213,10 +248,10 @@ def _render_shot_frame(
         if HAS_BG and callable(render_background_frame):
             img = render_background_frame(width, height, loc, emotion, frame_idx, camera_move, bg_pool)
         else:
-            img = Image.new("RGBA", (width, height), (16, 18, 28, 255))
+            img = Image.new("RGBA", (width, height), (14, 16, 24, 255))
 
         if img is None:
-            img = Image.new("RGBA", (width, height), (16, 18, 28, 255))
+            img = Image.new("RGBA", (width, height), (14, 16, 24, 255))
 
         if HAS_RIG and callable(draw_character_rig_layer):
             img = draw_character_rig_layer(
@@ -231,21 +266,21 @@ def _render_shot_frame(
             )
 
         draw = ImageDraw.Draw(img, "RGBA")
-        banner_top = int(height * 0.77)
+        banner_top = int(height * 0.78)
         accent = (235, 62, 86, 255) if is_lead else (72, 200, 178, 255)
-        draw.rectangle([42, banner_top, width - 42, height - 38], fill=(10, 12, 18, 225), outline=accent, width=3)
+        draw.rectangle([42, banner_top, width - 42, height - 36], fill=(10, 12, 18, 225), outline=accent, width=3)
 
         font_title = None
         font_body = None
         if font_path and os.path.isfile(font_path):
             try:
-                font_title = ImageFont.truetype(font_path, 32)
+                font_title = ImageFont.truetype(font_path, 30)
                 font_body = ImageFont.truetype(font_path, 40)
             except Exception:
                 font_title = None
                 font_body = None
 
-        tag_txt = f"{speaker} [{shot.get('voice_mode')}] | {loc} | {emotion}"
+        tag_txt = f"{speaker} | {loc} | {emotion}"
         draw.text((66, banner_top + 12), tag_txt, fill=accent, font=font_title)
         wrapped = "\n".join(re.findall(r".{1,28}(?:\s+|$)", dialogue.strip()))[:180] or dialogue[:120]
         draw.text((66, banner_top + 56), wrapped, fill=(246, 248, 252, 255), font=font_body)
@@ -286,17 +321,17 @@ def _try_stitch_audio_ffmpeg(audio_files: List[str], out_wav: str) -> bool:
             pass
 
 
-def _render_mp4_from_frames(frames_dir: str, out_mp4: str, audio_wav: str, fps: int = 12) -> bool:
+def _render_mp4_from_frames(frames_dir: str, out_mp4: str, audio_wav: str, fps: int = 24) -> bool:
     if not _has_ffmpeg():
         return False
     pattern = os.path.join(frames_dir, "frame_%04d.png")
     cmd = ["ffmpeg", "-y", "-framerate", str(fps), "-i", pattern]
     if audio_wav and os.path.isfile(audio_wav) and os.path.getsize(audio_wav) > 0:
-        cmd += ["-i", audio_wav, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", out_mp4]
+        cmd += ["-i", audio_wav, "-c:v", "libx264", "-r", str(fps), "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", out_mp4]
     else:
-        cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", out_mp4]
+        cmd += ["-c:v", "libx264", "-r", str(fps), "-pix_fmt", "yuv420p", out_mp4]
     try:
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240)
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
         return res.returncode == 0 and os.path.isfile(out_mp4) and os.path.getsize(out_mp4) > 0
     except Exception:
         return False
@@ -315,6 +350,8 @@ def main() -> int:
     frames_dir = os.path.join(out_dir, "frames")
     os.makedirs(frames_dir, exist_ok=True)
 
+    _update_progress(out_dir, 5, "init", "जॉब लोड हो रहा है")
+
     job = _read_json(job_path)
     raw_script = str(job.get("script") or "").strip()
     scenes_in = list(job.get("scenes") or [])
@@ -325,6 +362,7 @@ def main() -> int:
             if str(sc.get("text") or "").strip()
         )
     healed_script, script_hash = heal_script(raw_script or "REDX: कहानी शुरू होती है।")
+    _update_progress(out_dir, 15, "script_clean", "मात्रा और टैग साफ़ हो गए")
 
     default_voice_key = str(job.get("voice_key") or "main_lead")
     if default_voice_key not in VOICE_PROFILES:
@@ -357,7 +395,7 @@ def main() -> int:
                 "dialogue": dlg,
                 "emotion": emo,
                 "location": loc,
-                "total_cuts": 20,
+                "total_cuts": 24,
                 "camera_move": "punch_zoom_shake" if emo in ("roast", "shout", "funny") else "handheld_drift",
                 "hair_motion": "wild_wind" if emo in ("shout", "roast") else "soft_breeze",
             })
@@ -369,8 +407,9 @@ def main() -> int:
     found_audio_clips: List[str] = []
     rendered_parts: List[Dict[str, Any]] = []
     explicit_names: List[str] = []
+    total_shots = max(1, len(shots))
 
-    for sh in shots:
+    for s_idx, sh in enumerate(shots, start=1):
         spk = str(sh.get("speaker") or "REDX")
         if spk not in explicit_names:
             explicit_names.append(spk)
@@ -381,20 +420,23 @@ def main() -> int:
         voice_plan = build_voice_plan(default_voice_key, emo, ref_path, is_lead=is_lead)
         sfx_path = _resolve_asset(repo_root, os.path.join("assets", "sfx", f"{sfx_name}.wav"))
 
-        idx = int(sh.get("shot_index") or (len(rendered_parts) + 1))
+        idx = int(sh.get("shot_index") or s_idx)
         part_audio_candidate = _resolve_asset(
             repo_root, os.path.join("assets", "voices", f"part_{idx}_{script_hash}.wav")
         )
         if part_audio_candidate:
             found_audio_clips.append(part_audio_candidate)
 
-        cuts = int(sh.get("total_cuts") or 20)
+        cuts = int(sh.get("total_cuts") or 24)
         part_frames = 0
-        for c in range(cuts):
+        for _ in range(cuts):
             frame_counter += 1
             f_path = os.path.join(frames_dir, f"frame_{frame_counter:04d}.png")
             if _render_shot_frame(f_path, 1280, 720, sh, frame_counter, font_path, bg_pool):
                 part_frames += 1
+
+        pct = 15 + int((s_idx / total_shots) * 65)
+        _update_progress(out_dir, pct, "rendering_frames", f"शॉट {s_idx}/{total_shots} तैयार")
 
         rendered_parts.append({
             "part": idx,
@@ -412,11 +454,13 @@ def main() -> int:
             "healed_preview": str(sh.get("dialogue") or "")[:280],
         })
 
+    _update_progress(out_dir, 85, "stitching_audio", "आवाज़ जोड़ रहे हैं")
     stitched_wav = os.path.join(out_dir, f"redx_audio_{script_hash}.wav")
     audio_stitched = _try_stitch_audio_ffmpeg(found_audio_clips, stitched_wav)
 
+    _update_progress(out_dir, 92, "encoding_mp4", "YouTube 16:9 वीडियो बन रहा है")
     final_mp4 = os.path.join(out_dir, "redx_final.mp4")
-    video_rendered = _render_mp4_from_frames(frames_dir, final_mp4, stitched_wav if audio_stitched else "", fps=12)
+    video_rendered = _render_mp4_from_frames(frames_dir, final_mp4, stitched_wav if audio_stitched else "", fps=24)
 
     summary_txt = os.path.join(out_dir, f"redx_render_{script_hash}.txt")
     with open(summary_txt, "w", encoding="utf-8") as f:
@@ -459,6 +503,8 @@ def main() -> int:
         {
             "title": "A1 Redix रेंडर तैयार",
             "body": f"{len(rendered_parts)} शॉट्स, {frame_counter} फ़्रेम्स (video={video_rendered})",
+            "percent": 100,
+            "stage": "done",
             "manifest_path": manifest_path,
             "output_video": final_mp4 if video_rendered else "",
             "output_file": summary_txt,
@@ -466,6 +512,7 @@ def main() -> int:
             "timestamp": int(time.time()),
         },
     )
+    _update_progress(out_dir, 100, "done", "वीडियो तैयार — डाउनलोड के लिए उपलब्ध")
 
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as gh_out:

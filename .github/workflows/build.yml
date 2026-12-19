@@ -30,6 +30,7 @@ jobs:
 
       - name: Check Python files syntax
         run: |
+          set -e
           python3 - << 'PY'
           import ast, glob
           files = sorted(glob.glob("*.py"))
@@ -63,9 +64,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v5-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-apk-v6-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
           restore-keys: |
-            redx-apk-v5-${{ runner.os }}-
+            redx-apk-v6-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -79,8 +80,8 @@ jobs:
       - name: Install Buildozer and Cython
         run: |
           set -e
-          python -m pip install --upgrade pip wheel setuptools
-          python -m pip install --upgrade "cython==0.29.36" buildozer
+          python3 -m pip install --upgrade pip wheel setuptools
+          python3 -m pip install --upgrade "cython==0.29.36" buildozer
 
       - name: Prepare assets, manifest and runtime config
         run: |
@@ -91,13 +92,17 @@ jobs:
           else
             : > assets/gemini_key.txt
           fi
-          PART_MIN="${{ inputs.part_minutes || '3' }}"
+          PART_MIN="${{ inputs.part_minutes }}"
+          [ -n "$PART_MIN" ] || PART_MIN="3"
           cat << EOF > assets/redx_runtime.json
           {
             "sequential_parts": true,
             "part_duration_target_min": ${PART_MIN},
             "persistent_state": true,
             "voice_identity_lock": true,
+            "human_voice_style": true,
+            "child_flashback_lock": true,
+            "name_repeat_rule": "skip_first_redix_allow_second_or_explicit",
             "location_outfits": true,
             "stitch_without_cut": true
           }
@@ -108,9 +113,18 @@ jobs:
             "sequential_parts": true,
             "stitch_without_cut": true,
             "voice_identity_lock": true,
+            "human_voice_style": true,
+            "child_flashback_lock": true,
+            "name_repeat_rule": "skip_first_redix_allow_second_or_explicit",
             "location_outfits": true
           }
           EOF
+          if [ -f "redx_worker.py" ]; then
+            python3 -m py_compile redx_worker.py
+            if [ -f "github_animation_job.json" ]; then
+              python3 redx_worker.py --job github_animation_job.json --out-dir redx_render_output --repo-root . || true
+            fi
+          fi
           curl -fsSL --retry 2 --max-time 20 \
             "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf" \
             -o assets/hindi.ttf || true
@@ -133,7 +147,7 @@ jobs:
 
           SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
           ln -sf "$SDKMANAGER" "$SDK_DIR/tools/bin/sdkmanager"
-          [ -x "$SDK_DIR/cmdline-tools/latest/bin/avdmanager" ] && ln -sf "$SDK_DIR/cmdline-tools/latest/bin/avdmanager" "$SDK_DIR/tools/bin/avdmanager" || true
+          [ -x "$SDK_DIR/cmdline-tools/latest/bin/avdmanager" ] && ln -sf "$SDKMANAGER" "$SDK_DIR/tools/bin/avdmanager" || true
 
           (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
           (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
@@ -147,8 +161,8 @@ jobs:
 
       - name: Clean stale build folders if requested
         run: |
-          if [ "${{ inputs.clean_cache }}" = "true" ]; then
-            rm -rf .buildozer/android/platform/build-* ~/.buildozer/android/platform/build-*
+          if [ "${{ github.event.inputs.clean_cache }}" = "true" ]; then
+            rm -rf .buildozer/android/platform/build-* "$HOME/.buildozer/android/platform/build-*"
           fi
           rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
 

@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 90
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
       ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
       ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
       GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx3g"
@@ -263,11 +263,12 @@ jobs:
 
       - name: Publish latest video to GitHub Release (for in-app download)
         if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
         run: |
           set -e
           VIDEO_FILE="redx_render_output/redx_final.mp4"
           if [ -s "$VIDEO_FILE" ] && command -v gh >/dev/null 2>&1; then
-            export GH_TOKEN="${{ secrets.GH_TOKEN }}"
             ls -lh "$VIDEO_FILE"
             gh release create redx-latest "$VIDEO_FILE" --repo "${{ github.repository }}" \
               --title "REDX Latest Render" --notes "Latest YouTube 16:9 render" || \

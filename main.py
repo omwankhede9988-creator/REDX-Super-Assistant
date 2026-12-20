@@ -1291,8 +1291,9 @@ class AnimationPreviewCard(BoxLayout):
             self._glow_col = Color(0.95, 0.25, 0.38, 0.55)
             self._glow_ring = Ellipse(pos=(0, 0), size=(dp(28), dp(28)))
 
+        status_txt = "REDX एनिमेशन तैयार (100%)" if _valid_file(self.video_path) else "REDX लाइव प्रीव्यू (वीडियो क्यू में)"
         self.overlay_lbl = make_label(
-            text="REDX एनिमेशन लाइव (100%)",
+            text=status_txt,
             font_size=12,
             bold=True,
             color=(1.0, 0.92, 0.94, 1),
@@ -1356,10 +1357,12 @@ class AnimationPreviewCard(BoxLayout):
         self.play_btn.set_label("Pause" if self._playing else "Play")
 
     def _do_save(self, btn=None):
-        if callable(self._on_download):
+        if _valid_file(self.video_path) and callable(self._on_download):
             saved = self._on_download("", self.video_path)
             if saved:
                 self.dl_btn.set_label("Saved 100%")
+        else:
+            self.dl_btn.set_label("वीडियो बाकी")
 
     def _tick_anim(self, dt):
         try:
@@ -1895,14 +1898,11 @@ class OpenChatLine(BoxLayout):
         self.txt_lbl.bind(texture_size=self._sync_lbl_height)
         self.add_widget(self.txt_lbl)
 
-        can_download = (
-            (not is_user)
-            and bool(allow_download)
-            and callable(on_download)
-            and _valid_file(output_path)
-        )
-        if can_download:
-            self.anim_card = AnimationPreviewCard(video_path=output_path, on_download=on_download)
+        if not is_user and (bool(allow_download) or _valid_file(output_path)):
+            self.anim_card = AnimationPreviewCard(
+                video_path=output_path,
+                on_download=on_download if callable(on_download) else None,
+            )
             self.add_widget(self.anim_card)
 
         self._recompute_height()
@@ -2877,7 +2877,13 @@ class RedxScreen(FloatLayout):
             final_reply = reply_text
             if can_dl and "100%" not in final_reply:
                 final_reply = f"{final_reply}\n\nवीडियो तैयार (100%): {out_path}"
-            self._push_message(final_reply, is_user=False, output_path=out_path, allow_download=can_dl, auto_scroll=True)
+            self._push_message(
+                final_reply,
+                is_user=False,
+                output_path=out_path,
+                allow_download=True,
+                auto_scroll=True,
+            )
             self.notif.push_notification(
                 title="REDX एनिमेशन तैयार है (100%)",
                 body="वीडियो तैयार है — एनिमेशन प्लेयर या सेव बटन से देखें।" if can_dl else reply_text[:120],

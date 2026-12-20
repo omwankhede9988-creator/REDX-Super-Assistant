@@ -58,7 +58,7 @@ class RedxBridge:
     """
     REDX का ब्रिज:
     - main.py और A1RedixBrain के बीच कनेक्शन व स्टेट सेविंग
-    - 1-100% प्रोग्रेस, मात्रा क्लीनअप, रिज़्यूम और GitHub Release से सीधा डाउनलोड
+    - 1-100% प्रोग्रेस, क्लीनअप, रिज़्यूम और GitHub Release से सीधा डाउनलोड
     """
 
     def __init__(
@@ -77,8 +77,10 @@ class RedxBridge:
         self.locked_photo = ""
         self.last_reply = ""
         self.last_output_path = ""
+        self.last_error = ""
         self.is_paused = False
         self.voice_profiles = dict(VOICE_PROFILES)
+        self.voice_refs: Dict[str, str] = {}
 
         self.job_state: Dict[str, Any] = {
             "job_id": "",
@@ -112,6 +114,9 @@ class RedxBridge:
                 self.locked_photo = self.brain.locked_photo
             if getattr(self.brain, "last_output_path", ""):
                 self.last_output_path = self.brain.last_output_path
+            b_refs = getattr(self.brain, "voice_refs", None)
+            if isinstance(b_refs, dict):
+                self.voice_refs.update(b_refs)
 
     def set_app_foreground(self, fg: bool):
         self.is_paused = not bool(fg)
@@ -145,7 +150,8 @@ class RedxBridge:
                 self.last_output_path = dst
                 self._save_state()
                 return dst
-            except Exception:
+            except Exception as exc:
+                self.last_error = str(exc)
                 return src
         return ""
 
@@ -156,11 +162,15 @@ class RedxBridge:
         on_progress: Callable[[int, str], None] = None,
     ) -> str:
         url = f"https://github.com/{self.repo_slug}/releases/download/{tag}/{asset_name}"
+        tmp = os.path.join(self.media_dir, f"{asset_name}.part")
         try:
             os.makedirs(self.media_dir, exist_ok=True)
             dst = os.path.join(self.media_dir, asset_name)
-            tmp = f"{dst}.part"
-            req = urllib.request.Request(url, headers={"User-Agent": "REDX-Studio/1.0"})
+            headers = {"User-Agent": "REDX-Studio/1.0"}
+            token = getattr(self.brain, "github_token", "") if self.brain is not None else ""
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=60) as resp:
                 total_hdr = resp.headers.get("Content-Length") or "0"
                 total = int(total_hdr) if total_hdr.isdigit() else 0
@@ -187,6 +197,12 @@ class RedxBridge:
             if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
                 os.replace(tmp, dst)
                 self.last_output_path = dst
+                self.last_error = ""
+                if self.brain is not None:
+                    try:
+                        self.brain.last_output_path = dst
+                    except Exception:
+                        pass
                 self.job_state["progress_percent"] = 100
                 self.job_state["status_message"] = "वीडियो डाउनलोड पूरा (100%)"
                 self.job_state["status"] = "completed"
@@ -197,9 +213,9 @@ class RedxBridge:
                     except Exception:
                         pass
                 return dst
-        except Exception:
+        except Exception as exc:
+            self.last_error = f"Release download error: {exc}"
             try:
-                tmp = os.path.join(self.media_dir, f"{asset_name}.part")
                 if os.path.isfile(tmp):
                     os.remove(tmp)
             except Exception:
@@ -209,13 +225,14 @@ class RedxBridge:
     def bind_voice_reference(self, voice_key: str, audio_path: str) -> bool:
         if voice_key not in self.voice_profiles or not audio_path:
             return False
+        self.voice_refs[voice_key] = str(audio_path)
         if self.brain is not None and hasattr(self.brain, "bind_voice_reference"):
             try:
                 self.brain.bind_voice_reference(voice_key, audio_path)
-                return True
-            except Exception:
-                return False
-        return False
+            except Exception as exc:
+                self.last_error = str(exc)
+        self._save_state()
+        return True
 
     def _load_state(self):
         try:
@@ -226,6 +243,7 @@ class RedxBridge:
                     self.locked_photo = str(data.get("locked_photo") or "")
                     self.last_reply = str(data.get("last_reply") or "")
                     self.last_output_path = str(data.get("last_output_path") or "")
+                    self.voice_refs = dict(data.get("voice_refs") or {})
                     js = data.get("job_state")
                     if isinstance(js, dict):
                         self.job_state.update(js)
@@ -247,6 +265,7 @@ class RedxBridge:
                         "locked_photo": self.locked_photo,
                         "last_reply": self.last_reply,
                         "last_output_path": self.last_output_path,
+                        "voice_refs": self.voice_refs,
                         "job_state": self.job_state,
                         "updated_at": int(time.time()),
                     },
@@ -537,7 +556,9 @@ class RedxBridge:
         return {
             "locked_photo": self.locked_photo,
             "last_output_path": self.last_output_path,
+            "last_error": self.last_error,
             "has_brain": self.brain is not None,
             "voice_profiles": list(self.voice_profiles.keys()),
+            "voice_refs": dict(self.voice_refs),
             "job_state": self.job_state,
         }

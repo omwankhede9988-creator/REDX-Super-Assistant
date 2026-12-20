@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import textwrap
 import time
 from typing import Any, Dict, List, Tuple
 
@@ -282,7 +283,8 @@ def _render_shot_frame(
 
         tag_txt = f"{speaker} | {loc} | {emotion}"
         draw.text((66, banner_top + 12), tag_txt, fill=accent, font=font_title)
-        wrapped = "\n".join(re.findall(r".{1,28}(?:\s+|$)", dialogue.strip()))[:180] or dialogue[:120]
+        wrapped_lines = textwrap.wrap(dialogue.strip(), width=28)[:3]
+        wrapped = "\n".join(wrapped_lines) if wrapped_lines else dialogue[:120]
         draw.text((66, banner_top + 56), wrapped, fill=(246, 248, 252, 255), font=font_body)
 
         rgb = img.convert("RGB")

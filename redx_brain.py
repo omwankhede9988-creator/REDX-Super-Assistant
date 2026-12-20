@@ -16,6 +16,8 @@ except Exception:
 MAX_SCRIPT_INPUT_CHARS = 32000
 DEFAULT_GITHUB_REPO = "omwankhede9988-creator/REDX-Super-Assistant"
 DEFAULT_GITHUB_WORKFLOW = "build.yml"
+DEFAULT_RELEASE_TAG = "redx-latest"
+DEFAULT_VIDEO_ASSET = "redx_final.mp4"
 
 TEXT_FIXES = {
     "दलि के अंदर": "दिल के अंदर",
@@ -509,6 +511,60 @@ class A1RedixBrain:
                 "text": ch_txt,
             })
         return out
+
+    def download_latest_release_video(
+        self,
+        tag: str = DEFAULT_RELEASE_TAG,
+        asset_name: str = DEFAULT_VIDEO_ASSET,
+        out_dir: str = "",
+        on_progress=None,
+    ) -> str:
+        if not self.github_repo:
+            return ""
+        headers = {"Accept": "application/vnd.github+json"}
+        if self.github_token:
+            headers["Authorization"] = f"Bearer {self.github_token}"
+        url = f"https://api.github.com/repos/{self.github_repo}/releases/tags/{tag}"
+        try:
+            req = urllib.request.Request(url, headers=headers, method="GET")
+            with urllib.request.urlopen(req, timeout=15, context=_ssl_ctx()) as resp:
+                rel = json.loads(resp.read().decode("utf-8", errors="replace"))
+            assets = (rel or {}).get("assets") or []
+            dl_url = ""
+            for a in assets:
+                if str(a.get("name") or "") == asset_name:
+                    dl_url = str(a.get("browser_download_url") or "")
+                    break
+            if not dl_url:
+                return ""
+            target_dir = out_dir or (os.path.dirname(os.path.abspath(self.memory_path)) if self.memory_path else ".")
+            os.makedirs(target_dir, exist_ok=True)
+            dst = os.path.join(target_dir, asset_name)
+            dl_headers = {"Accept": "application/octet-stream"}
+            if self.github_token:
+                dl_headers["Authorization"] = f"Bearer {self.github_token}"
+            dl_req = urllib.request.Request(dl_url, headers=dl_headers, method="GET")
+            with urllib.request.urlopen(dl_req, timeout=60, context=_ssl_ctx()) as resp:
+                total = int(resp.headers.get("Content-Length") or 0)
+                done = 0
+                tmp_dst = f"{dst}.tmp"
+                with open(tmp_dst, "wb") as f:
+                    while True:
+                        chunk = resp.read(262144)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        done += len(chunk)
+                        if callable(on_progress) and total > 0:
+                            on_progress(min(1.0, done / total), "Release वीडियो डाउनलोड हो रही है")
+            if os.path.isfile(tmp_dst) and os.path.getsize(tmp_dst) > 0:
+                os.replace(tmp_dst, dst)
+                self.last_output_path = dst
+                self._save_memory()
+                return dst
+        except Exception as exc:
+            self.last_error = f"Release download error: {exc}"
+        return ""
 
     def _push_job_file_to_github(self, job_payload: dict, remote_path: str = "github_animation_job.json") -> bool:
         if not (self.github_repo and self.github_token):

@@ -338,11 +338,16 @@ def _resolve_all_keys_config() -> dict:
         secret_files=("server_endpoint.txt", "endpoint.txt"),
     )
     model = _pick("REDX_GEMINI_MODEL", "GEMINI_MODEL") or "gemini-2.5-flash"
+    github_token = _pick(
+        "REDX_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN",
+        secret_files=("github_token.txt", "gh_token.txt"),
+    )
 
     return {
         "api_key": gemini_key,
         "endpoint": endpoint,
         "model": model,
+        "github_token": github_token,
     }
 
 
@@ -1375,7 +1380,7 @@ class AnimationPreviewCard(BoxLayout):
             self._glow_ring.pos = (cx, cy)
             self._glow_ring.size = (r, r)
             self._glow_col.rgba = (0.98, 0.26, 0.38, 0.25 + 0.35 * (0.5 + 0.5 * math.sin(self._pulse_phase)))
-            if self._frames:
+            if len(self._frames) > 1:
                 self._frame_idx = (self._frame_idx + 1) % len(self._frames)
                 self.img_view.source = self._frames[self._frame_idx]
                 self.img_view.reload()
@@ -1990,6 +1995,7 @@ class ThinkingRow(BoxLayout):
 
 class _FallbackBridge:
     last_output_path = ""
+    last_error = ""
     def set_app_foreground(self, f): pass
     def ask(self, text): return ""
     def save_notes(self): pass
@@ -2102,6 +2108,9 @@ class RedxScreen(FloatLayout):
                         api_key=self._cfg["api_key"],
                         model=self._cfg["model"],
                         endpoint=self._cfg["endpoint"],
+                        audio_dir=os.path.join(_app_dir(), "audio"),
+                        github_repo=GITHUB_REPO_SLUG,
+                        github_token=self._cfg.get("github_token", ""),
                     )
                 except TypeError:
                     self.brain = ExternalRedxBrain()
@@ -2115,6 +2124,8 @@ class RedxScreen(FloatLayout):
                     self.bridge = RedxBridge(
                         brain=self.brain,
                         memory_path=os.path.join(_app_dir(), "redx_bridge_state.json"),
+                        media_dir=os.path.join(_app_dir(), "media"),
+                        audio_dir=os.path.join(_app_dir(), "audio"),
                         repo_slug=GITHUB_REPO_SLUG,
                     )
                 except TypeError:
@@ -2303,6 +2314,34 @@ class RedxScreen(FloatLayout):
             _log_crash("RESTORE_JSON_BACKUP", e)
             self._push_message("JSON बैकअप रिस्टोर करने में दिक्कत आई।", is_user=False, allow_download=False)
 
+    def _manual_release_download(self):
+        if self._busy or not hasattr(self.bridge, "download_latest_release_video"):
+            return
+        self._job_gen += 1
+        gen = self._job_gen
+        self._busy = True
+        self._show_thinking("GitHub Release MP4 चेक हो रहा है... 1%", percent=1)
+
+        def _worker():
+            def _on_dl(pct, msg):
+                val = float(pct or 0)
+                if val <= 1.0 and "%" not in str(msg or ""):
+                    val = val * 100.0
+                mapped = max(1, min(100, int(val)))
+                Clock.schedule_once(lambda dt, m=msg, pr=mapped, g=gen: self._update_thinking_ui(m, pr, g), 0)
+
+            path = _safe_call(
+                self.bridge.download_latest_release_video,
+                tag=GITHUB_RELEASE_TAG,
+                asset_name=GITHUB_VIDEO_ASSET,
+                on_progress=_on_dl,
+            ) or ""
+            err = str(getattr(self.bridge, "last_error", "") or "").strip()
+            msg = f"Release वीडियो डाउनलोड हो गई: {path}" if _valid_file(path) else (err or "Release में redx_final.mp4 नहीं मिला।")
+            Clock.schedule_once(lambda dt, m=msg, vp=path, g=gen: self._finish_job(m, g, forced_video=vp), 0)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def _open_history_drawer(self, btn=None):
         box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
         new_b = PillButton(text="+ नई चैट (साफ़)", height=38, bg=(0.55, 0.11, 0.17, 1), border=(1.0, 0.30, 0.38, 0.75), font_size=12, radius=16)
@@ -2324,8 +2363,10 @@ class RedxScreen(FloatLayout):
         io_row = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(8))
         bak_b = PillButton(text="JSON Backup", height=34, bg=(0.12, 0.20, 0.32, 1), border=(0.40, 0.65, 0.95, 0.65), font_size=11, radius=14)
         res_b = PillButton(text="JSON Restore", height=34, bg=(0.14, 0.24, 0.18, 1), border=(0.35, 0.80, 0.50, 0.65), font_size=11, radius=14)
+        dl_rel_b = PillButton(text="Release MP4", height=34, bg=(0.24, 0.14, 0.32, 1), border=(0.75, 0.45, 0.98, 0.65), font_size=11, radius=14)
         io_row.add_widget(bak_b)
         io_row.add_widget(res_b)
+        io_row.add_widget(dl_rel_b)
 
         list_scroll = ScrollView(do_scroll_x=False, bar_width=dp(2))
         list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
@@ -2353,6 +2394,7 @@ class RedxScreen(FloatLayout):
         wd_btn.bind(on_release=_cycle_wardrobe)
         bak_b.bind(on_release=lambda b: (self._export_json_backup(silent=False), _safe_call(pop.dismiss)))
         res_b.bind(on_release=lambda b: (self._restore_json_backup(), _safe_call(pop.dismiss)))
+        dl_rel_b.bind(on_release=lambda b: (_safe_call(pop.dismiss), self._manual_release_download()))
 
         def _refresh_list():
             list_box.clear_widgets()
@@ -2713,7 +2755,7 @@ class RedxScreen(FloatLayout):
 
     def _poll_github_actions_progress(self, gen: int, start_part: int, total_p: int, raw_text: str):
         repo = str(getattr(self.brain, "github_repo", "") or GITHUB_REPO_SLUG).strip()
-        token = str(getattr(self.brain, "github_token", "") or "").strip()
+        token = str(getattr(self.brain, "github_token", "") or self._cfg.get("github_token") or "").strip()
         if not (repo and token):
             return
         headers = {
@@ -2814,7 +2856,10 @@ class RedxScreen(FloatLayout):
 
                     if not _valid_file(video_p) and hasattr(self.bridge, "download_latest_release_video"):
                         def _on_dl_prog(dl_pct, dl_msg):
-                            mapped = max(81, min(99, 80 + int(dl_pct * 0.19)))
+                            val = float(dl_pct or 0)
+                            if val <= 1.0 and "%" not in str(dl_msg or ""):
+                                val = val * 100.0
+                            mapped = max(81, min(99, 80 + int(val * 0.19)))
                             Clock.schedule_once(
                                 lambda dt, m=f"{dl_msg} ({mapped}%)", pr=mapped, g=gen: self._update_thinking_ui(m, pr, g),
                                 0,
@@ -2877,6 +2922,10 @@ class RedxScreen(FloatLayout):
             final_reply = reply_text
             if can_dl and "100%" not in final_reply:
                 final_reply = f"{final_reply}\n\nवीडियो तैयार (100%): {out_path}"
+            elif not can_dl:
+                err_txt = str(getattr(self.bridge, "last_error", "") or "").strip()
+                if err_txt:
+                    final_reply = f"{final_reply}\n\n[नोट: {err_txt}]"
             self._push_message(
                 final_reply,
                 is_user=False,

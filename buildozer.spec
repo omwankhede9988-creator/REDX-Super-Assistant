@@ -4,9 +4,9 @@ title = REDX
 package.name = redxstudio
 package.domain = org.redx.studio
 source.dir = .
-source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,ttf,txt
-source.include_patterns = assets/*.ttf,*.ttf,assets/gemini_key.txt,assets/redx_runtime.json,redx_state/github_build_manifest.json
-source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer
+source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,m4a,ttf,txt
+source.include_patterns = assets/*.ttf,*.ttf,assets/redx_runtime.json,assets/voices/*,redx_state/github_build_manifest.json
+source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer,redx_render_output
 version = 1.0.0
 
 requirements = python3,kivy,jnius,android,certifi,urllib3,idna,charset-normalizer

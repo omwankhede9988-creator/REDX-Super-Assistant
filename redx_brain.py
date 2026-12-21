@@ -19,6 +19,8 @@ DEFAULT_GITHUB_WORKFLOW = "build.yml"
 DEFAULT_RELEASE_TAG = "redx-latest"
 DEFAULT_VIDEO_ASSET = "redx_final.mp4"
 
+LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स"}
+
 TEXT_FIXES = {
     "दलि के अंदर": "दिल के अंदर",
     "साँसे ज़दि": "साँसें ज़िंदा",
@@ -37,8 +39,11 @@ TEXT_FIXES = {
 
 VOICE_PROFILES = {
     "main_lead": {
-        "label": "लीड वॉइस (स्मूथ व दमदार)",
+        "label": "REDX लीड वॉइस (यूज़र क्लोन | लॉक)",
         "tone_hint": "स्वाभाविक, जीवंत, बिना रोबोटिक ठहराव के",
+        "voice_engine": "user_clone",
+        "voice_locked": True,
+        "avoid_robotic_tts": False,
         "pitch": 1.00,
         "rate": 1.00,
         "energy": 1.00,
@@ -47,8 +52,11 @@ VOICE_PROFILES = {
         "voice_ref": "",
     },
     "hero_deep": {
-        "label": "गंभीर पुरुष आवाज़",
+        "label": "गंभीर पुरुष आवाज़ (नेचुरल AI)",
         "tone_hint": "गंभीर, ठहराव भरा, आत्मविश्वासी पुरुष अंदाज़",
+        "voice_engine": "natural_non_robotic_ai",
+        "voice_locked": False,
+        "avoid_robotic_tts": True,
         "pitch": 0.88,
         "rate": 0.94,
         "energy": 1.06,
@@ -57,8 +65,11 @@ VOICE_PROFILES = {
         "voice_ref": "",
     },
     "friend_energetic": {
-        "label": "तेज़ व फ़नी पुरुष आवाज़",
+        "label": "तेज़ व फ़नी पुरुष आवाज़ (नेचुरल AI)",
         "tone_hint": "याराना, फुर्तीला, कॉमिक टाइमिंग और पंच के साथ",
+        "voice_engine": "natural_non_robotic_ai",
+        "voice_locked": False,
+        "avoid_robotic_tts": True,
         "pitch": 1.10,
         "rate": 1.12,
         "energy": 1.15,
@@ -67,8 +78,11 @@ VOICE_PROFILES = {
         "voice_ref": "",
     },
     "girl_sweet": {
-        "label": "कोमल व भावुक आवाज़",
+        "label": "कोमल व भावुक आवाज़ (नेचुरल AI)",
         "tone_hint": "कोमल, सच्ची और इमोशनल आवाज़",
+        "voice_engine": "natural_non_robotic_ai",
+        "voice_locked": False,
+        "avoid_robotic_tts": True,
         "pitch": 1.14,
         "rate": 0.97,
         "energy": 0.92,
@@ -77,8 +91,11 @@ VOICE_PROFILES = {
         "voice_ref": "",
     },
     "girl_sharp": {
-        "label": "तीखी व बेबाक आवाज़",
+        "label": "तीखी व बेबाक आवाज़ (नेचुरल AI)",
         "tone_hint": "स्पष्ट, तेज़ और आत्मविश्वासी अंदाज़",
+        "voice_engine": "natural_non_robotic_ai",
+        "voice_locked": False,
+        "avoid_robotic_tts": True,
         "pitch": 1.12,
         "rate": 1.08,
         "energy": 1.12,
@@ -87,8 +104,11 @@ VOICE_PROFILES = {
         "voice_ref": "",
     },
     "elder_male": {
-        "label": "बूढ़ा पुरुष आवाज़",
+        "label": "बूढ़ा पुरुष आवाज़ (नेचुरल AI)",
         "tone_hint": "अनुभवी, स्पष्ट बुज़ुर्ग अंदाज़",
+        "voice_engine": "natural_non_robotic_ai",
+        "voice_locked": False,
+        "avoid_robotic_tts": True,
         "pitch": 0.82,
         "rate": 0.88,
         "energy": 0.86,
@@ -97,8 +117,11 @@ VOICE_PROFILES = {
         "voice_ref": "",
     },
     "elder_female": {
-        "label": "बूढ़ी महिला आवाज़",
+        "label": "बूढ़ी महिला आवाज़ (नेचुरल AI)",
         "tone_hint": "धीमी और अनुभवी दादी/नानी अंदाज़",
+        "voice_engine": "natural_non_robotic_ai",
+        "voice_locked": False,
+        "avoid_robotic_tts": True,
         "pitch": 0.98,
         "rate": 0.90,
         "energy": 0.88,
@@ -107,8 +130,11 @@ VOICE_PROFILES = {
         "voice_ref": "",
     },
     "narrator_calm": {
-        "label": "शांत नैरेटर आवाज़",
+        "label": "शांत नैरेटर आवाज़ (नेचुरल AI)",
         "tone_hint": "कहानीकार की तरह बहावदार, साँस के नैचुरल ठहराव के साथ",
+        "voice_engine": "natural_non_robotic_ai",
+        "voice_locked": False,
+        "avoid_robotic_tts": True,
         "pitch": 0.96,
         "rate": 0.95,
         "energy": 0.90,
@@ -141,6 +167,15 @@ def _ssl_ctx():
         return ssl._create_unverified_context()
 
 
+def _is_redx_speaker(name: str) -> bool:
+    cleaned = re.sub(r"\s+", " ", str(name or "").strip().lower())
+    if not cleaned:
+        return False
+    if cleaned in LEAD_ALIASES:
+        return True
+    return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
+
+
 class LockedCharacter:
     def __init__(
         self,
@@ -151,14 +186,17 @@ class LockedCharacter:
         photo_ref: str = "",
         gender_role: str = "auto",
         voice_ref: str = "",
+        voice_locked: bool = False,
     ):
         self.name = str(name or "").strip()
         self.outfit = str(outfit or "फिक्स पोशाक (लोकेशन के हिसाब से अपडेट होगा)").strip()
         self.look = str(look or "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)").strip()
-        self.voice_key = voice_key if voice_key in VOICE_PROFILES else "main_lead"
+        is_lead = _is_redx_speaker(self.name)
+        self.voice_key = "main_lead" if is_lead else (voice_key if voice_key in VOICE_PROFILES else "narrator_calm")
         self.photo_ref = str(photo_ref or "").strip()
         self.gender_role = str(gender_role or "auto").strip()
         self.voice_ref = str(voice_ref or "").strip()
+        self.voice_locked = True if is_lead else bool(voice_locked)
 
     def to_dict(self):
         return {
@@ -169,20 +207,23 @@ class LockedCharacter:
             "photo_ref": self.photo_ref,
             "gender_role": self.gender_role,
             "voice_ref": self.voice_ref,
+            "voice_locked": self.voice_locked,
         }
 
     @classmethod
     def from_dict(cls, d: dict):
         d = d if isinstance(d, dict) else {}
-        vk = str(d.get("voice_key") or "main_lead")
+        nm = str(d.get("name") or "").strip()
+        vk = str(d.get("voice_key") or ("main_lead" if _is_redx_speaker(nm) else "narrator_calm"))
         return cls(
-            name=str(d.get("name") or "").strip(),
+            name=nm,
             outfit=str(d.get("outfit") or "फिक्स पोशाक (लोकेशन के हिसाब से अपडेट होगा)"),
             look=str(d.get("look") or "फिक्स चेहरा, बाल, हाथ-उंगलियां व हुलिया (बिल्कुल नहीं बदलेगा)"),
-            voice_key=vk if vk in VOICE_PROFILES else "main_lead",
+            voice_key=vk if vk in VOICE_PROFILES else "narrator_calm",
             photo_ref=str(d.get("photo_ref") or ""),
             gender_role=str(d.get("gender_role") or "auto"),
             voice_ref=str(d.get("voice_ref") or ""),
+            voice_locked=bool(d.get("voice_locked", _is_redx_speaker(nm))),
         )
 
 
@@ -196,7 +237,7 @@ def _extract_explicit_speaker_name(line_text: str) -> str:
     cand = m.group(1).strip()
     blocked_prefixes = (
         "सीन", "scene", "दृश्य", "पार्ट", "part", "संवाद", "dialogue",
-        "स्क्रिप्ट", "script", "मूड", "mood", "भाव", "ऑडियो", "audio", "bgm", "vgm", "sfx",
+        "स्क्रिप्ट", "script", "मूड", "mood", "भाव", "ऑडियो", "audio", "bgm", "vgm", "sfx", "bg", "बैकग्राउंड",
     )
     if cand.lower() in blocked_prefixes or re.match(r"^(सीन|scene|दृश्य|पार्ट|part)\s*\d+$", cand.lower()):
         return ""
@@ -204,19 +245,30 @@ def _extract_explicit_speaker_name(line_text: str) -> str:
 
 
 def _detect_location_outfit_sfx(text: str) -> tuple:
-    low = str(text or "").lower()
+    raw = str(text or "")
+    low = raw.lower()
+
+    # स्क्रिप्ट में साफ़ बैकग्राउंड/BG निर्देश दिया हो तो उसे सम्मान दें
+    explicit_bg = re.search(r"(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*([^\n,|]+)", raw, flags=re.IGNORECASE)
+    if explicit_bg:
+        tag = re.sub(r"[^a-zA-Z0-9_\u0900-\u097F]+", "_", explicit_bg.group(1).strip().lower()).strip("_")[:28]
+        if tag:
+            return f"custom_{tag}", "script_locked_outfit", "ambient_custom"
+
+    if any(k in low for k in ("बचपन", "छोटा था", "फ्लैशबैक", "flashback", "childhood")):
+        return "flashback_childhood", "childhood_core", "footsteps_corridor"
     if any(k in low for k in ("स्कूल", "क्लास", "school")):
         return "school", "school_uniform", "footsteps_corridor"
-    if any(k in low for k in ("खेत", "गाँव", "गांव", "farm")):
+    if any(k in low for k in ("खेत", "गाँव", "गांव", "farm", "बोरवेल", "कुआं")):
         return "farm", "farm_wear", "footsteps_soil_leaves"
-    if any(k in low for k in ("बाज़ार", "बाजार", "market")):
+    if any(k in low for k in ("बाज़ार", "बाजार", "market", "दुकान")):
         return "market", "market_wear", "crowd_ambience_light"
-    if any(k in low for k in ("सड़क", "रोड", "घूमने", "street")):
-        return "street", "street_wear", "footsteps_asphalt"
+    if any(k in low for k in ("सड़क", "रोड", "घूमने", "street", "रात", "night")):
+        return "street_night" if any(n in low for n in ("रात", "night")) else "street", "street_wear", "footsteps_asphalt"
     return "room", "room_core", "footsteps_room"
 
 
-def _detect_line_voice_profile(line_text: str, fallback_voice: str = "main_lead") -> tuple:
+def _detect_line_voice_profile(line_text: str, fallback_voice: str = "main_lead", speaker_name: str = "") -> tuple:
     raw = str(line_text or "").strip()
     low = raw.lower()
 
@@ -235,6 +287,10 @@ def _detect_line_voice_profile(line_text: str, fallback_voice: str = "main_lead"
         mood = "funny"
     elif any(m in low for m in ("सीरियस", "गंभीर", "serious", "चेतावनी")):
         mood = "serious"
+
+    # REDX खुद बोले तो आवाज़ हमेशा यूज़र क्लोन (main_lead) पर लॉक रहे
+    if _is_redx_speaker(speaker_name):
+        return "main_lead", mood
 
     elder_female_markers = ("दादी", "नानी", "बुढ़िया", "बूढ़ी", "grandmother")
     elder_male_markers = ("दादा", "नाना", "बूढ़ा", "बुज़ुर्ग", "grandfather")
@@ -295,7 +351,7 @@ class A1RedixBrain:
         self.memory_path = memory_path or "a1_redix_memory.json"
         self.audio_dir = str(audio_dir or "a1_redix_audio")
         self.tts_api_key = str(tts_api_key or os.environ.get("REDX_TTS_API_KEY") or "").strip()
-        self.main_voice_key = main_voice_key if main_voice_key in VOICE_PROFILES else "main_lead"
+        self.main_voice_key = "main_lead"
         self.api_key = str(api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
         self.model = str(model or os.environ.get("REDX_GEMINI_MODEL") or "gemini-2.5-flash").strip()
         self.endpoint = str(endpoint or os.environ.get("REDX_LLM_ENDPOINT") or "").strip()
@@ -315,6 +371,7 @@ class A1RedixBrain:
         self.characters: list[LockedCharacter] = []
         self.voice_refs: dict[str, str] = {}
         self.history = []
+        self._load_voices_json_defaults()
         self._load_memory()
 
         if not self.api_key:
@@ -339,6 +396,29 @@ class A1RedixBrain:
                 pass
         return ""
 
+    def _load_voices_json_defaults(self):
+        roots = [
+            os.getcwd(),
+            os.path.dirname(os.path.abspath(__file__)),
+            os.path.dirname(os.path.abspath(self.memory_path)) if self.memory_path else ".",
+        ]
+        for root in roots:
+            p = os.path.join(root, "assets", "voices", "voices.json")
+            if os.path.isfile(p):
+                try:
+                    with open(p, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    samples = ((data or {}).get("lead_character") or {}).get("samples") or {}
+                    calm = str(samples.get("calm") or "").strip()
+                    if calm:
+                        full_calm = calm if os.path.isabs(calm) else os.path.join(root, calm)
+                        if os.path.isfile(full_calm):
+                            self.voice_refs.setdefault("main_lead", full_calm)
+                            VOICE_PROFILES["main_lead"]["voice_ref"] = full_calm
+                    return
+                except Exception:
+                    pass
+
     def _load_memory(self):
         try:
             if self.memory_path and os.path.exists(self.memory_path):
@@ -350,7 +430,7 @@ class A1RedixBrain:
                     self.pending_script = str(data.get("pending_script") or "")
                     self.last_output_path = str(data.get("last_output_path") or "")
                     self.awaiting_confirm = bool(data.get("awaiting_confirm", False))
-                    self.voice_refs = dict(data.get("voice_refs") or {})
+                    self.voice_refs.update(dict(data.get("voice_refs") or {}))
                     self.history = list(data.get("history") or [])
                     raw_chars = list(data.get("characters") or [])
                     self.characters = [
@@ -403,10 +483,12 @@ class A1RedixBrain:
         clean_name = str(name or "").strip()
         if not clean_name:
             return
-        vk = voice_key if voice_key in VOICE_PROFILES else "main_lead"
+        is_lead = _is_redx_speaker(clean_name)
+        vk = "main_lead" if is_lead else (voice_key if voice_key in VOICE_PROFILES else "narrator_calm")
         for ch in self.characters:
             if ch.name == clean_name:
                 ch.voice_key = vk
+                ch.voice_locked = is_lead
                 if gender_role != "auto":
                     ch.gender_role = gender_role
                 if vk in self.voice_refs:
@@ -420,6 +502,7 @@ class A1RedixBrain:
                 photo_ref=self.locked_photo,
                 gender_role=gender_role,
                 voice_ref=self.voice_refs.get(vk, ""),
+                voice_locked=is_lead,
             )
         )
         self._save_memory()
@@ -436,10 +519,11 @@ class A1RedixBrain:
         if voice_key not in VOICE_PROFILES:
             return
         if int(char_index) == 0:
-            self.main_voice_key = voice_key
+            self.main_voice_key = "main_lead"
         if self.characters:
             idx = max(0, min(len(self.characters) - 1, int(char_index)))
-            self.characters[idx].voice_key = voice_key
+            ch = self.characters[idx]
+            ch.voice_key = "main_lead" if _is_redx_speaker(ch.name) else voice_key
         self._save_memory()
 
     def _compute_emotion_voice_spec(self, voice_key: str, mood: str) -> dict:
@@ -447,6 +531,9 @@ class A1RedixBrain:
         mod = EMOTION_MODIFIERS.get(mood, EMOTION_MODIFIERS["neutral"])
         return {
             "voice_key": voice_key,
+            "voice_engine": base.get("voice_engine", "natural_non_robotic_ai"),
+            "voice_locked": bool(base.get("voice_locked", False)),
+            "avoid_robotic_tts": bool(base.get("avoid_robotic_tts", True)),
             "voice_ref": self.voice_refs.get(voice_key) or base.get("voice_ref", ""),
             "mood": mood,
             "identity_lock": True,
@@ -457,12 +544,12 @@ class A1RedixBrain:
         }
 
     def process_part(self, part_num: int, total_parts: int, chunk: str, profile_key: str = "") -> str:
+        explicit_name = _extract_explicit_speaker_name(chunk)
         vk = profile_key if profile_key in VOICE_PROFILES else self.main_voice_key
-        detected_vk, mood = _detect_line_voice_profile(chunk, fallback_voice=vk)
+        detected_vk, mood = _detect_line_voice_profile(chunk, fallback_voice=vk, speaker_name=explicit_name)
         spec = self._compute_emotion_voice_spec(detected_vk, mood)
         prof = VOICE_PROFILES.get(detected_vk, VOICE_PROFILES["main_lead"])
         loc, outfit, sfx = _detect_location_outfit_sfx(chunk)
-        explicit_name = _extract_explicit_speaker_name(chunk)
         if explicit_name:
             self.set_explicit_name(explicit_name, voice_key=detected_vk)
         name_part = f" | नाम: {explicit_name}" if explicit_name else ""
@@ -497,13 +584,15 @@ class A1RedixBrain:
         out = []
         total = len(chunks)
         for i, ch_txt in enumerate(chunks, start=1):
-            vk, mood = _detect_line_voice_profile(ch_txt, fallback_voice=self.main_voice_key)
+            spk = _extract_explicit_speaker_name(ch_txt.splitlines()[0]) if ch_txt.splitlines() else ""
+            vk, mood = _detect_line_voice_profile(ch_txt, fallback_voice=self.main_voice_key, speaker_name=spk)
             loc, outfit, sfx = _detect_location_outfit_sfx(ch_txt)
             out.append({
                 "part": i,
                 "total_parts": total,
                 "continuity_hash": script_hash,
                 "stitch_ready": True,
+                "speaker": spk or "REDX",
                 "location": loc,
                 "outfit": outfit,
                 "sfx": sfx,
@@ -544,10 +633,10 @@ class A1RedixBrain:
             if self.github_token:
                 dl_headers["Authorization"] = f"Bearer {self.github_token}"
             dl_req = urllib.request.Request(dl_url, headers=dl_headers, method="GET")
+            tmp_dst = f"{dst}.tmp"
             with urllib.request.urlopen(dl_req, timeout=60, context=_ssl_ctx()) as resp:
                 total = int(resp.headers.get("Content-Length") or 0)
                 done = 0
-                tmp_dst = f"{dst}.tmp"
                 with open(tmp_dst, "wb") as f:
                     while True:
                         chunk = resp.read(262144)
@@ -715,7 +804,7 @@ class A1RedixBrain:
             explicit_name = _extract_explicit_speaker_name(ln)
             if explicit_name:
                 self.set_explicit_name(explicit_name)
-            v_key, l_mood = _detect_line_voice_profile(ln, fallback_voice=self.main_voice_key)
+            v_key, l_mood = _detect_line_voice_profile(ln, fallback_voice=self.main_voice_key, speaker_name=explicit_name)
             spec = self._compute_emotion_voice_spec(v_key, l_mood)
             prof = VOICE_PROFILES.get(v_key, VOICE_PROFILES["main_lead"])
             loc, outfit, sfx = _detect_location_outfit_sfx(ln)
@@ -738,7 +827,7 @@ class A1RedixBrain:
         self.pending_script = ""
         self.awaiting_confirm = False
 
-        main_voice, mood = _detect_line_voice_profile(safe_script, fallback_voice=self.main_voice_key)
+        main_voice, mood = _detect_line_voice_profile(safe_script, fallback_voice=self.main_voice_key, speaker_name="REDX")
         gh_msg = self.dispatch_github_animation(safe_script, main_voice)
 
         llm_text = self._call_llm(
@@ -878,3 +967,6 @@ class A1RedixBrain:
         self.history.append({"input": raw[:1500], "reply": ans[:2500], "animation": False, "ts": int(time.time())})
         self._save_memory()
         return ans
+
+
+RedxBrain = A1RedixBrain

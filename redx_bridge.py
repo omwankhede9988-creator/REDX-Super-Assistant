@@ -40,7 +40,7 @@ except Exception:
 
 
 MAX_BRIDGE_SCRIPT_CHARS = 32000
-MIN_VALID_VIDEO_BYTES = 102400
+MIN_VALID_VIDEO_BYTES = 50000
 
 TEXT_FIXES: Dict[str, str] = {
     "दलि के अंदर": "दिल के अंदर",
@@ -488,10 +488,6 @@ class RedxBridge:
         on_progress: Callable[[int, str], None] = None,
     ) -> str:
         prog = self.fetch_release_progress(tag=tag)
-        if not bool(prog.get("mp4_ready", False)):
-            self.last_error = ""
-            return ""
-
         direct_url = f"https://github.com/{self.repo_slug}/releases/download/{tag}/{asset_name}"
         try:
             os.makedirs(self.media_dir, exist_ok=True)
@@ -505,6 +501,8 @@ class RedxBridge:
             try:
                 saved = self._stream_download(direct_url, dst, headers, on_progress=on_progress)
             except Exception as direct_exc:
+                if not bool(prog.get("mp4_ready", False)):
+                    return ""
                 api_asset_url = self._resolve_release_asset_api_url(tag, asset_name, token)
                 if not api_asset_url:
                     raise direct_exc

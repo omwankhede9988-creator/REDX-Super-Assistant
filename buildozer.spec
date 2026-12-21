@@ -4,12 +4,12 @@ title = REDX
 package.name = redxstudio
 package.domain = org.redx.studio
 source.dir = .
-source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg,m4a,ttf,txt
-source.include_patterns = assets/*.ttf,*.ttf,assets/redx_runtime.json,assets/voices/*,redx_state/github_build_manifest.json
-source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer,redx_render_output
+source.include_exts = py,png,jpg,jpeg,webp,kv,atlas,json,mp3,wav,ogg,m4a,ttf,txt
+source.include_patterns = assets/*.ttf,*.ttf,assets/redx_runtime.json,assets/voices/*,assets/characters/*,assets/backgrounds/*,redx_state/github_build_manifest.json
+source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer,redx_render_output,redx_voice_packets,redx_exports
 version = 1.0.0
 
-requirements = python3,kivy,jnius,android,certifi,urllib3,idna,charset-normalizer
+requirements = python3,kivy,jnius,android,certifi,urllib3,requests,idna,charset-normalizer
 
 orientation = portrait
 fullscreen = 0

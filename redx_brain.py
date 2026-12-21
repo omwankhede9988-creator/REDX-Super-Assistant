@@ -381,6 +381,26 @@ class A1RedixBrain:
             self.api_key = self._load_key("gemini_key.txt")
         if not self.github_token:
             self.github_token = self._load_key("github_token.txt")
+        if not self.github_token:
+            self.github_token = self._load_runtime_github_token()
+
+    def _load_runtime_github_token(self) -> str:
+        roots = [
+            os.getcwd(),
+            os.path.dirname(os.path.abspath(__file__)),
+            os.path.dirname(os.path.abspath(self.memory_path)) if self.memory_path else ".",
+        ]
+        for r in roots:
+            p = os.path.join(r, "redx_runtime_secrets.json")
+            try:
+                if os.path.isfile(p):
+                    with open(p, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, dict) and data.get("github_token"):
+                        return str(data["github_token"]).strip()
+            except Exception:
+                pass
+        return ""
 
     def _load_key(self, filename: str) -> str:
         paths = [
@@ -734,7 +754,13 @@ class A1RedixBrain:
         with urllib.request.urlopen(put_req, timeout=15, context=_ssl_ctx()) as resp:
             return resp.status in (200, 201)
 
-    def dispatch_github_animation(self, script_text: str, voice_key: str) -> str:
+    def dispatch_github_animation(
+        self,
+        script_text: str,
+        voice_key: str = "main_lead",
+        part_minutes: int = 1,
+        workflow_file: str = "",
+    ) -> dict:
         safe_script, script_hash = heal_script_text(script_text)
         safe_script = safe_script[:MAX_SCRIPT_INPUT_CHARS]
         vk = voice_key if voice_key in self.voice_profiles else self.main_voice_key
@@ -768,42 +794,47 @@ class A1RedixBrain:
         except Exception:
             pass
 
-        pushed = False
-        if self.github_repo and self.github_token:
-            try:
-                pushed = self._push_job_file_to_github(job_payload)
-            except Exception as exc:
-                self.last_error = f"GitHub push error: {exc}"
+        token = str(self.github_token or self._load_runtime_github_token() or "").strip()
+        wf = str(workflow_file or self.github_workflow or DEFAULT_GITHUB_WORKFLOW).strip()
+        if not (self.github_repo and token):
+            self.last_error = "GitHub Token सेट नहीं है (Menu से डालें)"
+            return {"ok": False, "error": self.last_error}
 
-            if self.github_workflow:
-                url = (
-                    f"https://api.github.com/repos/{self.github_repo}"
-                    f"/actions/workflows/{self.github_workflow}/dispatches"
-                )
-                payload = {"ref": self.github_ref}
-                if self.workflow_inputs:
-                    payload["inputs"] = self.workflow_inputs
-                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                req = urllib.request.Request(
-                    url,
-                    data=body,
-                    headers={
-                        "Accept": "application/vnd.github+json",
-                        "Authorization": f"Bearer {self.github_token}",
-                        "Content-Type": "application/json",
-                    },
-                    method="POST",
-                )
-                try:
-                    with urllib.request.urlopen(req, timeout=12, context=_ssl_ctx()) as resp:
-                        if resp.status in (200, 201, 204):
-                            return f"GitHub पुश व Workflow ट्रिगर हो गया ({self.github_repo})."
-                except Exception as exc:
-                    self.last_error = f"GitHub dispatch error: {exc}"
-            if pushed:
-                return f"GitHub पर जॉब पुश हो गया ({self.github_repo})."
+        try:
+            self._push_job_file_to_github(job_payload)
+        except Exception as exc:
+            self.last_error = f"GitHub push error: {exc}"
 
-        return f"GitHub एनिमेशन जॉब क्यू में तैयार है ({queue_file})."
+        url = f"https://api.github.com/repos/{self.github_repo}/actions/workflows/{wf}/dispatches"
+        inputs = {
+            "part_minutes": str(int(part_minutes or 1)),
+            "clean_cache": "false",
+            "script_text": safe_script[:3900],
+        }
+        if self.workflow_inputs:
+            inputs.update({str(k): str(v) for k, v in self.workflow_inputs.items()})
+        payload = {"ref": self.github_ref, "inputs": inputs}
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15, context=_ssl_ctx()) as resp:
+                code = int(getattr(resp, "status", 204) or 204)
+                if code in (200, 201, 204):
+                    self.last_error = ""
+                    return {"ok": True, "code": code, "message": f"GitHub Workflow ट्रिगर हो गया ({code})."}
+                self.last_error = f"GitHub dispatch status: {code}"
+                return {"ok": False, "error": self.last_error}
+        except Exception as exc:
+            self.last_error = f"GitHub dispatch error: {exc}"
+            return {"ok": False, "error": self.last_error}
 
     def _is_casual_chat(self, low: str) -> bool:
         casual = {
@@ -866,7 +897,8 @@ class A1RedixBrain:
         self.awaiting_confirm = False
 
         main_voice, mood = _detect_line_voice_profile(safe_script, fallback_voice=self.main_voice_key, speaker_name="REDX")
-        gh_msg = self.dispatch_github_animation(safe_script, main_voice)
+        gh_res = self.dispatch_github_animation(safe_script, main_voice)
+        gh_msg = gh_res.get("message") or gh_res.get("error") or ""
 
         llm_text = self._call_llm(
             f"A1 Redix प्रोजेक्ट के लिए इस स्क्रिप्ट पर स्वाभाविक, जीवंत और बिना बनावटी AI झलक के "

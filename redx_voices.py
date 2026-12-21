@@ -65,6 +65,11 @@ def _strip_bg_tag(text: str) -> str:
     return re.sub(r"\s{2,}", " ", cleaned).strip()
 
 
+def _is_comedy_tone(script_tone: str) -> bool:
+    tone = str(script_tone or "serious").strip().lower()
+    return any(k in tone for k in ("comedy", "funny", "roast", "humor", "कॉमेडी", "मज़ाक"))
+
+
 def _now_str() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -215,7 +220,7 @@ class MouthAndMotionSync:
         return (current_location or "room"), ""
 
     @staticmethod
-    def detect_delivery_style(text: str) -> str:
+    def detect_delivery_style(text: str, comedy_allowed: bool = False) -> str:
         low = (text or "").lower()
         if "!" in low or any(k in low for k in ("चिल्ला", "shout", "खबरदार", "भागो")):
             return "shout_locked"
@@ -225,14 +230,14 @@ class MouthAndMotionSync:
             return "whisper_locked"
         if any(k in low for k in ("रो", "आंसू", "दर्द", "सिसक", "cry")):
             return "pain_locked"
-        if any(k in low for k in ("रोस्ट", "roast", "ताने", "धज्जियां")):
+        if comedy_allowed and any(k in low for k in ("रोस्ट", "roast", "ताने", "धज्जियां")):
             return "roast_locked"
-        if any(k in low for k in ("हंस", "हँस", "पंच", "joke")):
+        if comedy_allowed and any(k in low for k in ("हंस", "हँस", "पंच", "joke")):
             return "comic_locked"
         return "natural_locked"
 
     @staticmethod
-    def detect_sfx(text: str, location: str) -> List[str]:
+    def detect_sfx(text: str, location: str, comedy_allowed: bool = False) -> List[str]:
         low = (text or "").lower()
         base_loc = "street" if location == "street_night" else location
         sfx = [f"footsteps_{base_loc}"]
@@ -242,7 +247,7 @@ class MouthAndMotionSync:
             sfx.append("door_creak_close")
         if any(k in low for k in ("ट्रेन", "station", "train")):
             sfx.append("distant_train_horn")
-        if any(k in low for k in ("थप्पड़", "चांटा", "slap")):
+        if comedy_allowed and any(k in low for k in ("थप्पड़", "चांटा", "slap")):
             sfx.append("comic_slap_pop")
         return sfx
 
@@ -347,11 +352,16 @@ class VocalWardrobeBank:
             ),
         }
 
-    def pick_wardrobe(self, text: str, mood: str, current_code: str = "signature_core") -> VoiceWardrobeOutfit:
+    def pick_wardrobe(
+        self, text: str, mood: str, current_code: str = "signature_core", comedy_allowed: bool = False
+    ) -> VoiceWardrobeOutfit:
         low = (text or "").lower()
         if any(k in low for k in ("स्वैग", "swag", "राजा", "रॉयल", "दमदार")):
             return self.outfits["royal_swag"]
-        if mood in ("roast", "shout") or any(k in low for k in ("रोस्ट", "पंच", "बवाल", "तेज़", "punch", "स्ट्रीट")):
+        if comedy_allowed and (
+            mood in ("roast", "shout", "comedy")
+            or any(k in low for k in ("रोस्ट", "पंच", "बवाल", "तेज़", "punch", "स्ट्रीट"))
+        ):
             return self.outfits["street_punch"]
         if mood in ("sad", "serious", "whisper") or any(k in low for k in ("सैड", "sad", "दर्द", "आंसू", "भावुक")):
             return self.outfits["deep_emotion"]
@@ -429,6 +439,12 @@ class RedxUltraVoiceEngine:
                     samples.update(cont["samples"])
             if isinstance(data.get("samples"), dict):
                 samples.update(data["samples"])
+            for sample_key, rel_path in samples.items():
+                if not rel_path:
+                    continue
+                cand = rel_path if os.path.isabs(str(rel_path)) else os.path.join(root, str(rel_path))
+                if os.path.isfile(cand):
+                    self.voice_refs.setdefault(f"redx_{sample_key}", cand)
             calm = samples.get("calm") or samples.get("base_calm") or ""
             if calm:
                 cand = calm if os.path.isabs(calm) else os.path.join(root, calm)
@@ -510,17 +526,18 @@ class RedxUltraVoiceEngine:
     def _smooth_lerp(prev_val: float, target_val: float, alpha: float = 0.65) -> float:
         return round(prev_val + (target_val - prev_val) * alpha, 3)
 
-    def detect_mood(self, text: str) -> str:
+    def detect_mood(self, text: str, script_tone: str = "serious") -> str:
         t = (text or "").lower()
+        comedy_allowed = _is_comedy_tone(script_tone)
         if any(k in t for k in ("सैड", "sad", "रो", "आंसू", "दुख", "दर्द", "अकेला")):
             return "sad"
         if any(k in t for k in ("फुसफुस", "whisper")):
             return "whisper"
         if any(k in t for k in ("उम्म", "hmm", "हम्म", "बड़बड़ा", "mumble")):
             return "mumble"
-        if any(k in t for k in ("रोस्ट", "roast", "ताने", "धज्जियां")):
+        if comedy_allowed and any(k in t for k in ("रोस्ट", "roast", "ताने", "धज्जियां")):
             return "roast"
-        if any(k in t for k in ("हंस", "हँस", "कॉमेडी", "comedy", "मज़ाक", "मजाक", "फनी", "जोक्स")):
+        if comedy_allowed and any(k in t for k in ("हंस", "हँस", "कॉमेडी", "comedy", "मज़ाक", "मजाक", "फनी", "जोक्स")):
             return "comedy"
         if any(k in t for k in ("चिल्ला", "गुस्सा", "shout", "बवाल", "क्या बकवास")):
             return "shout"
@@ -528,7 +545,7 @@ class RedxUltraVoiceEngine:
             return "serious"
         return "calm"
 
-    def detect_voice_key(self, text: str, is_lead: bool = True) -> str:
+    def detect_voice_key(self, text: str, is_lead: bool = True, comedy_allowed: bool = False) -> str:
         if is_lead:
             return "redx_main"
         t = (text or "").lower()
@@ -536,7 +553,7 @@ class RedxUltraVoiceEngine:
             return "elder_female"
         if any(k in t for k in ("दादा", "नाना", "बूढ़ा", "बुज़ुर्ग")):
             return "elder_male"
-        if any(k in t for k in ("रोस्ट", "पंच", "बवाल", "तेज़", "punch")):
+        if comedy_allowed and any(k in t for k in ("रोस्ट", "पंच", "बवाल", "तेज़", "punch")):
             return "street_punch"
         if any(k in t for k in ("सैड", "sad", "दर्द", "आंसू", "भावुक")):
             return "deep_emotion"
@@ -556,7 +573,9 @@ class RedxUltraVoiceEngine:
         force_voice: Optional[str] = None,
         force_mood: Optional[str] = None,
         allow_lead_override: bool = False,
+        script_tone: str = "serious",
     ) -> SmoothDialoguePacket:
+        comedy_allowed = _is_comedy_tone(script_tone)
         raw_clean = re.sub(r"\s+", " ", str(text or "")).strip()[:MAX_PACKET_TEXT_CHARS]
         explicit_bg = _extract_explicit_bg(raw_clean)
         clean = _strip_bg_tag(raw_clean) or raw_clean
@@ -570,21 +589,34 @@ class RedxUltraVoiceEngine:
         if is_lead and not allow_lead_override:
             vkey = "redx_main"
         else:
-            vkey = self.normalize_voice_key(force_voice) if force_voice else self.detect_voice_key(clean, is_lead=is_lead)
+            vkey = (
+                self.normalize_voice_key(force_voice)
+                if force_voice
+                else self.detect_voice_key(clean, is_lead=is_lead, comedy_allowed=comedy_allowed)
+            )
 
         voice_locked = bool(vkey == "redx_main" and not allow_lead_override)
         voice_engine = "user_clone" if voice_locked else "natural_non_robotic_ai"
         avoid_robotic_tts = not voice_locked
 
-        mood = force_mood if (force_mood in MouthAndMotionSync.MOOD_MOTION_MAP) else self.detect_mood(clean)
-        delivery = self.sync_engine.detect_delivery_style(clean)
+        mood = (
+            force_mood
+            if (force_mood in MouthAndMotionSync.MOOD_MOTION_MAP)
+            else self.detect_mood(clean, script_tone=script_tone)
+        )
+        if not comedy_allowed and mood in {"comedy", "roast"}:
+            mood = "serious"
+
+        delivery = self.sync_engine.detect_delivery_style(clean, comedy_allowed=comedy_allowed)
         location, parsed_bg = self.sync_engine.detect_location(raw_clean, current_location=self.active_location)
         final_explicit_bg = explicit_bg or parsed_bg
         bg_mode = "script_directed" if final_explicit_bg else "auto_selected"
 
         outfit_desc = self.sync_engine.LOCATION_OUTFIT_MAP.get(location, self.main_lock.outfit_set)
-        sfx_cues = self.sync_engine.detect_sfx(clean, location)
-        outfit = self.wardrobe.pick_wardrobe(clean, mood, current_code=self.active_wardrobe_code)
+        sfx_cues = self.sync_engine.detect_sfx(clean, location, comedy_allowed=comedy_allowed)
+        outfit = self.wardrobe.pick_wardrobe(
+            clean, mood, current_code=self.active_wardrobe_code, comedy_allowed=comedy_allowed
+        )
 
         self.active_voice_key = vkey
         self.active_wardrobe_code = outfit.code
@@ -611,7 +643,8 @@ class RedxUltraVoiceEngine:
 
         safe_total = max(1, int(total_parts or 1))
         safe_part = max(1, min(safe_total, int(part_number or 1)))
-        voice_ref = self.voice_refs.get(vkey) or (self.main_lock.voice_ref_path if voice_locked else "")
+        mood_sample = self.voice_refs.get(f"redx_{mood}") if voice_locked else ""
+        voice_ref = mood_sample or self.voice_refs.get(vkey) or (self.main_lock.voice_ref_path if voice_locked else "")
         id_hash = hashlib.sha1(
             f"{self.main_lock.voice_fingerprint}|{resolved_name}|{vkey}|{voice_engine}|{voice_ref}".encode("utf-8")
         ).hexdigest()[:12]

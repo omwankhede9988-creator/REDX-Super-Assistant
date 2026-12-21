@@ -3,9 +3,15 @@ import json
 import os
 import re
 import shutil
+import ssl
 import time
 import urllib.request
 from typing import Any, Callable, Dict, List
+
+try:
+    import certifi
+except Exception:
+    certifi = None
 
 try:
     from redx_brain import A1RedixBrain, VOICE_PROFILES, _extract_explicit_speaker_name
@@ -44,6 +50,8 @@ TEXT_FIXES: Dict[str, str] = {
     "बल तो": "बिल तो",
 }
 
+LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स"}
+
 
 def _clean_script_text(raw: str) -> str:
     txt = str(raw or "").replace("\r\n", "\n").replace("\r", "\n")
@@ -54,11 +62,96 @@ def _clean_script_text(raw: str) -> str:
     return txt.strip()[:MAX_BRIDGE_SCRIPT_CHARS]
 
 
+def _is_lead_speaker(speaker: str) -> bool:
+    cleaned = re.sub(r"\s+", " ", str(speaker or "").strip().lower())
+    if not cleaned:
+        return True
+    if cleaned in LEAD_ALIASES:
+        return True
+    return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
+
+
+def _detect_scene_meta(text: str) -> Dict[str, str]:
+    low = str(text or "").lower()
+    if any(k in low for k in ("बचपन", "छोटा था", "फ्लैशबैक", "flashback", "childhood")):
+        loc, outfit, sfx = "flashback_childhood", "childhood_core", "footsteps_corridor"
+    elif any(k in low for k in ("स्कूल", "क्लास", "school", "classroom")):
+        loc, outfit, sfx = "school", "school_uniform", "footsteps_corridor"
+    elif any(k in low for k in ("खेत", "गाँव", "गांव", "farm", "field")):
+        loc, outfit, sfx = "farm", "farm_wear", "footsteps_soil_leaves"
+    elif any(k in low for k in ("बाज़ार", "बाजार", "market", "दुकान")):
+        loc, outfit, sfx = "market", "market_wear", "crowd_ambience_light"
+    elif any(k in low for k in ("सड़क", "रोड", "घूमने", "street")):
+        loc, outfit, sfx = "street", "street_wear", "footsteps_asphalt"
+    else:
+        loc, outfit, sfx = "room", "room_core", "footsteps_room"
+
+    if "!" in low or any(k in low for k in ("चिल्ला", "चीख", "shout", "खबरदार")):
+        mood, cam, hair = "shout", "punch_zoom_shake", "wild_wind"
+    elif any(k in low for k in ("रोस्ट", "roast", "ताने", "धज्जियां")):
+        mood, cam, hair = "roast", "punch_zoom_shake", "wild_wind"
+    elif any(k in low for k in ("हंस", "हँस", "मज़ाक", "मजाक", "कॉमेडी", "funny", "पंच")):
+        mood, cam, hair = "funny", "handheld_drift", "breezy_bounce"
+    elif any(k in low for k in ("दर्द", "दुख", "रोना", "आंसू", "टूटा", "sad", "emotional")):
+        mood, cam, hair = "emotional", "slow_push_in", "soft_breeze"
+    elif any(k in low for k in ("सीरियस", "गंभीर", "serious", "फैसला")):
+        mood, cam, hair = "serious", "locked_cinematic", "soft_breeze"
+    else:
+        mood, cam, hair = "calm", "handheld_drift", "soft_breeze"
+
+    return {
+        "location": loc,
+        "outfit": outfit,
+        "sfx": sfx,
+        "mood": mood,
+        "camera_move": cam,
+        "hair_motion": hair,
+    }
+
+
+def _build_ssl_contexts() -> List[Any]:
+    contexts: List[Any] = []
+    if certifi is not None:
+        try:
+            ca = certifi.where()
+            if ca and os.path.isfile(ca):
+                contexts.append(ssl.create_default_context(cafile=ca))
+        except Exception:
+            pass
+    try:
+        contexts.append(ssl.create_default_context())
+    except Exception:
+        pass
+    try:
+        unverified = ssl._create_unverified_context()
+        contexts.append(unverified)
+    except Exception:
+        pass
+    return contexts
+
+
+def _urlopen_with_ssl_fallback(req: urllib.request.Request, timeout: int = 60):
+    last_exc = None
+    for ctx in _build_ssl_contexts():
+        try:
+            return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc).lower()
+            if "certificate_verify_failed" in msg or "unable to get local issuer certificate" in msg or "ssl" in msg:
+                continue
+            raise
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("SSL connection failed")
+
+
 class RedxBridge:
     """
     REDX का ब्रिज:
     - main.py और A1RedixBrain के बीच कनेक्शन व स्टेट सेविंग
-    - 1-100% प्रोग्रेस, क्लीनअप, रिज़्यूम और GitHub Release से सीधा डाउनलोड
+    - 1-100% प्रोग्रेस, क्लीनअप, रिज़्यूम, SSL फ़ॉलबैक और GitHub Release से सीधा डाउनलोड
+    - REDX क्लोन वॉइस लॉक + NPC नेचुरल AI आवाज़ + स्मार्ट बैकग्राउंड/सीन प्लानिंग
     """
 
     def __init__(
@@ -81,6 +174,7 @@ class RedxBridge:
         self.is_paused = False
         self.voice_profiles = dict(VOICE_PROFILES)
         self.voice_refs: Dict[str, str] = {}
+        self.voice_lock_config: Dict[str, Any] = self._load_voices_config()
 
         self.job_state: Dict[str, Any] = {
             "job_id": "",
@@ -91,6 +185,7 @@ class RedxBridge:
             "completed_parts": [],
             "part_outputs": {},
             "explicit_names": [],
+            "scene_plans": [],
             "stitch_ready": False,
             "progress_percent": 0,
             "status_message": "तैयार",
@@ -117,6 +212,37 @@ class RedxBridge:
             b_refs = getattr(self.brain, "voice_refs", None)
             if isinstance(b_refs, dict):
                 self.voice_refs.update(b_refs)
+
+    def _load_voices_config(self) -> Dict[str, Any]:
+        default_cfg = {
+            "lead_character": {
+                "name": "REDX",
+                "voice_mode": "user_clone",
+                "samples": {
+                    "calm": "assets/voices/base_calm.m4a",
+                    "fast_funny": "assets/voices/lead_fast_funny.m4a",
+                    "laugh": "assets/voices/laugh_short.m4a",
+                    "serious_rough": "assets/voices/serious_rough.m4a",
+                },
+            },
+            "supporting_characters": {
+                "voice_mode": "natural_non_robotic_ai",
+                "avoid_robotic_tts": True,
+                "allow_per_character_profiles": True,
+            },
+        }
+        for root in (".", os.path.dirname(self.memory_path) or ".", "/sdcard/REDX"):
+            cand = os.path.join(root, "assets", "voices", "voices.json")
+            if os.path.isfile(cand):
+                try:
+                    with open(cand, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                    if isinstance(loaded, dict):
+                        default_cfg.update(loaded)
+                        return default_cfg
+                except Exception:
+                    pass
+        return default_cfg
 
     def set_app_foreground(self, fg: bool):
         self.is_paused = not bool(fg)
@@ -155,52 +281,101 @@ class RedxBridge:
                 return src
         return ""
 
+    def _stream_download(
+        self,
+        url: str,
+        dst: str,
+        headers: Dict[str, str],
+        on_progress: Callable[[int, str], None] = None,
+    ) -> str:
+        tmp = f"{dst}.part"
+        req = urllib.request.Request(url, headers=headers)
+        with _urlopen_with_ssl_fallback(req, timeout=120) as resp:
+            total_hdr = resp.headers.get("Content-Length") or "0"
+            total = int(total_hdr) if total_hdr.isdigit() else 0
+            downloaded = 0
+            last_pct = -1
+            with open(tmp, "wb") as out:
+                while True:
+                    chunk = resp.read(131072)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    downloaded += len(chunk)
+                    pct = int((downloaded / total) * 100) if total > 0 else min(95, 10 + (downloaded // 131072))
+                    pct = max(1, min(99, pct))
+                    if pct != last_pct:
+                        last_pct = pct
+                        self.job_state["progress_percent"] = pct
+                        self.job_state["status_message"] = f"वीडियो डाउनलोड हो रहा है... {pct}%"
+                        if callable(on_progress):
+                            try:
+                                on_progress(pct, self.job_state["status_message"])
+                            except Exception:
+                                pass
+        if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+            os.replace(tmp, dst)
+            return dst
+        try:
+            if os.path.isfile(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+        return ""
+
+    def _resolve_release_asset_api_url(self, tag: str, asset_name: str, token: str) -> str:
+        api_url = f"https://api.github.com/repos/{self.repo_slug}/releases/tags/{tag}"
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "REDX-Studio/1.0",
+        }
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        req = urllib.request.Request(api_url, headers=headers)
+        with _urlopen_with_ssl_fallback(req, timeout=30) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw else {}
+        assets = data.get("assets") or []
+        for a in assets:
+            if isinstance(a, dict) and str(a.get("name") or "") == asset_name:
+                return str(a.get("browser_download_url") or a.get("url") or "").strip()
+        return ""
+
     def download_latest_release_video(
         self,
         tag: str = "redx-latest",
         asset_name: str = "redx_final.mp4",
         on_progress: Callable[[int, str], None] = None,
     ) -> str:
-        url = f"https://github.com/{self.repo_slug}/releases/download/{tag}/{asset_name}"
-        tmp = os.path.join(self.media_dir, f"{asset_name}.part")
+        direct_url = f"https://github.com/{self.repo_slug}/releases/download/{tag}/{asset_name}"
         try:
             os.makedirs(self.media_dir, exist_ok=True)
             dst = os.path.join(self.media_dir, asset_name)
             headers = {"User-Agent": "REDX-Studio/1.0"}
-            token = getattr(self.brain, "github_token", "") if self.brain is not None else ""
+            token = str(getattr(self.brain, "github_token", "") or os.environ.get("GH_TOKEN") or "").strip()
             if token:
                 headers["Authorization"] = f"Bearer {token}"
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                total_hdr = resp.headers.get("Content-Length") or "0"
-                total = int(total_hdr) if total_hdr.isdigit() else 0
-                downloaded = 0
-                last_pct = -1
-                with open(tmp, "wb") as out:
-                    while True:
-                        chunk = resp.read(65536)
-                        if not chunk:
-                            break
-                        out.write(chunk)
-                        downloaded += len(chunk)
-                        pct = int((downloaded / total) * 100) if total > 0 else min(95, 10 + (downloaded // 131072))
-                        pct = max(1, min(99, pct))
-                        if pct != last_pct:
-                            last_pct = pct
-                            self.job_state["progress_percent"] = pct
-                            self.job_state["status_message"] = f"वीडियो डाउनलोड हो रहा है... {pct}%"
-                            if callable(on_progress):
-                                try:
-                                    on_progress(pct, self.job_state["status_message"])
-                                except Exception:
-                                    pass
-            if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
-                os.replace(tmp, dst)
-                self.last_output_path = dst
+
+            saved = ""
+            try:
+                saved = self._stream_download(direct_url, dst, headers, on_progress=on_progress)
+            except Exception as direct_exc:
+                api_asset_url = self._resolve_release_asset_api_url(tag, asset_name, token)
+                if not api_asset_url:
+                    raise direct_exc
+                api_headers = {"User-Agent": "REDX-Studio/1.0"}
+                if "/assets/" in api_asset_url:
+                    api_headers["Accept"] = "application/octet-stream"
+                    if token:
+                        api_headers["Authorization"] = f"Bearer {token}"
+                saved = self._stream_download(api_asset_url, dst, api_headers, on_progress=on_progress)
+
+            if saved and os.path.isfile(saved) and os.path.getsize(saved) > 0:
+                self.last_output_path = saved
                 self.last_error = ""
                 if self.brain is not None:
                     try:
-                        self.brain.last_output_path = dst
+                        self.brain.last_output_path = saved
                     except Exception:
                         pass
                 self.job_state["progress_percent"] = 100
@@ -212,14 +387,9 @@ class RedxBridge:
                         on_progress(100, self.job_state["status_message"])
                     except Exception:
                         pass
-                return dst
+                return saved
         except Exception as exc:
             self.last_error = f"Release download error: {exc}"
-            try:
-                if os.path.isfile(tmp):
-                    os.remove(tmp)
-            except Exception:
-                pass
         return ""
 
     def bind_voice_reference(self, voice_key: str, audio_path: str) -> bool:
@@ -359,6 +529,27 @@ class RedxBridge:
                 found.append(nm)
         return found
 
+    def _build_scene_plans(self, parts: List[str], default_prof: str) -> List[Dict[str, Any]]:
+        plans = []
+        lead_samples = (self.voice_lock_config.get("lead_character") or {}).get("samples") or {}
+        for idx, chunk in enumerate(parts, start=1):
+            lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
+            first_line = lines[0] if lines else chunk
+            spk = _extract_explicit_speaker_name(first_line) or "REDX"
+            is_lead = _is_lead_speaker(spk)
+            meta = _detect_scene_meta(chunk)
+            plans.append({
+                "part": idx,
+                "speaker": "REDX" if is_lead else spk,
+                "voice_mode": "user_clone" if is_lead else "natural_non_robotic_ai",
+                "voice_profile": "main_lead" if is_lead else default_prof,
+                "reference_sample": lead_samples.get(meta["mood"], lead_samples.get("calm", "")) if is_lead else "",
+                "max_simultaneous_speakers": 1,
+                "overlap_allowed": False,
+                **meta,
+            })
+        return plans
+
     def _process_single_part(self, part_num: int, total_parts: int, chunk: str, profile_key: str) -> str:
         if self.brain is not None:
             for method_name in ("process_part", "synthesize_part", "reply"):
@@ -397,6 +588,7 @@ class RedxBridge:
             default_prof = "main_lead"
 
         parts = self._split_script_parts(text, max_chars=1200)
+        scene_plans = self._build_scene_plans(parts, default_prof)
         explicit_names = self._collect_explicit_names(text)
         if explicit_names and self.brain is not None and hasattr(self.brain, "set_explicit_name"):
             for nm in explicit_names:
@@ -423,6 +615,7 @@ class RedxBridge:
             "completed_parts": sorted(done_set),
             "part_outputs": part_outputs,
             "explicit_names": explicit_names,
+            "scene_plans": scene_plans,
             "stitch_ready": False,
             "progress_percent": 1,
             "status_message": "जॉब शुरू हो रहा है... 1%",
@@ -441,6 +634,7 @@ class RedxBridge:
                     "ok": True,
                     "skipped": True,
                     "continuity_hash": script_hash,
+                    "scene_plan": scene_plans[idx - 1] if idx - 1 < len(scene_plans) else {},
                     "output": part_outputs.get(str(idx), ""),
                     "text": chunk,
                 })
@@ -465,6 +659,7 @@ class RedxBridge:
                 "ok": True,
                 "skipped": False,
                 "continuity_hash": script_hash,
+                "scene_plan": scene_plans[idx - 1] if idx - 1 < len(scene_plans) else {},
                 "output": part_out,
                 "text": chunk,
             })
@@ -498,6 +693,7 @@ class RedxBridge:
             "total_parts": len(parts),
             "completed_count": len(done_set),
             "explicit_names": explicit_names,
+            "scene_plans": scene_plans,
             "last_output_path": self.last_output_path,
             "parts": part_records,
         }

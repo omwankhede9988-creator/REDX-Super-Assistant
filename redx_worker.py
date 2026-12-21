@@ -42,6 +42,7 @@ except Exception:
 
 
 MAX_SCRIPT_CHARS = 32000
+MIN_VALID_MP4_BYTES = 102400
 
 TEXT_FIXES: Dict[str, str] = {
     "दलि के अंदर": "दिल के अंदर",
@@ -123,6 +124,19 @@ def _update_progress(out_dir: str, percent: int, stage: str, detail: str = "") -
 
 def _has_ffmpeg() -> bool:
     return shutil.which("ffmpeg") is not None
+
+
+def _is_valid_mp4(path: str, min_bytes: int = MIN_VALID_MP4_BYTES) -> bool:
+    try:
+        if not path or not os.path.isfile(path):
+            return False
+        if os.path.getsize(path) < min_bytes:
+            return False
+        with open(path, "rb") as f:
+            head = f.read(32)
+        return b"ftyp" in head
+    except Exception:
+        return False
 
 
 def _resolve_asset(repo_root: str, rel_or_abs: str) -> str:
@@ -389,7 +403,7 @@ def _render_mp4_from_frames(frames_dir: str, out_mp4: str, audio_wav: str, fps: 
         cmd += ["-c:v", "libx264", "-r", str(fps), "-pix_fmt", "yuv420p", out_mp4]
     try:
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
-        return res.returncode == 0 and os.path.isfile(out_mp4) and os.path.getsize(out_mp4) > 0
+        return res.returncode == 0 and _is_valid_mp4(out_mp4)
     except Exception:
         return False
 
@@ -558,13 +572,14 @@ def main() -> int:
             )
 
     manifest = {
-        "ok": True,
+        "ok": bool(video_rendered and frame_counter > 0),
         "project": str(job.get("project") or "A1 Redix"),
         "release_tag": "redx-latest",
         "final_video_asset": "redx_final.mp4",
         "script_hash": script_hash,
         "healed_script": healed_script,
         "explicit_names": explicit_names,
+        "voice_refs": resolved_refs,
         "modules": {"planner": HAS_PLANNER, "rig": HAS_RIG, "bg_director": HAS_BG, "pil": HAS_PIL},
         "parts_count": len(rendered_parts),
         "frames_count": frame_counter,
@@ -585,10 +600,10 @@ def main() -> int:
     _write_json(
         notif_path,
         {
-            "title": "A1 Redix रेंडर तैयार",
+            "title": "A1 Redix रेंडर तैयार" if video_rendered else "A1 Redix रेंडर अधूरा",
             "body": f"{len(rendered_parts)} शॉट्स, {frame_counter} फ़्रेम्स (video={video_rendered})",
-            "percent": 100,
-            "stage": "done",
+            "percent": 100 if video_rendered else 0,
+            "stage": "done" if video_rendered else "error",
             "manifest_path": manifest_path,
             "output_video": final_mp4 if video_rendered else "",
             "output_file": summary_txt,
@@ -596,7 +611,12 @@ def main() -> int:
             "timestamp": int(time.time()),
         },
     )
-    _update_progress(out_dir, 100, "done", "वीडियो तैयार — डाउनलोड के लिए उपलब्ध")
+    _update_progress(
+        out_dir,
+        100 if video_rendered else 0,
+        "done" if video_rendered else "error",
+        "वीडियो तैयार — डाउनलोड के लिए उपलब्ध" if video_rendered else "MP4 रेंडर पूरा नहीं हो सका",
+    )
 
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as gh_out:
@@ -611,7 +631,7 @@ def main() -> int:
         f"REDX_WORKER_OK hash={script_hash} parts={len(rendered_parts)} "
         f"frames={frame_counter} video={video_rendered} mods={HAS_PLANNER}/{HAS_RIG}/{HAS_BG}"
     )
-    return 0
+    return 0 if video_rendered else 1
 
 
 if __name__ == "__main__":

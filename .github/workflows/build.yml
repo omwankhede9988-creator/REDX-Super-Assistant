@@ -27,6 +27,8 @@ jobs:
       ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
       ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
       GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx3g"
+      PYTHONIOENCODING: "utf-8"
+      LC_ALL: "C.UTF-8"
 
     steps:
       - name: Checkout repository
@@ -68,9 +70,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v10-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-apk-v11-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
           restore-keys: |
-            redx-apk-v10-${{ runner.os }}-
+            redx-apk-v11-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -87,7 +89,31 @@ jobs:
           python3 -m pip install --upgrade pip wheel setuptools
           python3 -m pip install --upgrade "cython==0.29.36" buildozer
 
+      - name: Initialize live progress state
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
+        run: |
+          set -e
+          mkdir -p assets redx_state redx_render_output
+          cat << EOF > redx_render_output/progress.json
+          {
+            "ok": false,
+            "run_id": "${{ github.run_id }}",
+            "percent": 5,
+            "stage": "preparing_assets",
+            "message": "Assets aur fonts taiyar ho rahe hain...",
+            "mp4_ready": false
+          }
+          EOF
+          if command -v gh >/dev/null 2>&1; then
+            gh release create redx-latest redx_render_output/progress.json --repo "${{ github.repository }}" \
+              --title "REDX Latest Render" --notes "Live REDX render progress & MP4 release" >/dev/null 2>&1 || \
+            gh release upload redx-latest redx_render_output/progress.json --repo "${{ github.repository }}" --clobber >/dev/null 2>&1 || true
+          fi
+
       - name: Prepare assets, fonts, manifest and run worker
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
         run: |
           set -e
           mkdir -p assets redx_state redx_render_output
@@ -114,13 +140,16 @@ jobs:
             "output_aspect": "16:9",
             "output_resolution": "1280x720",
             "release_tag": "redx-latest",
-            "final_video_asset": "redx_final.mp4"
+            "final_video_asset": "redx_final.mp4",
+            "progress_asset": "progress.json",
+            "min_valid_mp4_bytes": 102400
           }
           EOF
 
           cat << EOF > redx_state/github_build_manifest.json
           {
             "pipeline": "REDX_GITHUB_HEAVY_WORKER",
+            "run_id": "${{ github.run_id }}",
             "sequential_parts": true,
             "stitch_without_cut": true,
             "voice_identity_lock": true,
@@ -153,12 +182,26 @@ jobs:
             fi
           done
 
+          cat << EOF > redx_render_output/progress.json
+          {
+            "ok": false,
+            "run_id": "${{ github.run_id }}",
+            "percent": 25,
+            "stage": "rendering_animation",
+            "message": "REDX worker animation aur audio render kar raha hai...",
+            "mp4_ready": false
+          }
+          EOF
+          if command -v gh >/dev/null 2>&1; then
+            gh release upload redx-latest redx_render_output/progress.json --repo "${{ github.repository }}" --clobber >/dev/null 2>&1 || true
+          fi
+
           if [ -n "$JOB_SRC" ]; then
             python3 - "$JOB_SRC" "redx_state/clean_animation_job.json" << 'PY'
-          import json, re, sys
+          import json, re, sys, unicodedata
           src, dst = sys.argv[1], sys.argv[2]
           with open(src, "r", encoding="utf-8", errors="ignore") as f:
-              raw = f.read()
+              raw = unicodedata.normalize("NFC", f.read())
           replacements = {
               "दलि के अंदर": "दिल के अंदर",
               "साँसे ज़दि": "साँसें ज़िंदा",
@@ -206,7 +249,10 @@ jobs:
           if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 102400 ]; then
             echo "Worker did not produce a valid MP4 (worker_ok=$WORKER_OK, size=$VIDEO_SIZE). Removing invalid output."
             rm -f "$VIDEO_FILE"
+            printf '{"ok":false,"run_id":"%s","percent":0,"stage":"worker_not_ready","message":"Valid MP4 nahi bana (job ya worker check karein).","mp4_ready":false,"size":%s}\n' "${{ github.run_id }}" "$VIDEO_SIZE" > redx_render_output/progress.json
             printf '{"ok":false,"reason":"worker_not_ready","size":%s}\n' "$VIDEO_SIZE" > redx_render_output/worker_error.json
+          else
+            printf '{"ok":true,"run_id":"%s","percent":85,"stage":"mp4_verified","message":"MP4 verify ho gaya, release publish ho raha hai...","mp4_ready":true,"size":%s}\n' "${{ github.run_id }}" "$VIDEO_SIZE" > redx_render_output/progress.json
           fi
           rm -rf redx_render_output/frames
           ls -lh redx_render_output/
@@ -269,24 +315,32 @@ jobs:
             redx_render_output/*.txt
           if-no-files-found: ignore
 
-      - name: Publish latest video to GitHub Release (for in-app download)
+      - name: Publish latest video & progress to GitHub Release (for in-app download)
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
         run: |
           set -e
           VIDEO_FILE="redx_render_output/redx_final.mp4"
-          [ -s "$VIDEO_FILE" ] || { echo "No valid redx_final.mp4 to publish"; exit 0; }
-          ASSETS=("$VIDEO_FILE")
-          for extra in "redx_render_output/render_manifest.json" "redx_render_output/worker_notification.json" "redx_render_output/progress.json"; do
+          ASSETS=()
+          if [ -s "$VIDEO_FILE" ]; then
+            ASSETS+=("$VIDEO_FILE")
+            printf '{"ok":true,"run_id":"%s","percent":100,"stage":"ready","message":"REDX MP4 ready hai, gallery mein save karein.","mp4_ready":true,"size":%s}\n' "${{ github.run_id }}" "$(stat -c%s "$VIDEO_FILE")" > redx_render_output/progress.json
+          else
+            # Purana invalid MP4 ho to release se hatao taaki app fake 100% na dikhaye
+            if command -v gh >/dev/null 2>&1 && gh release view redx-latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release delete-asset redx-latest redx_final.mp4 --repo "${{ github.repository }}" --yes >/dev/null 2>&1 || true
+            fi
+          fi
+          for extra in "redx_render_output/render_manifest.json" "redx_render_output/worker_notification.json" "redx_render_output/progress.json" "redx_render_output/worker_error.json"; do
             [ -s "$extra" ] && ASSETS+=("$extra")
           done
-          if command -v gh >/dev/null 2>&1; then
+          if command -v gh >/dev/null 2>&1 && [ "${#ASSETS[@]}" -gt 0 ]; then
             ls -lh "${ASSETS[@]}"
             if gh release view redx-latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
               gh release upload redx-latest "${ASSETS[@]}" --repo "${{ github.repository }}" --clobber
             else
               gh release create redx-latest "${ASSETS[@]}" --repo "${{ github.repository }}" \
-                --title "REDX Latest Render" --notes "Latest YouTube 16:9 render + notification state"
+                --title "REDX Latest Render" --notes "Latest YouTube 16:9 render + live progress state"
             fi
           fi
 

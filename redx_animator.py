@@ -65,18 +65,35 @@ def _infer_location_auto(text: str, fallback: str = "room") -> str:
     return fallback or "room"
 
 
-def _smooth_motion_spec(emotion: str) -> Dict[str, Any]:
-    emo = str(emotion or "").lower()
-    if any(k in emo for k in ("roast", "funny", "shout", "कॉमेडी", "चिल्ला")):
+def _is_comedy_tone(script_tone: str) -> bool:
+    tone = str(script_tone or "serious").strip().lower()
+    return any(k in tone for k in ("comedy", "funny", "roast", "humor", "कॉमेडी", "मज़ाक"))
+
+
+def _enforce_emotion_by_tone(emotion: str, script_tone: str) -> str:
+    emo = str(emotion or "शांत / सहज संवाद").strip()
+    if _is_comedy_tone(script_tone):
+        return emo
+    low = emo.lower()
+    if any(k in low for k in ("roast", "funny", "laugh", "joke", "कॉमेडी", "हंसी", "मज़ाक")):
+        return "भावुक / गंभीर संवाद"
+    return emo
+
+
+def _smooth_motion_spec(emotion: str, script_tone: str = "serious") -> Dict[str, Any]:
+    emo = _enforce_emotion_by_tone(emotion, script_tone).lower()
+    if _is_comedy_tone(script_tone) and any(k in emo for k in ("roast", "funny", "shout", "कॉमेडी", "चिल्ला", "laugh")):
         return {
+            "style_preset": "not_your_type_2d_rotoscope",
             "motion_curve": "anticipation_snap_ease",
             "camera_rig": "dynamic_handheld_zoom",
             "fps_target": 24,
             "secondary_motion": ["hair_lag", "brow_snap", "shoulder_impulse"],
             "anti_ai_flat": True,
         }
-    if any(k in emo for k in ("emotional", "whisper", "sad", "दर्द", "रोना", "भावुक")):
+    if any(k in emo for k in ("emotional", "whisper", "sad", "दर्द", "रोना", "भावुक", "गंभीर")):
         return {
+            "style_preset": "not_your_type_2d_rotoscope",
             "motion_curve": "breath_ease_in_out",
             "camera_rig": "slow_parallax_drift",
             "fps_target": 24,
@@ -84,6 +101,7 @@ def _smooth_motion_spec(emotion: str) -> Dict[str, Any]:
             "anti_ai_flat": True,
         }
     return {
+        "style_preset": "not_your_type_2d_rotoscope",
         "motion_curve": "cubic_bezier_storytime",
         "camera_rig": "subtle_parallax_pan",
         "fps_target": 24,
@@ -195,6 +213,9 @@ class RedxAnimator:
                 "frames": [],
             }
 
+        script_tone = str(brain_plan.get("script_tone") or brain_plan.get("tone") or "serious").strip().lower()
+        comedy_allowed = _is_comedy_tone(script_tone)
+
         raw_scenes: List[Dict[str, Any]] = list(brain_plan.get("scenes") or [])[:MAX_SCENES_PER_PLAN]
         base_lock: Dict[str, Any] = self._extract_lock(brain_plan)
         frames: List[AnimatedSceneFrame] = []
@@ -238,13 +259,16 @@ class RedxAnimator:
             if not speakers:
                 speakers = ["REDX"]
 
-            emotion = str(sc.get("emotion") or sc.get("mood") or "शांत / सहज संवाद")
-            motion_spec = _smooth_motion_spec(emotion)
+            raw_emotion = str(sc.get("emotion") or sc.get("mood") or "शांत / सहज संवाद")
+            emotion = _enforce_emotion_by_tone(raw_emotion, script_tone)
+            motion_spec = _smooth_motion_spec(emotion, script_tone)
             bindings = self._build_voice_bindings(speakers, scene_lock)
 
             audio_mode = str(audio_dec.get("mode") or sc.get("voice_style") or "locked_voice_sync")
             if any(b.get("voice_locked") for b in bindings):
                 audio_mode = f"{audio_mode}_redx_clone_locked"
+
+            punch_cue = bool(audio_dec.get("punch_cue", False)) if comedy_allowed else False
 
             frames.append(
                 AnimatedSceneFrame(
@@ -267,7 +291,7 @@ class RedxAnimator:
                     ),
                     audio_mode=audio_mode,
                     bgm_enabled=bool(audio_dec.get("bgm_enabled", False)),
-                    punch_cue=bool(audio_dec.get("punch_cue", False)),
+                    punch_cue=punch_cue,
                     location_key=loc_key,
                     explicit_bg=explicit_bg,
                     bg_selection_mode=bg_mode,
@@ -288,6 +312,9 @@ class RedxAnimator:
         return {
             "ok": True,
             "brand": str(brain_plan.get("brand") or "REDX"),
+            "script_tone": script_tone,
+            "comedy_jokes_allowed": comedy_allowed,
+            "style_preset": "not_your_type_2d_rotoscope",
             "render_target": "github_actions",
             "release_tag": "redx-latest",
             "final_video_asset": "redx_final.mp4",
@@ -310,7 +337,14 @@ class RedxAnimator:
             "repo": "omwankhede9988-creator/REDX-Super-Assistant",
             "workflow": "build.yml",
             "release_tag": "redx-latest",
+            "output_dir": self.output_dir,
             "output_asset": "redx_final.mp4",
+            "style_preset": "not_your_type_2d_rotoscope",
+            "tone_policy": {
+                "script_tone": timeline.get("script_tone", "serious"),
+                "comedy_jokes_only_on_comedy_script": True,
+                "comedy_jokes_allowed": timeline.get("comedy_jokes_allowed", False),
+            },
             "voice_policy": {
                 "redx_lead": "user_clone_locked",
                 "other_characters": "natural_non_robotic_ai",
@@ -344,6 +378,7 @@ class RedxAnimator:
 
             lines: List[str] = [
                 f"REDX एनिमेशन टाइमलाइन: {project_name}",
+                f"टोन: {timeline.get('script_tone')} | कॉमेडी जोक: {timeline.get('comedy_jokes_allowed')}",
                 f"कुल सीन: {timeline['total_frames']} | कुल पार्ट्स: {timeline['total_parts']} | अनुमानित समय: {timeline['estimated_minutes']} मिनट",
                 f"आउटपुट कॉन्ट्रैक्ट: {timeline['release_tag']} -> {timeline['final_video_asset']}",
                 f"मुख्य पात्र लॉक: {json.dumps(timeline['cast_lock'], ensure_ascii=False)}",
@@ -391,6 +426,7 @@ class RedxAnimatorPipeline(RedxAnimator):
         project_name: str = "redx_episode",
         part_number: int = 1,
         total_parts: int = 1,
+        script_tone: str = "serious",
     ) -> Dict[str, Any]:
         raw = str(script_text or "").strip()[:MAX_SCRIPT_CHARS]
         segments = [ln.strip() for ln in re.split(r"[\n।.!?]+", raw) if ln.strip()] or [raw or "मुख्य सीन"]
@@ -412,6 +448,7 @@ class RedxAnimatorPipeline(RedxAnimator):
             m = re.match(r"^([^\s:\-–—]{1,24})\s*[:：\-–—]\s*(.+)$", clean_seg)
             if m:
                 speaker = m.group(1).strip()
+                clean_seg = m.group(2).strip() or clean_seg
 
             dur = 15000
             st = cursor
@@ -428,7 +465,7 @@ class RedxAnimatorPipeline(RedxAnimator):
                 "active_speakers": [speaker],
                 "location": loc,
                 "explicit_bg": explicit_bg,
-                "emotion": "स्वाभाविक रिएक्शन",
+                "emotion": "कॉमेडी / स्वाभाविक रिएक्शन" if _is_comedy_tone(script_tone) else "भावुक / सहज रिएक्शन",
                 "realistic_actions": ["चेहरे के भाव व लिप-सिंक", "स्मूथ कैमरा व हेयर मोशन"],
                 "visual_frame_spec": {"background_mode": f"{'script_directed' if explicit_bg else 'auto_selected'}:{loc}", "location": loc, "explicit_bg": explicit_bg},
                 "audio_track_spec": {"mode": "locked_voice_sync", "bgm_enabled": False},
@@ -439,6 +476,7 @@ class RedxAnimatorPipeline(RedxAnimator):
         plan = {
             "ok": True,
             "brand": "REDX",
+            "script_tone": script_tone,
             "project_name": project_name,
             "total_parts": safe_total_parts,
             "estimated_minutes": est_min,

@@ -132,7 +132,7 @@ jobs:
           PART_MIN="${{ inputs.part_minutes }}"
           [ -n "$PART_MIN" ] || PART_MIN="5"
 
-          if [ -n "$DISPATCH_SCRIPT" ] && [ ! -f "github_animation_job.json" ]; then
+          if [ -n "$DISPATCH_SCRIPT" ]; then
             python3 - "$DISPATCH_SCRIPT" "github_animation_job.json" << 'PY'
           import json, sys
           with open(sys.argv[2], "w", encoding="utf-8") as f:

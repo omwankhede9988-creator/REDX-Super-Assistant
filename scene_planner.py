@@ -24,6 +24,24 @@ def is_lead_speaker(speaker: str) -> bool:
     return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
 
 
+def extract_explicit_bg(text: str) -> str:
+    m = re.search(r"(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*([^\n,|]+)", str(text or ""), flags=re.IGNORECASE)
+    if not m:
+        return ""
+    tag = re.sub(r"[^a-zA-Z0-9_\u0900-\u097F]+", "_", m.group(1).strip().lower()).strip("_")
+    return tag[:32]
+
+
+def strip_bg_tag(text: str) -> str:
+    cleaned = re.sub(
+        r"\s*[\[(]?\s*(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*[^\]\n,|)]+[\])]?\s*",
+        " ",
+        str(text or ""),
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
 def parse_line_speaker(line: str) -> tuple[str, str]:
     ln = str(line or "").strip()
     m = re.match(r"^([^\s:\-–—]{1,24}(?:\s+[^\s:\-–—]{1,24}){0,2})\s*[:：\-–—]\s*(.+)$", ln)
@@ -31,7 +49,10 @@ def parse_line_speaker(line: str) -> tuple[str, str]:
         return "REDX", ln
     speaker = m.group(1).strip()
     text = m.group(2).strip()
-    blocked = ("सीन", "scene", "दृश्य", "पार्ट", "part", "संवाद", "dialogue", "स्क्रिप्ट", "script", "मूड", "sfx", "bgm")
+    blocked = (
+        "सीन", "scene", "दृश्य", "पार्ट", "part", "संवाद", "dialogue",
+        "स्क्रिप्ट", "script", "मूड", "sfx", "bgm", "bg", "बैकग्राउंड",
+    )
     if speaker.lower() in blocked or re.match(r"^(सीन|scene|दृश्य|पार्ट|part)\s*\d+$", speaker.lower()):
         return "REDX", ln
     return speaker, text
@@ -54,19 +75,33 @@ def detect_emotion(text: str) -> str:
     return "neutral"
 
 
-def detect_location(text: str) -> str:
-    low = str(text or "").lower()
+def detect_location(text: str, current_location: str = "room") -> tuple[str, str]:
+    raw = str(text or "")
+    explicit_bg = extract_explicit_bg(raw)
+    if explicit_bg:
+        return f"custom_{explicit_bg}", explicit_bg
+
+    low = raw.lower()
     if any(k in low for k in ("बचपन", "छोटा था", "फ्लैशबैक", "flashback", "childhood")):
-        return "flashback_childhood"
+        return "flashback_childhood", ""
     if any(k in low for k in ("स्कूल", "क्लास", "school", "classroom")):
-        return "school"
-    if any(k in low for k in ("खेत", "गाँव", "गांव", "farm", "field")):
-        return "farm"
+        return "school", ""
+    if any(k in low for k in ("खेत", "गाँव", "गांव", "farm", "field", "बोरवेल", "कुआं")):
+        return "farm", ""
     if any(k in low for k in ("बाज़ार", "बाजार", "market", "दुकान")):
-        return "market"
-    if any(k in low for k in ("सड़क", "रोड", "घूमने", "street")):
-        return "street"
-    return "room"
+        return "market", ""
+    if any(k in low for k in ("सड़क", "रोड", "घूमने", "street", "रात", "night")):
+        return "street_night" if any(n in low for n in ("रात", "night")) else "street", ""
+    if any(k in low for k in ("कमरा", "रूम", "room", "घर")):
+        return "room", ""
+    return current_location or "room", ""
+
+
+def estimate_line_duration(text: str, emotion: str, default_duration_sec: float = 3.0) -> float:
+    words = len(re.findall(r"\S+", str(text or "")))
+    wps = 3.1 if emotion in ("roast", "funny", "shout") else 2.2 if emotion in ("emotional", "whisper") else 2.6
+    estimated = words / max(1.2, wps)
+    return round(max(default_duration_sec, min(12.0, estimated + 0.6)), 2)
 
 
 def plan_script_shots(script: str, default_duration_sec: float = 3.0) -> List[Dict[str, Any]]:
@@ -75,15 +110,21 @@ def plan_script_shots(script: str, default_duration_sec: float = 3.0) -> List[Di
         lines = ["REDX: कहानी शुरू होती है।"]
 
     shots: List[Dict[str, Any]] = []
+    current_location = "room"
+
     for idx, raw_ln in enumerate(lines, start=1):
-        speaker, dialogue = parse_line_speaker(raw_ln)
+        speaker, raw_dialogue = parse_line_speaker(raw_ln)
+        location, explicit_bg = detect_location(raw_ln, current_location=current_location)
+        current_location = location
+
+        dialogue = strip_bg_tag(raw_dialogue) or raw_dialogue
         lead = is_lead_speaker(speaker)
         emotion = detect_emotion(dialogue)
-        location = detect_location(dialogue)
+        duration_sec = estimate_line_duration(dialogue, emotion, default_duration_sec=default_duration_sec)
 
         cuts_per_sec = 11 if emotion in ("roast", "funny", "shout") else 8
-        total_cuts = max(6, min(36, int(round(default_duration_sec * cuts_per_sec))))
-        cut_dur = round(default_duration_sec / total_cuts, 3)
+        total_cuts = max(6, min(48, int(round(duration_sec * cuts_per_sec))))
+        cut_dur = round(duration_sec / total_cuts, 3)
 
         camera_move = (
             "punch_zoom_shake"
@@ -93,20 +134,35 @@ def plan_script_shots(script: str, default_duration_sec: float = 3.0) -> List[Di
             else "handheld_drift"
         )
         hair_motion = "wild_wind" if emotion in ("shout", "roast") else "soft_breeze"
+        lighting_mode = (
+            "warm_nostalgia_grain"
+            if location == "flashback_childhood"
+            else "neon_night_rim"
+            if location == "street_night"
+            else "dramatic_rim_shadow"
+            if emotion in ("roast", "serious", "shout")
+            else "storytime_ink_shaded"
+        )
 
         shots.append({
             "shot_index": idx,
             "speaker": speaker,
             "voice_mode": "REDX_CLONE" if lead else "NPC_NATURAL_AI",
+            "voice_locked": lead,
             "dialogue": dialogue,
             "emotion": emotion,
             "location": location,
-            "duration_sec": default_duration_sec,
+            "explicit_bg": explicit_bg,
+            "bg_auto_selected": not bool(explicit_bg),
+            "duration_sec": duration_sec,
             "cuts_per_sec": cuts_per_sec,
             "total_cuts": total_cuts,
             "cut_duration_sec": cut_dur,
             "camera_move": camera_move,
             "hair_motion": hair_motion,
             "blink_interval": 9 if emotion != "shout" else 16,
+            "line_art_style": "expressive_ink_cel",
+            "lighting_mode": lighting_mode,
+            "anti_ai_flat": True,
         })
     return shots

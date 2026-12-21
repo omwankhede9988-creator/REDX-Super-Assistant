@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -106,12 +107,23 @@ def _write_json(path: str, payload: Dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
-def _update_progress(out_dir: str, percent: int, stage: str, detail: str = "") -> None:
+def _update_progress(
+    out_dir: str,
+    percent: int,
+    stage: str,
+    detail: str = "",
+    run_id: str = "",
+    mp4_ready: bool = False,
+) -> None:
     pct = max(0, min(100, int(percent)))
     payload = {
+        "ok": bool(mp4_ready and pct >= 100),
+        "run_id": str(run_id or os.environ.get("GITHUB_RUN_ID") or ""),
         "percent": pct,
         "stage": stage,
-        "detail": detail,
+        "message": detail or stage,
+        "detail": detail or stage,
+        "mp4_ready": bool(mp4_ready),
         "updated_at": _now_str(),
     }
     _write_json(os.path.join(out_dir, "progress.json"), payload)
@@ -122,6 +134,7 @@ def _update_progress(out_dir: str, percent: int, stage: str, detail: str = "") -
             "body": detail or stage,
             "percent": pct,
             "stage": stage,
+            "mp4_ready": bool(mp4_ready),
             "timestamp": int(time.time()),
         },
     )
@@ -152,6 +165,20 @@ def _resolve_asset(repo_root: str, rel_or_abs: str) -> str:
         return p
     cand = os.path.join(repo_root, p)
     return cand if os.path.isfile(cand) else ""
+
+
+def _resolve_font(repo_root: str) -> str:
+    candidates = [
+        "assets/hindi.ttf",
+        "assets/english.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    ]
+    for c in candidates:
+        found = _resolve_asset(repo_root, c)
+        if found:
+            return found
+    return ""
 
 
 def _extract_explicit_bg(text: str) -> str:
@@ -214,12 +241,6 @@ def track_turn_name_rule(
     speaker: str,
     dialogue: str,
 ) -> Tuple[str, str, Dict[str, Any]]:
-    """
-    किसी भी नाम (REDX, Jason, Tom, Om, Dheeraj, Shanty, XYZ) के लिए:
-    - 1st appearance: कैरेक्टर बनता है, नाम बोलने/दोहराने का ट्रिगर OFF
-    - लगातार उसी कैरेक्टर की लाइन: नाम बोलने/दोहराने का ट्रिगर OFF (सिर्फ़ जारी)
-    - बीच में कोई और आने के बाद दोबारा वही नाम आए (या explicit intro): ट्रिगर ON
-    """
     clean_name = re.sub(r"\s+", " ", str(speaker or "REDX").strip()) or "REDX"
     key = clean_name.lower()
 
@@ -327,6 +348,29 @@ def _collect_bg_pool(repo_root: str) -> List[str]:
     return []
 
 
+def _apply_zoom_and_shake(img: Image.Image, frame_idx: int, camera_move: str, emotion: str) -> Image.Image:
+    w, h = img.size
+    zoom = 1.0
+    dx, dy = 0, 0
+    if camera_move == "punch_zoom_shake" or emotion in ("roast", "shout"):
+        zoom = 1.04 + 0.03 * abs(math.sin(frame_idx * 0.35))
+        dx = int(math.sin(frame_idx * 1.9) * 8)
+        dy = int(math.cos(frame_idx * 2.3) * 5)
+    elif camera_move == "slow_push_in" or emotion == "emotional":
+        zoom = 1.01 + 0.02 * ((frame_idx % 24) / 24.0)
+    else:
+        dx = int(math.sin(frame_idx * 0.18) * 4)
+        dy = int(math.cos(frame_idx * 0.15) * 3)
+
+    if zoom > 1.001:
+        nw, nh = int(w * zoom), int(h * zoom)
+        resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
+        left = max(0, (nw - w) // 2 + dx)
+        top = max(0, (nh - h) // 2 + dy)
+        return resized.crop((left, top, left + w, top + h))
+    return img.transform((w, h), Image.Transform.AFFINE, (1, 0, dx, 0, 1, dy), resample=Image.Resampling.BILINEAR)
+
+
 def _render_shot_frame(
     out_png: str,
     width: int,
@@ -353,15 +397,8 @@ def _render_shot_frame(
         if HAS_BG and callable(render_background_frame):
             try:
                 img = render_background_frame(
-                    width,
-                    height,
-                    loc,
-                    emotion,
-                    frame_idx,
-                    camera_move,
-                    bg_pool,
-                    explicit_bg=explicit_bg,
-                    auto_bg=auto_bg,
+                    width, height, loc, emotion, frame_idx, camera_move, bg_pool,
+                    explicit_bg=explicit_bg, auto_bg=auto_bg,
                 )
             except TypeError:
                 img = render_background_frame(width, height, loc, emotion, frame_idx, camera_move, bg_pool)
@@ -370,36 +407,36 @@ def _render_shot_frame(
 
         if img is None:
             img = Image.new("RGBA", (width, height), (14, 16, 24, 255))
+        img = img.convert("RGBA")
 
         if HAS_RIG and callable(draw_character_rig_layer):
             try:
                 img = draw_character_rig_layer(
-                    img=img,
-                    frame_idx=frame_idx,
-                    emotion=emotion,
-                    hair_motion=hair_motion,
-                    is_lead=is_lead,
-                    speaker=speaker,
-                    anchor=(width // 2, int(height * 0.56)),
-                    scale=1.0,
-                    character_path=char_path if is_lead else None,
+                    img=img, frame_idx=frame_idx, emotion=emotion, hair_motion=hair_motion,
+                    is_lead=is_lead, speaker=speaker, anchor=(width // 2, int(height * 0.56)),
+                    scale=1.0, character_path=char_path if is_lead else None,
                 )
             except TypeError:
                 img = draw_character_rig_layer(
-                    img=img,
-                    frame_idx=frame_idx,
-                    emotion=emotion,
-                    hair_motion=hair_motion,
-                    is_lead=is_lead,
-                    speaker=speaker,
-                    anchor=(width // 2, int(height * 0.56)),
-                    scale=1.0,
+                    img=img, frame_idx=frame_idx, emotion=emotion, hair_motion=hair_motion,
+                    is_lead=is_lead, speaker=speaker, anchor=(width // 2, int(height * 0.56)), scale=1.0,
                 )
 
+        img = _apply_zoom_and_shake(img, frame_idx, camera_move, emotion)
+
         draw = ImageDraw.Draw(img, "RGBA")
-        banner_top = int(height * 0.78)
         accent = (235, 62, 86, 255) if is_lead else (72, 200, 178, 255)
-        draw.rectangle([42, banner_top, width - 42, height - 36], fill=(10, 12, 18, 225), outline=accent, width=3)
+
+        # Comment/bubble pop-up style lower caption card
+        pop_offset = max(0, 18 - frame_idx * 3)
+        banner_top = int(height * 0.77) + pop_offset
+        draw.rounded_rectangle(
+            [42, banner_top, width - 42, height - 34],
+            radius=18,
+            fill=(10, 12, 18, 232),
+            outline=accent,
+            width=3,
+        )
 
         font_title = None
         font_body = None
@@ -411,16 +448,13 @@ def _render_shot_frame(
                 font_title = None
                 font_body = None
 
-        tag_txt = f"{speaker} | {loc} | {emotion}"
-        draw.text((66, banner_top + 12), tag_txt, fill=accent, font=font_title)
-        wrapped_lines = textwrap.wrap(dialogue.strip(), width=28)[:3]
+        tag_txt = f"{speaker}  •  {loc}  •  {emotion}"
+        draw.text((68, banner_top + 14), tag_txt, fill=accent, font=font_title)
+        wrapped_lines = textwrap.wrap(dialogue.strip(), width=30)[:3]
         wrapped = "\n".join(wrapped_lines) if wrapped_lines else dialogue[:120]
-        draw.text((66, banner_top + 56), wrapped, fill=(246, 248, 252, 255), font=font_body)
+        draw.text((68, banner_top + 58), wrapped, fill=(248, 250, 252, 255), font=font_body)
 
         rgb = img.convert("RGB")
-        if emotion == "emotional" and (frame_idx % 6 == 0):
-            rgb = rgb.filter(ImageFilter.SMOOTH)
-
         os.makedirs(os.path.dirname(os.path.abspath(out_png)), exist_ok=True)
         rgb.save(out_png, "PNG")
         return os.path.isfile(out_png) and os.path.getsize(out_png) > 0
@@ -429,19 +463,20 @@ def _render_shot_frame(
 
 
 def _try_stitch_audio_ffmpeg(audio_files: List[str], out_wav: str) -> bool:
-    if not audio_files or not _has_ffmpeg():
+    valid_files = [af for af in audio_files if af and os.path.isfile(af) and os.path.getsize(af) > 0]
+    if not valid_files or not _has_ffmpeg():
         return False
     list_file = f"{out_wav}.concat.txt"
     try:
         with open(list_file, "w", encoding="utf-8") as f:
-            for af in audio_files:
+            for af in valid_files:
                 safe = af.replace("'", "'\\''")
                 f.write(f"file '{safe}'\n")
         cmd = [
             "ffmpeg", "-y", "-f", "concat", "-safe", "0",
             "-i", list_file, "-c:a", "pcm_s16le", out_wav,
         ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
         return res.returncode == 0 and os.path.isfile(out_wav) and os.path.getsize(out_wav) > 0
     except Exception:
         return False
@@ -459,11 +494,21 @@ def _render_mp4_from_frames(frames_dir: str, out_mp4: str, audio_wav: str, fps: 
     pattern = os.path.join(frames_dir, "frame_%04d.png")
     cmd = ["ffmpeg", "-y", "-framerate", str(fps), "-i", pattern]
     if audio_wav and os.path.isfile(audio_wav) and os.path.getsize(audio_wav) > 0:
-        cmd += ["-i", audio_wav, "-c:v", "libx264", "-r", str(fps), "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", out_mp4]
+        cmd += [
+            "-i", audio_wav,
+            "-c:v", "libx264", "-preset", "fast", "-crf", "21",
+            "-r", str(fps), "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k",
+            out_mp4,
+        ]
     else:
-        cmd += ["-c:v", "libx264", "-r", str(fps), "-pix_fmt", "yuv420p", out_mp4]
+        cmd += [
+            "-c:v", "libx264", "-preset", "fast", "-crf", "21",
+            "-r", str(fps), "-pix_fmt", "yuv420p",
+            out_mp4,
+        ]
     try:
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
         return res.returncode == 0 and _is_valid_mp4(out_mp4)
     except Exception:
         return False
@@ -482,7 +527,8 @@ def main() -> int:
     frames_dir = os.path.join(out_dir, "frames")
     os.makedirs(frames_dir, exist_ok=True)
 
-    _update_progress(out_dir, 5, "init", "जॉब लोड हो रहा है")
+    run_id = str(os.environ.get("GITHUB_RUN_ID") or "")
+    _update_progress(out_dir, 5, "init", "जॉब लोड हो रहा है", run_id=run_id, mp4_ready=False)
 
     job = _read_json(job_path)
     raw_script = str(job.get("script") or "").strip()
@@ -494,7 +540,7 @@ def main() -> int:
             if str(sc.get("text") or "").strip()
         )
     healed_script, script_hash = heal_script(raw_script or "REDX: कहानी शुरू होती है।")
-    _update_progress(out_dir, 15, "script_clean", "मात्रा और टैग साफ़ हो गए")
+    _update_progress(out_dir, 15, "script_clean", "मात्रा और टैग साफ़ हो गए", run_id=run_id, mp4_ready=False)
 
     default_voice_key = str(job.get("voice_key") or "main_lead")
     if default_voice_key not in VOICE_PROFILES:
@@ -547,7 +593,7 @@ def main() -> int:
                 "hair_motion": "wild_wind" if emo in ("shout", "roast") else "soft_breeze",
             })
 
-    font_path = _resolve_asset(repo_root, "assets/hindi.ttf")
+    font_path = _resolve_font(repo_root)
     char_path = _resolve_asset(repo_root, "assets/characters/redx_main.png")
     bg_pool = _collect_bg_pool(repo_root)
 
@@ -589,11 +635,14 @@ def main() -> int:
         sfx_path = _resolve_asset(repo_root, os.path.join("assets", "sfx", f"{sfx_name}.wav"))
 
         idx = int(sh.get("shot_index") or s_idx)
-        part_audio_candidate = _resolve_asset(
-            repo_root, os.path.join("assets", "voices", f"part_{idx}_{script_hash}.wav")
-        )
-        if part_audio_candidate:
-            found_audio_clips.append(part_audio_candidate)
+        for cand_rel in (
+            os.path.join("assets", "voices", f"part_{idx}_{script_hash}.wav"),
+            os.path.join("assets", "voices", f"part_{idx}.wav"),
+        ):
+            cand_audio = _resolve_asset(repo_root, cand_rel)
+            if cand_audio:
+                found_audio_clips.append(cand_audio)
+                break
 
         cuts = int(sh.get("total_cuts") or 24)
         part_frames = 0
@@ -604,7 +653,7 @@ def main() -> int:
                 part_frames += 1
 
         pct = 15 + int((s_idx / total_shots) * 65)
-        _update_progress(out_dir, pct, "rendering_frames", f"शॉट {s_idx}/{total_shots} तैयार")
+        _update_progress(out_dir, pct, "rendering_frames", f"शॉट {s_idx}/{total_shots} तैयार", run_id=run_id, mp4_ready=False)
 
         rendered_parts.append({
             "part": idx,
@@ -624,11 +673,11 @@ def main() -> int:
             "healed_preview": (_strip_bg_tag(raw_dlg) or raw_dlg)[:280],
         })
 
-    _update_progress(out_dir, 85, "stitching_audio", "आवाज़ जोड़ रहे हैं")
+    _update_progress(out_dir, 85, "stitching_audio", "आवाज़ जोड़ रहे हैं", run_id=run_id, mp4_ready=False)
     stitched_wav = os.path.join(out_dir, f"redx_audio_{script_hash}.wav")
     audio_stitched = _try_stitch_audio_ffmpeg(found_audio_clips, stitched_wav)
 
-    _update_progress(out_dir, 92, "encoding_mp4", "YouTube 16:9 वीडियो बन रहा है")
+    _update_progress(out_dir, 92, "encoding_mp4", "YouTube 16:9 वीडियो बन रहा है", run_id=run_id, mp4_ready=False)
     final_mp4 = os.path.join(out_dir, "redx_final.mp4")
     video_rendered = _render_mp4_from_frames(frames_dir, final_mp4, stitched_wav if audio_stitched else "", fps=24)
 
@@ -681,6 +730,7 @@ def main() -> int:
             "body": f"{len(rendered_parts)} शॉट्स, {frame_counter} फ़्रेम्स (video={video_rendered})",
             "percent": 100 if video_rendered else 0,
             "stage": "done" if video_rendered else "error",
+            "mp4_ready": bool(video_rendered),
             "manifest_path": manifest_path,
             "output_video": final_mp4 if video_rendered else "",
             "output_file": summary_txt,
@@ -692,7 +742,9 @@ def main() -> int:
         out_dir,
         100 if video_rendered else 0,
         "done" if video_rendered else "error",
-        "वीडियो तैयार — डाउनलोड के लिए उपलब्ध" if video_rendered else "MP4 रेंडर पूरा नहीं हो सका",
+        "वीडियो तैयार — गैलरी में सेव करने के लिए उपलब्ध" if video_rendered else "MP4 रेंडर पूरा नहीं हो सका",
+        run_id=run_id,
+        mp4_ready=bool(video_rendered),
     )
 
     if os.environ.get("GITHUB_OUTPUT"):

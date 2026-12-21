@@ -143,6 +143,16 @@ def _is_comedy_script(text: str) -> bool:
     )
 
 
+def _clean_bridge_error(bridge) -> str:
+    raw_err = str(getattr(bridge, "last_error", "") or "").strip()
+    if not raw_err:
+        return ""
+    low = raw_err.lower()
+    if "valid mp4" in low or "worker check" in low or "redx_final.mp4" in low:
+        return ""
+    return raw_err
+
+
 def _valid_file(path):
     try:
         p = str(path or "").strip()
@@ -2079,9 +2089,13 @@ class RedxScreen(FloatLayout):
         job = _load_active_job_state()
         if not job or job.get("status") != "running":
             return
+        started_at = int(job.get("started_at") or 0)
+        if started_at and (time.time() - started_at) > 1800:
+            _clear_active_job_state()
+            return
         total_p = max(1, int(job.get("total_parts") or 1))
         cur_p = min(total_p, max(1, int(job.get("current_part") or 1)))
-        pct = max(1, min(99, int(job.get("percent") or ((cur_p * 100) // total_p))))
+        pct = max(1, min(95, int(job.get("percent") or ((cur_p * 100) // total_p))))
         prompt = str(job.get("prompt") or "").strip()
         if not self._busy and prompt:
             self._busy = True
@@ -2124,6 +2138,7 @@ class RedxScreen(FloatLayout):
         except Exception as e:
             _log_crash("BRIDGE_INIT", e)
             self.bridge = _FallbackBridge()
+        _safe_call(setattr, self.bridge, "last_error", "")
 
     def _consume_notification_entry(self):
         payload = _safe_call(self.notif.consume_opened_notification_payload) or ""
@@ -2141,6 +2156,7 @@ class RedxScreen(FloatLayout):
     def _force_reset_busy(self, msg="दोबारा भेजें।"):
         self._clear_job_timeout()
         _clear_active_job_state()
+        _safe_call(setattr, self.bridge, "last_error", "")
         _safe_call(self.notif.clear_ongoing_work)
         _safe_call(self._hide_thinking)
         self._set_top_loading(False)
@@ -2163,8 +2179,9 @@ class RedxScreen(FloatLayout):
                                 if isinstance(m, dict):
                                     is_u = bool(m.get("is_user", False))
                                     op = m.get("output_path", "") if _valid_mp4(m.get("output_path", "")) else ""
+                                    clean_m = re.sub(r"\[नोट:\s*Valid MP4[^\]]*\]", "", str(m.get("text", "")), flags=re.IGNORECASE).strip()
                                     msgs.append({
-                                        "text": _ui_safe_text(m.get("text", ""))[:3000],
+                                        "text": _ui_safe_text(clean_m)[:3000],
                                         "is_user": is_u,
                                         "output_path": op,
                                     })
@@ -2309,6 +2326,7 @@ class RedxScreen(FloatLayout):
         self._job_gen += 1
         gen = self._job_gen
         self._busy = True
+        _safe_call(setattr, self.bridge, "last_error", "")
         self._show_thinking("GitHub Release MP4 चेक हो रहा है... 1%", percent=1)
 
         def _worker():
@@ -2316,7 +2334,7 @@ class RedxScreen(FloatLayout):
                 val = float(pct or 0)
                 if val <= 1.0 and "%" not in str(msg or ""):
                     val = val * 100.0
-                mapped = max(1, min(100, int(val)))
+                mapped = max(1, min(99, int(val)))
                 Clock.schedule_once(lambda dt, m=msg, pr=mapped, g=gen: self._update_thinking_ui(m, pr, g), 0)
 
             path = _safe_call(
@@ -2325,8 +2343,8 @@ class RedxScreen(FloatLayout):
                 asset_name=GITHUB_VIDEO_ASSET,
                 on_progress=_on_dl,
             ) or ""
-            err = str(getattr(self.bridge, "last_error", "") or "").strip()
-            msg = f"Release वीडियो 100% तैयार है: {path}" if _valid_mp4(path) else (err or "Release में वैध redx_final.mp4 नहीं मिला।")
+            err = _clean_bridge_error(self.bridge)
+            msg = f"Release वीडियो 100% तैयार है: {path}" if _valid_mp4(path) else (err or "Release में अभी नया redx_final.mp4 अपलोड नहीं हुआ है।")
             Clock.schedule_once(lambda dt, m=msg, vp=path, g=gen: self._finish_job(m, g, forced_video=vp), 0)
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -2773,7 +2791,7 @@ class RedxScreen(FloatLayout):
         runs_url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=3"
         prog_url = f"https://github.com/{repo}/releases/download/{GITHUB_RELEASE_TAG}/progress.json"
 
-        for poll_idx in range(24):
+        for poll_idx in range(18):
             if gen != self._job_gen:
                 return
             try:
@@ -2796,6 +2814,9 @@ class RedxScreen(FloatLayout):
                 except Exception:
                     prog = {}
 
+                if not active_run_id and not prog:
+                    return
+
                 p_run_id = str(prog.get("run_id") or "")
                 p_pct = int(prog.get("percent") or 0)
                 p_ready = bool(prog.get("mp4_ready", False))
@@ -2803,14 +2824,12 @@ class RedxScreen(FloatLayout):
 
                 if active_run_id and p_run_id and p_run_id != active_run_id:
                     p_ready = False
-                    p_pct = min(85, max(10, p_pct))
+                    p_pct = min(75, max(10, p_pct))
 
                 if p_ready and p_pct >= 100:
                     return
 
-                pct = p_pct if p_pct > 0 else min(96, 82 + (poll_idx % 14))
-                if not p_ready and pct >= 100:
-                    pct = 92
+                pct = max(1, min(95, p_pct if p_pct > 0 else 45))
                 msg = p_msg or (f"GitHub रेंडर ({active_status or 'active'})... {pct}%" if active_run_id else f"रेंडर सिंक... {pct}%")
 
                 _save_active_job_state({
@@ -2822,7 +2841,7 @@ class RedxScreen(FloatLayout):
                     "prompt": raw_text[:4000],
                 })
                 Clock.schedule_once(lambda dt, m=msg, pr=pct, g=gen: self._update_thinking_ui(m, pr, g), 0)
-                if not active_run_id and not prog:
+                if not active_run_id:
                     return
                 time.sleep(10.0)
             except Exception:
@@ -2941,12 +2960,12 @@ class RedxScreen(FloatLayout):
             self._hide_thinking()
             self._set_top_loading(False)
             self._busy = False
-            self._save_sessions()
 
             out_path = forced_video if _valid_mp4(forced_video) else ""
             is_100_ready = bool(out_path)
 
             if is_100_ready:
+                _safe_call(setattr, self.bridge, "last_error", "")
                 self._current_percent = 100
                 final_reply = reply_text if "100%" in reply_text else f"{reply_text}\n\nवीडियो तैयार (100%): {out_path}"
                 self._push_message(final_reply, is_user=False, output_path=out_path, auto_scroll=True)
@@ -2958,14 +2977,15 @@ class RedxScreen(FloatLayout):
                 )
             else:
                 self._current_percent = 0
-                err_txt = str(getattr(self.bridge, "last_error", "") or "").strip()
+                err_txt = _clean_bridge_error(self.bridge)
                 final_reply = reply_text
                 if err_txt:
                     final_reply = f"{final_reply}\n\n[नोट: {err_txt}]"
                 else:
-                    final_reply = f"{final_reply}\n\n[नोट: अभी नया वैध MP4 रेंडर पूरा नहीं हुआ है, इसलिए कार्ड/100% छिपाया गया है।]"
+                    final_reply = f"{final_reply}\n\n[नोट: GitHub रेंडर क्यू में है — पूरा होते ही 100% अलर्ट और डाउनलोड कार्ड दिखेगा।]"
                 self._push_message(final_reply, is_user=False, output_path="", auto_scroll=True)
                 _safe_call(self.notif.clear_ongoing_work)
+            self._save_sessions()
         except Exception as e:
             _log_crash("FINISH_JOB", e)
             self._force_reset_busy("जवाब तैयार है।")
@@ -2976,6 +2996,8 @@ class RedxScreen(FloatLayout):
         clean = _clip_safe_text(_normalize_hindi_text(str(prompt or "").strip()), MAX_RENDER_CHARS)
         if not clean:
             return
+        _clear_active_job_state()
+        _safe_call(setattr, self.bridge, "last_error", "")
         self._user_scrolling = False
         self._push_message(clean, is_user=True, auto_scroll=True)
         self._run_sequential_job(clean)

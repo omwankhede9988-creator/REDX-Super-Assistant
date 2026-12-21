@@ -37,8 +37,9 @@ def _remove_near_white_bg(rgba: Any, threshold: int = 244) -> Any:
     bg = Image.new("RGB", rgb.size, (255, 255, 255))
     diff = ImageChops.difference(rgb, bg)
     diff_gray = diff.convert("L")
-    # जहाँ सफ़ेद से बहुत कम अंतर है, वहाँ अल्फ़ा 0
-    mask = diff_gray.point(lambda p: 0 if p < (255 - threshold) else 255, mode="L")
+    cutoff = max(1, 255 - int(threshold))
+    mask = diff_gray.point(lambda p: 0 if p < cutoff else min(255, int((p - cutoff) * 14)), mode="L")
+    mask = mask.filter(ImageFilter.GaussianBlur(radius=0.8))
     combined_alpha = ImageChops.darker(alpha, mask)
     out = rgba.copy()
     out.putalpha(combined_alpha)
@@ -66,7 +67,11 @@ def _load_locked_character_image(character_path: Optional[str] = None, is_lead: 
     if not resolved:
         return None
 
-    cache_key = f"char_rgba::{resolved}"
+    try:
+        mtime = int(os.path.getmtime(resolved))
+    except Exception:
+        mtime = 0
+    cache_key = f"char_rgba::{resolved}::{mtime}"
     if cache_key in _CHAR_CACHE:
         return _CHAR_CACHE[cache_key]
 
@@ -98,7 +103,6 @@ def _apply_sketch_and_rim(img: Any, frame_idx: int, emotion: str, is_lead: bool)
         alpha = rgba.split()[3]
         w, h = rgba.size
 
-        # सूक्ष्म इंक आउटलाइन (AI फ्लैट कटआउट से बचाने के लिए)
         gray = ImageOps.grayscale(rgba)
         edges = ImageOps.autocontrast(gray.filter(ImageFilter.FIND_EDGES))
         edge_mask = edges.point(lambda p: 255 if p > 95 else 0, mode="L")
@@ -114,7 +118,6 @@ def _apply_sketch_and_rim(img: Any, frame_idx: int, emotion: str, is_lead: bool)
         ink_layer.putalpha(edge_mask.point(lambda p: ink_alpha if p > 0 else 0, mode="L"))
         out = Image.alpha_composite(rgba, ink_layer)
 
-        # इमोशन के हिसाब से हल्की रिम लाइटिंग
         emo = str(emotion or "neutral").lower()
         if emo in ("roast", "shout"):
             rim_color = (255, 92, 112, 55)
@@ -136,6 +139,25 @@ def _apply_sketch_and_rim(img: Any, frame_idx: int, emotion: str, is_lead: bool)
         return out
     except Exception:
         return img
+
+
+def _npc_palette(speaker: str, is_lead: bool) -> Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int]]:
+    if is_lead:
+        return (235, 62, 86, 240), (28, 26, 34, 255)
+    seed = sum(ord(ch) for ch in str(speaker or "NPC"))
+    shirts = [
+        (64, 178, 166, 240),
+        (76, 132, 224, 240),
+        (214, 142, 54, 240),
+        (148, 92, 204, 240),
+    ]
+    hairs = [
+        (34, 30, 42, 255),
+        (78, 48, 36, 255),
+        (24, 24, 28, 255),
+        (96, 68, 46, 255),
+    ]
+    return shirts[seed % len(shirts)], hairs[(seed // 3) % len(hairs)]
 
 
 def draw_character_rig_layer(
@@ -160,13 +182,18 @@ def draw_character_rig_layer(
     hair_mode = str(hair_motion or "soft_breeze").strip().lower()
     phase = float(frame_idx) * 0.35
 
+    # टाइप-सिंक एंट्री पॉप-इन (शुरुआती 5 फ्रेम में हल्का स्नैप)
+    pop_in = 1.0
+    if frame_idx < 5:
+        pop_in = 0.88 + 0.03 * frame_idx
+
     bob_amp = 11 if emo in ("shout", "roast", "funny") else 5
     tilt_amp = 3.2 if emo in ("emotional", "whisper") else 5.5
 
     bob_y = int(math.sin(phase) * bob_amp)
     wind_mul = 1.45 if hair_mode == "wild_wind" else 1.0
     tilt_deg = math.sin(phase * 0.7) * tilt_amp * wind_mul
-    pulse = 1.0 + (0.035 * math.sin(phase * 1.3))
+    pulse = (1.0 + (0.035 * math.sin(phase * 1.3))) * pop_in
 
     shake_x = 0
     shake_y = 0
@@ -197,31 +224,28 @@ def draw_character_rig_layer(
         base.alpha_composite(char_img, (px, py))
         return base
 
-    # एक्सप्रेसिव NPC फ़ॉलबैक (नॉन-फ्लैट स्टोरीटाइम लुक)
     draw = ImageDraw.Draw(base, "RGBA")
-    accent = (235, 62, 86, 240) if is_lead else (64, 178, 166, 240)
+    accent, hair_color = _npc_palette(speaker, is_lead=is_lead)
     outline = (18, 18, 24, 255)
 
-    # ग्राउंड शैडो
-    shadow_w = int(130 * scale)
+    shadow_w = int(130 * scale * pop_in)
     draw.ellipse(
         [cx - shadow_w, int(h * 0.82) - 10, cx + shadow_w, int(h * 0.82) + 18],
         fill=(10, 12, 18, 110),
     )
 
-    body_w = int(176 * scale)
-    body_h = int(215 * scale)
+    body_w = int(176 * scale * pop_in)
+    body_h = int(215 * scale * pop_in)
     bx = cx + shake_x - (body_w // 2)
     by = cy + bob_y + shake_y
     draw.rounded_rectangle([bx, by, bx + body_w, by + body_h], radius=32, fill=accent, outline=outline, width=4)
 
-    # कॉलर / शेडिंग स्ट्राइप
     draw.polygon(
         [(cx + shake_x - 28, by), (cx + shake_x + 28, by), (cx + shake_x, by + 58)],
         fill=(242, 236, 226, 235),
     )
 
-    head_r = int(58 * scale)
+    head_r = int(58 * scale * pop_in)
     hx = cx + shake_x
     hy = by - head_r + 12
     draw.ellipse(
@@ -231,23 +255,20 @@ def draw_character_rig_layer(
         width=4,
     )
 
-    # हेयर कैप
     hair_shift = int(math.sin(phase * 0.8) * (8 if hair_mode == "wild_wind" else 3))
     draw.pieslice(
         [hx - head_r - 4 + hair_shift, hy - head_r - 12, hx + head_r + 4 + hair_shift, hy + 18],
         start=185,
         end=355,
-        fill=(28, 26, 34, 255),
+        fill=hair_color,
         outline=outline,
         width=3,
     )
 
-    # आइब्रो (इमोशन के हिसाब से)
     brow_tilt = 8 if emo in ("roast", "shout", "serious") else -5 if emo == "emotional" else 0
     draw.line([hx - 30, hy - 18 - brow_tilt, hx - 8, hy - 18 + brow_tilt], fill=outline, width=4)
     draw.line([hx + 8, hy - 18 + brow_tilt, hx + 30, hy - 18 - brow_tilt], fill=outline, width=4)
 
-    # आंखें + ब्लिंक
     if frame_idx % 24 == 0:
         draw.line([hx - 26, hy - 4, hx - 8, hy - 4], fill=outline, width=3)
         draw.line([hx + 8, hy - 4, hx + 26, hy - 4], fill=outline, width=3)
@@ -257,7 +278,6 @@ def draw_character_rig_layer(
         draw.ellipse([hx - 21, hy - 10, hx - 17, hy - 6], fill=(255, 255, 255, 240))
         draw.ellipse([hx + 13, hy - 10, hx + 17, hy - 6], fill=(255, 255, 255, 240))
 
-    # लिप-सिंक माउथ
     mouth_h = 6 + int(abs(math.sin(frame_idx * 0.9)) * (17 if emo in ("shout", "roast") else 9))
     draw.rounded_rectangle(
         [hx - 16, hy + 18, hx + 16, hy + 18 + mouth_h],

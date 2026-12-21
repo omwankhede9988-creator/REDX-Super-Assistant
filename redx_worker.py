@@ -53,14 +53,14 @@ TEXT_FIXES: Dict[str, str] = {
 }
 
 VOICE_PROFILES: Dict[str, Dict[str, Any]] = {
-    "main_lead": {"label": "लीड वॉइस", "pitch": 1.00, "rate": 1.00, "gap_ms": 180},
-    "hero_deep": {"label": "गंभीर पुरुष", "pitch": 0.88, "rate": 0.94, "gap_ms": 240},
-    "friend_energetic": {"label": "तेज़ व फ़नी", "pitch": 1.10, "rate": 1.12, "gap_ms": 120},
-    "girl_sweet": {"label": "कोमल भावुक", "pitch": 1.14, "rate": 0.97, "gap_ms": 200},
-    "girl_sharp": {"label": "तीखी बेबाक", "pitch": 1.12, "rate": 1.08, "gap_ms": 140},
-    "elder_male": {"label": "बूढ़ा पुरुष", "pitch": 0.82, "rate": 0.88, "gap_ms": 280},
-    "elder_female": {"label": "बूढ़ी महिला", "pitch": 0.98, "rate": 0.90, "gap_ms": 260},
-    "narrator_calm": {"label": "शांत नैरेटर", "pitch": 0.96, "rate": 0.95, "gap_ms": 260},
+    "main_lead": {"label": "लीड वॉइस (क्लोन लॉक)", "pitch": 1.00, "rate": 1.00, "gap_ms": 180},
+    "hero_deep": {"label": "गंभीर पुरुष (नेचुरल AI)", "pitch": 0.88, "rate": 0.94, "gap_ms": 240},
+    "friend_energetic": {"label": "तेज़ व फ़नी (नेचुरल AI)", "pitch": 1.10, "rate": 1.12, "gap_ms": 120},
+    "girl_sweet": {"label": "कोमल भावुक (नेचुरल AI)", "pitch": 1.14, "rate": 0.97, "gap_ms": 200},
+    "girl_sharp": {"label": "तीखी बेबाक (नेचुरल AI)", "pitch": 1.12, "rate": 1.08, "gap_ms": 140},
+    "elder_male": {"label": "बूढ़ा पुरुष (नेचुरल AI)", "pitch": 0.82, "rate": 0.88, "gap_ms": 280},
+    "elder_female": {"label": "बूढ़ी महिला (नेचुरल AI)", "pitch": 0.98, "rate": 0.90, "gap_ms": 260},
+    "narrator_calm": {"label": "शांत नैरेटर (नेचुरल AI)", "pitch": 0.96, "rate": 0.95, "gap_ms": 260},
 }
 
 EMOTION_MODS: Dict[str, Dict[str, float]] = {
@@ -135,10 +135,28 @@ def _resolve_asset(repo_root: str, rel_or_abs: str) -> str:
     return cand if os.path.isfile(cand) else ""
 
 
+def _extract_explicit_bg(text: str) -> str:
+    m = re.search(r"(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*([^\n,|]+)", str(text or ""), flags=re.IGNORECASE)
+    if not m:
+        return ""
+    tag = re.sub(r"[^a-zA-Z0-9_\u0900-\u097F]+", "_", m.group(1).strip().lower()).strip("_")
+    return tag[:32]
+
+
+def _strip_bg_tag(text: str) -> str:
+    cleaned = re.sub(
+        r"\s*[\[(]?\s*(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*[^\]\n,|)]+[\])]?\s*",
+        " ",
+        str(text or ""),
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
 def heal_script(raw_text: str) -> Tuple[str, str]:
     src = str(raw_text or "").replace("\r\n", "\n").replace("\r", "\n")
-    src = re.sub(r"\[[^\]]*NATURAL_AI[^\]]*\]", "", src, flags=re.IGNORECASE)
-    src = re.sub(r"\([^\)]*NATURAL_AI[^\)]*\)", "", src, flags=re.IGNORECASE)
+    src = re.sub(r"\[[^\]]*(?:NATURAL_AI|NATURAL_VOICE)[^\]]*\]", "", src, flags=re.IGNORECASE)
+    src = re.sub(r"\([^\)]*(?:NATURAL_AI|NATURAL_VOICE)[^\)]*\)", "", src, flags=re.IGNORECASE)
     for bad, good in TEXT_FIXES.items():
         src = src.replace(bad, good)
     src = re.sub(r"[ \t]+", " ", src)
@@ -171,19 +189,24 @@ def _fallback_is_lead(speaker: str) -> bool:
     return any(tok in low for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
 
 
-def detect_location_outfit_sfx(text: str) -> Tuple[str, str, str]:
+def detect_location_outfit_sfx(text: str, current_loc: str = "room") -> Tuple[str, str, str, str]:
+    explicit_bg = _extract_explicit_bg(text)
+    if explicit_bg:
+        return f"custom_{explicit_bg}", "custom_lock", "footsteps_room", explicit_bg
+
     low = str(text or "").lower()
     if any(k in low for k in ("बचपन", "छोटा था", "फ्लैशबैक", "flashback", "childhood")):
-        return "flashback_childhood", "childhood_core", "footsteps_corridor"
+        return "flashback_childhood", "childhood_core", "footsteps_corridor", ""
     if any(k in low for k in ("स्कूल", "क्लास", "school", "classroom")):
-        return "school", "school_uniform", "footsteps_corridor"
-    if any(k in low for k in ("खेत", "गाँव", "गांव", "farm", "field")):
-        return "farm", "farm_wear", "footsteps_soil_leaves"
+        return "school", "school_uniform", "footsteps_corridor", ""
+    if any(k in low for k in ("खेत", "गाँव", "गांव", "farm", "field", "बोरवेल")):
+        return "farm", "farm_wear", "footsteps_soil_leaves", ""
     if any(k in low for k in ("बाज़ार", "बाजार", "market", "दुकान")):
-        return "market", "market_wear", "crowd_ambience_light"
-    if any(k in low for k in ("सड़क", "रोड", "घूमने", "street")):
-        return "street", "street_wear", "footsteps_asphalt"
-    return "room", "room_core", "footsteps_room"
+        return "market", "market_wear", "crowd_ambience_light", ""
+    if any(k in low for k in ("सड़क", "रोड", "घूमने", "street", "रात", "night")):
+        loc = "street_night" if any(n in low for n in ("रात", "night")) else "street"
+        return loc, "street_wear", "footsteps_asphalt", ""
+    return current_loc or "room", "room_core", "footsteps_room", ""
 
 
 def detect_mood(text: str) -> str:
@@ -211,11 +234,14 @@ def build_voice_plan(voice_key: str, mood: str, ref_path: str, is_lead: bool) ->
         "voice_key": vk,
         "label": base["label"],
         "voice_mode": "REDX_CLONE" if is_lead else "NPC_NATURAL_AI",
+        "voice_engine": "user_clone" if is_lead else "natural_non_robotic_ai",
+        "voice_locked": bool(is_lead),
+        "avoid_robotic_tts": not bool(is_lead),
         "identity_lock": bool(is_lead),
         "voice_ref_path": ref_path if is_lead else "",
         "mood": mood,
-        "pitch": round(base["pitch"] * mod["pitch"], 3),
-        "rate": round(base["rate"] * mod["rate"], 3),
+        "pitch": 1.00 if is_lead else round(base["pitch"] * mod["pitch"], 3),
+        "rate": 1.00 if is_lead else round(base["rate"] * mod["rate"], 3),
         "gap_ms": int(base["gap_ms"] * mod["gap"]),
     }
 
@@ -234,20 +260,36 @@ def _render_shot_frame(
     frame_idx: int,
     font_path: str,
     bg_pool: List[str],
+    char_path: str = "",
 ) -> bool:
     if not HAS_PIL:
         return False
     try:
         loc = str(shot.get("location") or "room")
+        explicit_bg = str(shot.get("explicit_bg") or "")
+        auto_bg = bool(shot.get("auto_bg", True))
         emotion = str(shot.get("emotion") or "neutral")
         camera_move = str(shot.get("camera_move") or "handheld_drift")
         hair_motion = str(shot.get("hair_motion") or "soft_breeze")
         speaker = str(shot.get("speaker") or "REDX")
-        dialogue = str(shot.get("dialogue") or "")
+        dialogue = _strip_bg_tag(str(shot.get("dialogue") or ""))
         is_lead = shot.get("voice_mode") == "REDX_CLONE"
 
         if HAS_BG and callable(render_background_frame):
-            img = render_background_frame(width, height, loc, emotion, frame_idx, camera_move, bg_pool)
+            try:
+                img = render_background_frame(
+                    width,
+                    height,
+                    loc,
+                    emotion,
+                    frame_idx,
+                    camera_move,
+                    bg_pool,
+                    explicit_bg=explicit_bg,
+                    auto_bg=auto_bg,
+                )
+            except TypeError:
+                img = render_background_frame(width, height, loc, emotion, frame_idx, camera_move, bg_pool)
         else:
             img = Image.new("RGBA", (width, height), (14, 16, 24, 255))
 
@@ -255,16 +297,29 @@ def _render_shot_frame(
             img = Image.new("RGBA", (width, height), (14, 16, 24, 255))
 
         if HAS_RIG and callable(draw_character_rig_layer):
-            img = draw_character_rig_layer(
-                img=img,
-                frame_idx=frame_idx,
-                emotion=emotion,
-                hair_motion=hair_motion,
-                is_lead=is_lead,
-                speaker=speaker,
-                anchor=(width // 2, int(height * 0.56)),
-                scale=1.0,
-            )
+            try:
+                img = draw_character_rig_layer(
+                    img=img,
+                    frame_idx=frame_idx,
+                    emotion=emotion,
+                    hair_motion=hair_motion,
+                    is_lead=is_lead,
+                    speaker=speaker,
+                    anchor=(width // 2, int(height * 0.56)),
+                    scale=1.0,
+                    character_path=char_path if is_lead else None,
+                )
+            except TypeError:
+                img = draw_character_rig_layer(
+                    img=img,
+                    frame_idx=frame_idx,
+                    emotion=emotion,
+                    hair_motion=hair_motion,
+                    is_lead=is_lead,
+                    speaker=speaker,
+                    anchor=(width // 2, int(height * 0.56)),
+                    scale=1.0,
+                )
 
         draw = ImageDraw.Draw(img, "RGBA")
         banner_top = int(height * 0.78)
@@ -370,10 +425,21 @@ def main() -> int:
     if default_voice_key not in VOICE_PROFILES:
         default_voice_key = "main_lead"
 
+    voices_cfg = _read_json(os.path.join(repo_root, "assets", "voices", "voices.json"))
+    lead_cfg_samples = {}
+    for k in ("lead_character", "lead", "redx"):
+        if isinstance(voices_cfg.get(k), dict) and isinstance(voices_cfg[k].get("samples"), dict):
+            lead_cfg_samples.update(voices_cfg[k]["samples"])
+
     voice_refs_in = dict(job.get("voice_refs") or {})
     resolved_refs: Dict[str, Dict[str, Any]] = {}
     for vk in VOICE_PROFILES:
-        configured = str(voice_refs_in.get(vk) or os.path.join("assets", "voices", f"{vk}.wav"))
+        default_rel = (
+            lead_cfg_samples.get("calm")
+            or lead_cfg_samples.get("base_calm")
+            or os.path.join("assets", "voices", f"{vk}.wav")
+        ) if vk == "main_lead" else os.path.join("assets", "voices", f"{vk}.wav")
+        configured = str(voice_refs_in.get(vk) or default_rel)
         found = _resolve_asset(repo_root, configured)
         resolved_refs[vk] = {
             "configured": configured,
@@ -385,24 +451,29 @@ def main() -> int:
         shots = plan_script_shots(healed_script, default_duration_sec=2.5)
     else:
         shots = []
+        current_loc = "room"
         for idx, ln in enumerate(healed_script.splitlines(), start=1):
             spk, dlg = _fallback_parse_speaker(ln)
-            loc, _, _ = detect_location_outfit_sfx(dlg)
+            loc, _, _, explicit_bg = detect_location_outfit_sfx(dlg, current_loc=current_loc)
+            current_loc = loc
             emo = detect_mood(dlg)
             lead = _fallback_is_lead(spk)
             shots.append({
                 "shot_index": idx,
                 "speaker": spk,
                 "voice_mode": "REDX_CLONE" if lead else "NPC_NATURAL_AI",
-                "dialogue": dlg,
+                "dialogue": _strip_bg_tag(dlg) or dlg,
                 "emotion": emo,
                 "location": loc,
+                "explicit_bg": explicit_bg,
+                "auto_bg": not bool(explicit_bg),
                 "total_cuts": 24,
                 "camera_move": "punch_zoom_shake" if emo in ("roast", "shout", "funny") else "handheld_drift",
                 "hair_motion": "wild_wind" if emo in ("shout", "roast") else "soft_breeze",
             })
 
     font_path = _resolve_asset(repo_root, "assets/hindi.ttf")
+    char_path = _resolve_asset(repo_root, "assets/characters/redx_main.png")
     bg_pool = _collect_bg_pool(repo_root)
 
     frame_counter = 0
@@ -410,15 +481,23 @@ def main() -> int:
     rendered_parts: List[Dict[str, Any]] = []
     explicit_names: List[str] = []
     total_shots = max(1, len(shots))
+    current_loc = "room"
 
     for s_idx, sh in enumerate(shots, start=1):
         spk = str(sh.get("speaker") or "REDX")
         if spk not in explicit_names:
             explicit_names.append(spk)
         is_lead = sh.get("voice_mode") == "REDX_CLONE"
-        loc, outfit, sfx_name = detect_location_outfit_sfx(str(sh.get("dialogue") or ""))
+        raw_dlg = str(sh.get("dialogue") or "")
+        loc, outfit, sfx_name, explicit_bg = detect_location_outfit_sfx(raw_dlg, current_loc=current_loc)
+        loc = str(sh.get("location") or loc)
+        current_loc = loc
+        sh["location"] = loc
+        sh["explicit_bg"] = str(sh.get("explicit_bg") or explicit_bg)
+        sh.setdefault("auto_bg", not bool(sh["explicit_bg"]))
+
         emo = str(sh.get("emotion") or "neutral")
-        ref_path = resolved_refs.get(default_voice_key, {}).get("resolved_path", "")
+        ref_path = resolved_refs.get("main_lead", {}).get("resolved_path", "") if is_lead else ""
         voice_plan = build_voice_plan(default_voice_key, emo, ref_path, is_lead=is_lead)
         sfx_path = _resolve_asset(repo_root, os.path.join("assets", "sfx", f"{sfx_name}.wav"))
 
@@ -434,7 +513,7 @@ def main() -> int:
         for _ in range(cuts):
             frame_counter += 1
             f_path = os.path.join(frames_dir, f"frame_{frame_counter:04d}.png")
-            if _render_shot_frame(f_path, 1280, 720, sh, frame_counter, font_path, bg_pool):
+            if _render_shot_frame(f_path, 1280, 720, sh, frame_counter, font_path, bg_pool, char_path=char_path):
                 part_frames += 1
 
         pct = 15 + int((s_idx / total_shots) * 65)
@@ -446,6 +525,7 @@ def main() -> int:
             "continuity_hash": script_hash,
             "speaker": spk,
             "location": loc,
+            "explicit_bg": sh["explicit_bg"],
             "outfit": outfit,
             "sfx": sfx_name,
             "sfx_found": bool(sfx_path),
@@ -453,7 +533,7 @@ def main() -> int:
             "camera_move": sh.get("camera_move"),
             "hair_motion": sh.get("hair_motion"),
             "voice_plan": voice_plan,
-            "healed_preview": str(sh.get("dialogue") or "")[:280],
+            "healed_preview": (_strip_bg_tag(raw_dlg) or raw_dlg)[:280],
         })
 
     _update_progress(out_dir, 85, "stitching_audio", "आवाज़ जोड़ रहे हैं")
@@ -480,6 +560,8 @@ def main() -> int:
     manifest = {
         "ok": True,
         "project": str(job.get("project") or "A1 Redix"),
+        "release_tag": "redx-latest",
+        "final_video_asset": "redx_final.mp4",
         "script_hash": script_hash,
         "healed_script": healed_script,
         "explicit_names": explicit_names,

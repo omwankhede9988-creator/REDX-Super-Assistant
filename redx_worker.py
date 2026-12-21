@@ -75,6 +75,11 @@ EMOTION_MODS: Dict[str, Dict[str, float]] = {
     "serious": {"pitch": 0.94, "rate": 0.93, "gap": 1.15},
 }
 
+EXPLICIT_INTRO_RE = re.compile(
+    r"(मेरा नाम|मैं\s+\S+\s+(?:हूँ|हूं|बोल रहा)|my name is|\bi am\b)",
+    flags=re.IGNORECASE,
+)
+
 
 def _now_str() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
@@ -201,6 +206,62 @@ def _fallback_is_lead(speaker: str) -> bool:
         return is_lead_speaker(speaker)
     low = str(speaker or "").strip().lower()
     return any(tok in low for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
+
+
+def track_turn_name_rule(
+    registry: Dict[str, Dict[str, Any]],
+    last_speaker_key: str,
+    speaker: str,
+    dialogue: str,
+) -> Tuple[str, str, Dict[str, Any]]:
+    """
+    किसी भी नाम (REDX, Jason, Tom, Om, Dheeraj, Shanty, XYZ) के लिए:
+    - 1st appearance: कैरेक्टर बनता है, नाम बोलने/दोहराने का ट्रिगर OFF
+    - लगातार उसी कैरेक्टर की लाइन: नाम बोलने/दोहराने का ट्रिगर OFF (सिर्फ़ जारी)
+    - बीच में कोई और आने के बाद दोबारा वही नाम आए (या explicit intro): ट्रिगर ON
+    """
+    clean_name = re.sub(r"\s+", " ", str(speaker or "REDX").strip()) or "REDX"
+    key = clean_name.lower()
+
+    entry = registry.get(key)
+    if entry is None:
+        entry = {
+            "name": clean_name,
+            "character_created": True,
+            "appearances": 0,
+            "reentries_after_other": 0,
+        }
+        registry[key] = entry
+
+    entry["appearances"] = int(entry["appearances"]) + 1
+    is_consecutive = (last_speaker_key == key)
+    has_explicit_intro = bool(EXPLICIT_INTRO_RE.search(str(dialogue or "")))
+
+    if entry["appearances"] == 1 and not has_explicit_intro:
+        mode = "first_time_create_character"
+        allow_announce = False
+    elif is_consecutive and not has_explicit_intro:
+        mode = "consecutive_same_speaker_skip_name"
+        allow_announce = False
+    elif has_explicit_intro:
+        entry["reentries_after_other"] = int(entry["reentries_after_other"]) + 1
+        mode = "explicit_intro_or_mention"
+        allow_announce = True
+    else:
+        entry["reentries_after_other"] = int(entry["reentries_after_other"]) + 1
+        mode = "returned_after_other_speaker"
+        allow_announce = True
+
+    meta = {
+        "speaker_key": key,
+        "character_created": True,
+        "appearances": entry["appearances"],
+        "reentries_after_other": entry["reentries_after_other"],
+        "is_consecutive_turn": is_consecutive,
+        "allow_name_announce": allow_announce,
+        "name_rule_mode": mode,
+    }
+    return key, mode, meta
 
 
 def detect_location_outfit_sfx(text: str, current_loc: str = "room") -> Tuple[str, str, str, str]:
@@ -494,6 +555,8 @@ def main() -> int:
     found_audio_clips: List[str] = []
     rendered_parts: List[Dict[str, Any]] = []
     explicit_names: List[str] = []
+    character_registry: Dict[str, Dict[str, Any]] = {}
+    last_speaker_key = ""
     total_shots = max(1, len(shots))
     current_loc = "room"
 
@@ -510,9 +573,19 @@ def main() -> int:
         sh["explicit_bg"] = str(sh.get("explicit_bg") or explicit_bg)
         sh.setdefault("auto_bg", not bool(sh["explicit_bg"]))
 
+        last_speaker_key, _, name_rule = track_turn_name_rule(
+            registry=character_registry,
+            last_speaker_key=last_speaker_key,
+            speaker=spk,
+            dialogue=raw_dlg,
+        )
+
         emo = str(sh.get("emotion") or "neutral")
         ref_path = resolved_refs.get("main_lead", {}).get("resolved_path", "") if is_lead else ""
         voice_plan = build_voice_plan(default_voice_key, emo, ref_path, is_lead=is_lead)
+        voice_plan["allow_name_announce"] = name_rule["allow_name_announce"]
+        voice_plan["name_rule_mode"] = name_rule["name_rule_mode"]
+
         sfx_path = _resolve_asset(repo_root, os.path.join("assets", "sfx", f"{sfx_name}.wav"))
 
         idx = int(sh.get("shot_index") or s_idx)
@@ -538,6 +611,7 @@ def main() -> int:
             "total_parts": len(shots),
             "continuity_hash": script_hash,
             "speaker": spk,
+            "name_rule": name_rule,
             "location": loc,
             "explicit_bg": sh["explicit_bg"],
             "outfit": outfit,
@@ -566,8 +640,10 @@ def main() -> int:
         )
         for rp in rendered_parts:
             vp = rp["voice_plan"]
+            nr = rp["name_rule"]
             f.write(
                 f"- Shot {rp['part']}/{rp['total_parts']} [{rp['speaker']}/{vp['voice_mode']}] "
+                f"[rule={nr['name_rule_mode']}/announce={nr['allow_name_announce']}] "
                 f"[{rp['location']}/{rp['hair_motion']}/{rp['camera_move']}] frames={rp['frames_generated']} | {rp['healed_preview']}\n"
             )
 
@@ -579,6 +655,7 @@ def main() -> int:
         "script_hash": script_hash,
         "healed_script": healed_script,
         "explicit_names": explicit_names,
+        "character_registry": character_registry,
         "voice_refs": resolved_refs,
         "modules": {"planner": HAS_PLANNER, "rig": HAS_RIG, "bg_director": HAS_BG, "pil": HAS_PIL},
         "parts_count": len(rendered_parts),

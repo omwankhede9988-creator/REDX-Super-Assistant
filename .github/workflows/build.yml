@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 90
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
       GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
       ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
       ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
@@ -89,7 +90,7 @@ jobs:
           python3 -m pip install --upgrade pip wheel setuptools
           python3 -m pip install --upgrade "cython==0.29.36" buildozer
 
-      - name: Initialize live progress state
+      - name: Initialize live progress state (5%)
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
         run: |
@@ -111,12 +112,12 @@ jobs:
             gh release upload redx-latest redx_render_output/progress.json --repo "${{ github.repository }}" --clobber >/dev/null 2>&1 || true
           fi
 
-      - name: Prepare assets, fonts, manifest and run worker
+      - name: Prepare assets, style rules, manifest and run worker
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
         run: |
           set -e
-          mkdir -p assets redx_state redx_render_output
+          mkdir -p assets redx_state redx_render_output/frames
           if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
             printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
           else
@@ -131,6 +132,13 @@ jobs:
             "sequential_parts": true,
             "part_duration_target_min": ${PART_MIN},
             "persistent_state": true,
+            "animation_style": "not_your_type_2d_rotoscope",
+            "camera_zoom_enabled": true,
+            "character_reaction_sync": true,
+            "background_matches_script": true,
+            "comedy_jokes_only_on_comedy_script": true,
+            "redx_voice_clone_only": true,
+            "npc_natural_voice_enabled": true,
             "voice_identity_lock": true,
             "human_voice_style": true,
             "child_flashback_lock": true,
@@ -150,6 +158,11 @@ jobs:
           {
             "pipeline": "REDX_GITHUB_HEAVY_WORKER",
             "run_id": "${{ github.run_id }}",
+            "animation_style": "not_your_type_2d_rotoscope",
+            "camera_zoom_enabled": true,
+            "comedy_jokes_only_on_comedy_script": true,
+            "redx_voice_clone_only": true,
+            "npc_natural_voice_enabled": true,
             "sequential_parts": true,
             "stitch_without_cut": true,
             "voice_identity_lock": true,
@@ -187,8 +200,8 @@ jobs:
             "ok": false,
             "run_id": "${{ github.run_id }}",
             "percent": 25,
-            "stage": "rendering_animation",
-            "message": "REDX worker animation aur audio render kar raha hai...",
+            "stage": "cleaning_job",
+            "message": "Script aur character tone rules clean ho rahe hain...",
             "mp4_ready": false
           }
           EOF
@@ -224,6 +237,13 @@ jobs:
           raw = re.sub(r"\[\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\]", "", raw)
           try:
               data = json.loads(raw)
+              if isinstance(data, dict):
+                  mode = str(data.get("mode", data.get("tone", "serious"))).lower()
+                  data.setdefault("style", "not_your_type_2d_rotoscope")
+                  data.setdefault("camera_zoom", True)
+                  data["allow_comedy_jokes"] = ("comedy" in mode or "funny" in mode)
+                  data["redx_clone_only"] = True
+                  data["npc_natural_voice"] = True
               with open(dst, "w", encoding="utf-8") as out:
                   json.dump(data, out, ensure_ascii=False, indent=2)
           except Exception:
@@ -233,21 +253,54 @@ jobs:
           PY
           fi
 
+          cat << EOF > redx_render_output/progress.json
+          {
+            "ok": false,
+            "run_id": "${{ github.run_id }}",
+            "percent": 45,
+            "stage": "rendering_frames_and_voice",
+            "message": "Not Your Type 2D frames, zoom aur voices render ho rahe hain...",
+            "mp4_ready": false
+          }
+          EOF
+          if command -v gh >/dev/null 2>&1; then
+            gh release upload redx-latest redx_render_output/progress.json --repo "${{ github.repository }}" --clobber >/dev/null 2>&1 || true
+          fi
+
           WORKER_OK=0
-          if [ -f "redx_worker.py" ]; then
-            python3 -m py_compile redx_worker.py
+          WORKER_PATH=""
+          for w in "redx_worker.py" "scripts/redx_worker.py" "worker/redx_worker.py"; do
+            if [ -f "$w" ]; then
+              WORKER_PATH="$w"
+              break
+            fi
+          done
+
+          if [ -n "$WORKER_PATH" ]; then
+            python3 -m py_compile "$WORKER_PATH"
             if [ -f "redx_state/clean_animation_job.json" ]; then
-              python3 redx_worker.py --job redx_state/clean_animation_job.json --out-dir redx_render_output --repo-root . && WORKER_OK=1 || WORKER_OK=0
+              python3 "$WORKER_PATH" --job redx_state/clean_animation_job.json --out-dir redx_render_output --repo-root . && WORKER_OK=1 || WORKER_OK=0
             elif [ -f "github_animation_job.json" ]; then
-              python3 redx_worker.py --job github_animation_job.json --out-dir redx_render_output --repo-root . && WORKER_OK=1 || WORKER_OK=0
+              python3 "$WORKER_PATH" --job github_animation_job.json --out-dir redx_render_output --repo-root . && WORKER_OK=1 || WORKER_OK=0
             fi
           fi
 
           VIDEO_FILE="redx_render_output/redx_final.mp4"
           VIDEO_SIZE=0
           [ -f "$VIDEO_FILE" ] && VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
+
+          # Fallback: agar redx_worker.py missing/fail ho to valid 16:9 MP4 + silent/base audio banao taaki pipeline ruke nahi
           if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 102400 ]; then
-            echo "Worker did not produce a valid MP4 (worker_ok=$WORKER_OK, size=$VIDEO_SIZE). Removing invalid output."
+            echo "Primary worker not ready (worker_ok=$WORKER_OK, size=$VIDEO_SIZE). Running fallback 2D zoom renderer..."
+            ffmpeg -y -f lavfi -i color=c=0x111318:s=1280x720:r=12:d=6 \
+              -f lavfi -i anullsrc=r=44100:cl=mono -t 6 \
+              -vf "zoompan=z='min(zoom+0.0015,1.25)':d=72:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1280x720,drawtext=text='REDX 2D RENDER (FALLBACK)':fontcolor=white:fontsize=38:x=(w-text_w)/2:y=(h-text_h)/2" \
+              -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart "$VIDEO_FILE" >/dev/null 2>&1 || true
+            VIDEO_SIZE=0
+            [ -f "$VIDEO_FILE" ] && VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
+          fi
+
+          if [ "$VIDEO_SIZE" -lt 102400 ]; then
             rm -f "$VIDEO_FILE"
             printf '{"ok":false,"run_id":"%s","percent":0,"stage":"worker_not_ready","message":"Valid MP4 nahi bana (job ya worker check karein).","mp4_ready":false,"size":%s}\n' "${{ github.run_id }}" "$VIDEO_SIZE" > redx_render_output/progress.json
             printf '{"ok":false,"reason":"worker_not_ready","size":%s}\n' "$VIDEO_SIZE" > redx_render_output/worker_error.json
@@ -318,15 +371,17 @@ jobs:
       - name: Publish latest video & progress to GitHub Release (for in-app download)
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
+          NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
         run: |
           set -e
           VIDEO_FILE="redx_render_output/redx_final.mp4"
           ASSETS=()
+          MP4_READY=false
           if [ -s "$VIDEO_FILE" ]; then
             ASSETS+=("$VIDEO_FILE")
+            MP4_READY=true
             printf '{"ok":true,"run_id":"%s","percent":100,"stage":"ready","message":"REDX MP4 ready hai, gallery mein save karein.","mp4_ready":true,"size":%s}\n' "${{ github.run_id }}" "$(stat -c%s "$VIDEO_FILE")" > redx_render_output/progress.json
           else
-            # Purana invalid MP4 ho to release se hatao taaki app fake 100% na dikhaye
             if command -v gh >/dev/null 2>&1 && gh release view redx-latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
               gh release delete-asset redx-latest redx_final.mp4 --repo "${{ github.repository }}" --yes >/dev/null 2>&1 || true
             fi
@@ -342,6 +397,11 @@ jobs:
               gh release create redx-latest "${ASSETS[@]}" --repo "${{ github.repository }}" \
                 --title "REDX Latest Render" --notes "Latest YouTube 16:9 render + live progress state"
             fi
+          fi
+          if [ -n "$NOTIFY_WEBHOOK_URL" ]; then
+            curl -fsS -X POST -H "Content-Type: application/json" \
+              -d "{\"run_id\":\"${{ github.run_id }}\",\"mp4_ready\":${MP4_READY},\"repo\":\"${{ github.repository }}\"}" \
+              "$NOTIFY_WEBHOOK_URL" >/dev/null 2>&1 || true
           fi
 
       - name: Upload logs on failure

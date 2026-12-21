@@ -40,6 +40,7 @@ except Exception:
 
 
 MAX_BRIDGE_SCRIPT_CHARS = 32000
+MIN_VALID_VIDEO_BYTES = 10240
 
 TEXT_FIXES: Dict[str, str] = {
     "दलि के अंदर": "दिल के अंदर",
@@ -69,6 +70,22 @@ def _is_lead_speaker(speaker: str) -> bool:
     if cleaned in LEAD_ALIASES:
         return True
     return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
+
+
+def _is_valid_mp4(path: str, min_bytes: int = MIN_VALID_VIDEO_BYTES) -> bool:
+    try:
+        p = str(path or "").strip()
+        if not p or not os.path.isfile(p):
+            return False
+        sz = os.path.getsize(p)
+        if sz < min_bytes:
+            return False
+        with open(p, "rb") as f:
+            head = f.read(32)
+        # MP4/ISOBMFF box header check ('ftyp' at offset 4..8)
+        return b"ftyp" in head
+    except Exception:
+        return False
 
 
 def _detect_scene_meta(text: str) -> Dict[str, str]:
@@ -150,8 +167,9 @@ class RedxBridge:
     """
     REDX का ब्रिज:
     - main.py और A1RedixBrain के बीच कनेक्शन व स्टेट सेविंग
-    - 1-100% प्रोग्रेस, क्लीनअप, रिज़्यूम, SSL फ़ॉलबैक और GitHub Release से सीधा डाउनलोड
-    - REDX क्लोन वॉइस लॉक + NPC नेचुरल AI आवाज़ + स्मार्ट बैकग्राउंड/सीन प्लानिंग
+    - सख्त MP4 वेरिफ़िकेशन (कोई फ़ेक/कैश्ड 100% नहीं)
+    - GitHub Release से सीधा डाउनलोड + गैलरी सेव के लिए साफ पाथ
+    - REDX क्लोन वॉइस लॉक + NPC नेचुरल AI आवाज़ + Not Your Type सीन प्लानिंग
     """
 
     def __init__(
@@ -207,8 +225,9 @@ class RedxBridge:
         if self.brain is not None:
             if getattr(self.brain, "locked_photo", ""):
                 self.locked_photo = self.brain.locked_photo
-            if getattr(self.brain, "last_output_path", ""):
-                self.last_output_path = self.brain.last_output_path
+            b_out = str(getattr(self.brain, "last_output_path", "") or "")
+            if _is_valid_mp4(b_out):
+                self.last_output_path = b_out
             b_refs = getattr(self.brain, "voice_refs", None)
             if isinstance(b_refs, dict):
                 self.voice_refs.update(b_refs)
@@ -261,24 +280,28 @@ class RedxBridge:
 
     def has_saveable_media(self, media_path="", media_kind=""):
         cand = media_path or self.last_output_path
-        return bool(cand and os.path.isfile(cand) and os.path.getsize(cand) > 0)
+        return _is_valid_mp4(cand)
 
     def download_media_or_script(self, text="", media_path="", media_kind=""):
         src = media_path or self.last_output_path
-        if src and os.path.isfile(src):
+        if _is_valid_mp4(src):
             try:
                 os.makedirs(self.media_dir, exist_ok=True)
                 raw_name = os.path.basename(src) or f"redx_output_{int(time.time())}.mp4"
                 safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name)
+                if not safe_name.lower().endswith(".mp4"):
+                    safe_name = f"{safe_name}.mp4"
                 dst = os.path.join(self.media_dir, safe_name)
                 if os.path.abspath(src) != os.path.abspath(dst):
                     shutil.copy2(src, dst)
-                self.last_output_path = dst
-                self._save_state()
-                return dst
+                if _is_valid_mp4(dst):
+                    self.last_output_path = dst
+                    self.last_error = ""
+                    self._save_state()
+                    return dst
             except Exception as exc:
                 self.last_error = str(exc)
-                return src
+                return ""
         return ""
 
     def _stream_download(
@@ -313,7 +336,7 @@ class RedxBridge:
                                 on_progress(pct, self.job_state["status_message"])
                             except Exception:
                                 pass
-        if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+        if _is_valid_mp4(tmp):
             os.replace(tmp, dst)
             return dst
         try:
@@ -370,7 +393,7 @@ class RedxBridge:
                         api_headers["Authorization"] = f"Bearer {token}"
                 saved = self._stream_download(api_asset_url, dst, api_headers, on_progress=on_progress)
 
-            if saved and os.path.isfile(saved) and os.path.getsize(saved) > 0:
+            if _is_valid_mp4(saved):
                 self.last_output_path = saved
                 self.last_error = ""
                 if self.brain is not None:
@@ -388,6 +411,8 @@ class RedxBridge:
                     except Exception:
                         pass
                 return saved
+
+            self.last_error = "Release MP4 खाली या अमान्य है (असली रेंडर बाकी है)।"
         except Exception as exc:
             self.last_error = f"Release download error: {exc}"
         return ""
@@ -412,7 +437,8 @@ class RedxBridge:
                 if isinstance(data, dict):
                     self.locked_photo = str(data.get("locked_photo") or "")
                     self.last_reply = str(data.get("last_reply") or "")
-                    self.last_output_path = str(data.get("last_output_path") or "")
+                    cand_out = str(data.get("last_output_path") or "")
+                    self.last_output_path = cand_out if _is_valid_mp4(cand_out) else ""
                     self.voice_refs = dict(data.get("voice_refs") or {})
                     js = data.get("job_state")
                     if isinstance(js, dict):
@@ -434,7 +460,7 @@ class RedxBridge:
                     {
                         "locked_photo": self.locked_photo,
                         "last_reply": self.last_reply,
-                        "last_output_path": self.last_output_path,
+                        "last_output_path": self.last_output_path if _is_valid_mp4(self.last_output_path) else "",
                         "voice_refs": self.voice_refs,
                         "job_state": self.job_state,
                         "updated_at": int(time.time()),
@@ -669,32 +695,33 @@ class RedxBridge:
             self._save_state()
 
         is_complete = len(done_set) == len(parts) and len(parts) > 0
-        self.job_state["status"] = "completed" if is_complete else "partial"
-        self.job_state["stitch_ready"] = is_complete
-        self.job_state["progress_percent"] = 100 if is_complete else self.job_state.get("progress_percent", 0)
-        self.job_state["status_message"] = "तैयार (100%)" if is_complete else "अधूरा"
-        self._save_state()
-
+        valid_video = ""
         if self.brain is not None:
             for attr in ("last_output_path", "output_media_path"):
-                cand = getattr(self.brain, attr, "")
-                if cand and os.path.isfile(cand):
+                cand = str(getattr(self.brain, attr, "") or "")
+                if _is_valid_mp4(cand):
+                    valid_video = cand
                     self.last_output_path = cand
-                    self._save_state()
                     break
 
+        self.job_state["status"] = "completed" if (is_complete and valid_video) else ("partial" if is_complete else "incomplete")
+        self.job_state["stitch_ready"] = bool(is_complete and valid_video)
+        self.job_state["progress_percent"] = 100 if (is_complete and valid_video) else self.job_state.get("progress_percent", 0)
+        self.job_state["status_message"] = "तैयार (100%)" if (is_complete and valid_video) else "स्क्रिप्ट/प्लान तैयार (MP4 बाकी)"
+        self._save_state()
+
         return {
-            "ok": is_complete,
+            "ok": bool(is_complete and valid_video),
             "job_id": jid,
             "script_hash": script_hash,
-            "stitch_ready": is_complete,
+            "stitch_ready": bool(is_complete and valid_video),
             "progress_percent": self.job_state["progress_percent"],
             "status": self.job_state["status"],
             "total_parts": len(parts),
             "completed_count": len(done_set),
             "explicit_names": explicit_names,
             "scene_plans": scene_plans,
-            "last_output_path": self.last_output_path,
+            "last_output_path": valid_video,
             "parts": part_records,
         }
 
@@ -751,7 +778,7 @@ class RedxBridge:
     def get_status(self) -> dict:
         return {
             "locked_photo": self.locked_photo,
-            "last_output_path": self.last_output_path,
+            "last_output_path": self.last_output_path if _is_valid_mp4(self.last_output_path) else "",
             "last_error": self.last_error,
             "has_brain": self.brain is not None,
             "voice_profiles": list(self.voice_profiles.keys()),

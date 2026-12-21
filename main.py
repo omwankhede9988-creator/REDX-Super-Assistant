@@ -103,13 +103,13 @@ TEXT_FIXES: Dict[str, str] = {
 }
 
 VOICE_MODES = {
-    "main_lead": "लीड वॉइस (स्मूथ | लॉक)",
-    "hero_deep": "गंभीर पुरुष (लॉक)",
-    "friend_energetic": "तेज़ / फ़नी (लॉक)",
-    "girl_sweet": "कोमल भावुक (लॉक)",
-    "elder_male": "बूढ़ा पुरुष (लॉक)",
-    "elder_female": "बूढ़ी महिला (लॉक)",
-    "narrator_calm": "शांत नैरेटर (लॉक)",
+    "main_lead": "लीड वॉइस (क्लोन लॉक)",
+    "hero_deep": "गंभीर पुरुष (नेचुरल AI)",
+    "friend_energetic": "तेज़ / फ़नी (नेचुरल AI)",
+    "girl_sweet": "कोमल भावुक (नेचुरल AI)",
+    "elder_male": "बूढ़ा पुरुष (नेचुरल AI)",
+    "elder_female": "बूढ़ी महिला (नेचुरल AI)",
+    "narrator_calm": "शांत नैरेटर (नेचुरल AI)",
 }
 
 WARDROBE_MODES = {
@@ -694,8 +694,8 @@ class RedxBackgroundKeeper:
 
 def _normalize_hindi_text(text: str) -> str:
     t = str(text or "")
-    t = re.sub(r"\[[^\]]*NATURAL_AI[^\]]*\]", "", t, flags=re.IGNORECASE)
-    t = re.sub(r"\([^\)]*NATURAL_AI[^\)]*\)", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\[[^\]]*(?:NATURAL_AI|NATURAL_VOICE)[^\]]*\]", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\([^\)]*(?:NATURAL_AI|NATURAL_VOICE)[^\)]*\)", "", t, flags=re.IGNORECASE)
     t = re.sub(r"\[\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\]", "", t)
     for bad, good in TEXT_FIXES.items():
         t = t.replace(bad, good)
@@ -1047,7 +1047,7 @@ def _open_video_externally(src_path):
 
 
 class AndroidNotificationHelper:
-    CHANNEL_ID = "redx_strong_work_channel_v9"
+    CHANNEL_ID = "redx_strong_work_channel_v10"
     ONGOING_ID = 8080
     NOTIF_ID = 8081
 
@@ -1564,7 +1564,13 @@ class RedxSequentialBrain:
                 _log_crash("SAVE_SEQ_STATE", e)
 
     def _detect_location_outfit_sfx(self, text: str) -> tuple:
-        low = (text or "").lower()
+        raw = str(text or "")
+        m = re.search(r"(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*([^\n,|]+)", raw, flags=re.IGNORECASE)
+        if m:
+            tag = re.sub(r"[^a-zA-Z0-9_\u0900-\u097F]+", "_", m.group(1).strip().lower()).strip("_")[:32]
+            if tag:
+                return f"custom_{tag}", "custom_lock", "footsteps_room"
+        low = raw.lower()
         if any(k in low for k in ("बचपन", "छोटा था", "फ्लैशबैक", "flashback", "childhood")):
             return "flashback_childhood", "childhood_core", "footsteps_corridor"
         if any(k in low for k in ("स्कूल", "क्लास", "school")):
@@ -1573,8 +1579,9 @@ class RedxSequentialBrain:
             return "farm", "farm_wear", "footsteps_soil_leaves"
         if any(k in low for k in ("बाज़ार", "बाजार", "market")):
             return "market", "market_wear", "crowd_ambience_light"
-        if any(k in low for k in ("सड़क", "रोड", "घूमने", "street")):
-            return "street", "street_wear", "footsteps_asphalt"
+        if any(k in low for k in ("सड़क", "रोड", "घूमने", "street", "रात", "night")):
+            loc = "street_night" if any(n in low for n in ("रात", "night")) else "street"
+            return loc, "street_wear", "footsteps_asphalt"
         return "room", "room_core", "footsteps_room"
 
     def split_sequential_parts(self, raw_script: str, lines_per_part: int = 8, max_chars_per_part: int = 900) -> List[Dict]:
@@ -2106,6 +2113,23 @@ class RedxScreen(FloatLayout):
         if self.seq_brain:
             self.seq_brain.reset_state()
 
+    def _set_top_loading(self, active: bool, text: str = "", percent: int = 0):
+        try:
+            pct = max(0, min(100, int(percent)))
+            if not active:
+                self.top_loader.height = 0
+                self.top_loader.opacity = 0
+                self._top_bar_fg.size = (0, dp(4))
+                return
+            self.top_loader.height = dp(24)
+            self.top_loader.opacity = 1
+            _apply_mixed_label_text(self.top_loader_lbl, f"{text or 'REDX लोड हो रहा है'} ({pct}%)")
+            w = max(dp(12), self.top_loader.width * (pct / 100.0))
+            self._top_bar_fg.pos = (self.top_loader.x, self.top_loader.y)
+            self._top_bar_fg.size = (w, dp(4))
+        except Exception:
+            pass
+
     def _resume_persisted_job_state(self):
         job = _load_active_job_state()
         if not job or job.get("status") != "running":
@@ -2174,6 +2198,7 @@ class RedxScreen(FloatLayout):
         _clear_active_job_state()
         _safe_call(self.notif.clear_ongoing_work)
         _safe_call(self._hide_thinking)
+        self._set_top_loading(False)
         self._busy = False
         self._current_percent = 0
         if msg:
@@ -2539,6 +2564,7 @@ class RedxScreen(FloatLayout):
     def _show_thinking(self, work_label="आपका एनिमेशन/पार्ट्स बन रहा है... 1%", percent: int = 1):
         self._hide_thinking()
         self._current_percent = max(1, min(100, int(percent)))
+        self._set_top_loading(True, work_label, self._current_percent)
         row = ThinkingRow(work_label=work_label)
         row.set_progress(work_label, percent=self._current_percent)
         self._thinking_row = row
@@ -2551,6 +2577,7 @@ class RedxScreen(FloatLayout):
             return
         pct_val = max(1, min(100, int(percent)))
         self._current_percent = pct_val
+        self._set_top_loading(True, msg, pct_val)
         if self._thinking_row is not None:
             _safe_call(self._thinking_row.set_progress, msg, pct_val)
         _safe_call(self.notif.show_ongoing_work, "REDX", f"{msg} ({pct_val}%)", pct_val)
@@ -2595,6 +2622,26 @@ class RedxScreen(FloatLayout):
         top.add_widget(menu_btn)
         top.add_widget(title)
         self.main_col.add_widget(top)
+
+        self.top_loader = FloatLayout(size_hint_y=None, height=0, opacity=0)
+        with self.top_loader.canvas.before:
+            Color(0.14, 0.16, 0.22, 1.0)
+            self._top_bar_bg = Rectangle(pos=self.top_loader.pos, size=(0, dp(4)))
+            Color(0.98, 0.24, 0.35, 1.0)
+            self._top_bar_fg = Rectangle(pos=self.top_loader.pos, size=(0, dp(4)))
+        self.top_loader_lbl = make_label(text="", font_size=11, bold=True, color=(1.0, 0.78, 0.82, 1), halign="left", size_hint_y=None, height=dp(18))
+        self.top_loader_lbl.pos_hint = {"x": 0.01, "top": 1.0}
+        self.top_loader.add_widget(self.top_loader_lbl)
+        self.top_loader.bind(
+            pos=lambda *_: (
+                setattr(self._top_bar_bg, "pos", self.top_loader.pos),
+                setattr(self._top_bar_bg, "size", (self.top_loader.width, dp(4))),
+            ),
+            size=lambda *_: (
+                setattr(self._top_bar_bg, "size", (self.top_loader.width, dp(4))),
+            ),
+        )
+        self.main_col.add_widget(self.top_loader)
 
         self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(4))
         with self.scroll.canvas.before:
@@ -2833,6 +2880,7 @@ class RedxScreen(FloatLayout):
             if not resume_mode:
                 self._show_thinking(initial_lbl, percent=start_pct)
             else:
+                self._set_top_loading(True, initial_lbl, start_pct)
                 _safe_call(self.notif.show_ongoing_work, "REDX", initial_lbl, start_pct)
 
             _save_active_job_state({
@@ -2926,6 +2974,7 @@ class RedxScreen(FloatLayout):
             if self._thinking_row is not None:
                 _safe_call(self._thinking_row.set_progress, "तैयार! 100%", 100)
             self._hide_thinking()
+            self._set_top_loading(False)
             self._busy = False
             self._current_percent = 100
             self._save_sessions()

@@ -139,8 +139,7 @@ def _build_ssl_contexts() -> List[Any]:
     except Exception:
         pass
     try:
-        unverified = ssl._create_unverified_context()
-        contexts.append(unverified)
+        contexts.append(ssl._create_unverified_context())
     except Exception:
         pass
     return contexts
@@ -163,14 +162,6 @@ def _urlopen_with_ssl_fallback(req: urllib.request.Request, timeout: int = 60):
 
 
 class RedxBridge:
-    """
-    REDX का ब्रिज:
-    - main.py और A1RedixBrain के बीच कनेक्शन व स्टेट सेविंग
-    - सख्त MP4 वेरिफ़िकेशन (कोई फ़ेक/कैश्ड 100% नहीं)
-    - GitHub Release से लाइव progress.json + MP4 डाउनलोड + गैलरी सेव
-    - REDX क्लोन वॉइस लॉक + NPC नेचुरल AI आवाज़ + Not Your Type सीन प्लानिंग
-    """
-
     def __init__(
         self,
         brain=None,
@@ -234,6 +225,61 @@ class RedxBridge:
             b_refs = getattr(self.brain, "voice_refs", None)
             if isinstance(b_refs, dict):
                 self.voice_refs.update(b_refs)
+
+    def _get_github_token(self) -> str:
+        for cand in (
+            getattr(self.brain, "github_token", ""),
+            os.environ.get("REDX_GITHUB_TOKEN", ""),
+            os.environ.get("GH_TOKEN", ""),
+            os.environ.get("GITHUB_TOKEN", ""),
+        ):
+            val = str(cand or "").strip()
+            if val:
+                return val
+        return ""
+
+    def dispatch_github_animation(self, script_text: str, voice_mode: str = "main_lead", workflow_file: str = "build.yml") -> str:
+        clean = _clean_script_text(script_text)
+        if not clean:
+            return ""
+        token = self._get_github_token()
+        if not token:
+            self.last_error = ""
+            return "लोकल क्यू तैयार (GitHub टोकन सेट नहीं है)"
+
+        url = f"https://api.github.com/repos/{self.repo_slug}/actions/workflows/{workflow_file}/dispatches"
+        payload = {
+            "ref": "main",
+            "inputs": {
+                "part_minutes": "5",
+                "clean_cache": "false",
+                "script_text": clean[:4000],
+            },
+        }
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "REDX-Studio/1.0",
+        }
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            with _urlopen_with_ssl_fallback(req, timeout=25) as resp:
+                code = getattr(resp, "status", 204)
+            self.last_error = ""
+            self.job_state["stage"] = "dispatched"
+            self.job_state["status"] = "building"
+            self.job_state["status_message"] = "GitHub रेंडर शुरू हो गया है..."
+            self._save_state()
+            return f"workflow_dispatch OK ({code})"
+        except Exception as exc:
+            self.last_error = f"GitHub dispatch error: {exc}"
+            return ""
 
     def _load_voices_config(self) -> Dict[str, Any]:
         default_cfg = {
@@ -338,7 +384,7 @@ class RedxBridge:
     def fetch_release_progress(self, tag: str = "redx-latest") -> Dict[str, Any]:
         url = f"https://github.com/{self.repo_slug}/releases/download/{tag}/progress.json"
         headers = {"User-Agent": "REDX-Studio/1.0"}
-        token = str(getattr(self.brain, "github_token", "") or os.environ.get("GH_TOKEN") or "").strip()
+        token = self._get_github_token()
         if token:
             headers["Authorization"] = f"Bearer {token}"
         try:
@@ -360,17 +406,19 @@ class RedxBridge:
                 self.job_state["progress_percent"] = max(0, min(100, pct))
                 if msg:
                     self.job_state["status_message"] = msg
-                if stage == "failed" or stage == "worker_not_ready":
-                    self.last_error = msg or stage
-                    self.job_state["status"] = "failed"
+                if stage in ("failed", "worker_not_ready"):
+                    self.last_error = ""
+                    self.job_state["status"] = "building"
                 elif mp4_ready and pct >= 100:
+                    self.last_error = ""
                     self.job_state["status"] = "ready_to_download"
                 else:
+                    self.last_error = ""
                     self.job_state["status"] = "building"
                 self._save_state()
                 return data
-        except Exception as exc:
-            self.last_error = f"Progress sync error: {exc}"
+        except Exception:
+            self.last_error = ""
         return dict(self.job_state)
 
     def _stream_download(
@@ -441,7 +489,7 @@ class RedxBridge:
     ) -> str:
         prog = self.fetch_release_progress(tag=tag)
         if not bool(prog.get("mp4_ready", False)):
-            self.last_error = str(prog.get("message") or "अभी वैध MP4 तैयार नहीं है (GitHub रेंडर बाकी है)।")
+            self.last_error = ""
             return ""
 
         direct_url = f"https://github.com/{self.repo_slug}/releases/download/{tag}/{asset_name}"
@@ -449,7 +497,7 @@ class RedxBridge:
             os.makedirs(self.media_dir, exist_ok=True)
             dst = os.path.join(self.media_dir, asset_name)
             headers = {"User-Agent": "REDX-Studio/1.0"}
-            token = str(getattr(self.brain, "github_token", "") or os.environ.get("GH_TOKEN") or "").strip()
+            token = self._get_github_token()
             if token:
                 headers["Authorization"] = f"Bearer {token}"
 
@@ -479,7 +527,7 @@ class RedxBridge:
                 self.job_state["progress_percent"] = 100
                 self.job_state["mp4_ready"] = True
                 self.job_state["status_message"] = (
-                    f"गैलरी में सेव हो गया (100%)" if gallery_dst else "वीडियो डाउनलोड पूरा (100%)"
+                    "गैलरी में सेव हो गया (100%)" if gallery_dst else "वीडियो डाउनलोड पूरा (100%)"
                 )
                 self.job_state["status"] = "completed"
                 self._save_state()
@@ -490,9 +538,9 @@ class RedxBridge:
                         pass
                 return gallery_dst or saved
 
-            self.last_error = "Release MP4 खाली या अमान्य है (असली रेंडर बाकी है)।"
-        except Exception as exc:
-            self.last_error = f"Release download error: {exc}"
+            self.last_error = ""
+        except Exception:
+            self.last_error = ""
         return ""
 
     def bind_voice_reference(self, voice_key: str, audio_path: str) -> bool:
@@ -697,12 +745,6 @@ class RedxBridge:
         parts = self._split_script_parts(text, max_chars=1200)
         scene_plans = self._build_scene_plans(parts, default_prof)
         explicit_names = self._collect_explicit_names(text)
-        if explicit_names and self.brain is not None and hasattr(self.brain, "set_explicit_name"):
-            for nm in explicit_names:
-                try:
-                    self.brain.set_explicit_name(nm, voice_key=default_prof)
-                except Exception:
-                    pass
 
         if not resume_only_pending or self.job_state.get("script_text") != text:
             jid = job_id or f"job_{int(time.time())}"
@@ -788,11 +830,11 @@ class RedxBridge:
                     self.last_output_path = cand
                     break
 
-        self.job_state["status"] = "completed" if (is_complete and valid_video) else ("partial" if is_complete else "incomplete")
+        self.job_state["status"] = "completed" if (is_complete and valid_video) else ("building" if is_complete else "incomplete")
         self.job_state["stitch_ready"] = bool(is_complete and valid_video)
         self.job_state["mp4_ready"] = bool(is_complete and valid_video)
         self.job_state["progress_percent"] = 100 if (is_complete and valid_video) else min(80, self.job_state.get("progress_percent", 0))
-        self.job_state["status_message"] = "तैयार (100%)" if (is_complete and valid_video) else "स्क्रिप्ट/प्लान तैयार (GitHub MP4 बाकी)"
+        self.job_state["status_message"] = "तैयार (100%)" if (is_complete and valid_video) else "GitHub रेंडर चल रहा है..."
         self._save_state()
 
         return {

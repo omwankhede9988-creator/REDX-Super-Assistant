@@ -430,8 +430,6 @@ _install_global_excepthook()
 
 
 class RedxVoiceRouter:
-    """REDX वॉइस लॉक और अन्य कैरेक्टर्स के लिए नेचुरल वॉइस राउटर।"""
-
     LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स"}
 
     DEFAULT_CONFIG = {
@@ -1054,7 +1052,7 @@ def _save_file_to_android_gallery(src_path, media_kind="video"):
 
 
 class AndroidNotificationHelper:
-    CHANNEL_ID = "redx_strong_work_channel_v11"
+    CHANNEL_ID = "redx_strong_work_channel_v12"
     ONGOING_ID = 8080
     NOTIF_ID = 8081
 
@@ -1078,7 +1076,7 @@ class AndroidNotificationHelper:
                     "REDX एनिमेशन व प्रोग्रेस",
                     NotificationManager.IMPORTANCE_HIGH,
                 )
-                channel.setDescription("1% से 99% तक ऊपर टिकी प्रोग्रेस और 100% पर धड़ाम अलर्ट")
+                channel.setDescription("1% से 99% तक ऊपर टिकी प्रोग्रेस और 100% पर अलर्ट")
                 channel.enableVibration(True)
                 nm.createNotificationChannel(channel)
             self._channel_ready = True
@@ -1267,8 +1265,6 @@ class FloatingDots(FloatLayout):
 
 
 class AnimationPreviewCard(BoxLayout):
-    """100% तैयार और वैध MP4 होने के बाद ही दिखने वाला डार्क कार्ड — सीधा गैलरी में डाउनलोड।"""
-
     def __init__(self, video_path="", on_download=None, **kwargs):
         super().__init__(
             orientation="vertical",
@@ -1660,18 +1656,6 @@ class RedxSequentialBrain:
                 output_path=out_rel,
                 script_tone=script_tone,
             )
-            plan_save = os.path.join(_app_dir(), "redx_render_plan.json")
-            try:
-                with open(plan_save, "w", encoding="utf-8") as f:
-                    json.dump({
-                        "output_path": plan.output_path,
-                        "script_tone": script_tone,
-                        "warnings": plan.warnings,
-                        "scenes": plan.scenes,
-                    }, f, ensure_ascii=False, indent=2)
-            except Exception:
-                pass
-
             if shutil.which("ffmpeg"):
                 ok, res_path = self.editor.render_video(plan, temp_dir=os.path.join(_app_dir(), ".build_tmp"))
                 if ok and _valid_mp4(res_path):
@@ -2053,21 +2037,6 @@ class RedxScreen(FloatLayout):
         except Exception:
             pass
 
-    def clear_alive_marker_and_sessions(self):
-        try:
-            if os.path.exists(self._alive_marker):
-                os.remove(self._alive_marker)
-        except Exception:
-            pass
-        try:
-            if os.path.exists(self._sessions_file):
-                os.remove(self._sessions_file)
-        except Exception:
-            pass
-        _clear_active_job_state()
-        if self.seq_brain:
-            self.seq_brain.reset_state()
-
     def _set_top_loading(self, active: bool, text: str = "", percent: int = 0):
         try:
             pct = max(0, min(100, int(percent)))
@@ -2090,7 +2059,7 @@ class RedxScreen(FloatLayout):
         if not job or job.get("status") != "running":
             return
         started_at = int(job.get("started_at") or 0)
-        if started_at and (time.time() - started_at) > 1800:
+        if started_at and (time.time() - started_at) > 7200:
             _clear_active_job_state()
             return
         total_p = max(1, int(job.get("total_parts") or 1))
@@ -2343,8 +2312,7 @@ class RedxScreen(FloatLayout):
                 asset_name=GITHUB_VIDEO_ASSET,
                 on_progress=_on_dl,
             ) or ""
-            err = _clean_bridge_error(self.bridge)
-            msg = f"Release वीडियो 100% तैयार है: {path}" if _valid_mp4(path) else (err or "Release में अभी नया redx_final.mp4 अपलोड नहीं हुआ है।")
+            msg = f"Release वीडियो 100% तैयार है: {path}" if _valid_mp4(path) else "Release में अभी नया redx_final.mp4 अपलोड नहीं हुआ है।"
             Clock.schedule_once(lambda dt, m=msg, vp=path, g=gen: self._finish_job(m, g, forced_video=vp), 0)
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -2791,7 +2759,8 @@ class RedxScreen(FloatLayout):
         runs_url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=3"
         prog_url = f"https://github.com/{repo}/releases/download/{GITHUB_RELEASE_TAG}/progress.json"
 
-        for poll_idx in range(18):
+        max_polls = 720  # 2 घंटे तक (10s interval)
+        for _ in range(max_polls):
             if gen != self._job_gen:
                 return
             try:
@@ -2845,7 +2814,7 @@ class RedxScreen(FloatLayout):
                     return
                 time.sleep(10.0)
             except Exception:
-                return
+                time.sleep(10.0)
 
     def _run_sequential_job(self, raw_text: str, resume_mode: bool = False):
         try:

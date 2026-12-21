@@ -227,33 +227,57 @@ class RedxBridge:
                 self.voice_refs.update(b_refs)
 
     def _get_github_token(self) -> str:
-        for cand in (
+        candidates = [
             getattr(self.brain, "github_token", ""),
             os.environ.get("REDX_GITHUB_TOKEN", ""),
             os.environ.get("GH_TOKEN", ""),
             os.environ.get("GITHUB_TOKEN", ""),
-        ):
+        ]
+        try:
+            base_dir = os.path.dirname(os.path.abspath(self.memory_path)) if self.memory_path else "."
+            for p in (
+                os.path.join(base_dir, "redx_runtime_secrets.json"),
+                "redx_runtime_secrets.json",
+            ):
+                if os.path.isfile(p):
+                    with open(p, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, dict) and data.get("github_token"):
+                        candidates.append(str(data["github_token"]))
+                    break
+        except Exception:
+            pass
+
+        for cand in candidates:
             val = str(cand or "").strip()
             if val:
                 return val
         return ""
 
-    def dispatch_github_animation(self, script_text: str, voice_mode: str = "main_lead", workflow_file: str = "build.yml") -> str:
+    def dispatch_github_animation(
+        self,
+        script_text: str = "",
+        voice_mode: str = "main_lead",
+        workflow_file: str = "build.yml",
+        part_minutes: int = 1,
+    ) -> Dict[str, Any]:
         clean = _clean_script_text(script_text)
         if not clean:
-            return ""
+            self.last_error = "स्क्रिप्ट खाली है"
+            return {"ok": False, "error": self.last_error}
+
         token = self._get_github_token()
         if not token:
-            self.last_error = ""
-            return "लोकल क्यू तैयार (GitHub टोकन सेट नहीं है)"
+            self.last_error = "GitHub Token सेट नहीं है (Menu से डालें)"
+            return {"ok": False, "error": self.last_error}
 
         url = f"https://api.github.com/repos/{self.repo_slug}/actions/workflows/{workflow_file}/dispatches"
         payload = {
             "ref": "main",
             "inputs": {
-                "part_minutes": "5",
+                "part_minutes": str(int(part_minutes or 1)),
                 "clean_cache": "false",
-                "script_text": clean[:4000],
+                "script_text": clean[:3900],
             },
         }
         headers = {
@@ -270,16 +294,17 @@ class RedxBridge:
                 method="POST",
             )
             with _urlopen_with_ssl_fallback(req, timeout=25) as resp:
-                code = getattr(resp, "status", 204)
+                code = int(getattr(resp, "status", 204) or 204)
             self.last_error = ""
             self.job_state["stage"] = "dispatched"
             self.job_state["status"] = "building"
             self.job_state["status_message"] = "GitHub रेंडर शुरू हो गया है..."
             self._save_state()
-            return f"workflow_dispatch OK ({code})"
+            return {"ok": True, "code": code, "message": f"workflow_dispatch OK ({code})"}
         except Exception as exc:
-            self.last_error = f"GitHub dispatch error: {exc}"
-            return ""
+            err = f"GitHub dispatch error: {exc}"
+            self.last_error = err
+            return {"ok": False, "error": err}
 
     def _load_voices_config(self) -> Dict[str, Any]:
         default_cfg = {

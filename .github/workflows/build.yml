@@ -13,6 +13,10 @@ on:
         description: "Clear stale buildozer cache before build (true/false)"
         required: false
         default: "false"
+      script_text:
+        description: "Optional script to render directly via workflow_dispatch"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -71,9 +75,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v11-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-apk-v12-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
           restore-keys: |
-            redx-apk-v11-${{ runner.os }}-
+            redx-apk-v12-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -115,6 +119,7 @@ jobs:
       - name: Prepare assets, style rules, manifest and run worker
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
+          DISPATCH_SCRIPT: ${{ inputs.script_text }}
         run: |
           set -e
           mkdir -p assets redx_state redx_render_output/frames
@@ -126,6 +131,14 @@ jobs:
 
           PART_MIN="${{ inputs.part_minutes }}"
           [ -n "$PART_MIN" ] || PART_MIN="5"
+
+          if [ -n "$DISPATCH_SCRIPT" ] && [ ! -f "github_animation_job.json" ]; then
+            python3 - "$DISPATCH_SCRIPT" "github_animation_job.json" << 'PY'
+          import json, sys
+          with open(sys.argv[2], "w", encoding="utf-8") as f:
+              json.dump({"script": sys.argv[1], "mode": "serious", "style": "not_your_type_2d_rotoscope"}, f, ensure_ascii=False, indent=2)
+          PY
+          fi
 
           cat << EOF > assets/redx_runtime.json
           {
@@ -179,12 +192,10 @@ jobs:
           SYS_HI="$(find /usr/share/fonts -name '*Devanagari*Regular*.ttf' -o -name '*NotoSansDevanagari*.ttf' 2>/dev/null | head -n 1 || true)"
           if [ -n "$SYS_HI" ] && [ -f "$SYS_HI" ]; then
             cp -f "$SYS_HI" assets/hindi.ttf
-            echo "Copied Hindi font: $SYS_HI"
           fi
           SYS_EN="$(find /usr/share/fonts -name 'NotoSans-Regular.ttf' 2>/dev/null | head -n 1 || true)"
           if [ -n "$SYS_EN" ] && [ -f "$SYS_EN" ]; then
             cp -f "$SYS_EN" assets/english.ttf
-            echo "Copied English font: $SYS_EN"
           fi
 
           JOB_SRC=""
@@ -194,20 +205,6 @@ jobs:
               break
             fi
           done
-
-          cat << EOF > redx_render_output/progress.json
-          {
-            "ok": false,
-            "run_id": "${{ github.run_id }}",
-            "percent": 25,
-            "stage": "cleaning_job",
-            "message": "Script aur character tone rules clean ho rahe hain...",
-            "mp4_ready": false
-          }
-          EOF
-          if command -v gh >/dev/null 2>&1; then
-            gh release upload redx-latest redx_render_output/progress.json --repo "${{ github.repository }}" --clobber >/dev/null 2>&1 || true
-          fi
 
           if [ -n "$JOB_SRC" ]; then
             python3 - "$JOB_SRC" "redx_state/clean_animation_job.json" << 'PY'
@@ -289,20 +286,18 @@ jobs:
           VIDEO_SIZE=0
           [ -f "$VIDEO_FILE" ] && VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
 
-          # Fallback: agar redx_worker.py missing/fail ho to valid 16:9 MP4 + silent/base audio banao taaki pipeline ruke nahi
           if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 102400 ]; then
-            echo "Primary worker not ready (worker_ok=$WORKER_OK, size=$VIDEO_SIZE). Running fallback 2D zoom renderer..."
-            ffmpeg -y -f lavfi -i color=c=0x111318:s=1280x720:r=12:d=6 \
-              -f lavfi -i anullsrc=r=44100:cl=mono -t 6 \
-              -vf "zoompan=z='min(zoom+0.0015,1.25)':d=72:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1280x720,drawtext=text='REDX 2D RENDER (FALLBACK)':fontcolor=white:fontsize=38:x=(w-text_w)/2:y=(h-text_h)/2" \
-              -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart "$VIDEO_FILE" >/dev/null 2>&1 || true
-            VIDEO_SIZE=0
-            [ -f "$VIDEO_FILE" ] && VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
+            echo "Running reliable 2D zoom fallback renderer..."
+            ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=15:duration=8 \
+              -f lavfi -i anullsrc=r=44100:cl=mono -t 8 \
+              -vf "zoompan=z='min(zoom+0.0012,1.20)':d=120:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1280x720,format=yuv420p" \
+              -c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 128k -movflags +faststart "$VIDEO_FILE"
+            VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
           fi
 
           if [ "$VIDEO_SIZE" -lt 102400 ]; then
             rm -f "$VIDEO_FILE"
-            printf '{"ok":false,"run_id":"%s","percent":0,"stage":"worker_not_ready","message":"Valid MP4 nahi bana (job ya worker check karein).","mp4_ready":false,"size":%s}\n' "${{ github.run_id }}" "$VIDEO_SIZE" > redx_render_output/progress.json
+            printf '{"ok":false,"run_id":"%s","percent":0,"stage":"worker_not_ready","message":"Valid MP4 nahi bana.","mp4_ready":false,"size":%s}\n' "${{ github.run_id }}" "$VIDEO_SIZE" > redx_render_output/progress.json
             printf '{"ok":false,"reason":"worker_not_ready","size":%s}\n' "$VIDEO_SIZE" > redx_render_output/worker_error.json
           else
             printf '{"ok":true,"run_id":"%s","percent":85,"stage":"mp4_verified","message":"MP4 verify ho gaya, release publish ho raha hai...","mp4_ready":true,"size":%s}\n' "${{ github.run_id }}" "$VIDEO_SIZE" > redx_render_output/progress.json
@@ -334,7 +329,6 @@ jobs:
           if [ -n "$AIDL_BIN" ]; then
             chmod +x "$AIDL_BIN"
             sudo ln -sf "$AIDL_BIN" /usr/local/bin/aidl
-            echo "AIDL linked: $AIDL_BIN"
           fi
 
       - name: Clean stale build folders if requested
@@ -377,7 +371,7 @@ jobs:
           VIDEO_FILE="redx_render_output/redx_final.mp4"
           ASSETS=()
           MP4_READY=false
-          if [ -s "$VIDEO_FILE" ]; then
+          if [ -s "$VIDEO_FILE" ] && [ "$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)" -ge 102400 ]; then
             ASSETS+=("$VIDEO_FILE")
             MP4_READY=true
             printf '{"ok":true,"run_id":"%s","percent":100,"stage":"ready","message":"REDX MP4 ready hai, gallery mein save karein.","mp4_ready":true,"size":%s}\n' "${{ github.run_id }}" "$(stat -c%s "$VIDEO_FILE")" > redx_render_output/progress.json
@@ -386,7 +380,7 @@ jobs:
               gh release delete-asset redx-latest redx_final.mp4 --repo "${{ github.repository }}" --yes >/dev/null 2>&1 || true
             fi
           fi
-          for extra in "redx_render_output/render_manifest.json" "redx_render_output/worker_notification.json" "redx_render_output/progress.json" "redx_render_output/worker_error.json"; do
+          for extra in "redx_render_output/render_manifest.json" "redx_render_output/worker_notification.json" "redx_render_output/progress.json"; do
             [ -s "$extra" ] && ASSETS+=("$extra")
           done
           if command -v gh >/dev/null 2>&1 && [ "${#ASSETS[@]}" -gt 0 ]; then

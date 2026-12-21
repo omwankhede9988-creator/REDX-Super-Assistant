@@ -1,4 +1,5 @@
 import base64
+import copy
 import hashlib
 import json
 import os
@@ -248,7 +249,6 @@ def _detect_location_outfit_sfx(text: str) -> tuple:
     raw = str(text or "")
     low = raw.lower()
 
-    # स्क्रिप्ट में साफ़ बैकग्राउंड/BG निर्देश दिया हो तो उसे सम्मान दें
     explicit_bg = re.search(r"(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*([^\n,|]+)", raw, flags=re.IGNORECASE)
     if explicit_bg:
         tag = re.sub(r"[^a-zA-Z0-9_\u0900-\u097F]+", "_", explicit_bg.group(1).strip().lower()).strip("_")[:28]
@@ -288,7 +288,6 @@ def _detect_line_voice_profile(line_text: str, fallback_voice: str = "main_lead"
     elif any(m in low for m in ("सीरियस", "गंभीर", "serious", "चेतावनी")):
         mood = "serious"
 
-    # REDX खुद बोले तो आवाज़ हमेशा यूज़र क्लोन (main_lead) पर लॉक रहे
     if _is_redx_speaker(speaker_name):
         return "main_lead", mood
 
@@ -346,12 +345,14 @@ class A1RedixBrain:
         github_workflow: str = "",
         github_token: str = "",
         github_ref: str = "main",
+        workflow_inputs: dict | None = None,
     ):
         self.project_name = "A1 Redix"
         self.memory_path = memory_path or "a1_redix_memory.json"
         self.audio_dir = str(audio_dir or "a1_redix_audio")
         self.tts_api_key = str(tts_api_key or os.environ.get("REDX_TTS_API_KEY") or "").strip()
-        self.main_voice_key = "main_lead"
+        self.voice_profiles = copy.deepcopy(VOICE_PROFILES)
+        self.main_voice_key = main_voice_key if main_voice_key in self.voice_profiles else "main_lead"
         self.api_key = str(api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
         self.model = str(model or os.environ.get("REDX_GEMINI_MODEL") or "gemini-2.5-flash").strip()
         self.endpoint = str(endpoint or os.environ.get("REDX_LLM_ENDPOINT") or "").strip()
@@ -360,6 +361,7 @@ class A1RedixBrain:
         self.github_workflow = str(github_workflow or os.environ.get("REDX_GITHUB_WORKFLOW") or DEFAULT_GITHUB_WORKFLOW).strip()
         self.github_token = str(github_token or os.environ.get("REDX_GITHUB_TOKEN") or "").strip()
         self.github_ref = str(github_ref or os.environ.get("REDX_GITHUB_REF") or "main").strip()
+        self.workflow_inputs = dict(workflow_inputs) if isinstance(workflow_inputs, dict) else {}
 
         self.locked_photo = ""
         self.active_script = ""
@@ -370,6 +372,7 @@ class A1RedixBrain:
 
         self.characters: list[LockedCharacter] = []
         self.voice_refs: dict[str, str] = {}
+        self.voice_samples: dict[str, str] = {}
         self.history = []
         self._load_voices_json_defaults()
         self._load_memory()
@@ -396,6 +399,18 @@ class A1RedixBrain:
                 pass
         return ""
 
+    def _resolve_sample_path(self, raw_path: str, roots: list[str]) -> str:
+        p = str(raw_path or "").strip()
+        if not p:
+            return ""
+        if os.path.isabs(p) and os.path.isfile(p):
+            return p
+        for root in roots:
+            cand = os.path.join(root, p)
+            if os.path.isfile(cand):
+                return cand
+        return ""
+
     def _load_voices_json_defaults(self):
         roots = [
             os.getcwd(),
@@ -404,20 +419,35 @@ class A1RedixBrain:
         ]
         for root in roots:
             p = os.path.join(root, "assets", "voices", "voices.json")
-            if os.path.isfile(p):
-                try:
-                    with open(p, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                    samples = ((data or {}).get("lead_character") or {}).get("samples") or {}
-                    calm = str(samples.get("calm") or "").strip()
-                    if calm:
-                        full_calm = calm if os.path.isabs(calm) else os.path.join(root, calm)
-                        if os.path.isfile(full_calm):
-                            self.voice_refs.setdefault("main_lead", full_calm)
-                            VOICE_PROFILES["main_lead"]["voice_ref"] = full_calm
+            if not os.path.isfile(p):
+                continue
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if not isinstance(data, dict):
                     return
-                except Exception:
-                    pass
+                samples = {}
+                for container_key in ("lead_character", "lead", "redx"):
+                    cont = data.get(container_key)
+                    if isinstance(cont, dict) and isinstance(cont.get("samples"), dict):
+                        samples.update(cont["samples"])
+                if isinstance(data.get("samples"), dict):
+                    samples.update(data["samples"])
+
+                resolved_samples = {}
+                for k, v in samples.items():
+                    fp = self._resolve_sample_path(v, roots)
+                    if fp:
+                        resolved_samples[str(k)] = fp
+                self.voice_samples.update(resolved_samples)
+
+                calm = resolved_samples.get("calm") or resolved_samples.get("base_calm") or ""
+                if calm:
+                    self.voice_refs.setdefault("main_lead", calm)
+                    self.voice_profiles["main_lead"]["voice_ref"] = calm
+                return
+            except Exception:
+                return
 
     def _load_memory(self):
         try:
@@ -431,6 +461,9 @@ class A1RedixBrain:
                     self.last_output_path = str(data.get("last_output_path") or "")
                     self.awaiting_confirm = bool(data.get("awaiting_confirm", False))
                     self.voice_refs.update(dict(data.get("voice_refs") or {}))
+                    for vk, ref in self.voice_refs.items():
+                        if vk in self.voice_profiles and ref:
+                            self.voice_profiles[vk]["voice_ref"] = ref
                     self.history = list(data.get("history") or [])
                     raw_chars = list(data.get("characters") or [])
                     self.characters = [
@@ -474,9 +507,9 @@ class A1RedixBrain:
     def bind_voice_reference(self, voice_key: str, audio_path: str):
         vk = str(voice_key or "").strip()
         ap = str(audio_path or "").strip()
-        if vk in VOICE_PROFILES and ap:
+        if vk in self.voice_profiles and ap:
             self.voice_refs[vk] = ap
-            VOICE_PROFILES[vk]["voice_ref"] = ap
+            self.voice_profiles[vk]["voice_ref"] = ap
             self._save_memory()
 
     def set_explicit_name(self, name: str, voice_key: str = "main_lead", gender_role: str = "auto"):
@@ -484,7 +517,7 @@ class A1RedixBrain:
         if not clean_name:
             return
         is_lead = _is_redx_speaker(clean_name)
-        vk = "main_lead" if is_lead else (voice_key if voice_key in VOICE_PROFILES else "narrator_calm")
+        vk = "main_lead" if is_lead else (voice_key if voice_key in self.voice_profiles else "narrator_calm")
         for ch in self.characters:
             if ch.name == clean_name:
                 ch.voice_key = vk
@@ -515,26 +548,36 @@ class A1RedixBrain:
                 ch.photo_ref = p
             self._save_memory()
 
-    def set_voice_profile(self, voice_key: str, char_index: int = 0):
-        if voice_key not in VOICE_PROFILES:
+    def set_voice_profile(self, voice_key: str, char_index: int = 0, allow_lead_override: bool = False):
+        if voice_key not in self.voice_profiles:
             return
         if int(char_index) == 0:
-            self.main_voice_key = "main_lead"
+            self.main_voice_key = voice_key if allow_lead_override else "main_lead"
         if self.characters:
             idx = max(0, min(len(self.characters) - 1, int(char_index)))
             ch = self.characters[idx]
-            ch.voice_key = "main_lead" if _is_redx_speaker(ch.name) else voice_key
+            if _is_redx_speaker(ch.name) and not allow_lead_override:
+                ch.voice_key = "main_lead"
+            else:
+                ch.voice_key = voice_key
         self._save_memory()
 
     def _compute_emotion_voice_spec(self, voice_key: str, mood: str) -> dict:
-        base = VOICE_PROFILES.get(voice_key, VOICE_PROFILES["main_lead"])
+        base = self.voice_profiles.get(voice_key, self.voice_profiles["main_lead"])
         mod = EMOTION_MODIFIERS.get(mood, EMOTION_MODIFIERS["neutral"])
+        sample_ref = self.voice_refs.get(voice_key) or base.get("voice_ref", "")
+        if voice_key == "main_lead" and self.voice_samples:
+            if mood in ("funny", "roast") and self.voice_samples.get("lead_fast_funny"):
+                sample_ref = self.voice_samples["lead_fast_funny"]
+            elif mood in ("serious", "shout") and self.voice_samples.get("serious_rough"):
+                sample_ref = self.voice_samples["serious_rough"]
         return {
             "voice_key": voice_key,
             "voice_engine": base.get("voice_engine", "natural_non_robotic_ai"),
             "voice_locked": bool(base.get("voice_locked", False)),
             "avoid_robotic_tts": bool(base.get("avoid_robotic_tts", True)),
-            "voice_ref": self.voice_refs.get(voice_key) or base.get("voice_ref", ""),
+            "voice_ref": sample_ref,
+            "voice_samples": self.voice_samples if voice_key == "main_lead" else {},
             "mood": mood,
             "identity_lock": True,
             "pitch": round(base["pitch"] * mod["pitch_mul"], 3),
@@ -545,10 +588,10 @@ class A1RedixBrain:
 
     def process_part(self, part_num: int, total_parts: int, chunk: str, profile_key: str = "") -> str:
         explicit_name = _extract_explicit_speaker_name(chunk)
-        vk = profile_key if profile_key in VOICE_PROFILES else self.main_voice_key
+        vk = profile_key if profile_key in self.voice_profiles else self.main_voice_key
         detected_vk, mood = _detect_line_voice_profile(chunk, fallback_voice=vk, speaker_name=explicit_name)
         spec = self._compute_emotion_voice_spec(detected_vk, mood)
-        prof = VOICE_PROFILES.get(detected_vk, VOICE_PROFILES["main_lead"])
+        prof = self.voice_profiles.get(detected_vk, self.voice_profiles["main_lead"])
         loc, outfit, sfx = _detect_location_outfit_sfx(chunk)
         if explicit_name:
             self.set_explicit_name(explicit_name, voice_key=detected_vk)
@@ -694,8 +737,8 @@ class A1RedixBrain:
     def dispatch_github_animation(self, script_text: str, voice_key: str) -> str:
         safe_script, script_hash = heal_script_text(script_text)
         safe_script = safe_script[:MAX_SCRIPT_INPUT_CHARS]
-        vk = voice_key if voice_key in VOICE_PROFILES else self.main_voice_key
-        prof = VOICE_PROFILES.get(vk, VOICE_PROFILES["main_lead"])
+        vk = voice_key if voice_key in self.voice_profiles else self.main_voice_key
+        prof = self.voice_profiles.get(vk, self.voice_profiles["main_lead"])
         parts_plan = self.build_sequential_chunks(safe_script)
 
         job_payload = {
@@ -704,6 +747,7 @@ class A1RedixBrain:
             "voice_key": vk,
             "voice_spec": prof,
             "voice_refs": self.voice_refs,
+            "voice_samples": self.voice_samples,
             "locked_photo": self.locked_photo,
             "characters": [c.to_dict() for c in self.characters if c.name],
             "names": [c.name for c in self.characters if c.name],
@@ -736,16 +780,10 @@ class A1RedixBrain:
                     f"https://api.github.com/repos/{self.github_repo}"
                     f"/actions/workflows/{self.github_workflow}/dispatches"
                 )
-                body = json.dumps(
-                    {
-                        "ref": self.github_ref,
-                        "inputs": {
-                            "part_minutes": "5",
-                            "clean_cache": "false",
-                        },
-                    },
-                    ensure_ascii=False,
-                ).encode("utf-8")
+                payload = {"ref": self.github_ref}
+                if self.workflow_inputs:
+                    payload["inputs"] = self.workflow_inputs
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 req = urllib.request.Request(
                     url,
                     data=body,
@@ -806,7 +844,7 @@ class A1RedixBrain:
                 self.set_explicit_name(explicit_name)
             v_key, l_mood = _detect_line_voice_profile(ln, fallback_voice=self.main_voice_key, speaker_name=explicit_name)
             spec = self._compute_emotion_voice_spec(v_key, l_mood)
-            prof = VOICE_PROFILES.get(v_key, VOICE_PROFILES["main_lead"])
+            prof = self.voice_profiles.get(v_key, self.voice_profiles["main_lead"])
             loc, outfit, sfx = _detect_location_outfit_sfx(ln)
             name_tag = f" | नाम: {explicit_name}" if explicit_name else ""
             scene_lines.append(
@@ -840,7 +878,7 @@ class A1RedixBrain:
 
         direction_block = self._build_smooth_animation_direction(safe_script, mood)
         spec = self._compute_emotion_voice_spec(main_voice, mood)
-        prof = VOICE_PROFILES.get(main_voice, VOICE_PROFILES["main_lead"])
+        prof = self.voice_profiles.get(main_voice, self.voice_profiles["main_lead"])
         status = f"प्रोफ़ाइल: {prof['label']} (pitch={spec['pitch']}, rate={spec['rate']}, hash={script_hash}) | {gh_msg}"
         parts = [p for p in (llm_text, direction_block, status) if p]
         self._save_memory()
@@ -933,7 +971,7 @@ class A1RedixBrain:
             return f"'{raw[:160]}' की गहराई समझ आ रही है। इसे हल्के ठहराव और सच्चे भाव के साथ संभालना सही रहेगा—आगे क्या करना है?"
         if mood in ("funny", "roast", "shout"):
             return f"'{raw[:160]}' सुनकर पूरा कॉमिक अंदाज़ बन रहा है! टाइमिंग और पंच सही बैठा दें तो मज़ा आ जाएगा—आगे क्या जोड़ना है?"
-        return f"'{raw[:160]}' नोट हो गया है ({VOICE_PROFILES.get(v_key, {}).get('label', 'लीड वॉइस')})। बताओ, इसमें अगला कदम क्या रखना है?"
+        return f"'{raw[:160]}' नोट हो गया है ({self.voice_profiles.get(v_key, {}).get('label', 'लीड वॉइस')})। बताओ, इसमें अगला कदम क्या रखना है?"
 
     def reply(self, text: str) -> str:
         raw = str(text or "").strip()[:MAX_SCRIPT_INPUT_CHARS]

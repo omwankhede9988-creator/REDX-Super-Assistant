@@ -59,6 +59,11 @@ except Exception:
     SceneLine = None
 
 try:
+    from redx_story_renderer import render_story_video as external_render_story_video
+except Exception:
+    external_render_story_video = None
+
+try:
     from jnius import autoclass, PythonJavaClass, java_method
     from android import activity as android_activity
     HAS_ANDROID = True
@@ -78,7 +83,7 @@ MAX_RENDER_CHARS = 36000
 MAX_INPUT_CHARS = 64000
 CHUNK_CHAR_LIMIT = 1400
 MAX_SINGLE_LINE_DP = 1600
-MIN_VALID_MP4_BYTES = 102400
+MIN_VALID_MP4_BYTES = 50000
 
 GITHUB_REPO_SLUG = "omwankhede9988-creator/REDX-Super-Assistant"
 GITHUB_RELEASE_TAG = "redx-latest"
@@ -1225,7 +1230,7 @@ class AndroidNotificationHelper:
 
 class FloatingDots(FloatLayout):
     def __init__(self, **kwargs):
-        super().__init__(size_hint=(None, None), size=(dp(84), dp(32)), **kwargs)
+        super().__init__(size_hint=(None, None), size=(dp(76), dp(32)), **kwargs)
         self._phase = 0.0
         self._dot_items = []
         with self.canvas:
@@ -1242,8 +1247,8 @@ class FloatingDots(FloatLayout):
     def _tick(self, dt):
         try:
             self._phase += 0.24
-            base_x = self.x + dp(14)
-            spacing = dp(20)
+            base_x = self.x + dp(10)
+            spacing = dp(19)
             base_y = self.y + dp(10)
             for idx, (col, ell) in enumerate(self._dot_items):
                 norm = max(0.0, math.sin(self._phase - idx * 0.95))
@@ -1270,7 +1275,7 @@ class AnimationPreviewCard(BoxLayout):
             orientation="vertical",
             size_hint_x=1,
             size_hint_y=None,
-            height=dp(220),
+            height=dp(236),
             padding=[dp(10), dp(10)],
             spacing=dp(8),
             **kwargs,
@@ -1278,6 +1283,8 @@ class AnimationPreviewCard(BoxLayout):
         self.video_path = video_path
         self._on_download = on_download
         self._frames = self._discover_frames()
+        self._frame_idx = 0
+        self._playing = True
 
         with self.canvas.before:
             Color(0.02, 0.025, 0.04, 1.0)
@@ -1321,6 +1328,18 @@ class AnimationPreviewCard(BoxLayout):
 
         self.add_widget(self.stage)
 
+        btn_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
+        if has_frames:
+            self.play_btn = PillButton(
+                text="Pause", width=76, height=38,
+                bg=(0.14, 0.16, 0.24, 1), border=(0.45, 0.65, 0.98, 0.7), font_size=12, radius=18,
+            )
+            self.play_btn.bind(on_release=self._toggle_play)
+            btn_row.add_widget(self.play_btn)
+            self._anim_ev = Clock.schedule_interval(self._next_frame, 0.22)
+        else:
+            self._anim_ev = None
+
         self.dl_btn = PillButton(
             text="गैलरी में डाउनलोड",
             height=38,
@@ -1330,7 +1349,25 @@ class AnimationPreviewCard(BoxLayout):
             radius=18,
         )
         self.dl_btn.bind(on_release=self._do_save)
-        self.add_widget(self.dl_btn)
+        btn_row.add_widget(self.dl_btn)
+        self.add_widget(btn_row)
+
+    def _toggle_play(self, btn=None):
+        self._playing = not self._playing
+        if hasattr(self, "play_btn"):
+            self.play_btn.set_label("Pause" if self._playing else "Play")
+
+    def _next_frame(self, dt):
+        if not self._playing or not self._frames:
+            return
+        self._frame_idx = (self._frame_idx + 1) % len(self._frames)
+        self.img_view.source = self._frames[self._frame_idx]
+        self.img_view.reload()
+
+    def on_parent(self, widget, parent):
+        if parent is None and getattr(self, "_anim_ev", None):
+            _safe_call(self._anim_ev.cancel)
+            self._anim_ev = None
 
     def _discover_frames(self) -> List[str]:
         frames = []
@@ -1343,7 +1380,7 @@ class AnimationPreviewCard(BoxLayout):
                             p = os.path.join(d, fn)
                             if _valid_file(p) and p not in frames:
                                 frames.append(p)
-        return frames[:12]
+        return frames[:16]
 
     def _sync_card(self, *args):
         try:
@@ -1627,6 +1664,33 @@ class RedxSequentialBrain:
             _log_crash("DIRECTOR_EXPORT", e)
             return ""
 
+    def _run_story_renderer_if_available(self, raw_script: str, script_hash: str) -> str:
+        if not callable(external_render_story_video):
+            return ""
+        try:
+            out_mp4 = os.path.join(_app_dir(), "redx_render_output", f"redx_{script_hash}.mp4")
+            bgm = ""
+            for root in _candidate_roots():
+                for rel in ("assets/bgm/lofi_dark.mp3", "assets/bgm/ambient.mp3", "assets/bgm.mp3"):
+                    cand = os.path.join(root, rel)
+                    if _valid_file(cand):
+                        bgm = cand
+                        break
+                if bgm:
+                    break
+            res = external_render_story_video(raw_script, out_mp4, bgm_path=bgm)
+            if isinstance(res, dict) and res.get("mp4_ready") and _valid_mp4(res.get("output_path")):
+                frames_dir = os.path.join(_app_dir(), "redx_render_output", "frames")
+                os.makedirs(frames_dir, exist_ok=True)
+                for idx, fp in enumerate((res.get("frames") or [])[:16]):
+                    if _valid_file(fp):
+                        _safe_call(shutil.copy2, fp, os.path.join(frames_dir, f"frame_{idx:02d}.png"))
+                self.last_rendered_video = res["output_path"]
+                return res["output_path"]
+        except Exception as e:
+            _log_crash("STORY_RENDERER", e)
+        return ""
+
     def _run_animation_editor(self, parts: List[Dict], script_hash: str, script_tone: str) -> str:
         if self.editor is None or SceneLine is None or not parts:
             return ""
@@ -1716,6 +1780,8 @@ class RedxSequentialBrain:
 
         job_path = self._export_director_job(clean_p, voice_mode, wardrobe_mode, allow_comedy)
         rendered_video = self._run_animation_editor(parts, script_hash, script_tone)
+        if not rendered_video:
+            rendered_video = self._run_story_renderer_if_available(clean_p, script_hash)
 
         gh_msg = ""
         if ext_brain is not None and hasattr(ext_brain, "dispatch_github_animation"):
@@ -1913,18 +1979,18 @@ class OpenChatLine(BoxLayout):
         total = dp(28) + dp(8) * (len(self.children) - 1)
         for ch in self.children:
             total += min(dp(MAX_SINGLE_LINE_DP), max(dp(34), float(ch.height or 0)))
-        new_total = min(dp(MAX_SINGLE_LINE_DP + 260), max(dp(60), total))
+        new_total = min(dp(MAX_SINGLE_LINE_DP + 280), max(dp(60), total))
         if abs(float(self.height or 0) - new_total) > 1.5:
             self.height = new_total
 
 
 class ThinkingRow(BoxLayout):
     def __init__(self, work_label="REDX पार्ट्स चला रहा है... 1%", **kwargs):
-        super().__init__(orientation="vertical", size_hint_y=None, height=dp(66), padding=[dp(12), dp(6)], spacing=dp(6), **kwargs)
-        top_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(36), spacing=dp(8))
+        super().__init__(orientation="vertical", size_hint_y=None, height=dp(72), padding=[dp(12), dp(6), dp(74), dp(6)], spacing=dp(6), **kwargs)
+        top_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(38), spacing=dp(8))
         self.dots = FloatingDots()
         top_row.add_widget(self.dots)
-        self.lbl = make_label(text=work_label, font_size=13, bold=True, color=(1.0, 0.72, 0.76, 1), size_hint_y=None, height=dp(34))
+        self.lbl = make_label(text=work_label, font_size=13, bold=True, color=(1.0, 0.72, 0.76, 1), size_hint_x=1, size_hint_y=None, height=dp(36))
         top_row.add_widget(self.lbl)
         self.add_widget(top_row)
 
@@ -1938,7 +2004,7 @@ class ThinkingRow(BoxLayout):
 
     def _sync_bar(self, *args):
         try:
-            w = max(dp(40), self.width - dp(24))
+            w = max(dp(40), self.width - dp(86))
             self._bar_bg.pos = (self.x + dp(12), self.y + dp(4))
             self._bar_bg.size = (w, dp(8))
             pct = max(1, min(100, int(self._pct)))
@@ -2064,7 +2130,7 @@ class RedxScreen(FloatLayout):
             return
         total_p = max(1, int(job.get("total_parts") or 1))
         cur_p = min(total_p, max(1, int(job.get("current_part") or 1)))
-        pct = max(1, min(95, int(job.get("percent") or ((cur_p * 100) // total_p))))
+        pct = max(1, min(95, int(job.get("percent") or 1)))
         prompt = str(job.get("prompt") or "").strip()
         if not self._busy and prompt:
             self._busy = True
@@ -2442,11 +2508,11 @@ class RedxScreen(FloatLayout):
             if k > dp(35):
                 lift_pad = k + dp(16)
                 self.main_col.padding = [dp(8), dp(8), dp(8), lift_pad]
-                down_y = min(0.65, (lift_pad + dp(62)) / win_h)
+                down_y = min(0.65, (lift_pad + dp(78)) / win_h)
                 self.down_btn.pos_hint = {"right": 0.97, "y": down_y}
             else:
                 self.main_col.padding = [dp(8), dp(8), dp(8), dp(12)]
-                self.down_btn.pos_hint = {"right": 0.97, "y": 0.092}
+                self.down_btn.pos_hint = {"right": 0.97, "y": 0.145}
             if not self._user_scrolling:
                 self._schedule_feed_layout(scroll_to_end=True)
         except Exception:
@@ -2635,7 +2701,7 @@ class RedxScreen(FloatLayout):
         self.down_btn = PillButton(
             text="Down", width=54, height=28,
             bg=(0.12, 0.13, 0.18, 0.95), border=(0.90, 0.25, 0.34, 0.75),
-            font_size=11, radius=14, pos_hint={"right": 0.97, "y": 0.092},
+            font_size=11, radius=14, pos_hint={"right": 0.97, "y": 0.145},
         )
         self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
         self.add_widget(self.down_btn)
@@ -2759,7 +2825,7 @@ class RedxScreen(FloatLayout):
         runs_url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=3"
         prog_url = f"https://github.com/{repo}/releases/download/{GITHUB_RELEASE_TAG}/progress.json"
 
-        max_polls = 720  # 2 घंटे तक (10s interval)
+        max_polls = 720
         for _ in range(max_polls):
             if gen != self._job_gen:
                 return
@@ -2793,12 +2859,12 @@ class RedxScreen(FloatLayout):
 
                 if active_run_id and p_run_id and p_run_id != active_run_id:
                     p_ready = False
-                    p_pct = min(75, max(10, p_pct))
+                    p_pct = min(75, max(40, p_pct))
 
                 if p_ready and p_pct >= 100:
                     return
 
-                pct = max(1, min(95, p_pct if p_pct > 0 else 45))
+                pct = max(40, min(95, p_pct if p_pct > 0 else 45))
                 msg = p_msg or (f"GitHub रेंडर ({active_status or 'active'})... {pct}%" if active_run_id else f"रेंडर सिंक... {pct}%")
 
                 _save_active_job_state({
@@ -2855,24 +2921,30 @@ class RedxScreen(FloatLayout):
 
             def _worker():
                 try:
-                    for p_num in range(start_part, total_p + 1):
+                    # 1% -> 15% -> 35% स्टेप-वाइज़ प्रोग्रेस (80% जंप हटाया गया)
+                    steps = [
+                        (1, "स्क्रिप्ट और कैरेक्टर लॉक हो रहे हैं..."),
+                        (15, "2D सीन और वॉइस राउटिंग तैयार हो रही है..."),
+                        (35, "एनिमेशन और BGM इंजन शुरू हो रहा है..."),
+                    ]
+                    for pct, label in steps:
                         if gen != self._job_gen:
                             return
-                        pct = max(1, min(80, int((p_num / total_p) * 80)))
-                        p_msg = f"आपका एनिमेशन बन रहा है (Part {p_num}/{total_p})... {pct}%"
+                        if resume_mode and pct < start_pct:
+                            continue
                         _save_active_job_state({
                             "status": "running",
                             "started_at": int(time.time()),
-                            "current_part": p_num,
+                            "current_part": start_part,
                             "total_parts": total_p,
                             "percent": pct,
                             "prompt": raw_text[:4000],
                         })
                         Clock.schedule_once(
-                            lambda dt, m=p_msg, pr=pct, g=gen: self._update_thinking_ui(m, pr, g),
+                            lambda dt, m=label, pr=pct, g=gen: self._update_thinking_ui(m, pr, g),
                             0,
                         )
-                        time.sleep(0.14)
+                        time.sleep(0.30)
 
                     res = self.seq_brain.process_script(raw_text, ext_brain=self.brain)
                     reply_txt = res.get("reply") or "REDX तैयार है।"
@@ -2885,7 +2957,7 @@ class RedxScreen(FloatLayout):
                             val = float(dl_pct or 0)
                             if val <= 1.0 and "%" not in str(dl_msg or ""):
                                 val = val * 100.0
-                            mapped = max(81, min(99, 80 + int(val * 0.19)))
+                            mapped = max(45, min(99, 45 + int(val * 0.54)))
                             Clock.schedule_once(
                                 lambda dt, m=f"{dl_msg} ({mapped}%)", pr=mapped, g=gen: self._update_thinking_ui(m, pr, g),
                                 0,

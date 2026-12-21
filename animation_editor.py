@@ -5,7 +5,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 
 @dataclass
@@ -15,14 +15,17 @@ class SceneLine:
     mood: str = "calm"          # calm | fast_funny | laugh | serious_rough
     duration: Optional[float] = None
     character_voice_id: Optional[str] = None
+    background: Optional[str] = None
+    reaction: Optional[str] = None
 
 
 @dataclass
 class RenderPlan:
     output_path: str
-    width: int = 1080
-    height: int = 1920
-    fps: int = 30
+    width: int = 1280
+    height: int = 720
+    fps: int = 24
+    script_tone: str = "serious"  # serious | emotional | comedy
     scenes: List[Dict] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
 
@@ -32,7 +35,7 @@ class AnimationEditor:
     REDX-Super-Assistant के लिए स्मार्ट एनिमेशन + ऑडियो राउटिंग + ऑटो-हीलिंग एडिटर।
     - REDX के लिए assets/voices/voices.json के सैंपल्स (user_clone)
     - अन्य कैरेक्टर्स के लिए natural_non_robotic_ai प्रोफ़ाइल
-    - FFmpeg के ज़रिए डायनामिक कैमरा, मूड-आधारित ग्रेडिंग और ऑटो-सिंक
+    - Not Your Type 2D स्टाइल + कैमरा ज़ूम + कॉमेडी-टोन गार्ड
     """
 
     LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix"}
@@ -64,30 +67,30 @@ class AnimationEditor:
     MOOD_FX = {
         "calm": {
             "zoom_start": 1.00,
-            "zoom_end": 1.06,
+            "zoom_end": 1.07,
             "shake": 0.0,
-            "eq": "eq=contrast=1.04:brightness=0.01:saturation=1.08",
+            "eq": "eq=contrast=1.08:brightness=0.01:saturation=1.12",
             "vignette": "vignette=PI/6",
         },
         "fast_funny": {
-            "zoom_start": 1.03,
-            "zoom_end": 1.16,
+            "zoom_start": 1.04,
+            "zoom_end": 1.18,
             "shake": 3.5,
-            "eq": "eq=contrast=1.12:brightness=0.04:saturation=1.24",
+            "eq": "eq=contrast=1.15:brightness=0.04:saturation=1.28",
             "vignette": "vignette=PI/8",
         },
         "laugh": {
-            "zoom_start": 1.05,
-            "zoom_end": 1.18,
+            "zoom_start": 1.06,
+            "zoom_end": 1.20,
             "shake": 5.0,
-            "eq": "eq=contrast=1.10:brightness=0.05:saturation=1.22",
+            "eq": "eq=contrast=1.14:brightness=0.05:saturation=1.25",
             "vignette": "vignette=PI/9",
         },
         "serious_rough": {
             "zoom_start": 1.08,
-            "zoom_end": 1.20,
+            "zoom_end": 1.22,
             "shake": 2.0,
-            "eq": "eq=contrast=1.22:brightness=-0.05:saturation=0.72",
+            "eq": "eq=contrast=1.24:brightness=-0.05:saturation=0.72",
             "vignette": "vignette=PI/4",
         },
     }
@@ -120,7 +123,6 @@ class AnimationEditor:
                 if isinstance(supp, dict):
                     cfg["supporting_characters"].update(supp)
         except Exception:
-            # टूटी हुई JSON पर क्रैश नहीं, सुरक्षित डिफ़ॉल्ट पर वापस
             pass
         return cfg
 
@@ -128,15 +130,19 @@ class AnimationEditor:
         cleaned = (speaker or "").strip().lower()
         return cleaned in self.LEAD_ALIASES or "redx" in cleaned
 
-    def resolve_voice_route(self, line: SceneLine) -> Dict:
-        mood = line.mood if line.mood in self.MOOD_FX else "calm"
+    def _enforce_tone_mood(self, mood: str, script_tone: str) -> Tuple[str, Optional[str]]:
+        tone = (script_tone or "serious").strip().lower()
+        is_comedy = tone in {"comedy", "funny", "roast", "humor"}
+        if not is_comedy and mood in {"fast_funny", "laugh"}:
+            return "serious_rough", f"Tone '{tone}' में comedy mood '{mood}' को serious_rough में बदला गया।"
+        return (mood if mood in self.MOOD_FX else "calm"), None
 
+    def resolve_voice_route(self, line: SceneLine, effective_mood: str) -> Dict:
         if self.is_lead_character(line.speaker):
             samples = self.config["lead_character"].get("samples", {})
-            chosen_rel = samples.get(mood) or samples.get("calm")
+            chosen_rel = samples.get(effective_mood) or samples.get("calm")
             chosen_path = self._resolve_path(chosen_rel) if chosen_rel else None
 
-            # ऑटो-हीलिंग: सैंपल फ़ाइल न मिले तो उपलब्ध किसी भी REDX सैंपल पर फ़ॉलबैक
             if not chosen_path or not chosen_path.exists():
                 for fallback_rel in samples.values():
                     fp = self._resolve_path(fallback_rel)
@@ -147,12 +153,11 @@ class AnimationEditor:
             return {
                 "mode": "user_clone",
                 "speaker": "REDX",
-                "mood": mood,
+                "mood": effective_mood,
                 "reference_sample": str(chosen_path) if chosen_path else None,
                 "sample_exists": bool(chosen_path and chosen_path.exists()),
             }
 
-        # अन्य कैरेक्टर्स: हर किरदार को अलग, नेचुरल/नॉन-रोबोटिक प्रोफ़ाइल दो
         speaker_key = (line.speaker or "npc").strip().lower()
         if speaker_key not in self._npc_voice_cache:
             presets = self.config["supporting_characters"].get("presets", {})
@@ -170,7 +175,7 @@ class AnimationEditor:
         return {
             "mode": "natural_non_robotic_ai",
             "speaker": line.speaker,
-            "mood": mood,
+            "mood": effective_mood,
             "profile": self._npc_voice_cache[speaker_key],
         }
 
@@ -195,33 +200,46 @@ class AnimationEditor:
         self,
         lines: List[SceneLine],
         visual_assets: List[str],
-        output_path: str = "output/redx_final.mp4",
+        output_path: str = "redx_render_output/redx_final.mp4",
         audio_paths_by_index: Optional[Dict[int, str]] = None,
+        script_tone: str = "serious",
+        width: int = 1280,
+        height: int = 720,
+        fps: int = 24,
     ) -> RenderPlan:
         audio_paths_by_index = audio_paths_by_index or {}
-        plan = RenderPlan(output_path=output_path)
+        plan = RenderPlan(output_path=output_path, width=width, height=height, fps=fps, script_tone=script_tone)
 
         valid_visuals = [str(self._resolve_path(v)) for v in visual_assets if self._resolve_path(v).exists()]
         if not valid_visuals:
-            plan.warnings.append("कोई विज़ुअल फ़ाइल नहीं मिली; ब्लैक कैनवास फ़ॉलबैक इस्तेमाल होगा।")
+            plan.warnings.append("कोई विज़ुअल फ़ाइल नहीं मिली; Not Your Type डार्क कैनवास फ़ॉलबैक इस्तेमाल होगा।")
 
         for idx, line in enumerate(lines):
-            route = self.resolve_voice_route(line)
-            if route["mode"] == "user_clone" and not route.get("sample_exists"):
-                plan.warnings.append(f"Line {idx}: REDX सैंपल नहीं मिला ({line.mood}), डिफ़ॉल्ट पर गिरा।")
+            mood, note = self._enforce_tone_mood(line.mood, script_tone)
+            if note:
+                plan.warnings.append(f"Line {idx}: {note}")
 
-            visual = valid_visuals[idx % len(valid_visuals)] if valid_visuals else None
+            route = self.resolve_voice_route(line, mood)
+            if route["mode"] == "user_clone" and not route.get("sample_exists"):
+                plan.warnings.append(f"Line {idx}: REDX सैंपल नहीं मिला ({mood}), डिफ़ॉल्ट पर गिरा।")
+
+            bg_override = self._resolve_path(line.background) if line.background else None
+            visual = (
+                str(bg_override)
+                if (bg_override and bg_override.exists())
+                else (valid_visuals[idx % len(valid_visuals)] if valid_visuals else None)
+            )
+
             audio_file = audio_paths_by_index.get(idx)
             measured_dur = self.get_media_duration(Path(audio_file)) if audio_file else None
-
-            # ऑटो-ड्यूरेशन सिंक: ऑडियो लंबाई से कम से कम 0.25s बफ़र
             duration = line.duration or (measured_dur + 0.25 if measured_dur else max(2.2, len(line.text.split()) * 0.42))
-            fx = self.MOOD_FX.get(route["mood"], self.MOOD_FX["calm"])
+            fx = self.MOOD_FX.get(mood, self.MOOD_FX["calm"])
 
             plan.scenes.append({
                 "index": idx,
                 "speaker": route["speaker"],
-                "mood": route["mood"],
+                "mood": mood,
+                "reaction": line.reaction or mood,
                 "duration": round(duration, 2),
                 "visual": visual,
                 "audio": audio_file,
@@ -233,13 +251,12 @@ class AnimationEditor:
 
     def _scene_filter_complex(self, scene: Dict, width: int, height: int, fps: int) -> str:
         dur = max(0.5, float(scene["duration"]))
-        frames = int(dur * fps)
+        frames = max(1, int(dur * fps))
         fx = scene["fx"]
         z0, z1 = fx["zoom_start"], fx["zoom_end"]
         shake = fx["shake"]
 
-        # डायनामिक ज़ूम + हल्का मूड-शेक
-        zoom_expr = f"{z0}+({z1}-{z0})*on/{max(1, frames)}"
+        zoom_expr = f"{z0}+({z1}-{z0})*on/{frames}"
         if shake > 0:
             x_expr = f"iw/2-(iw/zoom)/2+sin(on*0.9)*{shake}"
             y_expr = f"ih/2-(ih/zoom)/2+cos(on*1.1)*{shake}"
@@ -247,17 +264,24 @@ class AnimationEditor:
             x_expr = "iw/2-(iw/zoom)/2"
             y_expr = "ih/2-(ih/zoom)/2"
 
+        # हल्का Not Your Type 2D ink-contrast टच + स्मूद ज़ूम
         chain = [
             f"scale={width*2}:{height*2}:force_original_aspect_ratio=increase",
             f"crop={width*2}:{height*2}",
             f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}':d={frames}:s={width}x{height}:fps={fps}",
+            "smartblur=lr=1.2:ms=-0.8",
             fx["eq"],
             fx["vignette"],
             "format=yuv420p",
         ]
         return ",".join(chain)
 
-    def render_video(self, plan: RenderPlan, temp_dir: str = ".build_tmp") -> Tuple[bool, str]:
+    def render_video(
+        self,
+        plan: RenderPlan,
+        temp_dir: str = ".build_tmp",
+        on_progress: Optional[Callable[[int, str, str], None]] = None,
+    ) -> Tuple[bool, str]:
         if not self.ffmpeg:
             return False, "ffmpeg नहीं मिला। कृपया एनवायरनमेंट में ffmpeg इंस्टॉल करें।"
 
@@ -268,8 +292,9 @@ class AnimationEditor:
 
         segment_files: List[Path] = []
         concat_list = tmp_path / "concat.txt"
+        total = max(1, len(plan.scenes))
 
-        for scene in plan.scenes:
+        for i, scene in enumerate(plan.scenes):
             seg_out = tmp_path / f"seg_{scene['index']:03d}.mp4"
             dur = float(scene["duration"])
             vf = self._scene_filter_complex(scene, plan.width, plan.height, plan.fps)
@@ -278,7 +303,7 @@ class AnimationEditor:
             if scene["visual"]:
                 cmd += ["-loop", "1", "-i", scene["visual"]]
             else:
-                cmd += ["-f", "lavfi", "-i", f"color=c=black:s={plan.width}x{plan.height}:r={plan.fps}"]
+                cmd += ["-f", "lavfi", "-i", f"color=c=#111318:s={plan.width}x{plan.height}:r={plan.fps}"]
 
             has_audio = bool(scene["audio"] and Path(scene["audio"]).exists())
             if has_audio:
@@ -299,13 +324,12 @@ class AnimationEditor:
             ]
 
             res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-            if res.returncode == 0 and seg_out.exists():
+            if res.returncode == 0 and seg_out.exists() and seg_out.stat().st_size > 0:
                 segment_files.append(seg_out)
             else:
-                # ऑटो-हीलिंग: फ़िल्टर फ़ेल हो तो सादा सुरक्षित सेगमेंट बनाओ
                 fallback_cmd = [
                     self.ffmpeg, "-y",
-                    "-f", "lavfi", "-i", f"color=c=#111111:s={plan.width}x{plan.height}:r={plan.fps}",
+                    "-f", "lavfi", "-i", f"color=c=#111318:s={plan.width}x{plan.height}:r={plan.fps}",
                     "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
                     "-t", f"{dur:.2f}",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p",
@@ -313,8 +337,12 @@ class AnimationEditor:
                     str(seg_out),
                 ]
                 fb = subprocess.run(fallback_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-                if fb.returncode == 0 and seg_out.exists():
+                if fb.returncode == 0 and seg_out.exists() and seg_out.stat().st_size > 0:
                     segment_files.append(seg_out)
+
+            if on_progress:
+                pct = 45 + int(((i + 1) / total) * 35)  # 45% -> 80%
+                on_progress(pct, "rendering_frames", f"Scene {i+1}/{total} render ho gaya...")
 
         if not segment_files:
             return False, "कोई भी वीडियो सेगमेंट रेंडर नहीं हो सका।"
@@ -326,24 +354,16 @@ class AnimationEditor:
             self.ffmpeg, "-y",
             "-f", "concat", "-safe", "0",
             "-i", str(concat_list),
-            "-c", "copy",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart",
             str(out_path),
         ]
         final_res = subprocess.run(final_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        if final_res.returncode != 0 or not out_path.exists():
+        if final_res.returncode != 0 or not out_path.exists() or out_path.stat().st_size < 102400:
             return False, f"फ़ाइनल मर्ज में दिक्कत आई: {final_res.stderr[-300:]}"
 
+        if on_progress:
+            on_progress(85, "mp4_verified", "MP4 verify ho gaya, release publish ho raha hai...")
+
         return True, str(out_path)
-
-
-# --- main.py से जोड़ने का छोटा उदाहरण ---
-def run_redx_pipeline_demo():
-    editor = AnimationEditor(repo_root=".")
-    script = [
-        SceneLine(speaker="REDX", text="मैं हूँ REDX!", mood="calm"),
-        SceneLine(speaker="Villain", text="तुम बच नहीं पाओगे।", mood="serious_rough", character_voice_id="villain"),
-        SceneLine(speaker="REDX", text="अरे भाई रुक ज़रा!", mood="fast_funny"),
-        SceneLine(speaker="REDX", text="हाहाहा, ये क्या था!", mood="laugh"),
-    ]
-    plan = editor.build_plan(script, visual_assets=["assets/bg1.png", "assets/bg2.png"])
-    print(json.dumps([s["voice_route"] for s in plan.scenes], ensure_ascii=False, indent=2))

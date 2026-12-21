@@ -370,6 +370,9 @@ def _save_runtime_github_token(token: str) -> None:
     os.environ["GH_TOKEN"] = tok
     try:
         path = _runtime_token_path()
+        parent = os.path.dirname(os.path.abspath(path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         data = {}
         if os.path.isfile(path):
             with open(path, "r", encoding="utf-8") as f:
@@ -447,8 +450,9 @@ def _dispatch_github_workflow(repo_slug: str, token: str, script_text: str, part
     payload = {
         "ref": "main",
         "inputs": {
-            "script_text": str(script_text or "")[:3900],
             "part_minutes": str(int(part_minutes or 1)),
+            "clean_cache": "false",
+            "script_text": str(script_text or "")[:3900],
         },
     }
     headers = {
@@ -641,6 +645,9 @@ def _active_job_file_path():
 def _save_active_job_state(payload: dict):
     try:
         path = _active_job_file_path()
+        parent = os.path.dirname(os.path.abspath(path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         tmp = f"{path}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
@@ -2012,6 +2019,9 @@ class RedxScreen(FloatLayout):
 
     def _touch_alive_marker(self):
         try:
+            parent = os.path.dirname(os.path.abspath(self._alive_marker))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
             with open(self._alive_marker, "w", encoding="utf-8") as f:
                 f.write(str(int(time.time())))
         except Exception:
@@ -2149,6 +2159,9 @@ class RedxScreen(FloatLayout):
     def _save_sessions(self):
         try:
             self._touch_alive_marker()
+            parent = os.path.dirname(os.path.abspath(self._sessions_file))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
             trimmed = []
             for s in self._sessions[:12]:
                 trimmed.append({
@@ -2232,6 +2245,9 @@ class RedxScreen(FloatLayout):
 
     def _export_json_backup(self, silent=False):
         try:
+            parent = os.path.dirname(os.path.abspath(self._backup_file))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
             payload = {
                 "app": "REDX",
                 "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),

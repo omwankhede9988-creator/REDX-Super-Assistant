@@ -143,6 +143,25 @@ def plan_script_shots(script: str, default_duration_sec: float = 3.0) -> List[Di
             if emotion in ("roast", "serious", "shout")
             else "storytime_ink_shaded"
         )
+        framing = (
+            "extreme_closeup_punch"
+            if emotion in ("roast", "shout") and idx % 2 == 0
+            else "medium_closeup"
+            if lead
+            else "two_shot_reaction"
+        )
+        transition = "whip_pan" if emotion in ("roast", "funny") else "match_zoom" if emotion == "emotional" else "hard_cut"
+        sfx_hint = (
+            "footsteps_soil_leaves"
+            if location == "farm"
+            else "crowd_ambience_light"
+            if location == "market"
+            else "footsteps_asphalt"
+            if location.startswith("street")
+            else "footsteps_corridor"
+            if location in ("school", "flashback_childhood")
+            else "footsteps_room"
+        )
 
         shots.append({
             "shot_index": idx,
@@ -159,6 +178,9 @@ def plan_script_shots(script: str, default_duration_sec: float = 3.0) -> List[Di
             "total_cuts": total_cuts,
             "cut_duration_sec": cut_dur,
             "camera_move": camera_move,
+            "framing": framing,
+            "transition": transition,
+            "sfx_hint": sfx_hint,
             "hair_motion": hair_motion,
             "blink_interval": 9 if emotion != "shout" else 16,
             "line_art_style": "expressive_ink_cel",

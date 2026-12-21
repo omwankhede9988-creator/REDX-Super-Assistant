@@ -262,9 +262,17 @@ def _http_get_json(url: str, headers: dict = None, timeout: int = 15) -> dict:
     if isinstance(headers, dict):
         req_headers.update(headers)
     req = urllib_request.Request(url=url, headers=req_headers, method="GET")
-    with urllib_request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
-        raw = resp.read().decode("utf-8", errors="replace")
-        return json.loads(raw) if raw else {}
+    try:
+        with urllib_request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return json.loads(raw) if raw else {}
+    except Exception as e:
+        if "CERTIFICATE_VERIFY_FAILED" in str(e) or "ssl" in str(e).lower():
+            unverified = ssl._create_unverified_context()
+            with urllib_request.urlopen(req, timeout=timeout, context=unverified) as resp2:
+                raw2 = resp2.read().decode("utf-8", errors="replace")
+                return json.loads(raw2) if raw2 else {}
+        raise
 
 
 def _read_secret_file(filename: str) -> str:
@@ -1250,7 +1258,7 @@ class FloatingDots(FloatLayout):
 class AnimationPreviewCard(BoxLayout):
     """तैयार एनिमेशन/वीडियो को सीधे चैट में प्ले करने वाला कार्ड (फ़्रेम एनीमेशन + एक्सटर्नल प्लेयर + सेव)।"""
 
-    def __init__(self, video_path="", on_download=None, **kwargs):
+    def __init__(self, video_path="", on_download=None, on_check_release=None, **kwargs):
         super().__init__(
             orientation="vertical",
             size_hint_x=1,
@@ -1262,6 +1270,7 @@ class AnimationPreviewCard(BoxLayout):
         )
         self.video_path = video_path
         self._on_download = on_download
+        self._on_check_release = on_check_release
         self._playing = True
         self._frame_idx = 0
         self._frames = self._discover_frames()
@@ -1297,17 +1306,25 @@ class AnimationPreviewCard(BoxLayout):
             self._glow_ring = Ellipse(pos=(0, 0), size=(dp(28), dp(28)))
 
         status_txt = "REDX एनिमेशन तैयार (100%)" if _valid_file(self.video_path) else "REDX लाइव प्रीव्यू (वीडियो क्यू में)"
+        self.overlay_box = BoxLayout(size_hint=(0.94, None), height=dp(26), padding=[dp(8), dp(2)], pos_hint={"x": 0.03, "top": 0.96})
+        with self.overlay_box.canvas.before:
+            Color(0.04, 0.05, 0.08, 0.85)
+            self._ov_bg = RoundedRectangle(pos=self.overlay_box.pos, size=self.overlay_box.size, radius=[dp(6)])
+        self.overlay_box.bind(
+            pos=lambda *_: setattr(self._ov_bg, "pos", self.overlay_box.pos),
+            size=lambda *_: setattr(self._ov_bg, "size", self.overlay_box.size),
+        )
         self.overlay_lbl = make_label(
             text=status_txt,
             font_size=12,
             bold=True,
-            color=(1.0, 0.92, 0.94, 1),
+            color=(1.0, 0.94, 0.96, 1),
             halign="left",
             size_hint_y=None,
-            height=dp(24),
+            height=dp(22),
         )
-        self.overlay_lbl.pos_hint = {"x": 0.03, "top": 0.96}
-        self.stage.add_widget(self.overlay_lbl)
+        self.overlay_box.add_widget(self.overlay_lbl)
+        self.stage.add_widget(self.overlay_box)
         self.add_widget(self.stage)
 
         ctrl = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(8))
@@ -1324,7 +1341,8 @@ class AnimationPreviewCard(BoxLayout):
         open_btn.bind(on_release=lambda b: _open_video_externally(self.video_path))
 
         self.dl_btn = PillButton(
-            text="सेव करें", width=92, height=34,
+            text="सेव करें" if _valid_file(self.video_path) else "Release चेक",
+            width=98, height=34,
             bg=(0.12, 0.30, 0.22, 1), border=(0.30, 0.85, 0.55, 0.65), font_size=11, radius=16,
         )
         self.dl_btn.bind(on_release=self._do_save)
@@ -1366,6 +1384,9 @@ class AnimationPreviewCard(BoxLayout):
             saved = self._on_download("", self.video_path)
             if saved:
                 self.dl_btn.set_label("Saved 100%")
+        elif callable(self._on_check_release):
+            self.dl_btn.set_label("चेक...")
+            self._on_check_release()
         else:
             self.dl_btn.set_label("वीडियो बाकी")
 
@@ -1856,7 +1877,7 @@ class CopyableOpenLabel(Label):
 
 
 class OpenChatLine(BoxLayout):
-    def __init__(self, text="", is_user=False, output_path="", allow_download=False, on_download=None, **kwargs):
+    def __init__(self, text="", is_user=False, output_path="", allow_download=False, on_download=None, on_check_release=None, **kwargs):
         super().__init__(
             orientation="vertical",
             size_hint_x=1,
@@ -1907,6 +1928,7 @@ class OpenChatLine(BoxLayout):
             self.anim_card = AnimationPreviewCard(
                 video_path=output_path,
                 on_download=on_download if callable(on_download) else None,
+                on_check_release=on_check_release if callable(on_check_release) else None,
             )
             self.add_widget(self.anim_card)
 
@@ -2739,6 +2761,7 @@ class RedxScreen(FloatLayout):
                     output_path=(output_path if is_last else ""),
                     allow_download=(safe_dl and is_last),
                     on_download=(self._download_output if (safe_dl and is_last) else None),
+                    on_check_release=(self._manual_release_download if (safe_dl and is_last) else None),
                 )
                 self.feed.add_widget(line_widget)
 

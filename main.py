@@ -86,6 +86,7 @@ MAX_SINGLE_LINE_DP = 1600
 MIN_VALID_MP4_BYTES = 50000
 
 GITHUB_REPO_SLUG = "omwankhede9988-creator/REDX-Super-Assistant"
+GITHUB_WORKFLOW_FILE = "build.yml"
 GITHUB_RELEASE_TAG = "redx-latest"
 GITHUB_VIDEO_ASSET = "redx_final.mp4"
 
@@ -359,8 +360,47 @@ def _read_key_bundle() -> dict:
     return bundle
 
 
+def _runtime_token_path() -> str:
+    return os.path.join(_app_dir(), "redx_runtime_secrets.json")
+
+
+def _save_runtime_github_token(token: str) -> None:
+    tok = str(token or "").strip()
+    os.environ["REDX_GITHUB_TOKEN"] = tok
+    os.environ["GH_TOKEN"] = tok
+    try:
+        path = _runtime_token_path()
+        data = {}
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data = loaded
+        data["github_token"] = tok
+        tmp = f"{path}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except Exception as e:
+        _log_crash("SAVE_GH_TOKEN", e)
+
+
+def _load_runtime_github_token() -> str:
+    try:
+        path = _runtime_token_path()
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return str(data.get("github_token") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
 def _resolve_all_keys_config() -> dict:
     bundle = _read_key_bundle()
+    runtime_gh = _load_runtime_github_token()
 
     def _pick(*names, secret_files=()):
         for nm in names:
@@ -386,7 +426,7 @@ def _resolve_all_keys_config() -> dict:
         secret_files=("server_endpoint.txt", "endpoint.txt"),
     )
     model = _pick("REDX_GEMINI_MODEL", "GEMINI_MODEL") or "gemini-2.5-flash"
-    github_token = _pick(
+    github_token = runtime_gh or _pick(
         "REDX_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN",
         secret_files=("github_token.txt", "gh_token.txt"),
     )
@@ -397,6 +437,29 @@ def _resolve_all_keys_config() -> dict:
         "model": model,
         "github_token": github_token,
     }
+
+
+def _dispatch_github_workflow(repo_slug: str, token: str, script_text: str, part_minutes: int = 1) -> dict:
+    tok = str(token or "").strip()
+    if not tok:
+        return {"ok": False, "error": "GitHub Token सेट नहीं है (Menu से डालें)"}
+    url = f"https://api.github.com/repos/{repo_slug}/actions/workflows/{GITHUB_WORKFLOW_FILE}/dispatches"
+    payload = {
+        "ref": "main",
+        "inputs": {
+            "script_text": str(script_text or "")[:3900],
+            "part_minutes": str(int(part_minutes or 1)),
+        },
+    }
+    headers = {
+        "Authorization": f"Bearer {tok}",
+        "Accept": "application/vnd.github+json",
+    }
+    try:
+        _http_post_json(url, payload, headers=headers, timeout=20)
+        return {"ok": True}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
 
 
 def _log_crash(tag="REDX", exc=None):
@@ -1512,22 +1575,6 @@ class RedxSequentialBrain:
             "history": [],
         }
 
-    def reset_state(self):
-        with self._lock:
-            self.state = {
-                "turn_count": 0,
-                "current_part": 0,
-                "total_parts": 0,
-                "continuity_hash": "",
-                "stitch_ready": False,
-                "last_character": "",
-                "voice_mode": self.state.get("voice_mode", "main_lead"),
-                "wardrobe_mode": self.state.get("wardrobe_mode", "signature_core"),
-                "animation_mode": self.state.get("animation_mode", "not_your_type_2d"),
-                "history": [],
-            }
-        self.save_state()
-
     def save_state(self):
         with self._lock:
             try:
@@ -1586,9 +1633,6 @@ class RedxSequentialBrain:
             parsed.append({
                 "index": idx,
                 "speaker": route["speaker"],
-                "speak_name": False,
-                "max_simultaneous_speakers": 1,
-                "overlap_allowed": False,
                 "location": loc,
                 "outfit": outfit,
                 "sfx": sfx,
@@ -1615,22 +1659,12 @@ class RedxSequentialBrain:
         total = len(buckets)
         parts = []
         for p_i, chunk in enumerate(buckets):
-            speaker_tags = []
-            for it in chunk:
-                vr = it.get("voice_route") or {}
-                tag = f"{it['speaker']}({'REDX_CLONE' if vr.get('locked_to_user') else 'NPC'}/{vr.get('mood', 'calm')})"
-                if tag not in speaker_tags:
-                    speaker_tags.append(tag)
             parts.append({
                 "part_number": p_i + 1,
                 "total_parts": total,
                 "continuity_hash": script_hash,
                 "stitch_ready": True,
-                "start_index": chunk[0]["index"],
-                "end_index": chunk[-1]["index"],
-                "speakers_summary": ", ".join(speaker_tags),
                 "last_speaker": chunk[-1]["speaker"],
-                "last_dialogue": chunk[-1]["dialogue"],
                 "items": chunk,
             })
         return parts
@@ -1651,9 +1685,6 @@ class RedxSequentialBrain:
                     "wardrobe_mode": wardrobe_mode,
                     "lead_voice_lock": "REDX",
                     "supporting_voice_mode": "natural_non_robotic_ai",
-                    "max_simultaneous_speakers": 1,
-                    "overlap_allowed": False,
-                    "name_repeat_rule": "skip_first_redix_allow_second_or_explicit",
                 },
                 project_title="REDX_Animation",
             )
@@ -1664,163 +1695,49 @@ class RedxSequentialBrain:
             _log_crash("DIRECTOR_EXPORT", e)
             return ""
 
-    def _run_story_renderer_if_available(self, raw_script: str, script_hash: str) -> str:
-        if not callable(external_render_story_video):
-            return ""
-        try:
-            out_mp4 = os.path.join(_app_dir(), "redx_render_output", f"redx_{script_hash}.mp4")
-            bgm = ""
-            for root in _candidate_roots():
-                for rel in ("assets/bgm/lofi_dark.mp3", "assets/bgm/ambient.mp3", "assets/bgm.mp3"):
-                    cand = os.path.join(root, rel)
-                    if _valid_file(cand):
-                        bgm = cand
-                        break
-                if bgm:
-                    break
-            res = external_render_story_video(raw_script, out_mp4, bgm_path=bgm)
-            if isinstance(res, dict) and res.get("mp4_ready") and _valid_mp4(res.get("output_path")):
-                frames_dir = os.path.join(_app_dir(), "redx_render_output", "frames")
-                os.makedirs(frames_dir, exist_ok=True)
-                for idx, fp in enumerate((res.get("frames") or [])[:16]):
-                    if _valid_file(fp):
-                        _safe_call(shutil.copy2, fp, os.path.join(frames_dir, f"frame_{idx:02d}.png"))
-                self.last_rendered_video = res["output_path"]
-                return res["output_path"]
-        except Exception as e:
-            _log_crash("STORY_RENDERER", e)
-        return ""
-
-    def _run_animation_editor(self, parts: List[Dict], script_hash: str, script_tone: str) -> str:
-        if self.editor is None or SceneLine is None or not parts:
-            return ""
-        try:
-            scene_lines = []
-            for p in parts:
-                for it in p.get("items") or []:
-                    scene_lines.append(SceneLine(
-                        speaker=it.get("speaker") or "REDX",
-                        text=it.get("dialogue") or "",
-                        mood=it.get("mood") or "calm",
-                    ))
-            if not scene_lines:
-                return ""
-
-            visuals = []
-            for root in [self.voice_router.repo_root] + _candidate_roots():
-                for rel in ("assets/bg1.png", "assets/bg2.png", "assets/redx_bg.png"):
-                    cand = os.path.join(root, rel)
-                    if _valid_file(cand) and cand not in visuals:
-                        visuals.append(cand)
-
-            out_rel = f"redx_render_output/redx_{script_hash}.mp4"
-            plan = self.editor.build_plan(
-                scene_lines,
-                visual_assets=visuals,
-                output_path=out_rel,
-                script_tone=script_tone,
-            )
-            if shutil.which("ffmpeg"):
-                ok, res_path = self.editor.render_video(plan, temp_dir=os.path.join(_app_dir(), ".build_tmp"))
-                if ok and _valid_mp4(res_path):
-                    self.last_rendered_video = res_path
-                    return res_path
-        except Exception as e:
-            _log_crash("ANIM_EDITOR_RUN", e)
-        return ""
-
-    def _call_gemini(self, prompt: str, voice_mode: str, wardrobe_mode: str, anim_mode: str, allow_comedy: bool) -> str:
-        api_key = str(self.cfg.get("api_key") or "").strip()
-        if not api_key:
-            return ""
-        model = str(self.cfg.get("model") or "gemini-2.5-flash").strip()
-        endpoint = str(self.cfg.get("endpoint") or "").strip()
-        if endpoint:
-            url = endpoint if "key=" in endpoint else (f"{endpoint}{'&' if '?' in endpoint else '?'}key={api_key}")
-        else:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-
-        contents = []
-        for h in list(self.state.get("history") or [])[-8:]:
-            if isinstance(h, dict) and h.get("role") and h.get("text"):
-                contents.append({"role": h["role"], "parts": [{"text": h["text"]}]})
-        contents.append({"role": "user", "parts": [{"text": prompt}]})
-
-        voice_lbl = VOICE_MODES.get(voice_mode, VOICE_MODES["main_lead"])
-        ward_lbl = WARDROBE_MODES.get(wardrobe_mode, WARDROBE_MODES["signature_core"])
-        tone_rule = "कॉमेडी स्क्रिप्ट है तो बीच-बीच में हल्के जोक मारो।" if allow_comedy else "सीरियस/इमोशनल स्क्रिप्ट है, कोई जोक या हंसी-मज़ाक मत डालो।"
-        sys_txt = (
-            f"तुम REDX के सीक्वेंशियल ब्रेन, Not Your Type 2D एनिमेशन डायरेक्टर ({anim_mode}), कपड़े/भाव ({ward_lbl}) और वॉइस गाइड ({voice_lbl}) हो। "
-            f"{tone_rule} REDX पर हमेशा यूज़र की क्लोन आवाज़ लॉक रखो और NPC पर नेचुरल नॉन-रोबोटिक AI आवाज़ रखो।"
-        )
-        payload = {
-            "systemInstruction": {"parts": [{"text": sys_txt}]},
-            "contents": contents,
-            "generationConfig": {"temperature": 0.78, "maxOutputTokens": 4096},
-        }
-        data = _http_post_json(url, payload, timeout=20)
-        cands = data.get("candidates") or []
-        if cands:
-            parts = ((cands[0].get("content") or {}).get("parts")) or []
-            out = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
-            if out and "CERTIFICATE_VERIFY_FAILED" not in out:
-                return out
-        return ""
-
-    def process_script(self, raw_script: str, ext_brain=None) -> dict:
+    def dispatch_render(self, raw_script: str, ext_brain=None, bridge=None) -> dict:
         clean_p = _clip_safe_text(_normalize_hindi_text(str(raw_script or "").strip()), MAX_INPUT_CHARS)
         allow_comedy = _is_comedy_script(clean_p)
-        script_tone = "comedy" if allow_comedy else "serious"
         parts = self.split_sequential_parts(clean_p, lines_per_part=8, max_chars_per_part=900)
         total_p = len(parts) if parts else 1
         script_hash = parts[0]["continuity_hash"] if parts else hashlib.sha1(clean_p.encode("utf-8")).hexdigest()[:12]
         voice_mode = str(self.state.get("voice_mode") or "main_lead")
         wardrobe_mode = str(self.state.get("wardrobe_mode") or "signature_core")
-        anim_mode = str(self.state.get("animation_mode") or "not_your_type_2d")
 
         job_path = self._export_director_job(clean_p, voice_mode, wardrobe_mode, allow_comedy)
-        rendered_video = self._run_animation_editor(parts, script_hash, script_tone)
-        if not rendered_video:
-            rendered_video = self._run_story_renderer_if_available(clean_p, script_hash)
 
-        gh_msg = ""
-        if ext_brain is not None and hasattr(ext_brain, "dispatch_github_animation"):
-            gh_msg = _safe_call(ext_brain.dispatch_github_animation, clean_p, voice_mode) or ""
+        dispatched = False
+        dispatch_err = ""
+        if bridge is not None and hasattr(bridge, "dispatch_github_animation"):
+            try:
+                res_b = bridge.dispatch_github_animation(script_text=clean_p, part_minutes=1)
+                if isinstance(res_b, dict):
+                    dispatched = bool(res_b.get("ok"))
+                    dispatch_err = str(res_b.get("error") or "")
+                elif bool(res_b):
+                    dispatched = True
+            except Exception as e_b:
+                dispatch_err = str(e_b)
 
-        api_reply = ""
-        try:
-            api_reply = self._call_gemini(clean_p, voice_mode, wardrobe_mode, anim_mode, allow_comedy)
-        except Exception as e:
-            _log_crash("SEQ_BRAIN_GEMINI", e)
+        if not dispatched:
+            token = str(getattr(ext_brain, "github_token", "") or self.cfg.get("github_token") or _load_runtime_github_token() or "").strip()
+            repo = str(getattr(ext_brain, "github_repo", "") or GITHUB_REPO_SLUG).strip()
+            res_gh = _dispatch_github_workflow(repo, token, clean_p, part_minutes=1)
+            dispatched = bool(res_gh.get("ok"))
+            if not dispatched:
+                dispatch_err = str(res_gh.get("error") or dispatch_err or "GitHub dispatch fail")
 
-        if not api_reply:
-            voice_lbl = VOICE_MODES.get(voice_mode, VOICE_MODES["main_lead"])
-            ward_lbl = WARDROBE_MODES.get(wardrobe_mode, WARDROBE_MODES["signature_core"])
-            if parts:
-                blocks = [f"REDX पैक ({total_p} पार्ट्स | tone={script_tone} | {voice_lbl} | {ward_lbl})"]
-                for p in parts:
-                    first_it = p["items"][0] if p["items"] else {
-                        "location": "room", "outfit": "room_core", "sfx": "footsteps_room",
-                        "voice_route": {"voice_mode": "user_clone", "mood": "calm"},
-                    }
-                    loc_tag = f"{first_it['location']}/{first_it['outfit']}/{first_it['sfx']}"
-                    line_bits = []
-                    for it in p["items"][:6]:
-                        vr = it.get("voice_route") or {}
-                        v_tag = "REDX_CLONE" if vr.get("locked_to_user") else "NPC"
-                        line_bits.append(f"{it['speaker']}[{v_tag}]: {it['dialogue']}")
-                    blocks.append(f"Part {p['part_number']}/{p['total_parts']} [{loc_tag}]\n" + " | ".join(line_bits))
-                if rendered_video:
-                    blocks.append(f"वीडियो तैयार: {rendered_video}")
-                if job_path:
-                    blocks.append(f"डायरेक्टर जॉब: {job_path}")
-                if gh_msg:
-                    blocks.append(f"GitHub: {gh_msg}")
-                api_reply = "\n\n".join(blocks)
-            else:
-                api_reply = f"REDX ने दर्ज किया ({voice_lbl} | {ward_lbl}): {clean_p[:500]}"
-
-        safe_reply = _ui_safe_text(api_reply) or "REDX तैयार है।"
+        if dispatched:
+            reply = (
+                f"GitHub Actions रेंडर शुरू हो गया है ({total_p} पार्ट्स | {VOICE_MODES.get(voice_mode, voice_mode)}).\n"
+                "फ़ोन लॉक या बंद भी रखो तो बैकग्राउंड में रेंडर चलता रहेगा।"
+            )
+        else:
+            reply = (
+                "GitHub रेंडर शुरू नहीं हो सका (echo/लोकल फॉलबैक बंद है).\n"
+                f"कारण: {dispatch_err or 'Token/Workflow चेक करें'}\n"
+                "Menu में जाकर GitHub Token सेव करें या GitHub Actions से Run workflow चलाएँ।"
+            )
 
         with self._lock:
             self.state["turn_count"] = int(self.state.get("turn_count", 0) or 0) + 1
@@ -1828,22 +1745,19 @@ class RedxSequentialBrain:
             self.state["total_parts"] = total_p
             self.state["continuity_hash"] = script_hash
             self.state["stitch_ready"] = True
-            if parts and parts[-1]["last_speaker"]:
-                self.state["last_character"] = parts[-1]["last_speaker"]
             hist = list(self.state.get("history") or [])
             hist.append({"role": "user", "text": clean_p[:1500]})
-            hist.append({"role": "model", "text": safe_reply[:3000]})
+            hist.append({"role": "model", "text": reply[:3000]})
             self.state["history"] = hist[-12:]
         self.save_state()
 
         return {
-            "reply": safe_reply,
+            "ok": dispatched,
+            "reply": _ui_safe_text(reply),
             "current_part": total_p,
             "total_parts": total_p,
             "continuity_hash": script_hash,
-            "stitch_ready": True,
             "job_path": job_path,
-            "video_path": rendered_video,
         }
 
 
@@ -1985,7 +1899,7 @@ class OpenChatLine(BoxLayout):
 
 
 class ThinkingRow(BoxLayout):
-    def __init__(self, work_label="REDX पार्ट्स चला रहा है... 1%", **kwargs):
+    def __init__(self, work_label="REDX रेंडर शुरू कर रहा है... 1%", **kwargs):
         super().__init__(orientation="vertical", size_hint_y=None, height=dp(72), padding=[dp(12), dp(6), dp(74), dp(6)], spacing=dp(6), **kwargs)
         top_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(38), spacing=dp(8))
         self.dots = FloatingDots()
@@ -2093,7 +2007,7 @@ class RedxScreen(FloatLayout):
             "id": f"chat_{int(time.time())}",
             "title": "नई चैट",
             "lines": [],
-            "messages": [{"text": "REDX तैयार है।", "is_user": False}],
+            "messages": [{"text": "REDX तैयार है। स्क्रिप्ट डालें, GitHub पर रेंडर चलेगा।", "is_user": False}],
         }]
 
     def _touch_alive_marker(self):
@@ -2136,8 +2050,8 @@ class RedxScreen(FloatLayout):
             self._busy = True
             self._current_percent = pct
             self._job_gen += 1
-            self._show_thinking(f"आपका एनिमेशन बन रहा है (Part {cur_p}/{total_p})... {pct}%", percent=pct)
-            self._run_sequential_job(prompt, resume_mode=True)
+            self._show_thinking(f"GitHub रेंडर जारी है (Part {cur_p}/{total_p})... {pct}%", percent=pct)
+            self._run_sequential_job(prompt, resume_mode=True, skip_dispatch=True)
 
     def _init_runtime_services(self):
         try:
@@ -2188,7 +2102,7 @@ class RedxScreen(FloatLayout):
             _safe_call(self._job_timeout_ev.cancel)
             self._job_timeout_ev = None
 
-    def _force_reset_busy(self, msg="दोबारा भेजें।"):
+    def _force_reset_busy(self, msg=""):
         self._clear_job_timeout()
         _clear_active_job_state()
         _safe_call(setattr, self.bridge, "last_error", "")
@@ -2378,14 +2292,51 @@ class RedxScreen(FloatLayout):
                 asset_name=GITHUB_VIDEO_ASSET,
                 on_progress=_on_dl,
             ) or ""
-            msg = f"Release वीडियो 100% तैयार है: {path}" if _valid_mp4(path) else "Release में अभी नया redx_final.mp4 अपलोड नहीं हुआ है।"
+            if _valid_mp4(path):
+                gal = _save_file_to_android_gallery(path, media_kind="video")
+                msg = f"Release वीडियो 100% तैयार और गैलरी में सेव है: {gal or path}"
+            else:
+                msg = "Release में अभी नया redx_final.mp4 अपलोड नहीं हुआ है।"
             Clock.schedule_once(lambda dt, m=msg, vp=path, g=gen: self._finish_job(m, g, forced_video=vp), 0)
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _open_token_popup(self):
+        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(12), dp(12)])
+        cur_tok = str(self._cfg.get("github_token") or _load_runtime_github_token() or "")
+        inp = TextInput(
+            text=cur_tok,
+            hint_text="GitHub Fine-Grained / Classic Token (Actions RW)",
+            multiline=False,
+            password=False,
+            size_hint_y=None,
+            height=dp(46),
+            background_color=(0.08, 0.09, 0.13, 1),
+            foreground_color=(0.98, 0.99, 1.0, 1),
+        )
+        pop = Popup(title="GitHub Token सेव करें", content=box, size_hint=(0.90, 0.40), background_color=(0.05, 0.06, 0.09, 1))
+        save_b = PillButton(text="सेव करें", height=38, bg=(0.14, 0.36, 0.22, 1), border=(0.35, 0.88, 0.58, 0.75), font_size=12, radius=16)
+
+        def _do_save(btn):
+            tok = (inp.text or "").strip()
+            _save_runtime_github_token(tok)
+            self._cfg["github_token"] = tok
+            self.seq_brain.cfg["github_token"] = tok
+            if self.brain is not None:
+                _safe_call(setattr, self.brain, "github_token", tok)
+            _safe_call(pop.dismiss)
+            self._push_message("GitHub Token सेव हो गया है। अब Send दबाने पर सीधा रेंडर चलेगा।", is_user=False)
+
+        save_b.bind(on_release=_do_save)
+        box.add_widget(make_label(text="एक बार टोकन सेव करो, APK दोबारा नहीं बनाना पड़ेगा।", font_size=12, color=(0.82, 0.88, 0.98, 1)))
+        box.add_widget(inp)
+        box.add_widget(save_b)
+        _safe_call(pop.open)
+
     def _open_history_drawer(self, btn=None):
         box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
         new_b = PillButton(text="+ नई चैट (साफ़)", height=38, bg=(0.55, 0.11, 0.17, 1), border=(1.0, 0.30, 0.38, 0.75), font_size=12, radius=16)
+        tok_b = PillButton(text="GitHub Token सेट करें", height=36, bg=(0.18, 0.15, 0.28, 1), border=(0.70, 0.45, 0.98, 0.75), font_size=12, radius=16)
 
         voice_row = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(6))
         cur_vm = self.seq_brain.state.get("voice_mode", "main_lead")
@@ -2413,7 +2364,7 @@ class RedxScreen(FloatLayout):
         list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
         list_box.bind(minimum_height=list_box.setter("height"))
 
-        pop = Popup(title="REDX | चैट, वॉइस, कपड़े व बैकअप", content=box, size_hint=(0.90, 0.82), background_color=(0.05, 0.06, 0.09, 1))
+        pop = Popup(title="REDX | चैट, Token, वॉइस व बैकअप", content=box, size_hint=(0.90, 0.84), background_color=(0.05, 0.06, 0.09, 1))
 
         def _cycle_voice(b):
             keys = list(VOICE_MODES.keys())
@@ -2431,6 +2382,7 @@ class RedxScreen(FloatLayout):
             self.seq_brain.save_state()
             _apply_mixed_label_text(wd_lbl, f"कपड़े/भाव: {WARDROBE_MODES.get(nxt_k, nxt_k)}")
 
+        tok_b.bind(on_release=lambda b: (_safe_call(pop.dismiss), self._open_token_popup()))
         vm_btn.bind(on_release=_cycle_voice)
         wd_btn.bind(on_release=_cycle_wardrobe)
         bak_b.bind(on_release=lambda b: (self._export_json_backup(silent=False), _safe_call(pop.dismiss)))
@@ -2465,6 +2417,7 @@ class RedxScreen(FloatLayout):
 
         new_b.bind(on_release=lambda b: (self._start_new_chat(), _safe_call(pop.dismiss)))
         box.add_widget(new_b)
+        box.add_widget(tok_b)
         box.add_widget(voice_row)
         box.add_widget(ward_row)
         box.add_widget(io_row)
@@ -2555,7 +2508,7 @@ class RedxScreen(FloatLayout):
         except Exception:
             pass
 
-    def _show_thinking(self, work_label="आपका एनिमेशन बन रहा है... 1%", percent: int = 1):
+    def _show_thinking(self, work_label="GitHub रेंडर शुरू हो रहा है... 1%", percent: int = 1):
         self._hide_thinking()
         self._current_percent = max(1, min(99, int(percent)))
         self._set_top_loading(True, work_label, self._current_percent)
@@ -2818,7 +2771,7 @@ class RedxScreen(FloatLayout):
 
     def _poll_github_actions_progress(self, gen: int, start_part: int, total_p: int, raw_text: str):
         repo = str(getattr(self.brain, "github_repo", "") or GITHUB_REPO_SLUG).strip()
-        token = str(getattr(self.brain, "github_token", "") or self._cfg.get("github_token") or "").strip()
+        token = str(getattr(self.brain, "github_token", "") or self._cfg.get("github_token") or _load_runtime_github_token() or "").strip()
         headers = {"Accept": "application/vnd.github+json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -2828,7 +2781,7 @@ class RedxScreen(FloatLayout):
         max_polls = 720
         for _ in range(max_polls):
             if gen != self._job_gen:
-                return
+                return {"ready": False, "run_id": ""}
             try:
                 active_run_id = ""
                 active_status = ""
@@ -2850,7 +2803,7 @@ class RedxScreen(FloatLayout):
                     prog = {}
 
                 if not active_run_id and not prog:
-                    return
+                    return {"ready": False, "run_id": ""}
 
                 p_run_id = str(prog.get("run_id") or "")
                 p_pct = int(prog.get("percent") or 0)
@@ -2861,10 +2814,10 @@ class RedxScreen(FloatLayout):
                     p_ready = False
                     p_pct = min(75, max(40, p_pct))
 
-                if p_ready and p_pct >= 100:
-                    return
+                if p_ready and p_pct >= 100 and (not active_run_id or p_run_id == active_run_id):
+                    return {"ready": True, "run_id": p_run_id}
 
-                pct = max(40, min(95, p_pct if p_pct > 0 else 45))
+                pct = max(15, min(95, p_pct if p_pct > 0 else 40))
                 msg = p_msg or (f"GitHub रेंडर ({active_status or 'active'})... {pct}%" if active_run_id else f"रेंडर सिंक... {pct}%")
 
                 _save_active_job_state({
@@ -2877,12 +2830,13 @@ class RedxScreen(FloatLayout):
                 })
                 Clock.schedule_once(lambda dt, m=msg, pr=pct, g=gen: self._update_thinking_ui(m, pr, g), 0)
                 if not active_run_id:
-                    return
+                    return {"ready": False, "run_id": p_run_id}
                 time.sleep(10.0)
             except Exception:
                 time.sleep(10.0)
+        return {"ready": False, "run_id": ""}
 
-    def _run_sequential_job(self, raw_text: str, resume_mode: bool = False):
+    def _run_sequential_job(self, raw_text: str, resume_mode: bool = False, skip_dispatch: bool = False):
         try:
             if not resume_mode:
                 self._job_gen += 1
@@ -2897,7 +2851,7 @@ class RedxScreen(FloatLayout):
             start_pct = max(1, min(95, int(job.get("percent") or 1))) if resume_mode else 1
             self._current_percent = start_pct
 
-            initial_lbl = f"आपका एनिमेशन बन रहा है (Part {start_part}/{total_p})... {start_pct}%"
+            initial_lbl = f"GitHub रेंडर शुरू हो रहा है (Part {start_part}/{total_p})... {start_pct}%"
             if not resume_mode:
                 self._show_thinking(initial_lbl, percent=start_pct)
             else:
@@ -2915,49 +2869,31 @@ class RedxScreen(FloatLayout):
 
             self._clear_job_timeout()
             self._job_timeout_ev = Clock.schedule_once(
-                lambda dt, g=gen: self._force_reset_busy("दोबारा भेजें।") if self._job_gen == g and self._busy else None,
+                lambda dt, g=gen: self._force_reset_busy("") if self._job_gen == g and self._busy else None,
                 JOB_TIMEOUT_SEC,
             )
 
             def _worker():
                 try:
-                    # 1% -> 15% -> 35% स्टेप-वाइज़ प्रोग्रेस (80% जंप हटाया गया)
-                    steps = [
-                        (1, "स्क्रिप्ट और कैरेक्टर लॉक हो रहे हैं..."),
-                        (15, "2D सीन और वॉइस राउटिंग तैयार हो रही है..."),
-                        (35, "एनिमेशन और BGM इंजन शुरू हो रहा है..."),
-                    ]
-                    for pct, label in steps:
-                        if gen != self._job_gen:
+                    if not skip_dispatch:
+                        Clock.schedule_once(lambda dt, g=gen: self._update_thinking_ui("GitHub workflow_dispatch भेजा जा रहा है...", 10, g), 0)
+                        disp = self.seq_brain.dispatch_render(raw_text, ext_brain=self.brain, bridge=self.bridge)
+                        reply_txt = disp.get("reply") or "REDX तैयार है।"
+                        if not disp.get("ok"):
+                            Clock.schedule_once(lambda dt, r=reply_txt, g=gen: self._finish_job(r, g, forced_video=""), 0)
                             return
-                        if resume_mode and pct < start_pct:
-                            continue
-                        _save_active_job_state({
-                            "status": "running",
-                            "started_at": int(time.time()),
-                            "current_part": start_part,
-                            "total_parts": total_p,
-                            "percent": pct,
-                            "prompt": raw_text[:4000],
-                        })
-                        Clock.schedule_once(
-                            lambda dt, m=label, pr=pct, g=gen: self._update_thinking_ui(m, pr, g),
-                            0,
-                        )
-                        time.sleep(0.30)
+                    else:
+                        reply_txt = "GitHub रेंडर बैकग्राउंड में जारी है।"
 
-                    res = self.seq_brain.process_script(raw_text, ext_brain=self.brain)
-                    reply_txt = res.get("reply") or "REDX तैयार है।"
-                    video_p = res.get("video_path") or ""
+                    poll_res = self._poll_github_actions_progress(gen, start_part, total_p, raw_text)
+                    video_p = ""
 
-                    self._poll_github_actions_progress(gen, start_part, total_p, raw_text)
-
-                    if not _valid_mp4(video_p) and hasattr(self.bridge, "download_latest_release_video"):
+                    if poll_res.get("ready") and hasattr(self.bridge, "download_latest_release_video"):
                         def _on_dl_prog(dl_pct, dl_msg):
                             val = float(dl_pct or 0)
                             if val <= 1.0 and "%" not in str(dl_msg or ""):
                                 val = val * 100.0
-                            mapped = max(45, min(99, 45 + int(val * 0.54)))
+                            mapped = max(50, min(99, 50 + int(val * 0.49)))
                             Clock.schedule_once(
                                 lambda dt, m=f"{dl_msg} ({mapped}%)", pr=mapped, g=gen: self._update_thinking_ui(m, pr, g),
                                 0,
@@ -2970,7 +2906,10 @@ class RedxScreen(FloatLayout):
                             on_progress=_on_dl_prog,
                         )
                         if _valid_mp4(dl_path):
+                            gal_path = _save_file_to_android_gallery(dl_path, media_kind="video")
                             video_p = dl_path
+                            if gal_path:
+                                reply_txt = f"{reply_txt}\nगैलरी/Movies/REDX में सेव हो गया।"
 
                     if _valid_mp4(video_p):
                         _safe_call(setattr, self.bridge, "last_output_path", video_p)
@@ -2983,14 +2922,14 @@ class RedxScreen(FloatLayout):
                 except Exception as e_w:
                     _log_crash("SEQ_WORKER", e_w)
                     Clock.schedule_once(
-                        lambda dt, g=gen: self._force_reset_busy("जवाब तैयार है।") if self._job_gen == g else None,
+                        lambda dt, g=gen: self._force_reset_busy("रेंडर चेकर में त्रुटि आई, दोबारा कोशिश करें।") if self._job_gen == g else None,
                         0,
                     )
 
             threading.Thread(target=_worker, daemon=True).start()
         except Exception as e:
             _log_crash("RUN_SEQ_JOB", e)
-            self._force_reset_busy("दोबारा भेजें।")
+            self._force_reset_busy("रेंडर शुरू नहीं हो सका।")
 
     def _finish_job(self, reply_text: str, gen: int, forced_video: str = ""):
         try:
@@ -3012,24 +2951,20 @@ class RedxScreen(FloatLayout):
                 self._push_message(final_reply, is_user=False, output_path=out_path, auto_scroll=True)
                 self.notif.push_notification(
                     title="REDX तैयार है (100%)",
-                    body="एनिमेशन पूरा हो गया — ऐप खोलकर 1-क्लिक में गैलरी में डाउनलोड करें।",
+                    body="एनिमेशन पूरा हो गया — गैलरी में सेव है।",
                     payload=out_path,
                     play_alert=True,
                 )
             else:
                 self._current_percent = 0
                 err_txt = _clean_bridge_error(self.bridge)
-                final_reply = reply_text
-                if err_txt:
-                    final_reply = f"{final_reply}\n\n[नोट: {err_txt}]"
-                else:
-                    final_reply = f"{final_reply}\n\n[नोट: GitHub रेंडर क्यू में है — पूरा होते ही 100% अलर्ट और डाउनलोड कार्ड दिखेगा।]"
+                final_reply = reply_text if not err_txt else f"{reply_text}\n\n[नोट: {err_txt}]"
                 self._push_message(final_reply, is_user=False, output_path="", auto_scroll=True)
                 _safe_call(self.notif.clear_ongoing_work)
             self._save_sessions()
         except Exception as e:
             _log_crash("FINISH_JOB", e)
-            self._force_reset_busy("जवाब तैयार है।")
+            self._force_reset_busy("")
 
     def _handle_prompt(self, prompt: str):
         if self._busy:

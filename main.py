@@ -84,8 +84,8 @@ GITHUB_REPO_SLUG = "omwankhede9988-creator/REDX-Super-Assistant"
 GITHUB_RELEASE_TAG = "redx-latest"
 GITHUB_VIDEO_ASSET = "redx_final.mp4"
 
-DARK_BG = (0.016, 0.019, 0.028, 1.0)
-SURFACE_BG = (0.032, 0.037, 0.052, 1.0)
+DARK_BG = (0.0, 0.0, 0.0, 1.0)
+SURFACE_BG = (0.016, 0.018, 0.024, 1.0)
 
 TEXT_FIXES: Dict[str, str] = {
     "दलि के अंदर": "दिल के अंदर",
@@ -130,6 +130,17 @@ def _safe_call(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except Exception:
         return None
+
+
+def _is_comedy_script(text: str) -> bool:
+    low = str(text or "").lower()
+    return any(
+        k in low
+        for k in (
+            "comedy", "funny", "roast", "joke", "jokes", "humor",
+            "कॉमेडी", "मज़ाक", "मजाक", "जोक्स", "फनी", "रोस्ट",
+        )
+    )
 
 
 def _valid_file(path):
@@ -483,17 +494,17 @@ class RedxVoiceRouter:
         return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
 
     @staticmethod
-    def detect_mood(text: str, voice_mode: str = "main_lead") -> str:
+    def detect_mood(text: str, voice_mode: str = "main_lead", allow_comedy: bool = False) -> str:
         low = str(text or "").lower()
-        if any(k in low for k in ("हाहा", "haha", "hehe", "हँसी", "हंसी", "lol", "😂")):
+        if allow_comedy and any(k in low for k in ("हाहा", "haha", "hehe", "हँसी", "हंसी", "lol", "😂")):
             return "laugh"
         if any(k in low for k in ("खतरा", "बदला", "सीरियस", "सख्त", "मर", "युद्ध", "धमकी", "serious", "rough")):
             return "serious_rough"
-        if any(k in low for k in ("मज़ाक", "मजाक", "फनी", "अरे भाई", "पागल", "रोस्ट", "funny", "fast")):
+        if allow_comedy and any(k in low for k in ("मज़ाक", "मजाक", "फनी", "अरे भाई", "पागल", "रोस्ट", "funny", "fast")):
             return "fast_funny"
         if voice_mode == "hero_deep":
             return "serious_rough"
-        if voice_mode == "friend_energetic":
+        if voice_mode == "friend_energetic" and allow_comedy:
             return "fast_funny"
         return "calm"
 
@@ -509,8 +520,8 @@ class RedxVoiceRouter:
                     return p
         return ""
 
-    def route_line(self, speaker: str, text: str, voice_mode: str = "main_lead") -> dict:
-        mood = self.detect_mood(text, voice_mode=voice_mode)
+    def route_line(self, speaker: str, text: str, voice_mode: str = "main_lead", allow_comedy: bool = False) -> dict:
+        mood = self.detect_mood(text, voice_mode=voice_mode, allow_comedy=allow_comedy)
         if self.is_redx_speaker(speaker):
             sample_path = self.resolve_sample_path(mood)
             return {
@@ -915,7 +926,7 @@ def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), h
 
 
 class PillButton(Button):
-    def __init__(self, text="", width=None, height=38, bg=(0.14, 0.16, 0.22, 1), border=(0.30, 0.38, 0.52, 0.55), fg=(0.97, 0.98, 1.0, 1), font_size=13, radius=19, **kwargs):
+    def __init__(self, text="", width=None, height=38, bg=(0.10, 0.11, 0.15, 1), border=(0.30, 0.38, 0.52, 0.55), fg=(0.97, 0.98, 1.0, 1), font_size=13, radius=19, **kwargs):
         shown = _ui_safe_text(text)
         use_markup = FONT_READY and (HINDI_FONT_NAME != "Roboto") and (ENGLISH_FONT_NAME != "Roboto") and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
         kw = {
@@ -1033,7 +1044,7 @@ def _save_file_to_android_gallery(src_path, media_kind="video"):
 
 
 class AndroidNotificationHelper:
-    CHANNEL_ID = "redx_strong_work_channel_v10"
+    CHANNEL_ID = "redx_strong_work_channel_v11"
     ONGOING_ID = 8080
     NOTIF_ID = 8081
 
@@ -1057,7 +1068,8 @@ class AndroidNotificationHelper:
                     "REDX एनिमेशन व प्रोग्रेस",
                     NotificationManager.IMPORTANCE_HIGH,
                 )
-                channel.setDescription("एनिमेशन 100% पूरा होने पर नोटिफिकेशन आता है")
+                channel.setDescription("1% से 99% तक ऊपर टिकी प्रोग्रेस और 100% पर धड़ाम अलर्ट")
+                channel.enableVibration(True)
                 nm.createNotificationChannel(channel)
             self._channel_ready = True
         except Exception:
@@ -1106,17 +1118,18 @@ class AndroidNotificationHelper:
             BuildVersion = autoclass("android.os.Build$VERSION")
             vib = act.getSystemService(Context.VIBRATOR_SERVICE)
             if vib is not None:
+                pattern = [0, 450, 120, 450, 120, 650]
                 if int(BuildVersion.SDK_INT) >= 26:
                     VibrationEffect = autoclass("android.os.VibrationEffect")
-                    vib.vibrate(VibrationEffect.createWaveform([0, 260, 110, 320], -1))
+                    vib.vibrate(VibrationEffect.createWaveform(pattern, -1))
                 else:
-                    vib.vibrate([0, 260, 110, 320], -1)
+                    vib.vibrate(pattern, -1)
         except Exception:
             pass
 
         try:
             RingtoneManager = autoclass("android.media.RingtoneManager")
-            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) or RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             if uri is not None:
                 rt = RingtoneManager.getRingtone(act.getApplicationContext(), uri)
                 if rt is not None:
@@ -1145,7 +1158,9 @@ class AndroidNotificationHelper:
             builder.setContentIntent(pi)
             builder.setOngoing(True)
             builder.setAutoCancel(False)
-            if 0 <= int(percent) <= 100 and hasattr(builder, "setProgress"):
+            if hasattr(builder, "setCategory"):
+                builder.setCategory(Notification.CATEGORY_PROGRESS)
+            if 0 <= int(percent) < 100 and hasattr(builder, "setProgress"):
                 builder.setProgress(100, int(percent), False)
             if hasattr(builder, "setOnlyAlertOnce"):
                 builder.setOnlyAlertOnce(True)
@@ -1259,7 +1274,7 @@ class AnimationPreviewCard(BoxLayout):
         self._frames = self._discover_frames()
 
         with self.canvas.before:
-            Color(0.04, 0.05, 0.08, 1.0)
+            Color(0.02, 0.025, 0.04, 1.0)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
             Color(0.95, 0.25, 0.35, 0.55)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1))
@@ -1267,7 +1282,7 @@ class AnimationPreviewCard(BoxLayout):
 
         self.stage = FloatLayout(size_hint_y=None, height=dp(156))
         with self.stage.canvas.before:
-            Color(0.02, 0.025, 0.04, 1.0)
+            Color(0.0, 0.0, 0.0, 1.0)
             self._st_bg = Rectangle(pos=self.stage.pos, size=self.stage.size)
         self.stage.bind(
             pos=lambda *_: setattr(self._st_bg, "pos", self.stage.pos),
@@ -1286,7 +1301,7 @@ class AnimationPreviewCard(BoxLayout):
         self.stage.add_widget(self.img_view)
 
         self.info_lbl = make_label(
-            text="REDX 4K एनिमेशन 100% तैयार | नीचे से गैलरी में डाउनलोड करें",
+            text="REDX 2D एनिमेशन 100% तैयार | नीचे से गैलरी में डाउनलोड करें",
             font_size=13,
             bold=True,
             color=(0.94, 0.96, 1.0, 1),
@@ -1450,7 +1465,7 @@ class RedxSequentialBrain:
             "last_character": "",
             "voice_mode": "main_lead",
             "wardrobe_mode": "signature_core",
-            "animation_mode": "auto_timeline",
+            "animation_mode": "not_your_type_2d",
             "history": [],
         }
 
@@ -1465,7 +1480,7 @@ class RedxSequentialBrain:
                 "last_character": "",
                 "voice_mode": self.state.get("voice_mode", "main_lead"),
                 "wardrobe_mode": self.state.get("wardrobe_mode", "signature_core"),
-                "animation_mode": self.state.get("animation_mode", "auto_timeline"),
+                "animation_mode": self.state.get("animation_mode", "not_your_type_2d"),
                 "history": [],
             }
         self.save_state()
@@ -1509,6 +1524,7 @@ class RedxSequentialBrain:
         lines = [ln.strip() for ln in cleaned_script.splitlines() if ln.strip()]
         if not lines:
             return []
+        allow_comedy = _is_comedy_script(cleaned_script)
         voice_mode = str(self.state.get("voice_mode") or "main_lead")
         script_hash = hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:12]
         parsed = []
@@ -1523,7 +1539,7 @@ class RedxSequentialBrain:
             else:
                 dialogue = ln
             loc, outfit, sfx = self._detect_location_outfit_sfx(dialogue)
-            route = self.voice_router.route_line(cur_char, dialogue, voice_mode=voice_mode)
+            route = self.voice_router.route_line(cur_char, dialogue, voice_mode=voice_mode, allow_comedy=allow_comedy)
             parsed.append({
                 "index": idx,
                 "speaker": route["speaker"],
@@ -1576,7 +1592,7 @@ class RedxSequentialBrain:
             })
         return parts
 
-    def _export_director_job(self, raw_script: str, voice_mode: str, wardrobe_mode: str) -> str:
+    def _export_director_job(self, raw_script: str, voice_mode: str, wardrobe_mode: str, allow_comedy: bool) -> str:
         if self.director is None:
             return ""
         try:
@@ -1584,6 +1600,10 @@ class RedxSequentialBrain:
                 script_text=raw_script,
                 character_lock={
                     "identity_lock": True,
+                    "style_preset": "not_your_type_2d_rotoscope",
+                    "camera_zoom_enabled": True,
+                    "comedy_jokes_only_on_comedy_script": True,
+                    "allow_comedy_jokes": allow_comedy,
                     "voice_mode": voice_mode,
                     "wardrobe_mode": wardrobe_mode,
                     "lead_voice_lock": "REDX",
@@ -1601,7 +1621,7 @@ class RedxSequentialBrain:
             _log_crash("DIRECTOR_EXPORT", e)
             return ""
 
-    def _run_animation_editor(self, parts: List[Dict], script_hash: str) -> str:
+    def _run_animation_editor(self, parts: List[Dict], script_hash: str, script_tone: str) -> str:
         if self.editor is None or SceneLine is None or not parts:
             return ""
         try:
@@ -1623,13 +1643,19 @@ class RedxSequentialBrain:
                     if _valid_file(cand) and cand not in visuals:
                         visuals.append(cand)
 
-            out_rel = f"output/redx_{script_hash}.mp4"
-            plan = self.editor.build_plan(scene_lines, visual_assets=visuals, output_path=out_rel)
+            out_rel = f"redx_render_output/redx_{script_hash}.mp4"
+            plan = self.editor.build_plan(
+                scene_lines,
+                visual_assets=visuals,
+                output_path=out_rel,
+                script_tone=script_tone,
+            )
             plan_save = os.path.join(_app_dir(), "redx_render_plan.json")
             try:
                 with open(plan_save, "w", encoding="utf-8") as f:
                     json.dump({
                         "output_path": plan.output_path,
+                        "script_tone": script_tone,
                         "warnings": plan.warnings,
                         "scenes": plan.scenes,
                     }, f, ensure_ascii=False, indent=2)
@@ -1645,7 +1671,7 @@ class RedxSequentialBrain:
             _log_crash("ANIM_EDITOR_RUN", e)
         return ""
 
-    def _call_gemini(self, prompt: str, voice_mode: str, wardrobe_mode: str, anim_mode: str) -> str:
+    def _call_gemini(self, prompt: str, voice_mode: str, wardrobe_mode: str, anim_mode: str, allow_comedy: bool) -> str:
         api_key = str(self.cfg.get("api_key") or "").strip()
         if not api_key:
             return ""
@@ -1664,11 +1690,10 @@ class RedxSequentialBrain:
 
         voice_lbl = VOICE_MODES.get(voice_mode, VOICE_MODES["main_lead"])
         ward_lbl = WARDROBE_MODES.get(wardrobe_mode, WARDROBE_MODES["signature_core"])
+        tone_rule = "कॉमेडी स्क्रिप्ट है तो बीच-बीच में हल्के जोक मारो।" if allow_comedy else "सीरियस/इमोशनल स्क्रिप्ट है, कोई जोक या हंसी-मज़ाक मत डालो।"
         sys_txt = (
-            f"तुम REDX के सीक्वेंशियल ब्रेन, एनिमेशन डायरेक्टर ({anim_mode}), कपड़े/भाव ({ward_lbl}) और वॉइस गाइड ({voice_lbl}) हो। "
-            "REDX के डायलॉग पर हमेशा यूज़र की क्लोन आवाज़ (assets/voices/voices.json) लॉक रखो; "
-            "अन्य कैरेक्टर्स के लिए नेचुरल, नॉन-रोबोटिक इंसानी-जैसी AI आवाज़ रखो। "
-            "पूरा उत्तर एक साथ क्रमवार पार्ट्स (Part 1, Part 2...) में दो।"
+            f"तुम REDX के सीक्वेंशियल ब्रेन, Not Your Type 2D एनिमेशन डायरेक्टर ({anim_mode}), कपड़े/भाव ({ward_lbl}) और वॉइस गाइड ({voice_lbl}) हो। "
+            f"{tone_rule} REDX पर हमेशा यूज़र की क्लोन आवाज़ लॉक रखो और NPC पर नेचुरल नॉन-रोबोटिक AI आवाज़ रखो।"
         )
         payload = {
             "systemInstruction": {"parts": [{"text": sys_txt}]},
@@ -1686,15 +1711,17 @@ class RedxSequentialBrain:
 
     def process_script(self, raw_script: str, ext_brain=None) -> dict:
         clean_p = _clip_safe_text(_normalize_hindi_text(str(raw_script or "").strip()), MAX_INPUT_CHARS)
+        allow_comedy = _is_comedy_script(clean_p)
+        script_tone = "comedy" if allow_comedy else "serious"
         parts = self.split_sequential_parts(clean_p, lines_per_part=8, max_chars_per_part=900)
         total_p = len(parts) if parts else 1
         script_hash = parts[0]["continuity_hash"] if parts else hashlib.sha1(clean_p.encode("utf-8")).hexdigest()[:12]
         voice_mode = str(self.state.get("voice_mode") or "main_lead")
         wardrobe_mode = str(self.state.get("wardrobe_mode") or "signature_core")
-        anim_mode = str(self.state.get("animation_mode") or "auto_timeline")
+        anim_mode = str(self.state.get("animation_mode") or "not_your_type_2d")
 
-        job_path = self._export_director_job(clean_p, voice_mode, wardrobe_mode)
-        rendered_video = self._run_animation_editor(parts, script_hash)
+        job_path = self._export_director_job(clean_p, voice_mode, wardrobe_mode, allow_comedy)
+        rendered_video = self._run_animation_editor(parts, script_hash, script_tone)
 
         gh_msg = ""
         if ext_brain is not None and hasattr(ext_brain, "dispatch_github_animation"):
@@ -1702,7 +1729,7 @@ class RedxSequentialBrain:
 
         api_reply = ""
         try:
-            api_reply = self._call_gemini(clean_p, voice_mode, wardrobe_mode, anim_mode)
+            api_reply = self._call_gemini(clean_p, voice_mode, wardrobe_mode, anim_mode, allow_comedy)
         except Exception as e:
             _log_crash("SEQ_BRAIN_GEMINI", e)
 
@@ -1710,7 +1737,7 @@ class RedxSequentialBrain:
             voice_lbl = VOICE_MODES.get(voice_mode, VOICE_MODES["main_lead"])
             ward_lbl = WARDROBE_MODES.get(wardrobe_mode, WARDROBE_MODES["signature_core"])
             if parts:
-                blocks = [f"पूरा सीक्वेंशियल पैक ({total_p} पार्ट्स | hash={script_hash} | {voice_lbl} | {ward_lbl})"]
+                blocks = [f"REDX पैक ({total_p} पार्ट्स | tone={script_tone} | {voice_lbl} | {ward_lbl})"]
                 for p in parts:
                     first_it = p["items"][0] if p["items"] else {
                         "location": "room", "outfit": "room_core", "sfx": "footsteps_room",
@@ -1761,7 +1788,7 @@ class RedxSequentialBrain:
 
 
 class RoundedCard(BoxLayout):
-    def __init__(self, bg_color=(0.08, 0.09, 0.13, 1), border_color=(0.28, 0.36, 0.50, 0.50), radius=18, **kwargs):
+    def __init__(self, bg_color=(0.04, 0.045, 0.065, 1), border_color=(0.28, 0.36, 0.50, 0.50), radius=18, **kwargs):
         super().__init__(**kwargs)
         self._radius = dp(radius)
         with self.canvas.before:
@@ -1909,7 +1936,7 @@ class ThinkingRow(BoxLayout):
 
         self._pct = 1
         with self.canvas.before:
-            Color(0.16, 0.18, 0.24, 1.0)
+            Color(0.14, 0.16, 0.22, 1.0)
             self._bar_bg = RoundedRectangle(pos=(self.x + dp(12), self.y + dp(4)), size=(dp(200), dp(8)), radius=[dp(4)])
             Color(0.98, 0.24, 0.35, 1.0)
             self._bar_fg = RoundedRectangle(pos=(self.x + dp(12), self.y + dp(4)), size=(dp(10), dp(8)), radius=[dp(4)])
@@ -2282,7 +2309,7 @@ class RedxScreen(FloatLayout):
         self._job_gen += 1
         gen = self._job_gen
         self._busy = True
-        self._show_thinking("GitHub Release 4K MP4 चेक हो रहा है... 1%", percent=1)
+        self._show_thinking("GitHub Release MP4 चेक हो रहा है... 1%", percent=1)
 
         def _worker():
             def _on_dl(pct, msg):
@@ -2299,7 +2326,7 @@ class RedxScreen(FloatLayout):
                 on_progress=_on_dl,
             ) or ""
             err = str(getattr(self.bridge, "last_error", "") or "").strip()
-            msg = f"Release 4K वीडियो 100% तैयार है: {path}" if _valid_mp4(path) else (err or "Release में वैध redx_final.mp4 नहीं मिला।")
+            msg = f"Release वीडियो 100% तैयार है: {path}" if _valid_mp4(path) else (err or "Release में वैध redx_final.mp4 नहीं मिला।")
             Clock.schedule_once(lambda dt, m=msg, vp=path, g=gen: self._finish_job(m, g, forced_video=vp), 0)
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -2476,9 +2503,9 @@ class RedxScreen(FloatLayout):
         except Exception:
             pass
 
-    def _show_thinking(self, work_label="आपका 4K एनिमेशन बन रहा है... 1%", percent: int = 1):
+    def _show_thinking(self, work_label="आपका एनिमेशन बन रहा है... 1%", percent: int = 1):
         self._hide_thinking()
-        self._current_percent = max(1, min(100, int(percent)))
+        self._current_percent = max(1, min(99, int(percent)))
         self._set_top_loading(True, work_label, self._current_percent)
         row = ThinkingRow(work_label=work_label)
         row.set_progress(work_label, percent=self._current_percent)
@@ -2490,7 +2517,7 @@ class RedxScreen(FloatLayout):
     def _update_thinking_ui(self, msg: str, percent: int, gen: int):
         if gen != self._job_gen:
             return
-        pct_val = max(1, min(100, int(percent)))
+        pct_val = max(1, min(99, int(percent)))
         self._current_percent = pct_val
         self._set_top_loading(True, msg, pct_val)
         if self._thinking_row is not None:
@@ -2508,6 +2535,7 @@ class RedxScreen(FloatLayout):
             return ""
         saved_path = _save_file_to_android_gallery(out_path, media_kind="video")
         if saved_path:
+            self._save_sessions()
             self._push_message("गैलरी में सेव हो गया (100%)", is_user=False)
         return saved_path
 
@@ -2582,7 +2610,7 @@ class RedxScreen(FloatLayout):
         self.main_col.add_widget(self.scroll)
 
         composer = RoundedCard(
-            bg_color=(0.08, 0.09, 0.13, 1), border_color=(0.85, 0.22, 0.30, 0.55),
+            bg_color=(0.04, 0.045, 0.065, 1), border_color=(0.85, 0.22, 0.30, 0.55),
             radius=24, orientation="horizontal", size_hint_y=None, height=dp(54),
             padding=[dp(8), dp(6)], spacing=dp(6),
         )
@@ -2783,7 +2811,7 @@ class RedxScreen(FloatLayout):
                 pct = p_pct if p_pct > 0 else min(96, 82 + (poll_idx % 14))
                 if not p_ready and pct >= 100:
                     pct = 92
-                msg = p_msg or (f"GitHub 4K रेंडर ({active_status or 'active'})... {pct}%" if active_run_id else f"4K रेंडर सिंक... {pct}%")
+                msg = p_msg or (f"GitHub रेंडर ({active_status or 'active'})... {pct}%" if active_run_id else f"रेंडर सिंक... {pct}%")
 
                 _save_active_job_state({
                     "status": "running",
@@ -2815,7 +2843,7 @@ class RedxScreen(FloatLayout):
             start_pct = max(1, min(95, int(job.get("percent") or 1))) if resume_mode else 1
             self._current_percent = start_pct
 
-            initial_lbl = f"आपका 4K एनिमेशन बन रहा है (Part {start_part}/{total_p})... {start_pct}%"
+            initial_lbl = f"आपका एनिमेशन बन रहा है (Part {start_part}/{total_p})... {start_pct}%"
             if not resume_mode:
                 self._show_thinking(initial_lbl, percent=start_pct)
             else:
@@ -2843,7 +2871,7 @@ class RedxScreen(FloatLayout):
                         if gen != self._job_gen:
                             return
                         pct = max(1, min(80, int((p_num / total_p) * 80)))
-                        p_msg = f"आपका 4K एनिमेशन बन रहा है (Part {p_num}/{total_p})... {pct}%"
+                        p_msg = f"आपका एनिमेशन बन रहा है (Part {p_num}/{total_p})... {pct}%"
                         _save_active_job_state({
                             "status": "running",
                             "started_at": int(time.time()),
@@ -2920,12 +2948,12 @@ class RedxScreen(FloatLayout):
 
             if is_100_ready:
                 self._current_percent = 100
-                final_reply = reply_text if "100%" in reply_text else f"{reply_text}\n\n4K वीडियो तैयार (100%): {out_path}"
+                final_reply = reply_text if "100%" in reply_text else f"{reply_text}\n\nवीडियो तैयार (100%): {out_path}"
                 self._push_message(final_reply, is_user=False, output_path=out_path, auto_scroll=True)
                 self.notif.push_notification(
-                    title="REDX 4K एनिमेशन तैयार है (100%)",
-                    body="4K वीडियो 100% तैयार है — ऐप से गैलरी में डाउनलोड करें।",
-                    payload=final_reply[:160],
+                    title="REDX तैयार है (100%)",
+                    body="एनिमेशन पूरा हो गया — ऐप खोलकर 1-क्लिक में गैलरी में डाउनलोड करें।",
+                    payload=out_path,
                     play_alert=True,
                 )
             else:
@@ -2935,7 +2963,7 @@ class RedxScreen(FloatLayout):
                 if err_txt:
                     final_reply = f"{final_reply}\n\n[नोट: {err_txt}]"
                 else:
-                    final_reply = f"{final_reply}\n\n[नोट: अभी नया वैध 4K MP4 रेंडर पूरा नहीं हुआ है, इसलिए कार्ड/100% छिपाया गया है।]"
+                    final_reply = f"{final_reply}\n\n[नोट: अभी नया वैध MP4 रेंडर पूरा नहीं हुआ है, इसलिए कार्ड/100% छिपाया गया है।]"
                 self._push_message(final_reply, is_user=False, output_path="", auto_scroll=True)
                 _safe_call(self.notif.clear_ongoing_work)
         except Exception as e:
@@ -3009,7 +3037,7 @@ class RedxMainApp(App):
             _safe_call(self._screen.bg_keeper.start_background_heartbeat, self._screen._save_sessions)
             if getattr(self._screen, "_busy", False):
                 pct = max(1, min(99, int(getattr(self._screen, "_current_percent", 1) or 1)))
-                _safe_call(self._screen.notif.show_ongoing_work, "REDX", f"आपका 4K एनिमेशन बैकग्राउंड में बन रहा है... {pct}%", pct)
+                _safe_call(self._screen.notif.show_ongoing_work, "REDX", f"एनिमेशन बन रहा है... ऊपर देखें ({pct}%)", pct)
         return True
 
     def on_stop(self):

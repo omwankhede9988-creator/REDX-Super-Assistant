@@ -9,6 +9,18 @@ from typing import Dict, List, Optional
 
 MAX_PACKET_TEXT_CHARS = 32000
 
+LEAD_ALIASES = {
+    "redx",
+    "redex",
+    "redix",
+    "redux",
+    "a1 redx",
+    "a1 radix",
+    "a1 killu",
+    "रेडिक्स",
+    "रेडक्स",
+}
+
 VOICE_KEY_ALIAS_MAP = {
     "main_lead": "redx_main",
     "hero_deep": "royal_swag",
@@ -24,6 +36,33 @@ VOICE_KEY_ALIAS_MAP = {
     "deep_emotion": "deep_emotion",
     "royal_swag": "royal_swag",
 }
+
+
+def _is_redx_speaker(name: str) -> bool:
+    cleaned = re.sub(r"\s+", " ", str(name or "").strip().lower())
+    if not cleaned:
+        return False
+    if cleaned in LEAD_ALIASES:
+        return True
+    return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
+
+
+def _extract_explicit_bg(text: str) -> str:
+    m = re.search(r"(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*([^\n,|]+)", str(text or ""), flags=re.IGNORECASE)
+    if not m:
+        return ""
+    tag = re.sub(r"[^a-zA-Z0-9_\u0900-\u097F]+", "_", m.group(1).strip().lower()).strip("_")
+    return tag[:32]
+
+
+def _strip_bg_tag(text: str) -> str:
+    cleaned = re.sub(
+        r"\s*[\[(]?\s*(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*[^\]\n,|)]+[\])]?\s*",
+        " ",
+        str(text or ""),
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
 
 
 def _now_str() -> str:
@@ -79,6 +118,9 @@ class CharacterLockSpec:
     outfit_set: str
     appearance_lock: str
     voice_ref_path: str = ""
+    voice_engine: str = "user_clone"
+    voice_locked: bool = True
+    avoid_robotic_tts: bool = False
     identity_lock: bool = True
     mouth_style: str = "expressive_natural"
     motion_capabilities: List[str] = field(
@@ -98,12 +140,17 @@ class SmoothDialoguePacket:
     speaker_id: str
     speaker_name: str
     voice_key: str
+    voice_engine: str
+    voice_locked: bool
+    avoid_robotic_tts: bool
     voice_ref_path: str
     identity_lock: bool
     voice_identity_hash: str
     delivery_style: str
     wardrobe_code: str
     location_tag: str
+    explicit_bg: str
+    bg_selection_mode: str
     outfit_desc: str
     mood: str
     raw_text: str
@@ -140,21 +187,32 @@ class MouthAndMotionSync:
         "farm": "खेत/गाँव की पोशाक",
         "market": "बाज़ार कैज़ुअल पोशाक",
         "street": "बाहर घूमने का आउटफिट",
+        "street_night": "नाइट स्ट्रीट जैकेट (लोकेशन लॉक)",
+        "flashback_childhood": "बचपन/फ़्लैशबैक पोशाक",
         "room": "कमरे/घर की पोशाक",
     }
 
     @staticmethod
-    def detect_location(text: str) -> str:
-        low = (text or "").lower()
+    def detect_location(text: str, current_location: str = "room") -> tuple[str, str]:
+        raw = str(text or "")
+        explicit_bg = _extract_explicit_bg(raw)
+        if explicit_bg:
+            return f"custom_{explicit_bg}", explicit_bg
+
+        low = raw.lower()
+        if any(k in low for k in ("बचपन", "छोटा था", "फ्लैशबैक", "flashback", "childhood")):
+            return "flashback_childhood", ""
         if any(k in low for k in ("स्कूल", "क्लास", "school", "classroom")):
-            return "school"
-        if any(k in low for k in ("खेत", "फसल", "गाँव", "गांव", "farm", "field")):
-            return "farm"
+            return "school", ""
+        if any(k in low for k in ("खेत", "फसल", "गाँव", "गांव", "farm", "field", "बोरवेल")):
+            return "farm", ""
         if any(k in low for k in ("बाज़ार", "बाजार", "market", "दुकान")):
-            return "market"
-        if any(k in low for k in ("सड़क", "रोड", "घूमने", "बाहर", "street")):
-            return "street"
-        return "room"
+            return "market", ""
+        if any(k in low for k in ("सड़क", "रोड", "घूमने", "बाहर", "street", "रात", "night")):
+            return "street_night" if any(n in low for n in ("रात", "night")) else "street", ""
+        if any(k in low for k in ("कमरा", "रूम", "room", "घर")):
+            return "room", ""
+        return (current_location or "room"), ""
 
     @staticmethod
     def detect_delivery_style(text: str) -> str:
@@ -176,7 +234,8 @@ class MouthAndMotionSync:
     @staticmethod
     def detect_sfx(text: str, location: str) -> List[str]:
         low = (text or "").lower()
-        sfx = [f"footsteps_{location}"]
+        base_loc = "street" if location == "street_night" else location
+        sfx = [f"footsteps_{base_loc}"]
         if any(k in low for k in ("दौड़", "भाग", "run", "sprint")):
             sfx.append("fast_footsteps")
         if any(k in low for k in ("दरवाज़ा", "gate", "door")):
@@ -304,17 +363,17 @@ class VocalWardrobeBank:
 class RedxUltraVoiceEngine:
     """
     REDX के लिए हल्का डायलॉग, मोशन और स्टेट कंट्रोलर।
-    भारी रेंडरिंग और लोकल TTS से मुक्त; केवल साफ़ नाम आने पर ही नाम लेता है।
+    REDX की आवाज़ क्लोन सैंपल पर लॉक रहती है, बाकी पात्रों के लिए नेचुरल non-robotic AI वॉइस कॉन्ट्रैक्ट।
     """
 
     VOICE_BASELINES = {
-        "redx_main": {"pitch": 1.00, "rate": 1.00, "name": "REDX Lead"},
-        "story_flow": {"pitch": 0.98, "rate": 1.01, "name": "Story Flow"},
-        "street_punch": {"pitch": 1.10, "rate": 1.12, "name": "Street Punch"},
-        "deep_emotion": {"pitch": 0.90, "rate": 0.92, "name": "Deep Emotion"},
-        "royal_swag": {"pitch": 0.88, "rate": 0.95, "name": "Royal Swag"},
-        "elder_male": {"pitch": 0.82, "rate": 0.88, "name": "Elder Male"},
-        "elder_female": {"pitch": 0.98, "rate": 0.90, "name": "Elder Female"},
+        "redx_main": {"pitch": 1.00, "rate": 1.00, "name": "REDX Lead (Clone Locked)"},
+        "story_flow": {"pitch": 0.98, "rate": 1.01, "name": "Story Flow (Natural AI)"},
+        "street_punch": {"pitch": 1.10, "rate": 1.12, "name": "Street Punch (Natural AI)"},
+        "deep_emotion": {"pitch": 0.90, "rate": 0.92, "name": "Deep Emotion (Natural AI)"},
+        "royal_swag": {"pitch": 0.88, "rate": 0.95, "name": "Royal Swag (Natural AI)"},
+        "elder_male": {"pitch": 0.82, "rate": 0.88, "name": "Elder Male (Natural AI)"},
+        "elder_female": {"pitch": 0.98, "rate": 0.90, "name": "Elder Female (Natural AI)"},
     }
 
     def __init__(self, storage_dir: str = "."):
@@ -329,6 +388,7 @@ class RedxUltraVoiceEngine:
         self.active_voice_key = "redx_main"
         self.active_wardrobe_code = "signature_core"
         self.active_mood = "calm"
+        self.active_location = "room"
         self._last_pitch = 1.00
         self._last_rate = 1.00
         self.voice_refs: Dict[str, str] = {}
@@ -342,10 +402,40 @@ class RedxUltraVoiceEngine:
             outfit_set="REDX_LOCKED_OUTFIT",
             appearance_lock="REDX_LOCKED_BODY_FACE",
             voice_ref_path="",
+            voice_engine="user_clone",
+            voice_locked=True,
+            avoid_robotic_tts=False,
             identity_lock=True,
             locked=True,
         )
+        self._load_voices_json_defaults()
         self._load_state()
+
+    def _load_voices_json_defaults(self) -> None:
+        roots = [
+            os.path.abspath(self.storage_dir),
+            os.path.abspath(os.path.dirname(__file__)),
+            os.getcwd(),
+        ]
+        for root in roots:
+            p = os.path.join(root, "assets", "voices", "voices.json")
+            data = _read_json_safe(p)
+            if not data:
+                continue
+            samples: Dict[str, str] = {}
+            for key in ("lead_character", "lead", "redx"):
+                cont = data.get(key)
+                if isinstance(cont, dict) and isinstance(cont.get("samples"), dict):
+                    samples.update(cont["samples"])
+            if isinstance(data.get("samples"), dict):
+                samples.update(data["samples"])
+            calm = samples.get("calm") or samples.get("base_calm") or ""
+            if calm:
+                cand = calm if os.path.isabs(calm) else os.path.join(root, calm)
+                if os.path.isfile(cand):
+                    self.voice_refs.setdefault("redx_main", cand)
+                    self.main_lock.voice_ref_path = cand
+            return
 
     @staticmethod
     def normalize_voice_key(voice_key: str) -> str:
@@ -358,7 +448,7 @@ class RedxUltraVoiceEngine:
         ap = str(audio_path or "").strip()
         if ap:
             self.voice_refs[vk] = ap
-            if self.main_lock.voice_key == vk:
+            if vk == "redx_main":
                 self.main_lock.voice_ref_path = ap
             self.save_state()
 
@@ -371,21 +461,25 @@ class RedxUltraVoiceEngine:
         if wc in self.wardrobe.outfits:
             self.active_wardrobe_code = wc
         self.active_mood = str(data.get("active_mood") or "calm")
+        self.active_location = str(data.get("active_location") or "room")
         self._last_pitch = float(data.get("last_pitch") or 1.0)
         self._last_rate = float(data.get("last_rate") or 1.0)
         if isinstance(data.get("voice_refs"), dict):
-            self.voice_refs = {
-                self.normalize_voice_key(k): str(v)
-                for k, v in data["voice_refs"].items()
-                if str(v or "").strip()
-            }
+            for k, v in data["voice_refs"].items():
+                if str(v or "").strip():
+                    self.voice_refs[self.normalize_voice_key(k)] = str(v)
         if isinstance(data.get("main_lock"), dict):
             ml = data["main_lock"]
             self.main_lock.name = str(ml.get("name") or "").strip()
             self.main_lock.outfit_set = str(ml.get("outfit_set") or self.main_lock.outfit_set)
             self.main_lock.appearance_lock = str(ml.get("appearance_lock") or self.main_lock.appearance_lock)
             self.main_lock.wardrobe_code = str(ml.get("wardrobe_code") or self.active_wardrobe_code)
-            self.main_lock.voice_ref_path = str(ml.get("voice_ref_path") or self.voice_refs.get(self.active_voice_key, ""))
+            self.main_lock.voice_ref_path = str(
+                ml.get("voice_ref_path") or self.voice_refs.get("redx_main", "")
+            )
+            self.main_lock.voice_engine = "user_clone"
+            self.main_lock.voice_locked = True
+            self.main_lock.avoid_robotic_tts = False
             self.main_lock.identity_lock = bool(ml.get("identity_lock", True))
             if ml.get("voice_fingerprint"):
                 self.main_lock.voice_fingerprint = str(ml["voice_fingerprint"])
@@ -397,6 +491,7 @@ class RedxUltraVoiceEngine:
                 "active_voice_key": self.active_voice_key,
                 "active_wardrobe_code": self.active_wardrobe_code,
                 "active_mood": self.active_mood,
+                "active_location": self.active_location,
                 "last_pitch": self._last_pitch,
                 "last_rate": self._last_rate,
                 "voice_refs": self.voice_refs,
@@ -433,7 +528,9 @@ class RedxUltraVoiceEngine:
             return "serious"
         return "calm"
 
-    def detect_voice_key(self, text: str) -> str:
+    def detect_voice_key(self, text: str, is_lead: bool = True) -> str:
+        if is_lead:
+            return "redx_main"
         t = (text or "").lower()
         if any(k in t for k in ("दादी", "नानी", "बुढ़िया", "बूढ़ी")):
             return "elder_female"
@@ -447,7 +544,7 @@ class RedxUltraVoiceEngine:
             return "royal_swag"
         if any(k in t for k in ("कहानी", "story", "किस्सा")):
             return "story_flow"
-        return self.active_voice_key
+        return "story_flow"
 
     def build_smooth_packet(
         self,
@@ -458,17 +555,33 @@ class RedxUltraVoiceEngine:
         total_parts: int = 1,
         force_voice: Optional[str] = None,
         force_mood: Optional[str] = None,
+        allow_lead_override: bool = False,
     ) -> SmoothDialoguePacket:
-        clean = re.sub(r"\s+", " ", str(text or "")).strip()[:MAX_PACKET_TEXT_CHARS]
+        raw_clean = re.sub(r"\s+", " ", str(text or "")).strip()[:MAX_PACKET_TEXT_CHARS]
+        explicit_bg = _extract_explicit_bg(raw_clean)
+        clean = _strip_bg_tag(raw_clean) or raw_clean
+
         explicit_nm = str(speaker_name or "").strip()
         if explicit_nm:
             self.main_lock.name = explicit_nm
-        resolved_name = explicit_nm or self.main_lock.name
+        resolved_name = explicit_nm or self.main_lock.name or "REDX"
+        is_lead = _is_redx_speaker(resolved_name) or (not explicit_nm and not force_voice)
 
-        vkey = self.normalize_voice_key(force_voice) if force_voice else self.detect_voice_key(clean)
+        if is_lead and not allow_lead_override:
+            vkey = "redx_main"
+        else:
+            vkey = self.normalize_voice_key(force_voice) if force_voice else self.detect_voice_key(clean, is_lead=is_lead)
+
+        voice_locked = bool(vkey == "redx_main" and not allow_lead_override)
+        voice_engine = "user_clone" if voice_locked else "natural_non_robotic_ai"
+        avoid_robotic_tts = not voice_locked
+
         mood = force_mood if (force_mood in MouthAndMotionSync.MOOD_MOTION_MAP) else self.detect_mood(clean)
         delivery = self.sync_engine.detect_delivery_style(clean)
-        location = self.sync_engine.detect_location(clean)
+        location, parsed_bg = self.sync_engine.detect_location(raw_clean, current_location=self.active_location)
+        final_explicit_bg = explicit_bg or parsed_bg
+        bg_mode = "script_directed" if final_explicit_bg else "auto_selected"
+
         outfit_desc = self.sync_engine.LOCATION_OUTFIT_MAP.get(location, self.main_lock.outfit_set)
         sfx_cues = self.sync_engine.detect_sfx(clean, location)
         outfit = self.wardrobe.pick_wardrobe(clean, mood, current_code=self.active_wardrobe_code)
@@ -476,12 +589,15 @@ class RedxUltraVoiceEngine:
         self.active_voice_key = vkey
         self.active_wardrobe_code = outfit.code
         self.active_mood = mood
-        self.main_lock.voice_key = vkey
-        self.main_lock.wardrobe_code = outfit.code
+        self.active_location = location
 
         base = self.VOICE_BASELINES.get(vkey, self.VOICE_BASELINES["redx_main"])
-        target_pitch = max(0.55, min(1.55, base["pitch"] + outfit.pitch_shift))
-        target_rate = max(0.65, min(1.45, base["rate"] * outfit.rate_scale))
+        if voice_locked:
+            target_pitch = 1.00
+            target_rate = 1.00
+        else:
+            target_pitch = max(0.55, min(1.55, base["pitch"] + outfit.pitch_shift))
+            target_rate = max(0.65, min(1.45, base["rate"] * outfit.rate_scale))
 
         smooth_pitch = self._smooth_lerp(self._last_pitch, target_pitch, alpha=0.70)
         smooth_rate = self._smooth_lerp(self._last_rate, target_rate, alpha=0.70)
@@ -495,9 +611,9 @@ class RedxUltraVoiceEngine:
 
         safe_total = max(1, int(total_parts or 1))
         safe_part = max(1, min(safe_total, int(part_number or 1)))
-        voice_ref = self.voice_refs.get(vkey) or self.main_lock.voice_ref_path
+        voice_ref = self.voice_refs.get(vkey) or (self.main_lock.voice_ref_path if voice_locked else "")
         id_hash = hashlib.sha1(
-            f"{self.main_lock.voice_fingerprint}|{resolved_name}|{vkey}|{voice_ref}".encode("utf-8")
+            f"{self.main_lock.voice_fingerprint}|{resolved_name}|{vkey}|{voice_engine}|{voice_ref}".encode("utf-8")
         ).hexdigest()[:12]
 
         pkt = SmoothDialoguePacket(
@@ -507,12 +623,17 @@ class RedxUltraVoiceEngine:
             speaker_id=str(speaker_id or "").strip(),
             speaker_name=resolved_name,
             voice_key=vkey,
+            voice_engine=voice_engine,
+            voice_locked=voice_locked,
+            avoid_robotic_tts=avoid_robotic_tts,
             voice_ref_path=voice_ref,
             identity_lock=True,
             voice_identity_hash=id_hash,
             delivery_style=delivery,
             wardrobe_code=outfit.code,
             location_tag=location,
+            explicit_bg=final_explicit_bg,
+            bg_selection_mode=bg_mode,
             outfit_desc=outfit_desc,
             mood=mood,
             raw_text=clean,

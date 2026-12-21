@@ -78,6 +78,7 @@ MAX_RENDER_CHARS = 36000
 MAX_INPUT_CHARS = 64000
 CHUNK_CHAR_LIMIT = 1400
 MAX_SINGLE_LINE_DP = 1600
+MIN_VALID_MP4_BYTES = 102400
 
 GITHUB_REPO_SLUG = "omwankhede9988-creator/REDX-Super-Assistant"
 GITHUB_RELEASE_TAG = "redx-latest"
@@ -139,6 +140,19 @@ def _valid_file(path):
         if p.startswith("file://"):
             p = p[7:]
         return bool(os.path.isfile(p) and os.path.getsize(p) > 0)
+    except Exception:
+        return False
+
+
+def _valid_mp4(path, min_bytes=MIN_VALID_MP4_BYTES):
+    if not _valid_file(path):
+        return False
+    real_p = path[7:] if str(path).startswith("file://") else path
+    try:
+        if os.path.getsize(real_p) < int(min_bytes):
+            return False
+        with open(real_p, "rb") as f:
+            return b"ftyp" in f.read(32)
     except Exception:
         return False
 
@@ -944,7 +958,7 @@ class PillButton(Button):
 
 
 def _save_file_to_android_gallery(src_path, media_kind="video"):
-    if not _valid_file(src_path):
+    if not _valid_mp4(src_path):
         return ""
     real_src = src_path[7:] if str(src_path).startswith("file://") else src_path
     ext = os.path.splitext(real_src)[1].lower() or ".mp4"
@@ -1001,7 +1015,7 @@ def _save_file_to_android_gallery(src_path, media_kind="video"):
                             if not chunk:
                                 break
                             f_out.write(chunk)
-                    if _valid_file(dst_pub):
+                    if _valid_mp4(dst_pub):
                         return dst_pub
             except Exception as e:
                 _log_crash("GALLERY_SAVE", e)
@@ -1011,7 +1025,7 @@ def _save_file_to_android_gallery(src_path, media_kind="video"):
         os.makedirs(out_dir, exist_ok=True)
         dst = os.path.join(out_dir, base_nm)
         shutil.copy2(real_src, dst)
-        if _valid_file(dst):
+        if _valid_mp4(dst):
             return dst
     except Exception as e:
         _log_crash("LOCAL_SAVE", e)
@@ -1228,7 +1242,7 @@ class FloatingDots(FloatLayout):
 
 
 class AnimationPreviewCard(BoxLayout):
-    """100% तैयार होने के बाद ही दिखने वाला डार्क कार्ड — एक ही डाउनलोड ऑप्शन (सीधा गैलरी में)।"""
+    """100% तैयार और वैध MP4 होने के बाद ही दिखने वाला डार्क कार्ड — सीधा गैलरी में डाउनलोड।"""
 
     def __init__(self, video_path="", on_download=None, **kwargs):
         super().__init__(
@@ -1272,7 +1286,7 @@ class AnimationPreviewCard(BoxLayout):
         self.stage.add_widget(self.img_view)
 
         self.info_lbl = make_label(
-            text="REDX एनिमेशन 100% तैयार | नीचे से गैलरी में डाउनलोड करें",
+            text="REDX 4K एनिमेशन 100% तैयार | नीचे से गैलरी में डाउनलोड करें",
             font_size=13,
             bold=True,
             color=(0.94, 0.96, 1.0, 1),
@@ -1319,7 +1333,7 @@ class AnimationPreviewCard(BoxLayout):
             pass
 
     def _do_save(self, btn=None):
-        if _valid_file(self.video_path) and callable(self._on_download):
+        if _valid_mp4(self.video_path) and callable(self._on_download):
             saved = self._on_download("", self.video_path)
             if saved:
                 self.dl_btn.set_label("गैलरी में सेव (100%)")
@@ -1624,7 +1638,7 @@ class RedxSequentialBrain:
 
             if shutil.which("ffmpeg"):
                 ok, res_path = self.editor.render_video(plan, temp_dir=os.path.join(_app_dir(), ".build_tmp"))
-                if ok and _valid_file(res_path):
+                if ok and _valid_mp4(res_path):
                     self.last_rendered_video = res_path
                     return res_path
         except Exception as e:
@@ -1836,8 +1850,7 @@ class OpenChatLine(BoxLayout):
         self.txt_lbl.bind(texture_size=self._sync_lbl_height)
         self.add_widget(self.txt_lbl)
 
-        # 100% तैयार और वैध MP4 होने पर ही कार्ड दिखाएँ
-        if not is_user and _valid_file(output_path):
+        if not is_user and _valid_mp4(output_path):
             self.anim_card = AnimationPreviewCard(
                 video_path=output_path,
                 on_download=on_download if callable(on_download) else None,
@@ -2122,7 +2135,7 @@ class RedxScreen(FloatLayout):
                             for m in list(s.get("messages") or [])[-36:]:
                                 if isinstance(m, dict):
                                     is_u = bool(m.get("is_user", False))
-                                    op = m.get("output_path", "") if _valid_file(m.get("output_path", "")) else ""
+                                    op = m.get("output_path", "") if _valid_mp4(m.get("output_path", "")) else ""
                                     msgs.append({
                                         "text": _ui_safe_text(m.get("text", ""))[:3000],
                                         "is_user": is_u,
@@ -2180,7 +2193,7 @@ class RedxScreen(FloatLayout):
         s.setdefault("messages", []).append({
             "text": clean_t,
             "is_user": bool(is_user),
-            "output_path": output_path if _valid_file(output_path) else "",
+            "output_path": output_path if _valid_mp4(output_path) else "",
         })
         s["messages"] = s["messages"][-36:]
         self._save_sessions()
@@ -2269,7 +2282,7 @@ class RedxScreen(FloatLayout):
         self._job_gen += 1
         gen = self._job_gen
         self._busy = True
-        self._show_thinking("GitHub Release MP4 चेक हो रहा है... 1%", percent=1)
+        self._show_thinking("GitHub Release 4K MP4 चेक हो रहा है... 1%", percent=1)
 
         def _worker():
             def _on_dl(pct, msg):
@@ -2286,7 +2299,7 @@ class RedxScreen(FloatLayout):
                 on_progress=_on_dl,
             ) or ""
             err = str(getattr(self.bridge, "last_error", "") or "").strip()
-            msg = f"Release वीडियो 100% तैयार है: {path}" if _valid_file(path) else (err or "Release में redx_final.mp4 नहीं मिला।")
+            msg = f"Release 4K वीडियो 100% तैयार है: {path}" if _valid_mp4(path) else (err or "Release में वैध redx_final.mp4 नहीं मिला।")
             Clock.schedule_once(lambda dt, m=msg, vp=path, g=gen: self._finish_job(m, g, forced_video=vp), 0)
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -2463,7 +2476,7 @@ class RedxScreen(FloatLayout):
         except Exception:
             pass
 
-    def _show_thinking(self, work_label="आपका एनिमेशन बन रहा है... 1%", percent: int = 1):
+    def _show_thinking(self, work_label="आपका 4K एनिमेशन बन रहा है... 1%", percent: int = 1):
         self._hide_thinking()
         self._current_percent = max(1, min(100, int(percent)))
         self._set_top_loading(True, work_label, self._current_percent)
@@ -2491,7 +2504,7 @@ class RedxScreen(FloatLayout):
             self._thinking_row = None
 
     def _download_output(self, text_val, out_path):
-        if not _valid_file(out_path):
+        if not _valid_mp4(out_path):
             return ""
         saved_path = _save_file_to_android_gallery(out_path, media_kind="video")
         if saved_path:
@@ -2700,7 +2713,7 @@ class RedxScreen(FloatLayout):
 
     def _push_message(self, text="", is_user=False, output_path="", persist=True, auto_scroll=True):
         try:
-            valid_out = "" if is_user else (output_path if _valid_file(output_path) else "")
+            valid_out = "" if is_user else (output_path if _valid_mp4(output_path) else "")
             chunks = _split_text_for_lines(text, chunk_chars=CHUNK_CHAR_LIMIT)
             for idx, chunk in enumerate(chunks):
                 is_last = idx == (len(chunks) - 1)
@@ -2726,28 +2739,52 @@ class RedxScreen(FloatLayout):
     def _poll_github_actions_progress(self, gen: int, start_part: int, total_p: int, raw_text: str):
         repo = str(getattr(self.brain, "github_repo", "") or GITHUB_REPO_SLUG).strip()
         token = str(getattr(self.brain, "github_token", "") or self._cfg.get("github_token") or "").strip()
-        if not (repo and token):
-            return
-        headers = {
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {token}",
-        }
-        url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=3"
-        for poll_idx in range(12):
+        headers = {"Accept": "application/vnd.github+json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        runs_url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=3"
+        prog_url = f"https://github.com/{repo}/releases/download/{GITHUB_RELEASE_TAG}/progress.json"
+
+        for poll_idx in range(24):
             if gen != self._job_gen:
                 return
             try:
-                data = _http_get_json(url, headers=headers, timeout=12)
-                runs = data.get("workflow_runs") or []
-                active_run = None
-                for r in runs:
-                    if str(r.get("status") or "") in ("queued", "in_progress"):
-                        active_run = r
-                        break
-                if not active_run:
+                active_run_id = ""
+                active_status = ""
+                if token:
+                    data = _http_get_json(runs_url, headers=headers, timeout=12)
+                    for r in (data.get("workflow_runs") or []):
+                        if str(r.get("status") or "") in ("queued", "in_progress"):
+                            active_run_id = str(r.get("id") or "")
+                            active_status = str(r.get("status") or "")
+                            break
+
+                prog = {}
+                try:
+                    req = urllib_request.Request(prog_url, headers={"User-Agent": "REDX-Studio/1.0"})
+                    with urllib_request.urlopen(req, timeout=12, context=_SSL_CTX) as resp:
+                        raw = resp.read().decode("utf-8", errors="replace")
+                    prog = json.loads(raw) if raw else {}
+                except Exception:
+                    prog = {}
+
+                p_run_id = str(prog.get("run_id") or "")
+                p_pct = int(prog.get("percent") or 0)
+                p_ready = bool(prog.get("mp4_ready", False))
+                p_msg = str(prog.get("message") or prog.get("detail") or "").strip()
+
+                if active_run_id and p_run_id and p_run_id != active_run_id:
+                    p_ready = False
+                    p_pct = min(85, max(10, p_pct))
+
+                if p_ready and p_pct >= 100:
                     return
-                pct = min(96, 82 + poll_idx)
-                msg = f"GitHub रेंडर चल रहा है ({active_run.get('status')})... {pct}%"
+
+                pct = p_pct if p_pct > 0 else min(96, 82 + (poll_idx % 14))
+                if not p_ready and pct >= 100:
+                    pct = 92
+                msg = p_msg or (f"GitHub 4K रेंडर ({active_status or 'active'})... {pct}%" if active_run_id else f"4K रेंडर सिंक... {pct}%")
+
                 _save_active_job_state({
                     "status": "running",
                     "started_at": int(time.time()),
@@ -2757,7 +2794,9 @@ class RedxScreen(FloatLayout):
                     "prompt": raw_text[:4000],
                 })
                 Clock.schedule_once(lambda dt, m=msg, pr=pct, g=gen: self._update_thinking_ui(m, pr, g), 0)
-                time.sleep(15.0)
+                if not active_run_id and not prog:
+                    return
+                time.sleep(10.0)
             except Exception:
                 return
 
@@ -2776,7 +2815,7 @@ class RedxScreen(FloatLayout):
             start_pct = max(1, min(95, int(job.get("percent") or 1))) if resume_mode else 1
             self._current_percent = start_pct
 
-            initial_lbl = f"आपका एनिमेशन बन रहा है (Part {start_part}/{total_p})... {start_pct}%"
+            initial_lbl = f"आपका 4K एनिमेशन बन रहा है (Part {start_part}/{total_p})... {start_pct}%"
             if not resume_mode:
                 self._show_thinking(initial_lbl, percent=start_pct)
             else:
@@ -2804,7 +2843,7 @@ class RedxScreen(FloatLayout):
                         if gen != self._job_gen:
                             return
                         pct = max(1, min(80, int((p_num / total_p) * 80)))
-                        p_msg = f"आपका एनिमेशन बन रहा है (Part {p_num}/{total_p})... {pct}%"
+                        p_msg = f"आपका 4K एनिमेशन बन रहा है (Part {p_num}/{total_p})... {pct}%"
                         _save_active_job_state({
                             "status": "running",
                             "started_at": int(time.time()),
@@ -2825,7 +2864,7 @@ class RedxScreen(FloatLayout):
 
                     self._poll_github_actions_progress(gen, start_part, total_p, raw_text)
 
-                    if not _valid_file(video_p) and hasattr(self.bridge, "download_latest_release_video"):
+                    if not _valid_mp4(video_p) and hasattr(self.bridge, "download_latest_release_video"):
                         def _on_dl_prog(dl_pct, dl_msg):
                             val = float(dl_pct or 0)
                             if val <= 1.0 and "%" not in str(dl_msg or ""):
@@ -2842,10 +2881,10 @@ class RedxScreen(FloatLayout):
                             asset_name=GITHUB_VIDEO_ASSET,
                             on_progress=_on_dl_prog,
                         )
-                        if _valid_file(dl_path):
+                        if _valid_mp4(dl_path):
                             video_p = dl_path
 
-                    if _valid_file(video_p):
+                    if _valid_mp4(video_p):
                         _safe_call(setattr, self.bridge, "last_output_path", video_p)
                         _safe_call(setattr, self.bridge, "output_media_path", video_p)
 
@@ -2876,16 +2915,16 @@ class RedxScreen(FloatLayout):
             self._busy = False
             self._save_sessions()
 
-            out_path = forced_video if _valid_file(forced_video) else ""
+            out_path = forced_video if _valid_mp4(forced_video) else ""
             is_100_ready = bool(out_path)
 
             if is_100_ready:
                 self._current_percent = 100
-                final_reply = reply_text if "100%" in reply_text else f"{reply_text}\n\nवीडियो तैयार (100%): {out_path}"
+                final_reply = reply_text if "100%" in reply_text else f"{reply_text}\n\n4K वीडियो तैयार (100%): {out_path}"
                 self._push_message(final_reply, is_user=False, output_path=out_path, auto_scroll=True)
                 self.notif.push_notification(
-                    title="REDX एनिमेशन तैयार है (100%)",
-                    body="वीडियो 100% तैयार है — ऐप से गैलरी में डाउनलोड करें।",
+                    title="REDX 4K एनिमेशन तैयार है (100%)",
+                    body="4K वीडियो 100% तैयार है — ऐप से गैलरी में डाउनलोड करें।",
                     payload=final_reply[:160],
                     play_alert=True,
                 )
@@ -2896,7 +2935,7 @@ class RedxScreen(FloatLayout):
                 if err_txt:
                     final_reply = f"{final_reply}\n\n[नोट: {err_txt}]"
                 else:
-                    final_reply = f"{final_reply}\n\n[नोट: अभी नया MP4 रेंडर पूरा नहीं हुआ है, इसलिए कार्ड/100% छिपाया गया है।]"
+                    final_reply = f"{final_reply}\n\n[नोट: अभी नया वैध 4K MP4 रेंडर पूरा नहीं हुआ है, इसलिए कार्ड/100% छिपाया गया है।]"
                 self._push_message(final_reply, is_user=False, output_path="", auto_scroll=True)
                 _safe_call(self.notif.clear_ongoing_work)
         except Exception as e:
@@ -2970,7 +3009,7 @@ class RedxMainApp(App):
             _safe_call(self._screen.bg_keeper.start_background_heartbeat, self._screen._save_sessions)
             if getattr(self._screen, "_busy", False):
                 pct = max(1, min(99, int(getattr(self._screen, "_current_percent", 1) or 1)))
-                _safe_call(self._screen.notif.show_ongoing_work, "REDX", f"आपका एनिमेशन बैकग्राउंड में बन रहा है... {pct}%", pct)
+                _safe_call(self._screen.notif.show_ongoing_work, "REDX", f"आपका 4K एनिमेशन बैकग्राउंड में बन रहा है... {pct}%", pct)
         return True
 
     def on_stop(self):

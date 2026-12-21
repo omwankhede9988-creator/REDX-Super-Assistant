@@ -58,6 +58,24 @@ jobs:
               raise SystemExit(1)
           PY
 
+      - name: Verify buildozer.spec includes fonts, assets and SSL deps
+        run: |
+          python3 - << 'PY'
+          import os
+          spec = "buildozer.spec"
+          if not os.path.isfile(spec):
+              print("WARN: buildozer.spec not found")
+              raise SystemExit(0)
+          with open(spec, "r", encoding="utf-8", errors="ignore") as f:
+              txt = f.read()
+          for ext in ("ttf", "json", "mp4", "m4a"):
+              if ext not in txt:
+                  print("WARN: missing ext in buildozer.spec:", ext)
+          if "certifi" not in txt:
+              print("WARN: certifi missing in requirements")
+          print("Spec check done.")
+          PY
+
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
@@ -75,9 +93,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v12-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-apk-v13-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
           restore-keys: |
-            redx-apk-v12-${{ runner.os }}-
+            redx-apk-v13-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -134,9 +152,10 @@ jobs:
 
           if [ -n "$DISPATCH_SCRIPT" ]; then
             python3 - "$DISPATCH_SCRIPT" "github_animation_job.json" << 'PY'
-          import json, sys
+          import json, sys, unicodedata
+          txt = unicodedata.normalize("NFC", sys.argv[1])
           with open(sys.argv[2], "w", encoding="utf-8") as f:
-              json.dump({"script": sys.argv[1], "mode": "serious", "style": "not_your_type_2d_rotoscope"}, f, ensure_ascii=False, indent=2)
+              json.dump({"script": txt, "mode": "serious", "style": "not_your_type_2d_rotoscope"}, f, ensure_ascii=False, indent=2)
           PY
           fi
 

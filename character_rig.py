@@ -14,6 +14,7 @@ except Exception:
     HAS_PIL = False
 
 _CHAR_CACHE: Dict[str, Any] = {}
+_MAX_CACHE_ITEMS = 12
 
 
 def _find_repo_root() -> str:
@@ -80,7 +81,7 @@ def _load_locked_character_image(character_path: Optional[str] = None, is_lead: 
         img = _remove_near_white_bg(img, threshold=244)
 
         w, h = img.size
-        max_side = 1200
+        max_side = 1400
         if max(w, h) > max_side:
             ratio = max_side / float(max(w, h))
             img = img.resize(
@@ -88,6 +89,8 @@ def _load_locked_character_image(character_path: Optional[str] = None, is_lead: 
                 Image.Resampling.LANCZOS,
             )
 
+        if len(_CHAR_CACHE) >= _MAX_CACHE_ITEMS:
+            _CHAR_CACHE.clear()
         _CHAR_CACHE[cache_key] = img
         return img
     except Exception:
@@ -100,7 +103,7 @@ def _apply_sketch_and_rim(img: Any, frame_idx: int, emotion: str, is_lead: bool)
 
     try:
         rgba = img.convert("RGBA")
-        alpha = rgba.split()[3]
+        alpha = rgba.split()[3].convert("L")
         w, h = rgba.size
 
         gray = ImageOps.grayscale(rgba)
@@ -113,25 +116,25 @@ def _apply_sketch_and_rim(img: Any, frame_idx: int, emotion: str, is_lead: bool)
         if boil_dx or boil_dy:
             edge_mask = ImageChops.offset(edge_mask, boil_dx, boil_dy)
 
-        ink_alpha = 115 if is_lead else 78
+        ink_alpha = 128 if is_lead else 84
         ink_layer = Image.new("RGBA", (w, h), (16, 16, 22, 0))
         ink_layer.putalpha(edge_mask.point(lambda p: ink_alpha if p > 0 else 0, mode="L"))
         out = Image.alpha_composite(rgba, ink_layer)
 
         emo = str(emotion or "neutral").lower()
         if emo in ("roast", "shout"):
-            rim_color = (255, 92, 112, 55)
+            rim_color = (255, 82, 108, 68)
         elif emo in ("emotional", "whisper"):
-            rim_color = (120, 175, 255, 48)
+            rim_color = (120, 175, 255, 56)
         elif emo == "funny":
-            rim_color = (255, 215, 110, 48)
+            rim_color = (255, 215, 110, 56)
         else:
-            rim_color = (230, 240, 255, 36)
+            rim_color = (230, 240, 255, 42)
 
-        rim_shift = ImageChops.offset(alpha, -3, -2)
+        rim_shift = ImageChops.offset(alpha, -4, -3)
         rim_mask = ImageChops.subtract(rim_shift, alpha)
         rim_layer = Image.new("RGBA", (w, h), rim_color)
-        rim_layer.putalpha(rim_mask.point(lambda p: int(p * 0.35), mode="L"))
+        rim_layer.putalpha(rim_mask.point(lambda p: int(p * 0.4), mode="L"))
         out = Image.alpha_composite(out, rim_layer)
 
         if frame_idx % 3 == 0:
@@ -143,13 +146,13 @@ def _apply_sketch_and_rim(img: Any, frame_idx: int, emotion: str, is_lead: bool)
 
 def _npc_palette(speaker: str, is_lead: bool) -> Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int]]:
     if is_lead:
-        return (235, 62, 86, 240), (28, 26, 34, 255)
+        return (235, 62, 86, 245), (28, 26, 34, 255)
     seed = sum(ord(ch) for ch in str(speaker or "NPC"))
     shirts = [
-        (64, 178, 166, 240),
-        (76, 132, 224, 240),
-        (214, 142, 54, 240),
-        (148, 92, 204, 240),
+        (64, 178, 166, 245),
+        (76, 132, 224, 245),
+        (214, 142, 54, 245),
+        (148, 92, 204, 245),
     ]
     hairs = [
         (34, 30, 42, 255),
@@ -182,12 +185,14 @@ def draw_character_rig_layer(
     hair_mode = str(hair_motion or "soft_breeze").strip().lower()
     phase = float(frame_idx) * 0.35
 
-    # टाइप-सिंक एंट्री पॉप-इन (शुरुआती 5 फ्रेम में हल्का स्नैप)
     pop_in = 1.0
     if frame_idx < 5:
         pop_in = 0.88 + 0.03 * frame_idx
 
-    bob_amp = 11 if emo in ("shout", "roast", "funny") else 5
+    s = max(0.65, min(3.4, float(scale)))
+    ui_s = max(1.0, s / 2.2) if h >= 1400 else max(0.7, s)
+
+    bob_amp = int((11 if emo in ("shout", "roast", "funny") else 5) * ui_s)
     tilt_amp = 3.2 if emo in ("emotional", "whisper") else 5.5
 
     bob_y = int(math.sin(phase) * bob_amp)
@@ -195,13 +200,8 @@ def draw_character_rig_layer(
     tilt_deg = math.sin(phase * 0.7) * tilt_amp * wind_mul
     pulse = (1.0 + (0.035 * math.sin(phase * 1.3))) * pop_in
 
-    shake_x = 0
-    shake_y = 0
-    if emo in ("roast", "shout"):
-        shake_x = int(math.sin(frame_idx * 2.7) * 9)
-        shake_y = int(math.cos(frame_idx * 3.1) * 5)
-    elif emo == "funny":
-        shake_x = int(math.sin(frame_idx * 1.9) * 5)
+    shake_x = int(math.sin(frame_idx * 2.7) * 9 * ui_s) if emo in ("roast", "shout") else int(math.sin(frame_idx * 1.9) * 5 * ui_s) if emo == "funny" else 0
+    shake_y = int(math.cos(frame_idx * 3.1) * 5 * ui_s) if emo in ("roast", "shout") else 0
 
     locked_char = _load_locked_character_image(character_path=character_path, is_lead=is_lead)
 
@@ -227,63 +227,68 @@ def draw_character_rig_layer(
     draw = ImageDraw.Draw(base, "RGBA")
     accent, hair_color = _npc_palette(speaker, is_lead=is_lead)
     outline = (18, 18, 24, 255)
+    lw_line = max(4, int(5 * ui_s))
 
-    shadow_w = int(130 * scale * pop_in)
+    floor_y = int(h * 0.80)
+    shadow_w = int(150 * ui_s * pop_in)
     draw.ellipse(
-        [cx - shadow_w, int(h * 0.82) - 10, cx + shadow_w, int(h * 0.82) + 18],
-        fill=(10, 12, 18, 110),
+        [cx - shadow_w, floor_y - int(12 * ui_s), cx + shadow_w, floor_y + int(22 * ui_s)],
+        fill=(10, 12, 18, 120),
     )
 
-    body_w = int(176 * scale * pop_in)
-    body_h = int(215 * scale * pop_in)
+    body_w = int(210 * ui_s * pop_in)
+    body_h = int(240 * ui_s * pop_in)
     bx = cx + shake_x - (body_w // 2)
-    by = cy + bob_y + shake_y
-    draw.rounded_rectangle([bx, by, bx + body_w, by + body_h], radius=32, fill=accent, outline=outline, width=4)
+    by = min(floor_y - body_h, cy + bob_y + shake_y)
+    draw.rounded_rectangle([bx, by, bx + body_w, by + body_h], radius=int(36 * ui_s), fill=accent, outline=outline, width=lw_line)
 
+    collar_w = int(32 * ui_s)
     draw.polygon(
-        [(cx + shake_x - 28, by), (cx + shake_x + 28, by), (cx + shake_x, by + 58)],
-        fill=(242, 236, 226, 235),
+        [(cx + shake_x - collar_w, by), (cx + shake_x + collar_w, by), (cx + shake_x, by + int(66 * ui_s))],
+        fill=(242, 236, 226, 240),
     )
 
-    head_r = int(58 * scale * pop_in)
+    head_r = int(68 * ui_s * pop_in)
     hx = cx + shake_x
-    hy = by - head_r + 12
+    hy = by - head_r + int(14 * ui_s)
     draw.ellipse(
         [hx - head_r, hy - head_r, hx + head_r, hy + head_r],
         fill=(235, 190, 162, 255),
         outline=outline,
-        width=4,
+        width=lw_line,
     )
 
-    hair_shift = int(math.sin(phase * 0.8) * (8 if hair_mode == "wild_wind" else 3))
+    hair_shift = int(math.sin(phase * 0.8) * (10 if hair_mode == "wild_wind" else 4) * ui_s)
     draw.pieslice(
-        [hx - head_r - 4 + hair_shift, hy - head_r - 12, hx + head_r + 4 + hair_shift, hy + 18],
+        [hx - head_r - int(5 * ui_s) + hair_shift, hy - head_r - int(14 * ui_s), hx + head_r + int(5 * ui_s) + hair_shift, hy + int(20 * ui_s)],
         start=185,
         end=355,
         fill=hair_color,
         outline=outline,
-        width=3,
+        width=max(3, lw_line - 1),
     )
 
-    brow_tilt = 8 if emo in ("roast", "shout", "serious") else -5 if emo == "emotional" else 0
-    draw.line([hx - 30, hy - 18 - brow_tilt, hx - 8, hy - 18 + brow_tilt], fill=outline, width=4)
-    draw.line([hx + 8, hy - 18 + brow_tilt, hx + 30, hy - 18 - brow_tilt], fill=outline, width=4)
+    brow_tilt = int((9 if emo in ("roast", "shout", "serious") else -5 if emo == "emotional" else 0) * ui_s)
+    draw.line([hx - int(36 * ui_s), hy - int(20 * ui_s) - brow_tilt, hx - int(10 * ui_s), hy - int(20 * ui_s) + brow_tilt], fill=outline, width=lw_line)
+    draw.line([hx + int(10 * ui_s), hy - int(20 * ui_s) + brow_tilt, hx + int(36 * ui_s), hy - int(20 * ui_s) - brow_tilt], fill=outline, width=lw_line)
 
     if frame_idx % 24 == 0:
-        draw.line([hx - 26, hy - 4, hx - 8, hy - 4], fill=outline, width=3)
-        draw.line([hx + 8, hy - 4, hx + 26, hy - 4], fill=outline, width=3)
+        draw.line([hx - int(32 * ui_s), hy - int(4 * ui_s), hx - int(10 * ui_s), hy - int(4 * ui_s)], fill=outline, width=max(3, lw_line - 1))
+        draw.line([hx + int(10 * ui_s), hy - int(4 * ui_s), hx + int(32 * ui_s), hy - int(4 * ui_s)], fill=outline, width=max(3, lw_line - 1))
     else:
-        draw.ellipse([hx - 24, hy - 12, hx - 10, hy + 4], fill=outline)
-        draw.ellipse([hx + 10, hy - 12, hx + 24, hy + 4], fill=outline)
-        draw.ellipse([hx - 21, hy - 10, hx - 17, hy - 6], fill=(255, 255, 255, 240))
-        draw.ellipse([hx + 13, hy - 10, hx + 17, hy - 6], fill=(255, 255, 255, 240))
+        er = int(9 * ui_s)
+        draw.ellipse([hx - int(28 * ui_s) - er, hy - int(4 * ui_s) - er, hx - int(28 * ui_s) + er, hy - int(4 * ui_s) + er], fill=outline)
+        draw.ellipse([hx + int(28 * ui_s) - er, hy - int(4 * ui_s) - er, hx + int(28 * ui_s) + er, hy - int(4 * ui_s) + er], fill=outline)
+        hr = max(2, int(3.5 * ui_s))
+        draw.ellipse([hx - int(31 * ui_s) - hr, hy - int(7 * ui_s) - hr, hx - int(31 * ui_s) + hr, hy - int(7 * ui_s) + hr], fill=(255, 255, 255, 240))
+        draw.ellipse([hx + int(25 * ui_s) - hr, hy - int(7 * ui_s) - hr, hx + int(25 * ui_s) + hr, hy - int(7 * ui_s) + hr], fill=(255, 255, 255, 240))
 
-    mouth_h = 6 + int(abs(math.sin(frame_idx * 0.9)) * (17 if emo in ("shout", "roast") else 9))
+    mouth_h = int((8 + abs(math.sin(frame_idx * 0.9)) * (20 if emo in ("shout", "roast") else 10)) * ui_s)
     draw.rounded_rectangle(
-        [hx - 16, hy + 18, hx + 16, hy + 18 + mouth_h],
+        [hx - int(20 * ui_s), hy + int(22 * ui_s), hx + int(20 * ui_s), hy + int(22 * ui_s) + mouth_h],
         radius=max(3, mouth_h // 2),
         fill=(125, 32, 44, 255),
         outline=outline,
-        width=2,
+        width=max(2, lw_line - 2),
     )
     return base

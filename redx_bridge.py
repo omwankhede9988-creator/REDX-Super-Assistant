@@ -40,7 +40,7 @@ except Exception:
 
 
 MAX_BRIDGE_SCRIPT_CHARS = 32000
-MIN_VALID_VIDEO_BYTES = 10240
+MIN_VALID_VIDEO_BYTES = 102400
 
 TEXT_FIXES: Dict[str, str] = {
     "दलि के अंदर": "दिल के अंदर",
@@ -56,8 +56,8 @@ LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix", "र�
 
 def _clean_script_text(raw: str) -> str:
     txt = str(raw or "").replace("\r\n", "\n").replace("\r", "\n")
-    txt = re.sub(r"\[[^\]]*NATURAL_AI[^\]]*\]", "", txt, flags=re.IGNORECASE)
-    txt = re.sub(r"\([^\)]*NATURAL_AI[^\)]*\)", "", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"\[[^\]]*(?:NATURAL_AI|NATURAL_VOICE)[^\]]*\]", "", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"\([^\)]*(?:NATURAL_AI|NATURAL_VOICE)[^\)]*\)", "", txt, flags=re.IGNORECASE)
     for bad, good in TEXT_FIXES.items():
         txt = txt.replace(bad, good)
     return txt.strip()[:MAX_BRIDGE_SCRIPT_CHARS]
@@ -82,7 +82,6 @@ def _is_valid_mp4(path: str, min_bytes: int = MIN_VALID_VIDEO_BYTES) -> bool:
             return False
         with open(p, "rb") as f:
             head = f.read(32)
-        # MP4/ISOBMFF box header check ('ftyp' at offset 4..8)
         return b"ftyp" in head
     except Exception:
         return False
@@ -168,7 +167,7 @@ class RedxBridge:
     REDX का ब्रिज:
     - main.py और A1RedixBrain के बीच कनेक्शन व स्टेट सेविंग
     - सख्त MP4 वेरिफ़िकेशन (कोई फ़ेक/कैश्ड 100% नहीं)
-    - GitHub Release से सीधा डाउनलोड + गैलरी सेव के लिए साफ पाथ
+    - GitHub Release से लाइव progress.json + MP4 डाउनलोड + गैलरी सेव
     - REDX क्लोन वॉइस लॉक + NPC नेचुरल AI आवाज़ + Not Your Type सीन प्लानिंग
     """
 
@@ -188,6 +187,7 @@ class RedxBridge:
         self.locked_photo = ""
         self.last_reply = ""
         self.last_output_path = ""
+        self.last_gallery_path = ""
         self.last_error = ""
         self.is_paused = False
         self.voice_profiles = dict(VOICE_PROFILES)
@@ -196,6 +196,7 @@ class RedxBridge:
 
         self.job_state: Dict[str, Any] = {
             "job_id": "",
+            "run_id": "",
             "script_text": "",
             "script_hash": "",
             "profile_key": "main_lead",
@@ -205,8 +206,10 @@ class RedxBridge:
             "explicit_names": [],
             "scene_plans": [],
             "stitch_ready": False,
+            "mp4_ready": False,
             "progress_percent": 0,
             "status_message": "तैयार",
+            "stage": "idle",
             "status": "idle",
             "updated_at": 0,
         }
@@ -272,6 +275,7 @@ class RedxBridge:
     def clear_media(self):
         self.locked_photo = ""
         self.last_output_path = ""
+        self.last_gallery_path = ""
         self._save_state()
 
     def set_media(self, path="", name="", kind="", thumb_path="", attachments=None):
@@ -281,6 +285,32 @@ class RedxBridge:
     def has_saveable_media(self, media_path="", media_kind=""):
         cand = media_path or self.last_output_path
         return _is_valid_mp4(cand)
+
+    def _copy_to_gallery(self, src: str) -> str:
+        if not _is_valid_mp4(src):
+            return ""
+        raw_name = os.path.basename(src) or f"REDX_{int(time.time())}.mp4"
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name)
+        if not safe_name.lower().endswith(".mp4"):
+            safe_name = f"{safe_name}.mp4"
+        gallery_dirs = [
+            "/storage/emulated/0/Movies/REDX",
+            "/sdcard/Movies/REDX",
+            "/storage/emulated/0/Download/REDX",
+            "/sdcard/Download/REDX",
+        ]
+        for gdir in gallery_dirs:
+            try:
+                os.makedirs(gdir, exist_ok=True)
+                dst = os.path.join(gdir, safe_name)
+                if os.path.abspath(src) != os.path.abspath(dst):
+                    shutil.copy2(src, dst)
+                if _is_valid_mp4(dst):
+                    self.last_gallery_path = dst
+                    return dst
+            except Exception:
+                continue
+        return ""
 
     def download_media_or_script(self, text="", media_path="", media_kind=""):
         src = media_path or self.last_output_path
@@ -297,12 +327,51 @@ class RedxBridge:
                 if _is_valid_mp4(dst):
                     self.last_output_path = dst
                     self.last_error = ""
+                    gallery_dst = self._copy_to_gallery(dst)
                     self._save_state()
-                    return dst
+                    return gallery_dst or dst
             except Exception as exc:
                 self.last_error = str(exc)
                 return ""
         return ""
+
+    def fetch_release_progress(self, tag: str = "redx-latest") -> Dict[str, Any]:
+        url = f"https://github.com/{self.repo_slug}/releases/download/{tag}/progress.json"
+        headers = {"User-Agent": "REDX-Studio/1.0"}
+        token = str(getattr(self.brain, "github_token", "") or os.environ.get("GH_TOKEN") or "").strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with _urlopen_with_ssl_fallback(req, timeout=20) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw else {}
+            if isinstance(data, dict):
+                pct = int(data.get("percent") or 0)
+                run_id = str(data.get("run_id") or "")
+                stage = str(data.get("stage") or "building")
+                msg = str(data.get("message") or "")
+                mp4_ready = bool(data.get("mp4_ready", False))
+                self.job_state["run_id"] = run_id
+                self.job_state["stage"] = stage
+                self.job_state["mp4_ready"] = mp4_ready
+                if not mp4_ready and pct >= 100:
+                    pct = 85
+                self.job_state["progress_percent"] = max(0, min(100, pct))
+                if msg:
+                    self.job_state["status_message"] = msg
+                if stage == "failed" or stage == "worker_not_ready":
+                    self.last_error = msg or stage
+                    self.job_state["status"] = "failed"
+                elif mp4_ready and pct >= 100:
+                    self.job_state["status"] = "ready_to_download"
+                else:
+                    self.job_state["status"] = "building"
+                self._save_state()
+                return data
+        except Exception as exc:
+            self.last_error = f"Progress sync error: {exc}"
+        return dict(self.job_state)
 
     def _stream_download(
         self,
@@ -370,6 +439,11 @@ class RedxBridge:
         asset_name: str = "redx_final.mp4",
         on_progress: Callable[[int, str], None] = None,
     ) -> str:
+        prog = self.fetch_release_progress(tag=tag)
+        if not bool(prog.get("mp4_ready", False)):
+            self.last_error = str(prog.get("message") or "अभी वैध MP4 तैयार नहीं है (GitHub रेंडर बाकी है)।")
+            return ""
+
         direct_url = f"https://github.com/{self.repo_slug}/releases/download/{tag}/{asset_name}"
         try:
             os.makedirs(self.media_dir, exist_ok=True)
@@ -396,13 +470,17 @@ class RedxBridge:
             if _is_valid_mp4(saved):
                 self.last_output_path = saved
                 self.last_error = ""
+                gallery_dst = self._copy_to_gallery(saved)
                 if self.brain is not None:
                     try:
                         self.brain.last_output_path = saved
                     except Exception:
                         pass
                 self.job_state["progress_percent"] = 100
-                self.job_state["status_message"] = "वीडियो डाउनलोड पूरा (100%)"
+                self.job_state["mp4_ready"] = True
+                self.job_state["status_message"] = (
+                    f"गैलरी में सेव हो गया (100%)" if gallery_dst else "वीडियो डाउनलोड पूरा (100%)"
+                )
                 self.job_state["status"] = "completed"
                 self._save_state()
                 if callable(on_progress):
@@ -410,7 +488,7 @@ class RedxBridge:
                         on_progress(100, self.job_state["status_message"])
                     except Exception:
                         pass
-                return saved
+                return gallery_dst or saved
 
             self.last_error = "Release MP4 खाली या अमान्य है (असली रेंडर बाकी है)।"
         except Exception as exc:
@@ -439,6 +517,8 @@ class RedxBridge:
                     self.last_reply = str(data.get("last_reply") or "")
                     cand_out = str(data.get("last_output_path") or "")
                     self.last_output_path = cand_out if _is_valid_mp4(cand_out) else ""
+                    cand_gal = str(data.get("last_gallery_path") or "")
+                    self.last_gallery_path = cand_gal if _is_valid_mp4(cand_gal) else ""
                     self.voice_refs = dict(data.get("voice_refs") or {})
                     js = data.get("job_state")
                     if isinstance(js, dict):
@@ -461,6 +541,7 @@ class RedxBridge:
                         "locked_photo": self.locked_photo,
                         "last_reply": self.last_reply,
                         "last_output_path": self.last_output_path if _is_valid_mp4(self.last_output_path) else "",
+                        "last_gallery_path": self.last_gallery_path if _is_valid_mp4(self.last_gallery_path) else "",
                         "voice_refs": self.voice_refs,
                         "job_state": self.job_state,
                         "updated_at": int(time.time()),
@@ -634,6 +715,7 @@ class RedxBridge:
 
         self.job_state = {
             "job_id": jid,
+            "run_id": str(self.job_state.get("run_id") or ""),
             "script_text": text,
             "script_hash": script_hash,
             "profile_key": default_prof,
@@ -643,8 +725,10 @@ class RedxBridge:
             "explicit_names": explicit_names,
             "scene_plans": scene_plans,
             "stitch_ready": False,
+            "mp4_ready": False,
             "progress_percent": 1,
             "status_message": "जॉब शुरू हो रहा है... 1%",
+            "stage": "planning",
             "status": "running",
             "updated_at": int(time.time()),
         }
@@ -666,8 +750,8 @@ class RedxBridge:
                 })
                 continue
 
-            pct = max(1, min(95, int(((idx - 1) / total_p) * 90) + 5))
-            msg = f"Part {idx}/{len(parts)} बन रहा है... {pct}%"
+            pct = max(1, min(80, int(((idx - 1) / total_p) * 75) + 5))
+            msg = f"Part {idx}/{len(parts)} प्लान हो रहा है... {pct}%"
             self.job_state["progress_percent"] = pct
             self.job_state["status_message"] = msg
             if callable(on_progress):
@@ -691,7 +775,7 @@ class RedxBridge:
             })
             self.job_state["completed_parts"] = sorted(done_set)
             self.job_state["part_outputs"] = part_outputs
-            self.job_state["progress_percent"] = max(1, min(98, int((len(done_set) / total_p) * 95)))
+            self.job_state["progress_percent"] = max(1, min(80, int((len(done_set) / total_p) * 80)))
             self._save_state()
 
         is_complete = len(done_set) == len(parts) and len(parts) > 0
@@ -706,8 +790,9 @@ class RedxBridge:
 
         self.job_state["status"] = "completed" if (is_complete and valid_video) else ("partial" if is_complete else "incomplete")
         self.job_state["stitch_ready"] = bool(is_complete and valid_video)
-        self.job_state["progress_percent"] = 100 if (is_complete and valid_video) else self.job_state.get("progress_percent", 0)
-        self.job_state["status_message"] = "तैयार (100%)" if (is_complete and valid_video) else "स्क्रिप्ट/प्लान तैयार (MP4 बाकी)"
+        self.job_state["mp4_ready"] = bool(is_complete and valid_video)
+        self.job_state["progress_percent"] = 100 if (is_complete and valid_video) else min(80, self.job_state.get("progress_percent", 0))
+        self.job_state["status_message"] = "तैयार (100%)" if (is_complete and valid_video) else "स्क्रिप्ट/प्लान तैयार (GitHub MP4 बाकी)"
         self._save_state()
 
         return {
@@ -779,6 +864,7 @@ class RedxBridge:
         return {
             "locked_photo": self.locked_photo,
             "last_output_path": self.last_output_path if _is_valid_mp4(self.last_output_path) else "",
+            "last_gallery_path": self.last_gallery_path if _is_valid_mp4(self.last_gallery_path) else "",
             "last_error": self.last_error,
             "has_brain": self.brain is not None,
             "voice_profiles": list(self.voice_profiles.keys()),

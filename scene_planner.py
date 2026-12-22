@@ -1,5 +1,5 @@
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 
 LEAD_ALIASES = {
@@ -43,7 +43,7 @@ def strip_bg_tag(text: str) -> str:
     return re.sub(r"\s{2,}", " ", cleaned).strip()
 
 
-def parse_line_speaker(line: str) -> tuple[str, str]:
+def parse_line_speaker(line: str) -> Tuple[str, str]:
     ln = str(line or "").strip()
     m = re.match(r"^([^\s:\-–—]{1,24}(?:\s+[^\s:\-–—]{1,24}){0,2})\s*[:：\-–—]\s*(.+)$", ln)
     if not m:
@@ -76,7 +76,7 @@ def detect_emotion(text: str) -> str:
     return "neutral"
 
 
-def detect_location(text: str, current_location: str = "room") -> tuple[str, str]:
+def detect_location(text: str, current_location: str = "room") -> Tuple[str, str]:
     raw = str(text or "")
     explicit_bg = extract_explicit_bg(raw)
     if explicit_bg:
@@ -102,11 +102,12 @@ def estimate_line_duration(text: str, emotion: str, default_duration_sec: float 
     words = len(re.findall(r"\S+", str(text or "")))
     wps = 3.1 if emotion in ("roast", "funny", "shout") else 2.2 if emotion in ("emotional", "whisper") else 2.6
     estimated = words / max(1.2, wps)
-    return round(max(default_duration_sec, min(12.0, estimated + 0.6)), 2)
+    return round(max(default_duration_sec, min(18.0, estimated + 0.6)), 2)
 
 
 def plan_script_shots(script: str, default_duration_sec: float = 3.0) -> List[Dict[str, Any]]:
-    lines = [ln.strip() for ln in str(script or "").splitlines() if ln.strip()]
+    normalized = str(script or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [ln.strip() for ln in normalized.splitlines() if ln.strip()]
     if not lines:
         lines = ["REDX: कहानी शुरू होती है।"]
 

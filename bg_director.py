@@ -69,6 +69,8 @@ LOCATION_THEMES: Dict[str, Dict[str, Any]] = {
 
 def collect_background_pool(repo_root: str) -> List[str]:
     found: List[str] = []
+    if not repo_root:
+        return found
     search_dirs = [
         os.path.join(repo_root, "assets", "backgrounds"),
         os.path.join(repo_root, "assets", "bg"),
@@ -90,8 +92,8 @@ def _find_matching_bg_asset(bg_pool: List[str], location: str, explicit_bg: str 
         return ""
     tokens = []
     if explicit_bg:
-        tokens.append(str(explicit_bg).lower())
-    loc_low = str(location or "").lower()
+        tokens.append(str(explicit_bg).strip().lower())
+    loc_low = str(location or "").strip().lower()
     if loc_low.startswith("custom_"):
         tokens.append(loc_low.replace("custom_", "", 1))
     else:
@@ -113,7 +115,8 @@ def _load_cached_bg(path: str, width: int, height: int) -> Any:
     if key in _BG_CACHE:
         return _BG_CACHE[key].copy()
     try:
-        img = Image.open(path).convert("RGBA").resize((width, height), RESAMPLE_LANCZOS)
+        with Image.open(path) as src_img:
+            img = src_img.convert("RGBA").resize((width, height), RESAMPLE_LANCZOS)
         if len(_BG_CACHE) > 24:
             _BG_CACHE.clear()
         _BG_CACHE[key] = img
@@ -226,12 +229,15 @@ def render_background_frame(
     if not HAS_PIL:
         return None
 
-    theme_key = location if location in LOCATION_THEMES else ("street_night" if "night" in str(location) else "room")
+    width = max(64, int(width or 1280))
+    height = max(64, int(height or 720))
+    loc_clean = str(location or "room").strip().lower()
+    theme_key = loc_clean if loc_clean in LOCATION_THEMES else ("street_night" if "night" in loc_clean else "room")
     theme = LOCATION_THEMES.get(theme_key, LOCATION_THEMES["room"])
-    t = frame_idx * 0.35
+    t = int(frame_idx or 0) * 0.35
 
-    matched_asset = _find_matching_bg_asset(bg_pool, location=location, explicit_bg=explicit_bg)
-    chosen_asset = matched_asset or (bg_pool[(frame_idx + len(location)) % len(bg_pool)] if (bg_pool and auto_bg and frame_idx % 3 != 0) else "")
+    matched_asset = _find_matching_bg_asset(bg_pool, location=loc_clean, explicit_bg=explicit_bg)
+    chosen_asset = matched_asset or (bg_pool[(int(frame_idx or 0) + len(loc_clean)) % len(bg_pool)] if (bg_pool and auto_bg and int(frame_idx or 0) % 3 != 0) else "")
 
     base_asset = _load_cached_bg(chosen_asset, width, height) if chosen_asset else None
     if base_asset is not None:
@@ -245,18 +251,17 @@ def render_background_frame(
 
     if not matched_asset:
         _draw_location_props(draw, width, height, theme_key, theme, t)
-    _draw_speed_lines(draw, width, height, emotion, frame_idx)
+    _draw_speed_lines(draw, width, height, emotion, int(frame_idx or 0))
     _draw_vignette(draw, width, height)
 
-    if emotion in ("shout", "roast") and (frame_idx % 9 == 0):
+    if emotion in ("shout", "roast") and (int(frame_idx or 0) % 9 == 0):
         flash = Image.new("RGBA", (width, height), (*theme["accent"], 58))
         img = Image.alpha_composite(img, flash)
 
-    zoom = 1.0
     if camera_move == "punch_zoom_shake":
         zoom = 1.06 + 0.05 * abs(math.sin(t * 1.8))
     elif camera_move == "slow_push_in":
-        zoom = 1.02 + min(0.08, (frame_idx % 24) * 0.003)
+        zoom = 1.02 + min(0.08, (int(frame_idx or 0) % 24) * 0.003)
     else:
         zoom = 1.03
 
@@ -265,13 +270,13 @@ def render_background_frame(
     shake_x = int(math.sin(t * 4.5) * shake_amp_x)
     shake_y = int(math.cos(t * 3.8) * shake_amp_y)
 
-    crop_w = max(1, int(width / zoom))
-    crop_h = max(1, int(height / zoom))
+    crop_w = max(1, min(width, int(width / max(1.0, zoom))))
+    crop_h = max(1, min(height, int(height / max(1.0, zoom))))
     left = max(0, min(width - crop_w, (width - crop_w) // 2 + shake_x))
     top = max(0, min(height - crop_h, (height - crop_h) // 2 + shake_y))
     img = img.crop((left, top, left + crop_w, top + crop_h)).resize((width, height), RESAMPLE_BICUBIC)
 
-    if theme_key == "flashback_childhood":
+    if theme_key == "flashback_childhood" and ImageFilter is not None:
         img = img.filter(ImageFilter.SMOOTH)
 
     return img

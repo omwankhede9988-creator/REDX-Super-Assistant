@@ -1,6 +1,7 @@
 import math
 import os
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, List
 
 try:
     from PIL import Image, ImageDraw, ImageFilter
@@ -87,13 +88,17 @@ def collect_background_pool(repo_root: str) -> List[str]:
     return found
 
 
+def _normalize_token(val: str) -> str:
+    return re.sub(r"[^a-z0-9_\u0900-\u097f]+", "_", str(val or "").strip().lower()).strip("_")
+
+
 def _find_matching_bg_asset(bg_pool: List[str], location: str, explicit_bg: str = "") -> str:
     if not bg_pool:
         return ""
-    tokens = []
+    tokens: List[str] = []
     if explicit_bg:
-        tokens.append(str(explicit_bg).strip().lower())
-    loc_low = str(location or "").strip().lower()
+        tokens.append(_normalize_token(explicit_bg))
+    loc_low = _normalize_token(location)
     if loc_low.startswith("custom_"):
         tokens.append(loc_low.replace("custom_", "", 1))
     else:
@@ -103,7 +108,8 @@ def _find_matching_bg_asset(bg_pool: List[str], location: str, explicit_bg: str 
         if not tok:
             continue
         for p in bg_pool:
-            if tok in os.path.basename(p).lower():
+            base = _normalize_token(os.path.splitext(os.path.basename(p))[0])
+            if tok == base or tok in base:
                 return p
     return ""
 
@@ -117,7 +123,7 @@ def _load_cached_bg(path: str, width: int, height: int) -> Any:
     try:
         with Image.open(path) as src_img:
             img = src_img.convert("RGBA").resize((width, height), RESAMPLE_LANCZOS)
-        if len(_BG_CACHE) > 24:
+        if len(_BG_CACHE) >= 8:
             _BG_CACHE.clear()
         _BG_CACHE[key] = img
         return img.copy()
@@ -231,17 +237,18 @@ def render_background_frame(
 
     width = max(64, int(width or 1280))
     height = max(64, int(height or 720))
-    loc_clean = str(location or "room").strip().lower()
+    f_idx = max(0, int(frame_idx or 0))
+    loc_clean = _normalize_token(location) or "room"
     theme_key = loc_clean if loc_clean in LOCATION_THEMES else ("street_night" if "night" in loc_clean else "room")
     theme = LOCATION_THEMES.get(theme_key, LOCATION_THEMES["room"])
-    t = int(frame_idx or 0) * 0.35
+    t = f_idx * 0.35
 
     matched_asset = _find_matching_bg_asset(bg_pool, location=loc_clean, explicit_bg=explicit_bg)
-    chosen_asset = matched_asset or (bg_pool[(int(frame_idx or 0) + len(loc_clean)) % len(bg_pool)] if (bg_pool and auto_bg and int(frame_idx or 0) % 3 != 0) else "")
+    chosen_asset = matched_asset or (bg_pool[sum(ord(c) for c in loc_clean) % len(bg_pool)] if (bg_pool and auto_bg) else "")
 
     base_asset = _load_cached_bg(chosen_asset, width, height) if chosen_asset else None
     if base_asset is not None:
-        tint_alpha = 55 if matched_asset else 115
+        tint_alpha = 55 if matched_asset else 110
         tint = Image.new("RGBA", (width, height), (*theme["sky"], tint_alpha))
         img = Image.alpha_composite(base_asset, tint)
     else:
@@ -251,17 +258,17 @@ def render_background_frame(
 
     if not matched_asset:
         _draw_location_props(draw, width, height, theme_key, theme, t)
-    _draw_speed_lines(draw, width, height, emotion, int(frame_idx or 0))
+    _draw_speed_lines(draw, width, height, emotion, f_idx)
     _draw_vignette(draw, width, height)
 
-    if emotion in ("shout", "roast") and (int(frame_idx or 0) % 9 == 0):
+    if emotion in ("shout", "roast") and (f_idx % 9 == 0):
         flash = Image.new("RGBA", (width, height), (*theme["accent"], 58))
         img = Image.alpha_composite(img, flash)
 
     if camera_move == "punch_zoom_shake":
         zoom = 1.06 + 0.05 * abs(math.sin(t * 1.8))
     elif camera_move == "slow_push_in":
-        zoom = 1.02 + min(0.08, (int(frame_idx or 0) % 24) * 0.003)
+        zoom = 1.02 + min(0.08, (f_idx % 24) * 0.003)
     else:
         zoom = 1.03
 

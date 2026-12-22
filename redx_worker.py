@@ -182,6 +182,26 @@ def _resolve_asset(repo_root: str, rel_or_abs: str) -> str:
     return ""
 
 
+def _resolve_character_image(repo_root: str, job: Dict[str, Any]) -> str:
+    candidates = [
+        job.get("character_image"),
+        job.get("character_path"),
+        "assets/characters/redx_main.png",
+        "assets/characters/redx.png",
+        "assets/characters/lead.png",
+    ]
+    for c in candidates:
+        found = _resolve_asset(repo_root, str(c or ""))
+        if found:
+            return found
+    char_dir = os.path.join(repo_root, "assets", "characters")
+    if os.path.isdir(char_dir):
+        for fn in sorted(os.listdir(char_dir)):
+            if fn.lower().endswith((".png", ".webp", ".jpg", ".jpeg")):
+                return os.path.join(char_dir, fn)
+    return ""
+
+
 def _resolve_font(repo_root: str) -> str:
     candidates = [
         "assets/hindi.ttf",
@@ -455,7 +475,6 @@ def _render_shot_frame(
             width=4,
         )
 
-        # छोटा स्पीकर बैज (बिना किसी अनसपोर्टेड सिंबल के)
         draw.rounded_rectangle(
             [92, banner_top + 14, 340, banner_top + 60],
             radius=12,
@@ -671,11 +690,20 @@ def main() -> int:
             })
 
     font_path = _resolve_font(repo_root)
-    char_path = _resolve_asset(repo_root, "assets/characters/redx_main.png")
+    char_path = _resolve_character_image(repo_root, job)
     bg_pool = _collect_bg_pool(repo_root)
 
+    # जॉब में explicitly दिए गए ऑडियो क्लिप को प्राथमिकता (ताकि पुराना 3s लूप न आए)
+    job_audio_clips: List[str] = []
+    for raw_clip in list(job.get("audio_clips") or []):
+        found_c = _resolve_asset(repo_root, str(raw_clip or ""))
+        if found_c:
+            job_audio_clips.append(found_c)
+
+    allow_legacy_audio = bool(job.get("allow_legacy_audio", False))
+
     frame_counter = 0
-    found_audio_clips: List[str] = []
+    found_audio_clips: List[str] = list(job_audio_clips)
     rendered_parts: List[Dict[str, Any]] = []
     explicit_names: List[str] = []
     character_registry: Dict[str, Dict[str, Any]] = {}
@@ -712,14 +740,20 @@ def main() -> int:
         sfx_path = _resolve_asset(repo_root, os.path.join("assets", "sfx", f"{sfx_name}.wav"))
 
         idx = int(sh.get("shot_index") or s_idx)
-        for cand_rel in (
-            os.path.join("assets", "voices", f"part_{idx}_{script_hash}.wav"),
-            os.path.join("assets", "voices", f"part_{idx}.wav"),
-        ):
-            cand_audio = _resolve_asset(repo_root, cand_rel)
-            if cand_audio:
-                found_audio_clips.append(cand_audio)
-                break
+        scene_audio = ""
+        if s_idx - 1 < len(scenes_in):
+            scene_audio = _resolve_asset(repo_root, str(scenes_in[s_idx - 1].get("audio_path") or ""))
+        if scene_audio:
+            found_audio_clips.append(scene_audio)
+        else:
+            cand_rel_list = [os.path.join("assets", "voices", f"part_{idx}_{script_hash}.wav")]
+            if allow_legacy_audio:
+                cand_rel_list.append(os.path.join("assets", "voices", f"part_{idx}.wav"))
+            for cand_rel in cand_rel_list:
+                cand_audio = _resolve_asset(repo_root, cand_rel)
+                if cand_audio:
+                    found_audio_clips.append(cand_audio)
+                    break
 
         raw_cuts = int(sh.get("total_cuts") or (OUTPUT_FPS * 2))
         per_shot_cap = max(12, MAX_RENDER_FRAMES // total_shots)
@@ -792,11 +826,14 @@ def main() -> int:
         "healed_script": healed_script,
         "explicit_names": explicit_names,
         "character_registry": character_registry,
+        "character_resolved_path": char_path,
+        "character_found": bool(char_path),
         "voice_refs": resolved_refs,
         "modules": {"planner": HAS_PLANNER, "rig": HAS_RIG, "bg_director": HAS_BG, "pil": HAS_PIL},
         "parts_count": len(rendered_parts),
         "frames_count": frame_counter,
         "ffmpeg_available": _has_ffmpeg(),
+        "audio_clips_used": found_audio_clips,
         "audio_stitched": audio_stitched,
         "stitched_audio_path": stitched_wav if audio_stitched else "",
         "video_rendered": video_rendered,

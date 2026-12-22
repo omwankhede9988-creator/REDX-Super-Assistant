@@ -122,25 +122,25 @@ def _apply_sketch_and_rim(img: Any, frame_idx: int, emotion: str, is_lead: bool)
             if boil_dx or boil_dy:
                 edge_mask = ImageChops.offset(edge_mask, boil_dx, boil_dy)
 
-            ink_alpha = 128 if is_lead else 84
+            ink_alpha = 110 if is_lead else 80
             ink_layer = Image.new("RGBA", (w, h), (16, 16, 22, 0))
             ink_layer.putalpha(edge_mask.point(lambda p: ink_alpha if p > 0 else 0, mode="L"))
             out = Image.alpha_composite(rgba, ink_layer)
 
             emo = str(emotion or "neutral").lower()
             if emo in ("roast", "shout"):
-                rim_color = (255, 82, 108, 68)
+                rim_color = (255, 82, 108, 64)
             elif emo in ("emotional", "whisper"):
-                rim_color = (120, 175, 255, 56)
+                rim_color = (120, 175, 255, 52)
             elif emo == "funny":
-                rim_color = (255, 215, 110, 56)
+                rim_color = (255, 215, 110, 52)
             else:
-                rim_color = (230, 240, 255, 42)
+                rim_color = (230, 240, 255, 38)
 
-            rim_shift = ImageChops.offset(alpha, -4, -3)
+            rim_shift = ImageChops.offset(alpha, -3, -2)
             rim_mask = ImageChops.subtract(rim_shift, alpha)
             rim_layer = Image.new("RGBA", (w, h), rim_color)
-            rim_layer.putalpha(rim_mask.point(lambda p: int(p * 0.4), mode="L"))
+            rim_layer.putalpha(rim_mask.point(lambda p: int(p * 0.35), mode="L"))
             out = Image.alpha_composite(out, rim_layer)
             return out
         return rgba
@@ -197,13 +197,13 @@ def draw_character_rig_layer(
     s = max(0.65, min(3.4, float(scale or 1.0)))
     ui_s = max(1.0, s / 2.2) if h >= 1400 else max(0.7, s)
 
-    bob_amp = int((11 if emo in ("shout", "roast", "funny") else 5) * ui_s)
+    bob_amp = int((12 if emo in ("shout", "roast", "funny") else 6) * ui_s)
     tilt_amp = 3.2 if emo in ("emotional", "whisper") else 5.5
 
     bob_y = int(math.sin(phase) * bob_amp)
     wind_mul = 1.45 if hair_mode == "wild_wind" else 1.0
     tilt_deg = math.sin(phase * 0.7) * tilt_amp * wind_mul
-    pulse = (1.0 + (0.035 * math.sin(phase * 1.3))) * pop_in
+    pulse = (1.0 + (0.04 * math.sin(phase * 1.3))) * pop_in
 
     shake_x = int(math.sin(f_idx * 2.7) * 9 * ui_s) if emo in ("roast", "shout") else int(math.sin(f_idx * 1.9) * 5 * ui_s) if emo == "funny" else 0
     shake_y = int(math.cos(f_idx * 3.1) * 5 * ui_s) if emo in ("roast", "shout") else 0
@@ -211,10 +211,10 @@ def draw_character_rig_layer(
     locked_char = _load_locked_character_image(character_path=character_path, is_lead=is_lead)
 
     if locked_char is not None:
-        safe_scale = max(0.55, min(1.35, float(scale or 1.0)))
-        target_h = max(60, int(h * 0.68 * safe_scale * pulse))
+        safe_scale = max(0.65, min(1.45, float(scale or 1.0)))
+        target_h = max(80, int(h * 0.74 * safe_scale * pulse))
         lw, lh = locked_char.size
-        target_w = max(40, int(lw * (target_h / float(max(1, lh)))))
+        target_w = max(48, int(lw * (target_h / float(max(1, lh)))))
 
         char_img = locked_char.resize((target_w, target_h), Image.Resampling.LANCZOS)
         char_img = _apply_sketch_and_rim(char_img, frame_idx=f_idx, emotion=emo, is_lead=is_lead)
@@ -225,8 +225,16 @@ def draw_character_rig_layer(
         ).convert("RGBA")
 
         px = cx + shake_x - (char_img.width // 2)
-        py = int(h * 0.82) + bob_y + shake_y - char_img.height
+        floor_y = int(h * 0.80)
+        py = floor_y + bob_y + shake_y - char_img.height
+
         canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        shadow_draw = ImageDraw.Draw(canvas, "RGBA")
+        shadow_w = max(50, int(target_w * 0.34))
+        shadow_draw.ellipse(
+            [cx + shake_x - shadow_w, floor_y - 10, cx + shake_x + shadow_w, floor_y + 22],
+            fill=(8, 10, 16, 130),
+        )
         canvas.alpha_composite(char_img, (px, py))
         return Image.alpha_composite(base, canvas)
 

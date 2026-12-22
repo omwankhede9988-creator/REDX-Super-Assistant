@@ -115,6 +115,8 @@ def _write_json(path: str, payload: Dict[str, Any]) -> None:
     tmp = f"{path}.tmp.{os.getpid()}"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
 
 
@@ -829,4 +831,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-p

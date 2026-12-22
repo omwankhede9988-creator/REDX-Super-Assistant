@@ -1,111 +1,99 @@
-import json
-import ssl
-import time
-import urllib.error
-import urllib.request
+import re
+import unicodedata
+from urllib.parse import unquote
 
 
-def build_ssl_context(verify=True):
-    if not verify:
-        try:
-            return ssl._create_unverified_context()
-        except Exception:
-            return None
-    try:
-        return ssl.create_default_context()
-    except Exception:
-        try:
-            return ssl._create_unverified_context()
-        except Exception:
-            return None
+class RedxChip:
+    MAX_INPUT_CHARS = 32000
+    MAX_RENDER_CHARS = 64000
 
+    _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+    _MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
+    _MULTI_NL_RE = re.compile(r"\n{3,}")
+    _URI_PREFIX_RE = re.compile(
+        r"^(?:primary|raw|document|image|video|audio)(?:%3[aA]|:)",
+        flags=re.IGNORECASE,
+    )
 
-def post_json_with_retry(url, payload, timeout=45, max_attempts=3, ssl_ctx=None, extra_headers=None):
-    target_url = str(url or "").strip()
-    if not target_url or not target_url.lower().startswith(("http://", "https://")):
-        return None, "INVALID_URL"
-
-    try:
-        attempts = max(1, min(6, int(max_attempts or 3)))
-    except Exception:
-        attempts = 3
-
-    try:
-        req_timeout = max(3.0, min(180.0, float(timeout or 45)))
-    except Exception:
-        req_timeout = 45.0
-
-    ctx = ssl_ctx if ssl_ctx is not None else build_ssl_context(verify=True)
-    try:
-        body = json.dumps(payload if isinstance(payload, dict) else {}, ensure_ascii=False).encode("utf-8")
-    except Exception as exc:
-        return None, f"PAYLOAD_ENCODE_ERROR:{exc}"
-
-    last_status = "SOFT_NET_UNSTABLE"
-
-    headers = {
-        "Content-Type": "application/json; charset=utf-8",
-        "Accept": "application/json",
-        "User-Agent": "REDX/5.0",
-        "Connection": "close",
-    }
-    if isinstance(extra_headers, dict):
-        for k, v in extra_headers.items():
-            if k and v is not None:
-                headers[str(k)] = str(v)
-
-    for attempt in range(attempts):
-        try:
-            req = urllib.request.Request(
-                target_url,
-                data=body,
-                headers=headers,
-                method="POST",
-            )
-            urlopen_kwargs = {"timeout": req_timeout}
-            if ctx is not None:
-                urlopen_kwargs["context"] = ctx
-
-            with urllib.request.urlopen(req, **urlopen_kwargs) as resp:
-                raw_bytes = resp.read()
-                raw = raw_bytes.decode("utf-8", errors="replace").strip() if raw_bytes else ""
-                if not raw:
-                    if attempt < attempts - 1:
-                        time.sleep(0.8 * (attempt + 1))
-                        continue
-                    return None, "SOFT_NO_REPLY"
-                parsed = json.loads(raw)
-                if isinstance(parsed, dict):
-                    return parsed, "OK"
-                return None, "SOFT_NO_REPLY"
-
-        except urllib.error.HTTPError as e:
-            code = getattr(e, "code", 0) or 0
-            err_body = ""
+    @classmethod
+    def sanitize_text(cls, text, max_chars=None):
+        if text is None:
+            return ""
+        s = str(text)
+        if not s:
+            return ""
+        if max_chars is not None:
             try:
-                err_body = e.read().decode("utf-8", errors="replace").strip()[:300]
+                cap = max(1, int(max_chars))
+                if len(s) > cap:
+                    s = s[:cap]
             except Exception:
-                err_body = ""
-            last_status = f"HTTP_{code}:{err_body}" if err_body else f"HTTP_{code}"
-            if code in (408, 429, 500, 502, 503, 504) and attempt < attempts - 1:
-                time.sleep(0.8 * (attempt + 1))
-                continue
-            return None, last_status
+                pass
+        try:
+            s = unicodedata.normalize("NFC", s)
+        except Exception:
+            pass
+        s = s.replace("\r\n", "\n").replace("\r", "\n")
+        s = cls._CONTROL_RE.sub("", s)
+        lines = []
+        for line in s.split("\n"):
+            cleaned = cls._MULTI_SPACE_RE.sub(" ", line).strip()
+            lines.append(cleaned)
+        out = "\n".join(lines)
+        out = cls._MULTI_NL_RE.sub("\n\n", out)
+        return out.strip()
 
-        except urllib.error.URLError as e:
-            reason = str(getattr(e, "reason", e) or "URLError").strip()
-            last_status = f"SOFT_NET_UNSTABLE:{reason}" if reason else "SOFT_NET_UNSTABLE"
-            if attempt < attempts - 1:
-                time.sleep(0.8 * (attempt + 1))
-                continue
-            return None, last_status
+    @classmethod
+    def limit_input(cls, text, max_chars=None):
+        cap = cls.MAX_INPUT_CHARS if max_chars is None else max_chars
+        return cls.sanitize_text(text, max_chars=cap)
 
-        except Exception as e:
-            err_text = str(e).strip()
-            last_status = f"SOFT_NET_UNSTABLE:{err_text}" if err_text else "SOFT_NET_UNSTABLE"
-            if attempt < attempts - 1:
-                time.sleep(0.8 * (attempt + 1))
-                continue
-            return None, last_status
+    @classmethod
+    def clip_safe(cls, text, max_chars=None):
+        try:
+            limit = cls.MAX_RENDER_CHARS if max_chars is None else max(1, int(max_chars))
+        except Exception:
+            limit = cls.MAX_RENDER_CHARS
+        s = "" if text is None else str(text)
+        if len(s) <= limit:
+            return s
+        cut = s[:limit]
+        for sep in ("\n\n", "\n", "।", ". ", " "):
+            idx = cut.rfind(sep)
+            if idx >= int(limit * 0.7):
+                end_idx = idx + len(sep) if sep in ("।", ". ") else idx
+                candidate = cut[:end_idx].strip()
+                if candidate and len(candidate) <= limit:
+                    return candidate
+        return cut[:limit].strip()
 
-    return None, last_status
+    @classmethod
+    def clean_media_name(cls, raw_name, max_len=120):
+        s = cls.sanitize_text(raw_name or "", max_chars=4096)
+        if not s:
+            return ""
+        for _ in range(2):
+            try:
+                decoded = unquote(s)
+                if decoded == s:
+                    break
+                s = decoded
+            except Exception:
+                break
+
+        if s.startswith("content://") or s.startswith("file://"):
+            tail = s.split("/")[-1].split("?")[0]
+            tail = cls._URI_PREFIX_RE.sub("", tail)
+            if tail:
+                s = tail
+        else:
+            s = s.split("/")[-1].split("\\")[-1].split("?")[0]
+            s = cls._URI_PREFIX_RE.sub("", s)
+
+        s = cls._MULTI_SPACE_RE.sub(" ", s).strip()
+        try:
+            cap = max(1, int(max_len))
+        except Exception:
+            cap = 120
+        clipped = cls.clip_safe(s, cap)
+        return clipped[:cap].strip()

@@ -8,6 +8,11 @@ from typing import Any, Dict, List, Optional
 MAX_BEATS_PER_PACKAGE = 60
 MAX_SCRIPT_CHARS = 32000
 
+_LEAD_NAME_RE = re.compile(
+    r"\b(?:redx|redex|redix|redux|a1\s*killu|a1killu)\b|रेडिक्स|रेडक्स",
+    flags=re.IGNORECASE,
+)
+
 
 class RedxAnimationDirector:
     """
@@ -163,13 +168,11 @@ class RedxAnimationDirector:
         }
 
     def _apply_name_repeat_rule(self, beat: str, redix_seen_count: int) -> tuple[str, int]:
-        has_redix = bool(re.search(r"\b(redx|redix)\b|रेडिक्स", beat, flags=re.IGNORECASE))
-        if not has_redix:
+        if not _LEAD_NAME_RE.search(beat):
             return beat, redix_seen_count
         next_count = redix_seen_count + 1
         if next_count == 1:
-            # पहली बार Redix/रेडिक्स आए तो नाम न दोहराए
-            cleaned = re.sub(r"\b(redx|redix)\b|रेडिक्स", "", beat, flags=re.IGNORECASE)
+            cleaned = _LEAD_NAME_RE.sub("", beat)
             cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,-–—")
             return (cleaned or beat), next_count
         return beat, next_count
@@ -263,6 +266,7 @@ class RedxAnimationDirector:
 
     def to_worker_job(self, package: Dict[str, Any], voice_key: str = "main_lead") -> Dict[str, Any]:
         scenes = list(package.get("scenes") or [])
+        is_lead = voice_key == "main_lead"
         parts = [
             {
                 "part": sc.get("scene_number", i + 1),
@@ -276,6 +280,8 @@ class RedxAnimationDirector:
                 "overlap_allowed": False,
                 "voice_spec": {
                     "voice_key": voice_key,
+                    "voice_engine": "user_clone" if is_lead else "natural_non_robotic_ai",
+                    "voice_locked": is_lead,
                     "mood": sc.get("mood", "नैचुरल नरेटिव"),
                     "is_childhood_flashback": sc.get("is_childhood_flashback", False),
                 },
@@ -294,6 +300,14 @@ class RedxAnimationDirector:
             "packets": parts,
         }
 
+    def _atomic_write_text(self, path: str, content: str) -> None:
+        tmp_path = f"{path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+
     def export_files(self, package: Dict[str, Any], out_dir: str = "redx_anim_out") -> Dict[str, str]:
         if not isinstance(package, dict) or not package.get("ok"):
             return {"error": "पैकेज उपलब्ध नहीं है।"}
@@ -308,11 +322,8 @@ class RedxAnimationDirector:
             board_path = os.path.join(out_dir, f"{safe_title}_storyboard.txt")
             job_path = os.path.join(out_dir, "github_animation_job.json")
 
-            with open(json_path, "w", encoding="utf-8") as jf:
-                json.dump(package, jf, ensure_ascii=False, indent=2)
-
-            with open(job_path, "w", encoding="utf-8") as gf:
-                json.dump(self.to_worker_job(package), gf, ensure_ascii=False, indent=2)
+            self._atomic_write_text(json_path, json.dumps(package, ensure_ascii=False, indent=2))
+            self._atomic_write_text(job_path, json.dumps(self.to_worker_job(package), ensure_ascii=False, indent=2))
 
             def _fmt_srt(ms: int) -> str:
                 ms = max(0, int(ms))
@@ -344,11 +355,8 @@ class RedxAnimationDirector:
                     f"  बीजीएम/एसएफएक्स: {sc['bgm_cue']} / {sc['sfx']}\n"
                 )
 
-            with open(srt_path, "w", encoding="utf-8") as sf:
-                sf.write("\n".join(srt_lines).strip() + ("\n" if srt_lines else ""))
-
-            with open(board_path, "w", encoding="utf-8") as bf:
-                bf.write("\n".join(board_lines))
+            self._atomic_write_text(srt_path, "\n".join(srt_lines).strip() + ("\n" if srt_lines else ""))
+            self._atomic_write_text(board_path, "\n".join(board_lines))
 
             return {
                 "json_path": json_path,

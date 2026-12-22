@@ -2795,7 +2795,8 @@ class RedxScreen(FloatLayout):
         runs_url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=3"
         prog_url = f"https://github.com/{repo}/releases/download/{GITHUB_RELEASE_TAG}/progress.json"
 
-        max_polls = 720
+        max_polls = 240
+        empty_streak = 0
         for _ in range(max_polls):
             if gen != self._job_gen:
                 return {"ready": False, "run_id": ""}
@@ -2820,7 +2821,12 @@ class RedxScreen(FloatLayout):
                     prog = {}
 
                 if not active_run_id and not prog:
-                    return {"ready": False, "run_id": ""}
+                    empty_streak += 1
+                    if empty_streak >= 3:
+                        return {"ready": False, "run_id": ""}
+                    time.sleep(6.0)
+                    continue
+                empty_streak = 0
 
                 p_run_id = str(prog.get("run_id") or "")
                 p_pct = int(prog.get("percent") or 0)

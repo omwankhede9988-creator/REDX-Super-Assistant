@@ -46,7 +46,7 @@ MIN_VALID_MP4_BYTES = 102400
 OUTPUT_WIDTH = int(os.environ.get("REDX_OUT_W", "1920") or "1920")
 OUTPUT_HEIGHT = int(os.environ.get("REDX_OUT_H", "1080") or "1080")
 OUTPUT_FPS = int(os.environ.get("REDX_OUT_FPS", "30") or "30")
-MAX_RENDER_FRAMES = int(os.environ.get("REDX_MAX_FRAMES", "900") or "900")
+MAX_RENDER_FRAMES = int(os.environ.get("REDX_MAX_FRAMES", "1800") or "1800")
 
 TEXT_FIXES: Dict[str, str] = {
     "दलि के अंदर": "दिल के अंदर",
@@ -213,6 +213,32 @@ def _resolve_font(repo_root: str) -> str:
         found = _resolve_asset(repo_root, c)
         if found:
             return found
+    return ""
+
+
+def _pick_voice_fallback(repo_root: str) -> str:
+    preferred = [
+        "assets/voices/lead_fast_funny.m4a",
+        "assets/voices/base_calm.m4a",
+    ]
+    for rel in preferred:
+        found = _resolve_asset(repo_root, rel)
+        if found and os.path.getsize(found) > 0:
+            return found
+    vdir = os.path.join(repo_root, "assets", "voices")
+    if os.path.isdir(vdir):
+        files = [
+            os.path.join(vdir, fn)
+            for fn in sorted(os.listdir(vdir))
+            if fn.lower().endswith((".m4a", ".mp3", ".wav")) and "laugh" not in fn.lower()
+        ]
+        for fp in files:
+            if os.path.isfile(fp) and os.path.getsize(fp) > 0:
+                return fp
+        for fn in sorted(os.listdir(vdir)):
+            fp = os.path.join(vdir, fn)
+            if fn.lower().endswith((".m4a", ".mp3", ".wav")) and os.path.isfile(fp) and os.path.getsize(fp) > 0:
+                return fp
     return ""
 
 
@@ -446,6 +472,7 @@ def _render_shot_frame(
         if img.size != (width, height):
             img = img.resize((width, height), Image.Resampling.BILINEAR)
 
+        rig_used = False
         if HAS_RIG and callable(draw_character_rig_layer):
             scale = max(1.0, height / 720.0)
             try:
@@ -454,11 +481,27 @@ def _render_shot_frame(
                     is_lead=is_lead, speaker=speaker, anchor=(width // 2, int(height * 0.56)),
                     scale=scale, character_path=char_path if is_lead else None,
                 )
+                rig_used = True
             except TypeError:
                 img = draw_character_rig_layer(
                     img=img, frame_idx=frame_idx, emotion=emotion, hair_motion=hair_motion,
                     is_lead=is_lead, speaker=speaker, anchor=(width // 2, int(height * 0.56)), scale=scale,
                 )
+                rig_used = True
+
+        if not rig_used and char_path and os.path.isfile(char_path):
+            try:
+                ch = Image.open(char_path).convert("RGBA")
+                target_h = int(height * 0.48)
+                ratio = target_h / max(1, ch.height)
+                target_w = max(80, min(int(width * 0.42), int(ch.width * ratio)))
+                ch = ch.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                bob = int(math.sin(frame_idx * 0.25) * 12)
+                cx = (width - target_w) // 2
+                cy = max(24, int(height * 0.24) + bob)
+                img.alpha_composite(ch, (cx, cy))
+            except Exception:
+                pass
 
         img = _apply_zoom_and_shake(img, frame_idx, camera_move, emotion)
 
@@ -504,7 +547,7 @@ def _render_shot_frame(
         return False
 
 
-def _try_stitch_audio_ffmpeg(audio_files: List[str], out_wav: str) -> bool:
+def _try_stitch_audio_ffmpeg(audio_files: List[str], out_wav: str, target_duration_sec: float = 0.0) -> bool:
     valid_files = [af for af in audio_files if af and os.path.isfile(af) and os.path.getsize(af) > 0]
     if not valid_files or not _has_ffmpeg():
         return False
@@ -533,11 +576,23 @@ def _try_stitch_audio_ffmpeg(audio_files: List[str], out_wav: str) -> bool:
             "-i", list_file, "-c:a", "pcm_s16le", out_wav,
         ]
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
-        return res.returncode == 0 and os.path.isfile(out_wav) and os.path.getsize(out_wav) > 0
+        if res.returncode != 0 or not os.path.isfile(out_wav) or os.path.getsize(out_wav) == 0:
+            return False
+        if target_duration_sec > 1.0:
+            padded = f"{out_wav}.pad.wav"
+            cmd_pad = [
+                "ffmpeg", "-y", "-stream_loop", "-1", "-i", out_wav,
+                "-t", f"{target_duration_sec:.2f}",
+                "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", padded,
+            ]
+            rp = subprocess.run(cmd_pad, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+            if rp.returncode == 0 and os.path.isfile(padded) and os.path.getsize(padded) > 0:
+                os.replace(padded, out_wav)
+        return True
     except Exception:
         return False
     finally:
-        for p in (list_file,):
+        for p in (list_file, f"{out_wav}.pad.wav"):
             try:
                 if os.path.isfile(p):
                     os.remove(p)
@@ -577,9 +632,10 @@ def _render_mp4_from_frames(frames_dir: str, out_mp4: str, audio_wav: str, fps: 
         return False
 
 
-def _render_fallback_mp4(out_mp4: str, audio_wav: str = "", font_path: str = "") -> bool:
+def _render_fallback_mp4(out_mp4: str, audio_wav: str = "", font_path: str = "", duration_sec: float = 15.0) -> bool:
     if not _has_ffmpeg():
         return False
+    dur = max(6.0, float(duration_sec or 15.0))
     vf = f"scale={OUTPUT_WIDTH}:{OUTPUT_HEIGHT},format=yuv420p"
     if font_path and os.path.isfile(font_path):
         safe_font = font_path.replace("'", "\\'")
@@ -590,12 +646,12 @@ def _render_fallback_mp4(out_mp4: str, audio_wav: str = "", font_path: str = "")
         )
     cmd = [
         "ffmpeg", "-y",
-        "-f", "lavfi", "-i", f"color=c=0x0b0e16:s={OUTPUT_WIDTH}x{OUTPUT_HEIGHT}:r=24:d=6",
+        "-f", "lavfi", "-i", f"color=c=0x0b0e16:s={OUTPUT_WIDTH}x{OUTPUT_HEIGHT}:r=24:d={dur:.2f}",
     ]
     if audio_wav and os.path.isfile(audio_wav) and os.path.getsize(audio_wav) > 0:
-        cmd += ["-i", audio_wav, "-shortest"]
+        cmd += ["-stream_loop", "-1", "-i", audio_wav, "-t", f"{dur:.2f}"]
     else:
-        cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "6"]
+        cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", f"{dur:.2f}"]
     cmd += [
         "-vf", vf,
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
@@ -665,7 +721,7 @@ def main() -> int:
         }
 
     if HAS_PLANNER:
-        shots = plan_script_shots(healed_script, default_duration_sec=2.5)
+        shots = plan_script_shots(healed_script, default_duration_sec=6.0)
     else:
         shots = []
         current_loc = "room"
@@ -675,6 +731,7 @@ def main() -> int:
             current_loc = loc
             emo = detect_mood(dlg)
             lead = _fallback_is_lead(spk)
+            dyn_sec = max(6.0, min(14.0, len(dlg) * 0.08))
             shots.append({
                 "shot_index": idx,
                 "speaker": spk,
@@ -684,7 +741,7 @@ def main() -> int:
                 "location": loc,
                 "explicit_bg": explicit_bg,
                 "auto_bg": not bool(explicit_bg),
-                "total_cuts": OUTPUT_FPS * 2,
+                "total_cuts": int(OUTPUT_FPS * dyn_sec),
                 "camera_move": "punch_zoom_shake" if emo in ("roast", "shout", "funny") else "handheld_drift",
                 "hair_motion": "wild_wind" if emo in ("shout", "roast") else "soft_breeze",
             })
@@ -754,9 +811,9 @@ def main() -> int:
                     found_audio_clips.append(cand_audio)
                     break
 
-        raw_cuts = int(sh.get("total_cuts") or (OUTPUT_FPS * 2))
-        per_shot_cap = max(12, MAX_RENDER_FRAMES // total_shots)
-        cuts = min(raw_cuts, per_shot_cap)
+        raw_cuts = int(sh.get("total_cuts") or (OUTPUT_FPS * 6))
+        per_shot_cap = max(OUTPUT_FPS * 4, MAX_RENDER_FRAMES // total_shots)
+        cuts = min(max(raw_cuts, OUTPUT_FPS * 4), per_shot_cap)
         part_frames = 0
         for _ in range(cuts):
             if frame_counter >= MAX_RENDER_FRAMES:
@@ -787,9 +844,15 @@ def main() -> int:
             "healed_preview": (_strip_bg_tag(raw_dlg) or raw_dlg)[:280],
         })
 
+    if not found_audio_clips:
+        fb_voice = _pick_voice_fallback(repo_root)
+        if fb_voice:
+            found_audio_clips.append(fb_voice)
+
+    target_dur = max(12.0, frame_counter / float(max(1, OUTPUT_FPS)))
     _update_progress(out_dir, 85, "stitching_audio", "आवाज़ जोड़ रहे हैं", run_id=run_id, mp4_ready=False)
     stitched_wav = os.path.join(out_dir, f"redx_audio_{script_hash}.wav")
-    audio_stitched = _try_stitch_audio_ffmpeg(found_audio_clips, stitched_wav)
+    audio_stitched = _try_stitch_audio_ffmpeg(found_audio_clips, stitched_wav, target_duration_sec=target_dur)
 
     _update_progress(out_dir, 92, "encoding_mp4", "वीडियो एनकोड हो रहा है", run_id=run_id, mp4_ready=False)
     final_mp4 = os.path.join(out_dir, "redx_final.mp4")
@@ -797,7 +860,7 @@ def main() -> int:
     if frame_counter > 0:
         video_rendered = _render_mp4_from_frames(frames_dir, final_mp4, stitched_wav if audio_stitched else "", fps=OUTPUT_FPS)
     if not video_rendered:
-        video_rendered = _render_fallback_mp4(final_mp4, stitched_wav if audio_stitched else "", font_path=font_path)
+        video_rendered = _render_fallback_mp4(final_mp4, stitched_wav if audio_stitched else "", font_path=font_path, duration_sec=target_dur)
 
     summary_txt = os.path.join(out_dir, f"redx_render_{script_hash}.txt")
     with open(summary_txt, "w", encoding="utf-8") as f:

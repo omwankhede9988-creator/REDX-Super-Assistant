@@ -10,6 +10,10 @@ class RedxChip:
     _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
     _MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
     _MULTI_NL_RE = re.compile(r"\n{3,}")
+    _URI_PREFIX_RE = re.compile(
+        r"^(?:primary|raw|document|image|video|audio)(?:%3[aA]|:)",
+        flags=re.IGNORECASE,
+    )
 
     @classmethod
     def sanitize_text(cls, text, max_chars=None):
@@ -57,7 +61,8 @@ class RedxChip:
         for sep in ("\n\n", "\n", "।", ". ", " "):
             idx = cut.rfind(sep)
             if idx >= int(limit * 0.7):
-                candidate = cut[: idx + (1 if sep == "।" else 0)].strip()
+                end_idx = idx + len(sep) if sep in ("।", ". ") else idx
+                candidate = cut[:end_idx].strip()
                 if candidate and len(candidate) <= limit:
                     return candidate
         return cut[:limit].strip()
@@ -78,12 +83,12 @@ class RedxChip:
 
         if s.startswith("content://") or s.startswith("file://"):
             tail = s.split("/")[-1].split("?")[0]
-            tail = re.sub(r"^(?:primary|raw|document|image|video)%3[aA]", "", tail)
-            tail = re.sub(r"^(?:primary|raw|document|image|video):", "", tail, flags=re.IGNORECASE)
+            tail = cls._URI_PREFIX_RE.sub("", tail)
             if tail:
                 s = tail
         else:
             s = s.split("/")[-1].split("\\")[-1].split("?")[0]
+            s = cls._URI_PREFIX_RE.sub("", s)
 
         s = cls._MULTI_SPACE_RE.sub(" ", s).strip()
         try:

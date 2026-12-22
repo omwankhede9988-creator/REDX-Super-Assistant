@@ -175,8 +175,11 @@ def _resolve_asset(repo_root: str, rel_or_abs: str) -> str:
         return ""
     if os.path.isabs(p) and os.path.isfile(p):
         return p
-    cand = os.path.join(repo_root, p)
-    return cand if os.path.isfile(cand) else ""
+    for root in (repo_root, os.getcwd(), os.path.dirname(os.path.abspath(__file__))):
+        cand = os.path.join(root, p)
+        if os.path.isfile(cand):
+            return cand
+    return ""
 
 
 def _resolve_font(repo_root: str) -> str:
@@ -402,7 +405,7 @@ def _render_shot_frame(
         emotion = str(shot.get("emotion") or "neutral")
         camera_move = str(shot.get("camera_move") or "handheld_drift")
         hair_motion = str(shot.get("hair_motion") or "soft_breeze")
-        speaker = str(shot.get("speaker") or "REDX")
+        speaker = re.sub(r"[^\w\u0900-\u097F\s-]", "", str(shot.get("speaker") or "REDX")).strip() or "REDX"
         dialogue = _strip_bg_tag(str(shot.get("dialogue") or ""))
         is_lead = shot.get("voice_mode") == "REDX_CLONE"
 
@@ -452,21 +455,27 @@ def _render_shot_frame(
             width=4,
         )
 
+        # छोटा स्पीकर बैज (बिना किसी अनसपोर्टेड सिंबल के)
+        draw.rounded_rectangle(
+            [92, banner_top + 14, 340, banner_top + 60],
+            radius=12,
+            fill=accent,
+        )
+
         font_title = None
         font_body = None
         if font_path and os.path.isfile(font_path):
             try:
-                font_title = ImageFont.truetype(font_path, max(24, int(height * 0.032)))
+                font_title = ImageFont.truetype(font_path, max(22, int(height * 0.028)))
                 font_body = ImageFont.truetype(font_path, max(32, int(height * 0.042)))
             except Exception:
                 font_title = None
                 font_body = None
 
-        tag_txt = f"{speaker}  |  {loc}  |  {emotion}"
-        draw.text((96, banner_top + 18), tag_txt, fill=accent, font=font_title)
+        draw.text((112, banner_top + 22), speaker[:18], fill=(255, 255, 255, 255), font=font_title)
         wrapped_lines = textwrap.wrap(dialogue.strip(), width=36)[:3]
         wrapped = "\n".join(wrapped_lines) if wrapped_lines else dialogue[:140]
-        draw.text((96, banner_top + 74), wrapped, fill=(248, 250, 252, 255), font=font_body)
+        draw.text((96, banner_top + 76), wrapped, fill=(248, 250, 252, 255), font=font_body)
 
         rgb = img.convert("RGB")
         os.makedirs(os.path.dirname(os.path.abspath(out_png)), exist_ok=True)

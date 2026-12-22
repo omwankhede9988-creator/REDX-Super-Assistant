@@ -442,7 +442,7 @@ def _resolve_all_keys_config() -> dict:
     }
 
 
-def _dispatch_github_workflow(repo_slug: str, token: str, script_text: str, part_minutes: int = 1) -> dict:
+def _dispatch_github_workflow(repo_slug: str, token: str, script_text: str, part_minutes: int = 1, skip_apk: str = "true") -> dict:
     tok = str(token or "").strip()
     if not tok:
         return {"ok": False, "error": "GitHub Token सेट नहीं है (Menu से डालें)"}
@@ -453,6 +453,7 @@ def _dispatch_github_workflow(repo_slug: str, token: str, script_text: str, part
             "part_minutes": str(int(part_minutes or 1)),
             "clean_cache": "false",
             "script_text": str(script_text or "")[:3900],
+            "skip_apk": str(skip_apk or "true"),
         },
     }
     headers = {
@@ -1729,7 +1730,7 @@ class RedxSequentialBrain:
         if not dispatched:
             token = str(getattr(ext_brain, "github_token", "") or self.cfg.get("github_token") or _load_runtime_github_token() or "").strip()
             repo = str(getattr(ext_brain, "github_repo", "") or GITHUB_REPO_SLUG).strip()
-            res_gh = _dispatch_github_workflow(repo, token, clean_p, part_minutes=1)
+            res_gh = _dispatch_github_workflow(repo, token, clean_p, part_minutes=1, skip_apk="true")
             dispatched = bool(res_gh.get("ok"))
             if not dispatched:
                 dispatch_err = str(res_gh.get("error") or dispatch_err or "GitHub dispatch fail")
@@ -2475,9 +2476,9 @@ class RedxScreen(FloatLayout):
             k = max(0.0, float(kh or 0))
             win_h = max(1.0, float(Window.height or 1))
             if k > dp(35):
-                lift_pad = k + dp(16)
+                lift_pad = min(win_h * 0.48, k + dp(16))
                 self.main_col.padding = [dp(8), dp(8), dp(8), lift_pad]
-                down_y = min(0.65, (lift_pad + dp(78)) / win_h)
+                down_y = min(0.58, (lift_pad + dp(78)) / win_h)
                 self.down_btn.pos_hint = {"right": 0.97, "y": down_y}
             else:
                 self.main_col.padding = [dp(8), dp(8), dp(8), dp(12)]

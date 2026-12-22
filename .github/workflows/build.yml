@@ -1,4 +1,4 @@
-Name: Build REDX Android APK
+name: Build REDX Android APK
 
 on:
   push:

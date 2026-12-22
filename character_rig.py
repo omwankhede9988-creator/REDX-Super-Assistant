@@ -25,9 +25,28 @@ def _find_repo_root() -> str:
         "/github/workspace",
     ]
     for root in candidates:
-        if os.path.isfile(os.path.join(root, "assets", "characters", "redx_main.png")):
+        char_dir = os.path.join(root, "assets", "characters")
+        if os.path.isfile(os.path.join(char_dir, "redx_main.png")) or os.path.isdir(char_dir):
             return root
     return here
+
+
+def _has_white_corners(rgba: Any, threshold: int = 238) -> bool:
+    try:
+        rgb = rgba.convert("RGB")
+        w, h = rgb.size
+        if w < 4 or h < 4:
+            return False
+        corners = [
+            rgb.getpixel((0, 0)),
+            rgb.getpixel((w - 1, 0)),
+            rgb.getpixel((0, h - 1)),
+            rgb.getpixel((w - 1, h - 1)),
+        ]
+        bright_corners = sum(1 for r, g, b in corners if min(r, g, b) >= threshold)
+        return bright_corners >= 3
+    except Exception:
+        return False
 
 
 def _remove_near_white_bg(rgba: Any, threshold: int = 244) -> Any:
@@ -35,8 +54,15 @@ def _remove_near_white_bg(rgba: Any, threshold: int = 244) -> Any:
         return rgba
     try:
         rgba = rgba.convert("RGBA")
-        rgb = rgba.convert("RGB")
+        # यदि इमेज में पहले से अल्फा ट्रांसपेरेंसी है और कोने सफ़ेद नहीं हैं, तो काटने की ज़रूरत नहीं
         alpha = rgba.split()[3]
+        alpha_min, _ = alpha.getextrema()
+        if alpha_min < 250 and not _has_white_corners(rgba, threshold=threshold - 6):
+            return rgba
+        if not _has_white_corners(rgba, threshold=threshold - 8):
+            return rgba
+
+        rgb = rgba.convert("RGB")
         bg = Image.new("RGB", rgb.size, (255, 255, 255))
         diff = ImageChops.difference(rgb, bg)
         diff_gray = diff.convert("L")
@@ -51,24 +77,36 @@ def _remove_near_white_bg(rgba: Any, threshold: int = 244) -> Any:
         return rgba
 
 
-def _load_locked_character_image(character_path: Optional[str] = None, is_lead: bool = True) -> Any:
-    if not HAS_PIL:
-        return None
-
-    root = _find_repo_root()
+def _find_character_file(root: str, character_path: Optional[str], is_lead: bool) -> str:
     candidates = []
     if character_path:
         p = str(character_path).strip()
         candidates.append(p if os.path.isabs(p) else os.path.join(root, p))
     if is_lead:
-        candidates.append(os.path.join(root, "assets", "characters", "redx_main.png"))
+        candidates.extend([
+            os.path.join(root, "assets", "characters", "redx_main.png"),
+            os.path.join(root, "assets", "characters", "redx.png"),
+            os.path.join(root, "assets", "characters", "lead.png"),
+        ])
 
-    resolved = ""
     for cand in candidates:
         if cand and os.path.isfile(cand):
-            resolved = os.path.abspath(cand)
-            break
+            return os.path.abspath(cand)
 
+    char_dir = os.path.join(root, "assets", "characters")
+    if os.path.isdir(char_dir):
+        for fn in sorted(os.listdir(char_dir)):
+            if fn.lower().endswith((".png", ".webp", ".jpg", ".jpeg")):
+                return os.path.abspath(os.path.join(char_dir, fn))
+    return ""
+
+
+def _load_locked_character_image(character_path: Optional[str] = None, is_lead: bool = True) -> Any:
+    if not HAS_PIL:
+        return None
+
+    root = _find_repo_root()
+    resolved = _find_character_file(root, character_path=character_path, is_lead=is_lead)
     if not resolved:
         return None
 
@@ -122,7 +160,7 @@ def _apply_sketch_and_rim(img: Any, frame_idx: int, emotion: str, is_lead: bool)
             if boil_dx or boil_dy:
                 edge_mask = ImageChops.offset(edge_mask, boil_dx, boil_dy)
 
-            ink_alpha = 110 if is_lead else 80
+            ink_alpha = 96 if is_lead else 76
             ink_layer = Image.new("RGBA", (w, h), (16, 16, 22, 0))
             ink_layer.putalpha(edge_mask.point(lambda p: ink_alpha if p > 0 else 0, mode="L"))
             out = Image.alpha_composite(rgba, ink_layer)

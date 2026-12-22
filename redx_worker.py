@@ -400,8 +400,8 @@ def _apply_zoom_and_shake(img: "Image.Image", frame_idx: int, camera_move: str, 
     if zoom > 1.001:
         nw, nh = int(w * zoom), int(h * zoom)
         resized = img.resize((nw, nh), Image.Resampling.BILINEAR)
-        left = max(0, (nw - w) // 2 + dx)
-        top = max(0, (nh - h) // 2 + dy)
+        left = max(0, min(nw - w, (nw - w) // 2 + dx))
+        top = max(0, min(nh - h, (nh - h) // 2 + dy))
         return resized.crop((left, top, left + w, top + h))
     return img.transform((w, h), Image.Transform.AFFINE, (1, 0, dx, 0, 1, dy), resample=Image.Resampling.BILINEAR)
 
@@ -578,7 +578,6 @@ def _render_mp4_from_frames(frames_dir: str, out_mp4: str, audio_wav: str, fps: 
 
 
 def _render_fallback_mp4(out_mp4: str, audio_wav: str = "", font_path: str = "") -> bool:
-    """No TV color bars (testsrc2): renders a clean dark animated title card."""
     if not _has_ffmpeg():
         return False
     vf = f"scale={OUTPUT_WIDTH}:{OUTPUT_HEIGHT},format=yuv420p"
@@ -621,6 +620,7 @@ def main() -> int:
     job_path = args.job if os.path.isabs(args.job) else os.path.join(repo_root, args.job)
     out_dir = args.out_dir if os.path.isabs(args.out_dir) else os.path.join(repo_root, args.out_dir)
     frames_dir = os.path.join(out_dir, "frames")
+    shutil.rmtree(frames_dir, ignore_errors=True)
     os.makedirs(frames_dir, exist_ok=True)
 
     run_id = str(os.environ.get("GITHUB_RUN_ID") or "")
@@ -693,7 +693,6 @@ def main() -> int:
     char_path = _resolve_character_image(repo_root, job)
     bg_pool = _collect_bg_pool(repo_root)
 
-    # जॉब में explicitly दिए गए ऑडियो क्लिप को प्राथमिकता (ताकि पुराना 3s लूप न आए)
     job_audio_clips: List[str] = []
     for raw_clip in list(job.get("audio_clips") or []):
         found_c = _resolve_asset(repo_root, str(raw_clip or ""))

@@ -11,12 +11,11 @@ import time
 from typing import Any, Dict, List, Tuple
 
 try:
-    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    from PIL import Image, ImageDraw, ImageFont
     HAS_PIL = True
 except Exception:
     Image = None
     ImageDraw = None
-    ImageFilter = None
     ImageFont = None
     HAS_PIL = False
 
@@ -44,10 +43,10 @@ except Exception:
 
 MAX_SCRIPT_CHARS = 32000
 MIN_VALID_MP4_BYTES = 102400
-OUTPUT_WIDTH = 3840
-OUTPUT_HEIGHT = 2160
-OUTPUT_FPS = 60
-MAX_RENDER_FRAMES = int(os.environ.get("REDX_MAX_FRAMES", "1800") or "1800")
+OUTPUT_WIDTH = int(os.environ.get("REDX_OUT_W", "1920") or "1920")
+OUTPUT_HEIGHT = int(os.environ.get("REDX_OUT_H", "1080") or "1080")
+OUTPUT_FPS = int(os.environ.get("REDX_OUT_FPS", "30") or "30")
+MAX_RENDER_FRAMES = int(os.environ.get("REDX_MAX_FRAMES", "900") or "900")
 
 TEXT_FIXES: Dict[str, str] = {
     "दलि के अंदर": "दिल के अंदर",
@@ -143,7 +142,7 @@ def _update_progress(
     _write_json(
         os.path.join(out_dir, "worker_notification.json"),
         {
-            "title": f"REDX 4K रेंडर {pct}%",
+            "title": f"REDX रेंडर {pct}%",
             "body": detail or stage,
             "percent": pct,
             "stage": stage,
@@ -361,23 +360,23 @@ def _collect_bg_pool(repo_root: str) -> List[str]:
     return []
 
 
-def _apply_zoom_and_shake(img: Image.Image, frame_idx: int, camera_move: str, emotion: str) -> Image.Image:
+def _apply_zoom_and_shake(img: "Image.Image", frame_idx: int, camera_move: str, emotion: str) -> "Image.Image":
     w, h = img.size
     zoom = 1.0
     dx, dy = 0, 0
     if camera_move == "punch_zoom_shake" or emotion in ("roast", "shout"):
         zoom = 1.04 + 0.03 * abs(math.sin(frame_idx * 0.22))
-        dx = int(math.sin(frame_idx * 1.4) * 18)
-        dy = int(math.cos(frame_idx * 1.7) * 12)
+        dx = int(math.sin(frame_idx * 1.4) * 12)
+        dy = int(math.cos(frame_idx * 1.7) * 8)
     elif camera_move == "slow_push_in" or emotion == "emotional":
         zoom = 1.01 + 0.02 * ((frame_idx % 60) / 60.0)
     else:
-        dx = int(math.sin(frame_idx * 0.12) * 10)
-        dy = int(math.cos(frame_idx * 0.10) * 7)
+        dx = int(math.sin(frame_idx * 0.12) * 8)
+        dy = int(math.cos(frame_idx * 0.10) * 5)
 
     if zoom > 1.001:
         nw, nh = int(w * zoom), int(h * zoom)
-        resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
+        resized = img.resize((nw, nh), Image.Resampling.BILINEAR)
         left = max(0, (nw - w) // 2 + dx)
         top = max(0, (nh - h) // 2 + dy)
         return resized.crop((left, top, left + w, top + h))
@@ -422,19 +421,20 @@ def _render_shot_frame(
             img = Image.new("RGBA", (width, height), (12, 14, 22, 255))
         img = img.convert("RGBA")
         if img.size != (width, height):
-            img = img.resize((width, height), Image.Resampling.LANCZOS)
+            img = img.resize((width, height), Image.Resampling.BILINEAR)
 
         if HAS_RIG and callable(draw_character_rig_layer):
+            scale = max(1.0, height / 720.0)
             try:
                 img = draw_character_rig_layer(
                     img=img, frame_idx=frame_idx, emotion=emotion, hair_motion=hair_motion,
                     is_lead=is_lead, speaker=speaker, anchor=(width // 2, int(height * 0.56)),
-                    scale=3.0, character_path=char_path if is_lead else None,
+                    scale=scale, character_path=char_path if is_lead else None,
                 )
             except TypeError:
                 img = draw_character_rig_layer(
                     img=img, frame_idx=frame_idx, emotion=emotion, hair_motion=hair_motion,
-                    is_lead=is_lead, speaker=speaker, anchor=(width // 2, int(height * 0.56)), scale=3.0,
+                    is_lead=is_lead, speaker=speaker, anchor=(width // 2, int(height * 0.56)), scale=scale,
                 )
 
         img = _apply_zoom_and_shake(img, frame_idx, camera_move, emotion)
@@ -442,31 +442,31 @@ def _render_shot_frame(
         draw = ImageDraw.Draw(img, "RGBA")
         accent = (235, 62, 86, 255) if is_lead else (72, 200, 178, 255)
 
-        pop_offset = max(0, 48 - frame_idx * 4)
+        pop_offset = max(0, 24 - frame_idx * 3)
         banner_top = int(height * 0.76) + pop_offset
         draw.rounded_rectangle(
-            [120, banner_top, width - 120, height - 96],
-            radius=48,
+            [60, banner_top, width - 60, height - 48],
+            radius=24,
             fill=(10, 12, 18, 236),
             outline=accent,
-            width=8,
+            width=4,
         )
 
         font_title = None
         font_body = None
         if font_path and os.path.isfile(font_path):
             try:
-                font_title = ImageFont.truetype(font_path, 72)
-                font_body = ImageFont.truetype(font_path, 96)
+                font_title = ImageFont.truetype(font_path, max(24, int(height * 0.032)))
+                font_body = ImageFont.truetype(font_path, max(32, int(height * 0.042)))
             except Exception:
                 font_title = None
                 font_body = None
 
         tag_txt = f"{speaker}  |  {loc}  |  {emotion}"
-        draw.text((180, banner_top + 36), tag_txt, fill=accent, font=font_title)
-        wrapped_lines = textwrap.wrap(dialogue.strip(), width=34)[:3]
+        draw.text((96, banner_top + 18), tag_txt, fill=accent, font=font_title)
+        wrapped_lines = textwrap.wrap(dialogue.strip(), width=36)[:3]
         wrapped = "\n".join(wrapped_lines) if wrapped_lines else dialogue[:140]
-        draw.text((180, banner_top + 142), wrapped, fill=(248, 250, 252, 255), font=font_body)
+        draw.text((96, banner_top + 74), wrapped, fill=(248, 250, 252, 255), font=font_body)
 
         rgb = img.convert("RGB")
         os.makedirs(os.path.dirname(os.path.abspath(out_png)), exist_ok=True)
@@ -526,17 +526,20 @@ def _render_mp4_from_frames(frames_dir: str, out_mp4: str, audio_wav: str, fps: 
     if audio_wav and os.path.isfile(audio_wav) and os.path.getsize(audio_wav) > 0:
         cmd += [
             "-i", audio_wav,
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
             "-r", str(fps), "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
-            "-c:a", "aac", "-b:a", "256k",
+            "-c:a", "aac", "-b:a", "192k",
             out_mp4,
         ]
     else:
         cmd += [
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+            "-shortest",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
             "-r", str(fps), "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
+            "-c:a", "aac", "-b:a", "128k",
             out_mp4,
         ]
     try:
@@ -546,20 +549,29 @@ def _render_mp4_from_frames(frames_dir: str, out_mp4: str, audio_wav: str, fps: 
         return False
 
 
-def _render_fallback_mp4(out_mp4: str, audio_wav: str = "") -> bool:
+def _render_fallback_mp4(out_mp4: str, audio_wav: str = "", font_path: str = "") -> bool:
+    """No TV color bars (testsrc2): renders a clean dark animated title card."""
     if not _has_ffmpeg():
         return False
+    vf = f"scale={OUTPUT_WIDTH}:{OUTPUT_HEIGHT},format=yuv420p"
+    if font_path and os.path.isfile(font_path):
+        safe_font = font_path.replace("'", "\\'")
+        vf = (
+            f"drawtext=fontfile='{safe_font}':text='REDX Animation Ready':"
+            f"fontcolor=white:fontsize=64:x=(w-text_w)/2:y=(h-text_h)/2,"
+            f"format=yuv420p"
+        )
     cmd = [
         "ffmpeg", "-y",
-        "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=15:duration=8",
+        "-f", "lavfi", "-i", f"color=c=0x0b0e16:s={OUTPUT_WIDTH}x{OUTPUT_HEIGHT}:r=24:d=6",
     ]
     if audio_wav and os.path.isfile(audio_wav) and os.path.getsize(audio_wav) > 0:
         cmd += ["-i", audio_wav, "-shortest"]
     else:
-        cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "8"]
+        cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "6"]
     cmd += [
-        "-vf", "scale=3840:2160:flags=lanczos,format=yuv420p",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-vf", vf,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
         "-c:a", "aac", "-b:a", "128k",
         "-movflags", "+faststart", out_mp4,
     ]
@@ -571,7 +583,7 @@ def _render_fallback_mp4(out_mp4: str, audio_wav: str = "") -> bool:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="REDX 4K 60fps GitHub Render Worker")
+    parser = argparse.ArgumentParser(description="REDX GitHub Render Worker")
     parser.add_argument("--job", default="github_animation_job.json")
     parser.add_argument("--out-dir", default="redx_render_output")
     parser.add_argument("--repo-root", default=".")
@@ -584,7 +596,7 @@ def main() -> int:
     os.makedirs(frames_dir, exist_ok=True)
 
     run_id = str(os.environ.get("GITHUB_RUN_ID") or "")
-    _update_progress(out_dir, 5, "init", "4K जॉब लोड हो रहा है", run_id=run_id, mp4_ready=False)
+    _update_progress(out_dir, 5, "init", "जॉब लोड हो रहा है", run_id=run_id, mp4_ready=False)
 
     job = _read_json(job_path)
     raw_script = str(job.get("script") or "").strip()
@@ -713,7 +725,7 @@ def main() -> int:
                 part_frames += 1
 
         pct = 15 + int((s_idx / total_shots) * 65)
-        _update_progress(out_dir, pct, "rendering_frames", f"4K शॉट {s_idx}/{total_shots} तैयार", run_id=run_id, mp4_ready=False)
+        _update_progress(out_dir, pct, "rendering_frames", f"शॉट {s_idx}/{total_shots} तैयार", run_id=run_id, mp4_ready=False)
 
         rendered_parts.append({
             "part": idx,
@@ -737,18 +749,18 @@ def main() -> int:
     stitched_wav = os.path.join(out_dir, f"redx_audio_{script_hash}.wav")
     audio_stitched = _try_stitch_audio_ffmpeg(found_audio_clips, stitched_wav)
 
-    _update_progress(out_dir, 92, "encoding_mp4", "4K 60fps वीडियो एनकोड हो रहा है", run_id=run_id, mp4_ready=False)
+    _update_progress(out_dir, 92, "encoding_mp4", "वीडियो एनकोड हो रहा है", run_id=run_id, mp4_ready=False)
     final_mp4 = os.path.join(out_dir, "redx_final.mp4")
     video_rendered = False
     if frame_counter > 0:
         video_rendered = _render_mp4_from_frames(frames_dir, final_mp4, stitched_wav if audio_stitched else "", fps=OUTPUT_FPS)
     if not video_rendered:
-        video_rendered = _render_fallback_mp4(final_mp4, stitched_wav if audio_stitched else "")
+        video_rendered = _render_fallback_mp4(final_mp4, stitched_wav if audio_stitched else "", font_path=font_path)
 
     summary_txt = os.path.join(out_dir, f"redx_render_{script_hash}.txt")
     with open(summary_txt, "w", encoding="utf-8") as f:
         f.write(
-            f"REDX 4K RENDER | hash={script_hash} | parts={len(rendered_parts)} | "
+            f"REDX RENDER | hash={script_hash} | parts={len(rendered_parts)} | "
             f"frames={frame_counter} | video={video_rendered} | stitched_wav={audio_stitched}\n"
         )
         for rp in rendered_parts:
@@ -792,7 +804,7 @@ def main() -> int:
     _write_json(
         notif_path,
         {
-            "title": "A1 Redix 4K रेंडर तैयार" if video_rendered else "A1 Redix 4K रेंडर अधूरा",
+            "title": "A1 Redix रेंडर तैयार" if video_rendered else "A1 Redix रेंडर अधूरा",
             "body": f"{len(rendered_parts)} शॉट्स, {frame_counter} फ़्रेम्स (video={video_rendered})",
             "percent": 100 if video_rendered else 0,
             "stage": "done" if video_rendered else "error",
@@ -808,7 +820,7 @@ def main() -> int:
         out_dir,
         100 if video_rendered else 0,
         "done" if video_rendered else "error",
-        "4K वीडियो तैयार — गैलरी में सेव करने के लिए उपलब्ध" if video_rendered else "4K MP4 रेंडर पूरा नहीं हो सका",
+        "वीडियो तैयार — गैलरी में सेव करने के लिए उपलब्ध" if video_rendered else "MP4 रेंडर पूरा नहीं हो सका",
         run_id=run_id,
         mp4_ready=bool(video_rendered),
     )
@@ -823,7 +835,7 @@ def main() -> int:
             gh_out.write(f"video_rendered={'true' if video_rendered else 'false'}\n")
 
     print(
-        f"REDX_4K_WORKER_OK hash={script_hash} parts={len(rendered_parts)} "
+        f"REDX_WORKER_OK hash={script_hash} parts={len(rendered_parts)} "
         f"frames={frame_counter} video={video_rendered} mods={HAS_PLANNER}/{HAS_RIG}/{HAS_BG}"
     )
     return 0 if video_rendered else 1

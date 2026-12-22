@@ -86,7 +86,7 @@ def _load_locked_character_image(character_path: Optional[str] = None, is_lead: 
         img = _remove_near_white_bg(img, threshold=244)
 
         w, h = img.size
-        max_side = 1400
+        max_side = 1200
         if max(w, h) > max_side:
             ratio = max_side / float(max(w, h))
             img = img.resize(
@@ -142,9 +142,6 @@ def _apply_sketch_and_rim(img: Any, frame_idx: int, emotion: str, is_lead: bool)
             rim_layer = Image.new("RGBA", (w, h), rim_color)
             rim_layer.putalpha(rim_mask.point(lambda p: int(p * 0.4), mode="L"))
             out = Image.alpha_composite(out, rim_layer)
-
-            if frame_idx % 3 == 0:
-                out = out.filter(ImageFilter.SMOOTH_MORE)
             return out
         return rgba
     except Exception:

@@ -305,6 +305,7 @@ jobs:
               python3 "$WORKER_PATH" --job github_animation_job.json --out-dir redx_render_output --repo-root . && WORKER_OK=1 || WORKER_OK=0
             fi
           fi
+          echo "WORKER_OK=$WORKER_OK"
 
           python3 - "redx_render_output/render_manifest.json" "redx_state/clean_animation_job.json" "redx_render_output/scene_plan.json" << 'PY'
           import json, os, re, sys
@@ -346,7 +347,7 @@ jobs:
           [ -f "$VIDEO_FILE" ] && VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
 
           if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 102400 ]; then
-            echo "Running script-aware 2D animated scene renderer (no testsrc2)..."
+            echo "Running script-aware 2D animated scene renderer (custom photo + dynamic duration)..."
             python3 - "redx_state/clean_animation_job.json" "redx_render_output/scene_plan.json" "redx_render_output/frames" << 'PY'
           import hashlib, json, math, os, re, sys, textwrap
           from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -389,6 +390,25 @@ jobs:
                           pass
               return ImageFont.load_default()
 
+          def load_custom_char():
+              candidates = [
+                  "assets/characters/redx_main.png",
+                  "assets/characters/main.png",
+              ]
+              char_dir = "assets/characters"
+              if os.path.isdir(char_dir):
+                  for fn in sorted(os.listdir(char_dir)):
+                      if fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                          candidates.append(os.path.join(char_dir, fn))
+              for fp in candidates:
+                  if os.path.isfile(fp):
+                      try:
+                          return Image.open(fp).convert("RGBA")
+                      except Exception:
+                          pass
+              return None
+
+          custom_char = load_custom_char()
           font_speaker = load_font(30)
           font_dialogue = load_font(38)
           font_meta = load_font(22)
@@ -406,12 +426,15 @@ jobs:
               if bgm:
                   bg = bgm.group(1).strip()
                   dialogue = re.sub(r"\[bg:[^\]]+\]", "", dialogue, flags=re.IGNORECASE).strip()
+
+              clean_dlg = dialogue[:220]
+              dyn_dur = max(6.0, min(14.0, len(clean_dlg) * 0.08))
               scenes.append({
                   "index": i + 1,
                   "speaker": speaker,
                   "bg": bg,
-                  "line": dialogue[:220],
-                  "duration": 3.0,
+                  "line": clean_dlg,
+                  "duration": round(dyn_dur, 2),
               })
 
           with open(plan_dst, "w", encoding="utf-8") as f:
@@ -428,7 +451,7 @@ jobs:
               bg_top, bg_bot, accent = pick_palette(f"{sc['bg']} {dialogue}")
               h_seed = int(hashlib.md5(speaker.encode("utf-8")).hexdigest(), 16)
               char_x_base = 340 + (h_seed % 560)
-              n_frames = int(sc["duration"] * fps)
+              n_frames = max(int(sc["duration"] * fps), fps * 6)
 
               for k in range(n_frames):
                   t = k / max(1, n_frames - 1)
@@ -445,45 +468,54 @@ jobs:
                       b = int(bg_top[2] * (1 - ratio) + bg_bot[2] * ratio)
                       draw.rectangle([0, y, W, y + 8], fill=(r, g, b))
 
-                  draw.ellipse([char_x_base - 150, 170 + bob, char_x_base + 150, 470 + bob], fill=(accent[0] // 4, accent[1] // 4, accent[2] // 4))
-
-                  torso_w = 130 + breath
-                  draw.rounded_rectangle(
-                      [char_x_base - torso_w // 2, 330 + bob, char_x_base + torso_w // 2, 540],
-                      radius=36,
-                      fill=(28, 32, 46),
-                      outline=accent,
-                      width=4,
-                  )
-
-                  head_r = 68
-                  head_y = 250 + bob
-                  draw.ellipse(
-                      [char_x_base - head_r, head_y - head_r, char_x_base + head_r, head_y + head_r],
-                      fill=(232, 198, 176),
-                      outline=(20, 22, 30),
-                      width=4,
-                  )
-                  draw.pieslice(
-                      [char_x_base - head_r - 4, head_y - head_r - 12, char_x_base + head_r + 4, head_y + 6],
-                      180,
-                      360,
-                      fill=(22, 24, 34),
-                  )
-                  eye_y = head_y - 6
-                  blink = (k % 48 == 0)
-                  if blink:
-                      draw.line([char_x_base - 36, eye_y, char_x_base - 14, eye_y], fill=(20, 20, 25), width=4)
-                      draw.line([char_x_base + 14, eye_y, char_x_base + 36, eye_y], fill=(20, 20, 25), width=4)
+                  if custom_char is not None:
+                      target_h = 360 + breath
+                      ratio_c = target_h / max(1, custom_char.height)
+                      target_w = max(80, min(520, int(custom_char.width * ratio_c)))
+                      ch_resized = custom_char.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                      cx = max(40, min(W - target_w - 40, char_x_base - target_w // 2))
+                      cy = max(20, min(H - 180 - target_h, 195 + bob))
+                      canvas_rgba = img.convert("RGBA")
+                      canvas_rgba.alpha_composite(ch_resized, (cx, cy))
+                      img = canvas_rgba.convert("RGB")
+                      draw = ImageDraw.Draw(img)
                   else:
-                      draw.ellipse([char_x_base - 34, eye_y - 10, char_x_base - 16, eye_y + 10], fill=(20, 20, 25))
-                      draw.ellipse([char_x_base + 16, eye_y - 10, char_x_base + 34, eye_y + 10], fill=(20, 20, 25))
-
-                  mouth_open = 6 + int(abs(math.sin(k * 0.75)) * 16)
-                  draw.ellipse(
-                      [char_x_base - 18, head_y + 24, char_x_base + 18, head_y + 24 + mouth_open],
-                      fill=(140, 42, 54),
-                  )
+                      draw.ellipse([char_x_base - 150, 170 + bob, char_x_base + 150, 470 + bob], fill=(accent[0] // 4, accent[1] // 4, accent[2] // 4))
+                      torso_w = 130 + breath
+                      draw.rounded_rectangle(
+                          [char_x_base - torso_w // 2, 330 + bob, char_x_base + torso_w // 2, 540],
+                          radius=36,
+                          fill=(28, 32, 46),
+                          outline=accent,
+                          width=4,
+                      )
+                      head_r = 68
+                      head_y = 250 + bob
+                      draw.ellipse(
+                          [char_x_base - head_r, head_y - head_r, char_x_base + head_r, head_y + head_r],
+                          fill=(232, 198, 176),
+                          outline=(20, 22, 30),
+                          width=4,
+                      )
+                      draw.pieslice(
+                          [char_x_base - head_r - 4, head_y - head_r - 12, char_x_base + head_r + 4, head_y + 6],
+                          180,
+                          360,
+                          fill=(22, 24, 34),
+                      )
+                      eye_y = head_y - 6
+                      blink = (k % 48 == 0)
+                      if blink:
+                          draw.line([char_x_base - 36, eye_y, char_x_base - 14, eye_y], fill=(20, 20, 25), width=4)
+                          draw.line([char_x_base + 14, eye_y, char_x_base + 36, eye_y], fill=(20, 20, 25), width=4)
+                      else:
+                          draw.ellipse([char_x_base - 34, eye_y - 10, char_x_base - 16, eye_y + 10], fill=(20, 20, 25))
+                          draw.ellipse([char_x_base + 16, eye_y - 10, char_x_base + 34, eye_y + 10], fill=(20, 20, 25))
+                      mouth_open = 6 + int(abs(math.sin(k * 0.75)) * 16)
+                      draw.ellipse(
+                          [char_x_base - 18, head_y + 24, char_x_base + 18, head_y + 24 + mouth_open],
+                          fill=(140, 42, 54),
+                      )
 
                   draw.rounded_rectangle([64, 548, W - 64, 684], radius=20, fill=(10, 12, 18), outline=accent, width=3)
                   draw.rounded_rectangle([88, 526, 290, 568], radius=12, fill=accent)
@@ -514,14 +546,56 @@ jobs:
           print("Rendered animated frames:", frame_idx)
           PY
 
-            AUDIO_ARGS=(-f lavfi -i anullsrc=r=44100:cl=mono -t 10)
-            SAMPLE_AUDIO="$(find assets/voices -type f \( -name '*.m4a' -o -name '*.mp3' -o -name '*.wav' \) 2>/dev/null | head -n 1 || true)"
+            SAMPLE_AUDIO="$(python3 - << 'PY'
+          import os
+          preferred = [
+              "assets/voices/lead_fast_funny.m4a",
+              "assets/voices/base_calm.m4a",
+          ]
+          for p in preferred:
+              if os.path.isfile(p) and os.path.getsize(p) > 0:
+                  print(p)
+                  raise SystemExit(0)
+          vdir = "assets/voices"
+          if os.path.isdir(vdir):
+              files = sorted(
+                  os.path.join(vdir, fn)
+                  for fn in os.listdir(vdir)
+                  if fn.lower().endswith((".m4a", ".mp3", ".wav")) and "laugh" not in fn.lower()
+              )
+              for p in files:
+                  if os.path.isfile(p) and os.path.getsize(p) > 0:
+                      print(p)
+                      raise SystemExit(0)
+              for fn in sorted(os.listdir(vdir)):
+                  p = os.path.join(vdir, fn)
+                  if fn.lower().endswith((".m4a", ".mp3", ".wav")) and os.path.isfile(p) and os.path.getsize(p) > 0:
+                      print(p)
+                      raise SystemExit(0)
+          PY
+          )"
+            TOTAL_DUR="$(python3 - << 'PY'
+          import json, os
+          p = "redx_render_output/scene_plan.json"
+          total = 12.0
+          if os.path.isfile(p):
+              try:
+                  d = json.load(open(p, "r", encoding="utf-8"))
+                  s = sum(float(sc.get("duration") or 6.0) for sc in (d.get("scenes") or []))
+                  if s > 0:
+                      total = s
+              except Exception:
+                  pass
+          print(f"{total:.2f}")
+          PY
+          )"
             if [ -n "$SAMPLE_AUDIO" ]; then
-              AUDIO_ARGS=(-stream_loop -1 -i "$SAMPLE_AUDIO" -t 30)
+              AUDIO_ARGS=(-stream_loop -1 -i "$SAMPLE_AUDIO" -t "$TOTAL_DUR")
+            else
+              AUDIO_ARGS=(-f lavfi -i "anullsrc=r=44100:cl=mono" -t "$TOTAL_DUR")
             fi
             ffmpeg -y -f concat -safe 0 -i redx_render_output/frames.txt \
               "${AUDIO_ARGS[@]}" \
-              -shortest \
               -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p \
               -c:a aac -b:a 128k -movflags +faststart "$VIDEO_FILE"
             VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"

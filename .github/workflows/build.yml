@@ -142,7 +142,7 @@ jobs:
       - name: Prepare assets, style rules, manifest and run worker
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
-          DISPATCH_SCRIPT: ${{ inputs.script_text }}
+          DISPATCH_SCRIPT: ${{ github.event.inputs.script_text }}
         run: |
           set -e
           mkdir -p assets redx_state redx_render_output/frames
@@ -152,7 +152,7 @@ jobs:
             : > assets/gemini_key.txt
           fi
 
-          PART_MIN="${{ inputs.part_minutes }}"
+          PART_MIN="${{ github.event.inputs.part_minutes }}"
           [ -n "$PART_MIN" ] || PART_MIN="5"
 
           if [ -n "$DISPATCH_SCRIPT" ]; then
@@ -306,7 +306,6 @@ jobs:
             fi
           fi
 
-          # Ensure scene_plan.json exists from render_manifest.json or clean job
           python3 - "redx_render_output/render_manifest.json" "redx_state/clean_animation_job.json" "redx_render_output/scene_plan.json" << 'PY'
           import json, os, re, sys
           manifest_p, job_p, out_p = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -539,7 +538,7 @@ jobs:
           ls -lh redx_render_output/
 
       - name: Install Android SDK 33 + Legacy tools/bin sdkmanager + AIDL
-        if: ${{ inputs.skip_apk != 'true' }}
+        if: ${{ github.event.inputs.skip_apk != 'true' }}
         run: |
           set -e
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
@@ -566,7 +565,7 @@ jobs:
           fi
 
       - name: Clean stale build folders if requested
-        if: ${{ inputs.skip_apk != 'true' }}
+        if: ${{ github.event.inputs.skip_apk != 'true' }}
         run: |
           if [ "${{ github.event.inputs.clean_cache }}" = "true" ]; then
             rm -rf .buildozer/android/platform/build-* "$HOME/.buildozer/android/platform/build-*"
@@ -574,14 +573,14 @@ jobs:
           rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
 
       - name: Build APK
-        if: ${{ inputs.skip_apk != 'true' }}
+        if: ${{ github.event.inputs.skip_apk != 'true' }}
         run: |
           set -e
           buildozer android debug
           ls -lh bin/*.apk
 
       - name: Upload APK
-        if: ${{ inputs.skip_apk != 'true' }}
+        if: ${{ github.event.inputs.skip_apk != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: REDX-Studio-APK

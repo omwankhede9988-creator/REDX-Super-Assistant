@@ -16,6 +16,7 @@ LEAD_ALIASES = {
     "a1 redx",
     "a1 radix",
     "a1 killu",
+    "a1killu",
     "रेडिक्स",
     "रेडक्स",
 }
@@ -27,7 +28,10 @@ def _is_redx_speaker(name: str) -> bool:
         return False
     if cleaned in LEAD_ALIASES:
         return True
-    return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
+    return any(
+        tok in cleaned
+        for tok in ("redx", "redex", "redix", "redux", "a1 killu", "a1killu", "रेडिक्स", "रेडक्स")
+    )
 
 
 def _extract_explicit_bg(text: str) -> str:
@@ -445,10 +449,12 @@ class RedxAnimatorPipeline(RedxAnimator):
             current_loc = loc
 
             speaker = "REDX"
-            m = re.match(r"^([^\s:\-–—]{1,24})\s*[:：\-–—]\s*(.+)$", clean_seg)
-            if m:
-                speaker = m.group(1).strip()
-                clean_seg = m.group(2).strip() or clean_seg
+            m = re.match(r"^([^:\-–—]{1,24})\s*[:：\-–—]\s*(.+)$", clean_seg)
+            if m and len(m.group(1).strip().split()) <= 3:
+                cand_speaker = m.group(1).strip()
+                if cand_speaker.lower() not in ("सीन", "scene", "पार्ट", "part", "संवाद", "dialogue"):
+                    speaker = cand_speaker
+                    clean_seg = m.group(2).strip() or clean_seg
 
             dur = 15000
             st = cursor

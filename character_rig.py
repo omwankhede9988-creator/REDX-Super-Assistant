@@ -31,20 +31,24 @@ def _find_repo_root() -> str:
 
 
 def _remove_near_white_bg(rgba: Any, threshold: int = 244) -> Any:
-    if not HAS_PIL or ImageChops is None:
+    if not HAS_PIL or ImageChops is None or ImageFilter is None:
         return rgba
-    rgb = rgba.convert("RGB")
-    alpha = rgba.split()[3]
-    bg = Image.new("RGB", rgb.size, (255, 255, 255))
-    diff = ImageChops.difference(rgb, bg)
-    diff_gray = diff.convert("L")
-    cutoff = max(1, 255 - int(threshold))
-    mask = diff_gray.point(lambda p: 0 if p < cutoff else min(255, int((p - cutoff) * 14)), mode="L")
-    mask = mask.filter(ImageFilter.GaussianBlur(radius=0.8))
-    combined_alpha = ImageChops.darker(alpha, mask)
-    out = rgba.copy()
-    out.putalpha(combined_alpha)
-    return out
+    try:
+        rgba = rgba.convert("RGBA")
+        rgb = rgba.convert("RGB")
+        alpha = rgba.split()[3]
+        bg = Image.new("RGB", rgb.size, (255, 255, 255))
+        diff = ImageChops.difference(rgb, bg)
+        diff_gray = diff.convert("L")
+        cutoff = max(1, 255 - int(threshold))
+        mask = diff_gray.point(lambda p: 0 if p < cutoff else min(255, int((p - cutoff) * 14)), mode="L")
+        mask = mask.filter(ImageFilter.GaussianBlur(radius=0.8))
+        combined_alpha = ImageChops.darker(alpha, mask)
+        out = rgba.copy()
+        out.putalpha(combined_alpha)
+        return out
+    except Exception:
+        return rgba
 
 
 def _load_locked_character_image(character_path: Optional[str] = None, is_lead: bool = True) -> Any:
@@ -77,7 +81,8 @@ def _load_locked_character_image(character_path: Optional[str] = None, is_lead: 
         return _CHAR_CACHE[cache_key]
 
     try:
-        img = Image.open(resolved).convert("RGBA")
+        with Image.open(resolved) as src:
+            img = src.convert("RGBA")
         img = _remove_near_white_bg(img, threshold=244)
 
         w, h = img.size
@@ -106,40 +111,42 @@ def _apply_sketch_and_rim(img: Any, frame_idx: int, emotion: str, is_lead: bool)
         alpha = rgba.split()[3].convert("L")
         w, h = rgba.size
 
-        gray = ImageOps.grayscale(rgba)
-        edges = ImageOps.autocontrast(gray.filter(ImageFilter.FIND_EDGES))
-        edge_mask = edges.point(lambda p: 255 if p > 95 else 0, mode="L")
-        edge_mask = ImageChops.darker(edge_mask, alpha)
+        if ImageOps is not None and ImageFilter is not None and ImageChops is not None:
+            gray = ImageOps.grayscale(rgba)
+            edges = ImageOps.autocontrast(gray.filter(ImageFilter.FIND_EDGES))
+            edge_mask = edges.point(lambda p: 255 if p > 95 else 0, mode="L")
+            edge_mask = ImageChops.darker(edge_mask, alpha)
 
-        boil_dx = (frame_idx % 3) - 1
-        boil_dy = ((frame_idx // 2) % 3) - 1
-        if boil_dx or boil_dy:
-            edge_mask = ImageChops.offset(edge_mask, boil_dx, boil_dy)
+            boil_dx = (frame_idx % 3) - 1
+            boil_dy = ((frame_idx // 2) % 3) - 1
+            if boil_dx or boil_dy:
+                edge_mask = ImageChops.offset(edge_mask, boil_dx, boil_dy)
 
-        ink_alpha = 128 if is_lead else 84
-        ink_layer = Image.new("RGBA", (w, h), (16, 16, 22, 0))
-        ink_layer.putalpha(edge_mask.point(lambda p: ink_alpha if p > 0 else 0, mode="L"))
-        out = Image.alpha_composite(rgba, ink_layer)
+            ink_alpha = 128 if is_lead else 84
+            ink_layer = Image.new("RGBA", (w, h), (16, 16, 22, 0))
+            ink_layer.putalpha(edge_mask.point(lambda p: ink_alpha if p > 0 else 0, mode="L"))
+            out = Image.alpha_composite(rgba, ink_layer)
 
-        emo = str(emotion or "neutral").lower()
-        if emo in ("roast", "shout"):
-            rim_color = (255, 82, 108, 68)
-        elif emo in ("emotional", "whisper"):
-            rim_color = (120, 175, 255, 56)
-        elif emo == "funny":
-            rim_color = (255, 215, 110, 56)
-        else:
-            rim_color = (230, 240, 255, 42)
+            emo = str(emotion or "neutral").lower()
+            if emo in ("roast", "shout"):
+                rim_color = (255, 82, 108, 68)
+            elif emo in ("emotional", "whisper"):
+                rim_color = (120, 175, 255, 56)
+            elif emo == "funny":
+                rim_color = (255, 215, 110, 56)
+            else:
+                rim_color = (230, 240, 255, 42)
 
-        rim_shift = ImageChops.offset(alpha, -4, -3)
-        rim_mask = ImageChops.subtract(rim_shift, alpha)
-        rim_layer = Image.new("RGBA", (w, h), rim_color)
-        rim_layer.putalpha(rim_mask.point(lambda p: int(p * 0.4), mode="L"))
-        out = Image.alpha_composite(out, rim_layer)
+            rim_shift = ImageChops.offset(alpha, -4, -3)
+            rim_mask = ImageChops.subtract(rim_shift, alpha)
+            rim_layer = Image.new("RGBA", (w, h), rim_color)
+            rim_layer.putalpha(rim_mask.point(lambda p: int(p * 0.4), mode="L"))
+            out = Image.alpha_composite(out, rim_layer)
 
-        if frame_idx % 3 == 0:
-            out = out.filter(ImageFilter.SMOOTH_MORE)
-        return out
+            if frame_idx % 3 == 0:
+                out = out.filter(ImageFilter.SMOOTH_MORE)
+            return out
+        return rgba
     except Exception:
         return img
 
@@ -179,17 +186,18 @@ def draw_character_rig_layer(
 
     base = img.convert("RGBA")
     w, h = base.size
-    cx, cy = anchor
+    f_idx = int(frame_idx or 0)
+    cx, cy = int(anchor[0]), int(anchor[1])
 
     emo = str(emotion or "neutral").strip().lower()
     hair_mode = str(hair_motion or "soft_breeze").strip().lower()
-    phase = float(frame_idx) * 0.35
+    phase = float(f_idx) * 0.35
 
     pop_in = 1.0
-    if frame_idx < 5:
-        pop_in = 0.88 + 0.03 * frame_idx
+    if f_idx < 5:
+        pop_in = 0.88 + 0.03 * f_idx
 
-    s = max(0.65, min(3.4, float(scale)))
+    s = max(0.65, min(3.4, float(scale or 1.0)))
     ui_s = max(1.0, s / 2.2) if h >= 1400 else max(0.7, s)
 
     bob_amp = int((11 if emo in ("shout", "roast", "funny") else 5) * ui_s)
@@ -200,29 +208,30 @@ def draw_character_rig_layer(
     tilt_deg = math.sin(phase * 0.7) * tilt_amp * wind_mul
     pulse = (1.0 + (0.035 * math.sin(phase * 1.3))) * pop_in
 
-    shake_x = int(math.sin(frame_idx * 2.7) * 9 * ui_s) if emo in ("roast", "shout") else int(math.sin(frame_idx * 1.9) * 5 * ui_s) if emo == "funny" else 0
-    shake_y = int(math.cos(frame_idx * 3.1) * 5 * ui_s) if emo in ("roast", "shout") else 0
+    shake_x = int(math.sin(f_idx * 2.7) * 9 * ui_s) if emo in ("roast", "shout") else int(math.sin(f_idx * 1.9) * 5 * ui_s) if emo == "funny" else 0
+    shake_y = int(math.cos(f_idx * 3.1) * 5 * ui_s) if emo in ("roast", "shout") else 0
 
     locked_char = _load_locked_character_image(character_path=character_path, is_lead=is_lead)
 
     if locked_char is not None:
-        safe_scale = max(0.55, min(1.35, float(scale)))
+        safe_scale = max(0.55, min(1.35, float(scale or 1.0)))
         target_h = max(60, int(h * 0.68 * safe_scale * pulse))
         lw, lh = locked_char.size
         target_w = max(40, int(lw * (target_h / float(max(1, lh)))))
 
         char_img = locked_char.resize((target_w, target_h), Image.Resampling.LANCZOS)
-        char_img = _apply_sketch_and_rim(char_img, frame_idx=frame_idx, emotion=emo, is_lead=is_lead)
+        char_img = _apply_sketch_and_rim(char_img, frame_idx=f_idx, emotion=emo, is_lead=is_lead)
         char_img = char_img.rotate(
             tilt_deg,
             resample=Image.Resampling.BICUBIC,
             expand=True,
-        )
+        ).convert("RGBA")
 
         px = cx + shake_x - (char_img.width // 2)
         py = int(h * 0.82) + bob_y + shake_y - char_img.height
-        base.alpha_composite(char_img, (px, py))
-        return base
+        canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        canvas.alpha_composite(char_img, (px, py))
+        return Image.alpha_composite(base, canvas)
 
     draw = ImageDraw.Draw(base, "RGBA")
     accent, hair_color = _npc_palette(speaker, is_lead=is_lead)
@@ -272,7 +281,7 @@ def draw_character_rig_layer(
     draw.line([hx - int(36 * ui_s), hy - int(20 * ui_s) - brow_tilt, hx - int(10 * ui_s), hy - int(20 * ui_s) + brow_tilt], fill=outline, width=lw_line)
     draw.line([hx + int(10 * ui_s), hy - int(20 * ui_s) + brow_tilt, hx + int(36 * ui_s), hy - int(20 * ui_s) - brow_tilt], fill=outline, width=lw_line)
 
-    if frame_idx % 24 == 0:
+    if f_idx % 24 == 0:
         draw.line([hx - int(32 * ui_s), hy - int(4 * ui_s), hx - int(10 * ui_s), hy - int(4 * ui_s)], fill=outline, width=max(3, lw_line - 1))
         draw.line([hx + int(10 * ui_s), hy - int(4 * ui_s), hx + int(32 * ui_s), hy - int(4 * ui_s)], fill=outline, width=max(3, lw_line - 1))
     else:
@@ -283,7 +292,7 @@ def draw_character_rig_layer(
         draw.ellipse([hx - int(31 * ui_s) - hr, hy - int(7 * ui_s) - hr, hx - int(31 * ui_s) + hr, hy - int(7 * ui_s) + hr], fill=(255, 255, 255, 240))
         draw.ellipse([hx + int(25 * ui_s) - hr, hy - int(7 * ui_s) - hr, hx + int(25 * ui_s) + hr, hy - int(7 * ui_s) + hr], fill=(255, 255, 255, 240))
 
-    mouth_h = int((8 + abs(math.sin(frame_idx * 0.9)) * (20 if emo in ("shout", "roast") else 10)) * ui_s)
+    mouth_h = int((8 + abs(math.sin(f_idx * 0.9)) * (20 if emo in ("shout", "roast") else 10)) * ui_s)
     draw.rounded_rectangle(
         [hx - int(20 * ui_s), hy + int(22 * ui_s), hx + int(20 * ui_s), hy + int(22 * ui_s) + mouth_h],
         radius=max(3, mouth_h // 2),

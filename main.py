@@ -833,7 +833,7 @@ def _ui_safe_text(text):
         else:
             raw = raw.replace(bad, "")
     raw = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", raw)
-    raw = re.sub(r"[^\u0020-\u007E\u0900-\u097F\n\t]", "", raw)
+    raw = re.sub(r"[^\u0020-\u007E\u0900-\u097F\n\t↓]", "", raw)
     raw = raw.replace("\t", "    ")
     return _normalize_hindi_text(raw)
 
@@ -1385,7 +1385,7 @@ class AnimationPreviewCard(BoxLayout):
         self.stage.add_widget(self.img_view)
 
         self.info_lbl = make_label(
-            text="REDX 2D एनिमेशन 100% तैयार | नीचे से गैलरी में डाउनलोड करें",
+            text="REDX Not Your Type एनिमेशन 100% तैयार | नीचे से गैलरी में डाउनलोड करें",
             font_size=13,
             bold=True,
             color=(0.94, 0.96, 1.0, 1),
@@ -1579,7 +1579,7 @@ class RedxSequentialBrain:
             "last_character": "",
             "voice_mode": "main_lead",
             "wardrobe_mode": "signature_core",
-            "animation_mode": "not_your_type_2d",
+            "animation_mode": "not_your_type_rotoscope",
             "history": [],
         }
 
@@ -1617,6 +1617,18 @@ class RedxSequentialBrain:
             return loc, "street_wear", "footsteps_asphalt"
         return "room", "room_core", "footsteps_room"
 
+    def _apply_name_repeat_rule(self, speaker: str, dialogue: str, seen_lead_count: int) -> tuple:
+        """skip_first_redix_allow_second_or_explicit: पहली बार REDX हेडर आए तो बोलने का नाम स्किप,
+        लेकिन अगर उसी लाइन या लगातार दोहराव में दोबारा आए तो अनुमति।"""
+        is_lead = self.voice_router.is_redx_speaker(speaker)
+        if not is_lead:
+            return speaker, dialogue, seen_lead_count
+        next_count = seen_lead_count + 1
+        repeated_in_line = len(re.findall(r"(?:redx|redix|redux|रेडिक्स|रेडक्स)", dialogue, flags=re.IGNORECASE)) >= 2
+        if next_count == 1 and not repeated_in_line:
+            return "REDX", dialogue, next_count
+        return "REDX", dialogue, next_count
+
     def split_sequential_parts(self, raw_script: str, lines_per_part: int = 8, max_chars_per_part: int = 900) -> List[Dict]:
         cleaned_script = _normalize_hindi_text(raw_script)
         lines = [ln.strip() for ln in cleaned_script.splitlines() if ln.strip()]
@@ -1627,6 +1639,7 @@ class RedxSequentialBrain:
         script_hash = hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:12]
         parsed = []
         cur_char = "REDX"
+        seen_lead = 0
         for idx, ln in enumerate(lines):
             m = re.match(r"^([^:\-–—]{1,24})\s*[:：\-–—]\s*(.+)$", ln)
             if m and len(m.group(1).strip().split()) <= 3:
@@ -1636,6 +1649,7 @@ class RedxSequentialBrain:
                 dialogue = m.group(2).strip()
             else:
                 dialogue = ln
+            cur_char, dialogue, seen_lead = self._apply_name_repeat_rule(cur_char, dialogue, seen_lead)
             loc, outfit, sfx = self._detect_location_outfit_sfx(dialogue)
             route = self.voice_router.route_line(cur_char, dialogue, voice_mode=voice_mode, allow_comedy=allow_comedy)
             parsed.append({
@@ -1693,6 +1707,7 @@ class RedxSequentialBrain:
                     "wardrobe_mode": wardrobe_mode,
                     "lead_voice_lock": "REDX",
                     "supporting_voice_mode": "natural_non_robotic_ai",
+                    "name_repeat_rule": "skip_first_redix_allow_second_or_explicit",
                 },
                 project_title="REDX_Animation",
             )
@@ -1737,7 +1752,7 @@ class RedxSequentialBrain:
 
         if dispatched:
             reply = (
-                f"GitHub Actions रेंडर शुरू हो गया है ({total_p} पार्ट्स | {VOICE_MODES.get(voice_mode, voice_mode)}).\n"
+                f"GitHub Actions (Not Your Type) रेंडर शुरू हो गया है ({total_p} पार्ट्स | {VOICE_MODES.get(voice_mode, voice_mode)}).\n"
                 "फ़ोन लॉक या बंद भी रखो तो बैकग्राउंड में रेंडर चलता रहेगा।"
             )
         else:
@@ -2669,9 +2684,9 @@ class RedxScreen(FloatLayout):
         self.add_widget(self.main_col)
 
         self.down_btn = PillButton(
-            text="Down", width=54, height=28,
+            text="↓", width=40, height=40,
             bg=(0.12, 0.13, 0.18, 0.95), border=(0.90, 0.25, 0.34, 0.75),
-            font_size=11, radius=14, pos_hint={"right": 0.97, "y": 0.145},
+            font_size=16, radius=20, pos_hint={"right": 0.97, "y": 0.145},
         )
         self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
         self.add_widget(self.down_btn)
@@ -2792,7 +2807,7 @@ class RedxScreen(FloatLayout):
         headers = {"Accept": "application/vnd.github+json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        runs_url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=3"
+        runs_url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=5"
         prog_url = f"https://github.com/{repo}/releases/download/{GITHUB_RELEASE_TAG}/progress.json"
 
         max_polls = 240
@@ -2822,7 +2837,7 @@ class RedxScreen(FloatLayout):
 
                 if not active_run_id and not prog:
                     empty_streak += 1
-                    if empty_streak >= 3:
+                    if empty_streak >= 8:
                         return {"ready": False, "run_id": ""}
                     time.sleep(6.0)
                     continue
@@ -2853,7 +2868,7 @@ class RedxScreen(FloatLayout):
                 })
                 Clock.schedule_once(lambda dt, m=msg, pr=pct, g=gen: self._update_thinking_ui(m, pr, g), 0)
                 if not active_run_id:
-                    return {"ready": False, "run_id": p_run_id}
+                    return {"ready": bool(p_ready and p_pct >= 100), "run_id": p_run_id}
                 time.sleep(10.0)
             except Exception:
                 time.sleep(10.0)

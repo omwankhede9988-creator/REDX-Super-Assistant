@@ -68,7 +68,6 @@
       color: #d1fae5;
     }
 
-    /* ऊपर प्रोग्रेस और पार्ट्स स्टेटस बार */
     #progress-bar {
       display: flex;
       align-items: center;
@@ -184,7 +183,7 @@
   <header>
     <div class="brand">RED<span>X</span></div>
     <div class="top-actions">
-      <button class="pill-btn accent" onclick="syncPipelineStatus()" title="GitHub पार्ट्स स्टेटस सिंक करें">Sync</button>
+      <button class="pill-btn accent" onclick="syncPipelineStatus(true)" title="GitHub प्रोग्रेस सिंक करें">Sync</button>
       <button class="pill-btn" onclick="exportBackup()" title="स्टेट बैकअप">Backup</button>
       <button class="pill-btn" onclick="document.getElementById('backup-picker').click()" title="स्टेट रिस्टोर">Restore</button>
       <button class="pill-btn" onclick="resetState()">Reset</button>
@@ -192,14 +191,14 @@
   </header>
 
   <div id="progress-bar">
-    <span id="progress-status">तैयार — स्क्रिप्ट भेजें (Part 1 -> Part N)</span>
+    <span id="progress-status">तैयार — स्क्रिप्ट भेजें (1% -> 100%)</span>
     <div id="download-wrap">
-      <a id="download-link" class="pill-btn ready" href="#" download="redx_final_animation.mp4">Download</a>
+      <a id="download-link" class="pill-btn ready" href="#" download="redx_final.mp4">Download</a>
     </div>
   </div>
 
   <main id="feed">
-    <div class="msg bot">REDX तैयार है। स्क्रिप्ट कॉपी-पेस्ट करें या माइक से बोलें—पार्ट्स की प्रोग्रेस ऊपर दिखेगी और काम पूरा होने पर डाउनलोड व नोटिफिकेशन मिलेगा।</div>
+    <div class="msg bot">REDX तैयार है। स्क्रिप्ट कॉपी-पेस्ट करें या माइक से बोलें — प्रोग्रेस ऊपर दिखेगी और 100% पर डाउनलोड व अलर्ट मिलेगा।</div>
   </main>
 
   <input
@@ -230,15 +229,19 @@
   </div>
 
   <script>
-    const STATE_KEY = "redx_persistent_pipeline_state_v1";
+    const STATE_KEY = "redx_persistent_pipeline_state_v2";
+    const RELEASE_BASE = window.REDX_RELEASE_BASE || "";
+
     let appState = {
       script: "",
+      percent: 0,
+      stage: "idle",
       current_part: 0,
       total_parts: 0,
       status: "idle", // idle | running | completed
       completed_notified: false,
       download_url: "",
-      download_name: "redx_final_animation.mp4",
+      download_name: "redx_final.mp4",
       history: []
     };
 
@@ -248,24 +251,48 @@
       } catch (e) {}
     }
 
+    function playCompletionTone() {
+      try {
+        if (navigator.vibrate) navigator.vibrate([180, 90, 260]);
+      } catch (e) {}
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(660, ctx.currentTime);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.28);
+      } catch (e) {}
+    }
+
     function notifyCompletion(title, body) {
       if (appState.completed_notified) return;
       appState.completed_notified = true;
       saveState();
+      playCompletionTone();
 
       if ("Notification" in window) {
         if (Notification.permission === "granted") {
-          new Notification(title, { body });
+          try { new Notification(title, { body }); } catch (e) {}
         } else if (Notification.permission !== "denied") {
           Notification.requestPermission().then((perm) => {
-            if (perm === "granted") new Notification(title, { body });
-          });
+            if (perm === "granted") {
+              try { new Notification(title, { body }); } catch (e) {}
+            }
+          }).catch(() => {});
         }
       }
-      if (window.pywebview && window.pywebview.api && window.pywebview.api.notify_complete) {
-        try {
-          window.pywebview.api.notify_complete(title, body, appState.download_url);
-        } catch (e) {}
+      if (window.pywebview?.api?.notify_complete) {
+        try { window.pywebview.api.notify_complete(title, body, appState.download_url); } catch (e) {}
+      }
+      if (window.redxNative?.notifyComplete) {
+        try { window.redxNative.notifyComplete(title, body, appState.download_url); } catch (e) {}
       }
     }
 
@@ -275,24 +302,40 @@
       const dlLink = document.getElementById("download-link");
 
       if (appState.status === "running") {
-        const pText = appState.total_parts
-          ? `Part ${Math.max(1, appState.current_part)} / ${appState.total_parts} चल रहा है...`
-          : `Part ${Math.max(1, appState.current_part)} चल रहा है...`;
-        statusEl.textContent = pText;
+        const pct = Math.max(1, Math.min(99, Number(appState.percent || 5)));
+        statusEl.textContent = `रेंडर चल रहा है: ${pct}% (${appState.stage || "working"})`;
         dlWrap.style.display = "none";
       } else if (appState.status === "completed") {
-        statusEl.textContent = `पूरा हुआ (${appState.total_parts || appState.current_part || 1} Parts तैयार)`;
+        statusEl.textContent = `100% तैयार — ${appState.download_name || "redx_final.mp4"}`;
         if (appState.download_url) {
           dlLink.href = appState.download_url;
-          dlLink.download = appState.download_name || "redx_final_animation.mp4";
+          dlLink.download = appState.download_name || "redx_final.mp4";
           dlWrap.style.display = "block";
         } else {
           dlWrap.style.display = "none";
         }
-        notifyCompletion("REDX एनिमेशन तैयार", "सभी सीक्वेंशियल पार्ट्स पूरे हो गए हैं, फ़ाइल डाउनलोड के लिए तैयार है।");
+        notifyCompletion("REDX एनिमेशन तैयार", "MP4 डाउनलोड के लिए तैयार है।");
       } else {
-        statusEl.textContent = "तैयार — स्क्रिप्ट भेजें (Part 1 -> Part N)";
+        statusEl.textContent = "तैयार — स्क्रिप्ट भेजें (1% -> 100%)";
         dlWrap.style.display = "none";
+      }
+    }
+
+    function copyTextFallback(text, btn) {
+      const done = () => {
+        btn.textContent = "Copied";
+        setTimeout(() => (btn.textContent = "Copy"), 1200);
+      };
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand("copy"); } catch (e) {}
+          document.body.removeChild(ta);
+          done();
+        });
       }
     }
 
@@ -310,11 +353,7 @@
         const copyBtn = document.createElement("button");
         copyBtn.className = "copy-tag";
         copyBtn.textContent = "Copy";
-        copyBtn.onclick = () => {
-          navigator.clipboard?.writeText(text);
-          copyBtn.textContent = "Copied";
-          setTimeout(() => (copyBtn.textContent = "Copy"), 1200);
-        };
+        copyBtn.onclick = () => copyTextFallback(text, copyBtn);
         box.appendChild(copyBtn);
       }
 
@@ -350,6 +389,8 @@
 
       const estimatedParts = Math.max(1, Math.ceil(text.length / 450));
       appState.script = text;
+      appState.percent = 5;
+      appState.stage = "dispatched";
       appState.current_part = 1;
       appState.total_parts = estimatedParts;
       appState.status = "running";
@@ -360,33 +401,80 @@
 
       appendBubble(text, true);
 
-      if (window.pywebview && window.pywebview.api && window.pywebview.api.queue_script) {
+      let dispatched = false;
+      if (window.pywebview?.api?.queue_script) {
         try {
           await window.pywebview.api.queue_script(text, estimatedParts);
+          dispatched = true;
+        } catch (e) {}
+      }
+      if (!dispatched && window.redxNative?.queueScript) {
+        try {
+          window.redxNative.queueScript(text, estimatedParts);
+          dispatched = true;
         } catch (e) {}
       }
 
-      appendBubble(`स्क्रिप्ट क्रमवार पार्ट्स (Part 1 से Part ${estimatedParts}) के लिए क्यू में भेज दी गई है। काम पूरा होने पर नोटिफिकेशन और डाउनलोड मिलेगा।`, false);
+      appendBubble(
+        dispatched
+          ? `स्क्रिप्ट डिस्पैच हो गई है (${estimatedParts} पार्ट्स)। प्रोग्रेस ऊपर दिखेगी।`
+          : `स्क्रिप्ट लोकल क्यू में सेव हुई (${estimatedParts} पार्ट्स)। GitHub Actions डिस्पैच के लिए Sync दबाएँ।`,
+        false
+      );
     }
 
-    async function syncPipelineStatus() {
-      try {
-        const res = await fetch("redx_scene_plan.json?t=" + Date.now(), { cache: "no-store" });
-        if (!res.ok) throw new Error("no plan");
-        const data = await res.json();
+    function candidateProgressUrls() {
+      const urls = [];
+      if (RELEASE_BASE) {
+        const base = RELEASE_BASE.replace(/\/+$/, "");
+        urls.push(`${base}/progress.json?t=${Date.now()}`);
+      }
+      urls.push(`progress.json?t=${Date.now()}`);
+      urls.push(`redx_scene_plan.json?t=${Date.now()}`);
+      return urls;
+    }
 
-        if (typeof data.current_part === "number") appState.current_part = data.current_part;
-        if (typeof data.total_parts === "number") appState.total_parts = data.total_parts;
-        if (data.status) appState.status = data.status;
-        if (data.download_url) appState.download_url = data.download_url;
-        if (data.download_name) appState.download_name = data.download_name;
+    async function syncPipelineStatus(verbose = false) {
+      let data = null;
+      for (const url of candidateProgressUrls()) {
+        try {
+          const res = await fetch(url, { cache: "no-store" });
+          if (res.ok) {
+            data = await res.json();
+            break;
+          }
+        } catch (e) {}
+      }
 
-        saveState();
+      if (!data) {
         renderProgressUI();
-        appendBubble(`स्टेटस सिंक हुआ: ${appState.status} (${appState.current_part || 0}/${appState.total_parts || 0} Parts)।`, false);
-      } catch (e) {
-        renderProgressUI();
-        appendBubble("अभी नया सर्वर स्टेट नहीं मिला; पिछली सेव की गई प्रोग्रेस सुरक्षित है।", false);
+        if (verbose) appendBubble("अभी नया progress.json नहीं मिला; सेव की गई प्रोग्रेस सुरक्षित है।", false);
+        return;
+      }
+
+      if (typeof data.percent === "number") appState.percent = data.percent;
+      if (data.stage) appState.stage = data.stage;
+      if (typeof data.current_part === "number") appState.current_part = data.current_part;
+      if (typeof data.total_parts === "number") appState.total_parts = data.total_parts;
+
+      if (data.mp4_ready === true || Number(data.percent || 0) >= 100 || data.status === "completed") {
+        appState.status = "completed";
+        appState.percent = 100;
+        if (data.download_url) {
+          appState.download_url = data.download_url;
+        } else if (RELEASE_BASE) {
+          appState.download_url = `${RELEASE_BASE.replace(/\/+$/, "")}/redx_final.mp4`;
+        }
+      } else if (data.status === "running" || Number(data.percent || 0) > 0) {
+        appState.status = "running";
+      }
+
+      if (data.download_name) appState.download_name = data.download_name;
+
+      saveState();
+      renderProgressUI();
+      if (verbose) {
+        appendBubble(`स्टेटस सिंक हुआ: ${appState.percent}% (${appState.stage || appState.status})।`, false);
       }
     }
 
@@ -418,12 +506,14 @@
     function resetState() {
       appState = {
         script: "",
+        percent: 0,
+        stage: "idle",
         current_part: 0,
         total_parts: 0,
         status: "idle",
         completed_notified: false,
         download_url: "",
-        download_name: "redx_final_animation.mp4",
+        download_name: "redx_final.mp4",
         history: []
       };
       saveState();
@@ -450,6 +540,9 @@
     }
 
     loadSavedState();
+    setInterval(() => {
+      if (appState.status === "running") syncPipelineStatus(false);
+    }, 8000);
   </script>
 </body>
 </html>

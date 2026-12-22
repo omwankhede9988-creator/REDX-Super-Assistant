@@ -54,7 +54,6 @@ def _remove_near_white_bg(rgba: Any, threshold: int = 244) -> Any:
         return rgba
     try:
         rgba = rgba.convert("RGBA")
-        # यदि इमेज में पहले से अल्फा ट्रांसपेरेंसी है और कोने सफ़ेद नहीं हैं, तो काटने की ज़रूरत नहीं
         alpha = rgba.split()[3]
         alpha_min, _ = alpha.getextrema()
         if alpha_min < 250 and not _has_white_corners(rgba, threshold=threshold - 6):
@@ -92,6 +91,9 @@ def _find_character_file(root: str, character_path: Optional[str], is_lead: bool
     for cand in candidates:
         if cand and os.path.isfile(cand):
             return os.path.abspath(cand)
+
+    if not is_lead:
+        return ""
 
     char_dir = os.path.join(root, "assets", "characters")
     if os.path.isdir(char_dir):
@@ -176,7 +178,7 @@ def _apply_sketch_and_rim(img: Any, frame_idx: int, emotion: str, is_lead: bool)
                 rim_color = (230, 240, 255, 38)
 
             rim_shift = ImageChops.offset(alpha, -3, -2)
-            rim_mask = ImageChops.subtract(rim_shift, alpha)
+            rim_mask = ImageChops.subtract(rim_shift, alpha).point(lambda p: min(255, p), mode="L")
             rim_layer = Image.new("RGBA", (w, h), rim_color)
             rim_layer.putalpha(rim_mask.point(lambda p: int(p * 0.35), mode="L"))
             out = Image.alpha_composite(out, rim_layer)
@@ -264,7 +266,7 @@ def draw_character_rig_layer(
 
         px = cx + shake_x - (char_img.width // 2)
         floor_y = int(h * 0.80)
-        py = floor_y + bob_y + shake_y - char_img.height
+        py = min(floor_y - char_img.height + 8, floor_y + bob_y + shake_y - char_img.height)
 
         canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         shadow_draw = ImageDraw.Draw(canvas, "RGBA")

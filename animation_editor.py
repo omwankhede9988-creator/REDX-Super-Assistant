@@ -1,6 +1,7 @@
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -38,7 +39,10 @@ class AnimationEditor:
     - Not Your Type 2D स्टाइल + कैमरा ज़ूम + कॉमेडी-टोन गार्ड
     """
 
-    LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix"}
+    LEAD_ALIASES = {
+        "redx", "redex", "redix", "redux",
+        "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स",
+    }
 
     DEFAULT_VOICES_CONFIG = {
         "lead_character": {
@@ -127,8 +131,12 @@ class AnimationEditor:
         return cfg
 
     def is_lead_character(self, speaker: str) -> bool:
-        cleaned = (speaker or "").strip().lower()
-        return cleaned in self.LEAD_ALIASES or "redx" in cleaned
+        cleaned = re.sub(r"\s+", " ", (speaker or "").strip().lower())
+        if not cleaned:
+            return False
+        if cleaned in self.LEAD_ALIASES:
+            return True
+        return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
 
     def _enforce_tone_mood(self, mood: str, script_tone: str) -> Tuple[str, Optional[str]]:
         tone = (script_tone or "serious").strip().lower()
@@ -158,7 +166,7 @@ class AnimationEditor:
                 "sample_exists": bool(chosen_path and chosen_path.exists()),
             }
 
-        speaker_key = (line.speaker or "npc").strip().lower()
+        speaker_key = re.sub(r"\s+", " ", (line.speaker or "npc").strip().lower()) or "npc"
         if speaker_key not in self._npc_voice_cache:
             presets = self.config["supporting_characters"].get("presets", {})
             preset_name = line.character_voice_id if line.character_voice_id in presets else None
@@ -210,11 +218,16 @@ class AnimationEditor:
         audio_paths_by_index = audio_paths_by_index or {}
         plan = RenderPlan(output_path=output_path, width=width, height=height, fps=fps, script_tone=script_tone)
 
+        source_lines = list(lines or [])
+        if not source_lines:
+            source_lines = [SceneLine(speaker="REDX", text="कहानी शुरू होती है।", mood="calm")]
+            plan.warnings.append("कोई स्क्रिप्ट लाइन नहीं मिली; डिफ़ॉल्ट REDX सीन बनाया गया।")
+
         valid_visuals = [str(self._resolve_path(v)) for v in visual_assets if self._resolve_path(v).exists()]
         if not valid_visuals:
             plan.warnings.append("कोई विज़ुअल फ़ाइल नहीं मिली; Not Your Type डार्क कैनवास फ़ॉलबैक इस्तेमाल होगा।")
 
-        for idx, line in enumerate(lines):
+        for idx, line in enumerate(source_lines):
             mood, note = self._enforce_tone_mood(line.mood, script_tone)
             if note:
                 plan.warnings.append(f"Line {idx}: {note}")
@@ -264,7 +277,6 @@ class AnimationEditor:
             x_expr = "iw/2-(iw/zoom)/2"
             y_expr = "ih/2-(ih/zoom)/2"
 
-        # हल्का Not Your Type 2D ink-contrast टच + स्मूद ज़ूम
         chain = [
             f"scale={width*2}:{height*2}:force_original_aspect_ratio=increase",
             f"crop={width*2}:{height*2}",
@@ -296,7 +308,7 @@ class AnimationEditor:
 
         for i, scene in enumerate(plan.scenes):
             seg_out = tmp_path / f"seg_{scene['index']:03d}.mp4"
-            dur = float(scene["duration"])
+            dur = max(0.8, float(scene["duration"]))
             vf = self._scene_filter_complex(scene, plan.width, plan.height, plan.fps)
 
             cmd = [self.ffmpeg, "-y"]
@@ -309,7 +321,7 @@ class AnimationEditor:
             if has_audio:
                 cmd += ["-i", scene["audio"]]
             else:
-                cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+                cmd += ["-f", "lavfi", "-t", f"{dur:.2f}", "-i", "anullsrc=r=44100:cl=stereo"]
 
             cmd += [
                 "-vf", vf,
@@ -330,7 +342,7 @@ class AnimationEditor:
                 fallback_cmd = [
                     self.ffmpeg, "-y",
                     "-f", "lavfi", "-i", f"color=c=#111318:s={plan.width}x{plan.height}:r={plan.fps}",
-                    "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+                    "-f", "lavfi", "-t", f"{dur:.2f}", "-i", "anullsrc=r=44100:cl=stereo",
                     "-t", f"{dur:.2f}",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p",
                     "-c:a", "aac",
@@ -341,7 +353,7 @@ class AnimationEditor:
                     segment_files.append(seg_out)
 
             if on_progress:
-                pct = 45 + int(((i + 1) / total) * 35)  # 45% -> 80%
+                pct = 45 + int(((i + 1) / total) * 35)
                 on_progress(pct, "rendering_frames", f"Scene {i+1}/{total} render ho gaya...")
 
         if not segment_files:
@@ -360,7 +372,7 @@ class AnimationEditor:
             str(out_path),
         ]
         final_res = subprocess.run(final_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        if final_res.returncode != 0 or not out_path.exists() or out_path.stat().st_size < 102400:
+        if final_res.returncode != 0 or not out_path.exists() or out_path.stat().st_size < 50000:
             return False, f"फ़ाइनल मर्ज में दिक्कत आई: {final_res.stderr[-300:]}"
 
         if on_progress:

@@ -10,6 +10,7 @@ LEAD_ALIASES = {
     "a1 redx",
     "a1 radix",
     "a1 killu",
+    "a1killu",
     "रेडिक्स",
     "रेडक्स",
 }
@@ -21,7 +22,7 @@ def is_lead_speaker(speaker: str) -> bool:
         return False
     if cleaned in LEAD_ALIASES:
         return True
-    return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
+    return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "a1 killu", "a1killu", "रेडिक्स", "रेडक्स"))
 
 
 def extract_explicit_bg(text: str) -> str:

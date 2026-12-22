@@ -131,6 +131,21 @@ def _load_cached_bg(path: str, width: int, height: int) -> Any:
         return None
 
 
+def _draw_vertical_gradient(img: "Image.Image", top_rgb: tuple, mid_rgb: tuple, horizon_y: int) -> None:
+    if not HAS_PIL:
+        return
+    w, h = img.size
+    grad = Image.new("RGBA", (1, max(1, horizon_y)), (0, 0, 0, 255))
+    px = grad.load()
+    for y in range(horizon_y):
+        ratio = y / max(1, horizon_y - 1)
+        r = int(top_rgb[0] + (mid_rgb[0] - top_rgb[0]) * ratio)
+        g = int(top_rgb[1] + (mid_rgb[1] - top_rgb[1]) * ratio)
+        b = int(top_rgb[2] + (mid_rgb[2] - top_rgb[2]) * ratio)
+        px[0, y] = (r, g, b, 255)
+    img.paste(grad.resize((w, horizon_y), RESAMPLE_BICUBIC), (0, 0))
+
+
 def _draw_location_props(draw: "ImageDraw.ImageDraw", width: int, height: int, location: str, theme: dict, t: float) -> None:
     horizon = int(height * 0.66)
     ink = (8, 10, 16, 220)
@@ -231,7 +246,7 @@ def render_background_frame(
     explicit_bg: str = "",
     auto_bg: bool = True,
 ) -> Any:
-    """हर फ़्रेम के लिए बैकग्राउंड + माइक्रो-कट फ़्लैश + कैमरा ज़ूम/शेक तैयार करता है।"""
+    """हर फ़्रेम के लिए बैकग्राउंड + माइक्रो-कट फ़्लैश तैयार करता है (ज़ूम/शेक worker में एक बार होता है)।"""
     if not HAS_PIL:
         return None
 
@@ -253,6 +268,7 @@ def render_background_frame(
         img = Image.alpha_composite(base_asset, tint)
     else:
         img = Image.new("RGBA", (width, height), (*theme["sky"], 255))
+        _draw_vertical_gradient(img, theme["sky"], theme["mid"], int(height * 0.66))
 
     draw = ImageDraw.Draw(img, "RGBA")
 
@@ -264,24 +280,6 @@ def render_background_frame(
     if emotion in ("shout", "roast") and (f_idx % 9 == 0):
         flash = Image.new("RGBA", (width, height), (*theme["accent"], 58))
         img = Image.alpha_composite(img, flash)
-
-    if camera_move == "punch_zoom_shake":
-        zoom = 1.06 + 0.05 * abs(math.sin(t * 1.8))
-    elif camera_move == "slow_push_in":
-        zoom = 1.02 + min(0.08, (f_idx % 24) * 0.003)
-    else:
-        zoom = 1.03
-
-    shake_amp_x = max(3.0, width * 0.007) if camera_move == "punch_zoom_shake" else max(1.0, width * 0.002)
-    shake_amp_y = max(2.0, height * 0.007) if camera_move == "punch_zoom_shake" else max(1.0, height * 0.002)
-    shake_x = int(math.sin(t * 4.5) * shake_amp_x)
-    shake_y = int(math.cos(t * 3.8) * shake_amp_y)
-
-    crop_w = max(1, min(width, int(width / max(1.0, zoom))))
-    crop_h = max(1, min(height, int(height / max(1.0, zoom))))
-    left = max(0, min(width - crop_w, (width - crop_w) // 2 + shake_x))
-    top = max(0, min(height - crop_h, (height - crop_h) // 2 + shake_y))
-    img = img.crop((left, top, left + crop_w, top + crop_h)).resize((width, height), RESAMPLE_BICUBIC)
 
     if theme_key == "flashback_childhood" and ImageFilter is not None:
         img = img.filter(ImageFilter.SMOOTH)

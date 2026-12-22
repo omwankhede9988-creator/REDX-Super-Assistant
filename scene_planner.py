@@ -15,6 +15,11 @@ LEAD_ALIASES = {
     "रेडक्स",
 }
 
+BLOCKED_HEADERS = {
+    "सीन", "scene", "दृश्य", "पार्ट", "part", "संवाद", "dialogue",
+    "स्क्रिप्ट", "script", "मूड", "sfx", "bgm", "bg", "बैकग्राउंड",
+}
+
 
 def is_lead_speaker(speaker: str) -> bool:
     cleaned = re.sub(r"\s+", " ", str(speaker or "").strip().lower())
@@ -22,11 +27,18 @@ def is_lead_speaker(speaker: str) -> bool:
         return False
     if cleaned in LEAD_ALIASES:
         return True
-    return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "a1 killu", "a1killu", "रेडिक्स", "रेडक्स"))
+    return any(
+        tok in cleaned
+        for tok in ("redx", "redex", "redix", "redux", "a1 killu", "a1killu", "रेडिक्स", "रेडक्स")
+    )
 
 
 def extract_explicit_bg(text: str) -> str:
-    m = re.search(r"(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*([^\n,|]+)", str(text or ""), flags=re.IGNORECASE)
+    m = re.search(
+        r"(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*([^\n,|]+)",
+        str(text or ""),
+        flags=re.IGNORECASE,
+    )
     if not m:
         return ""
     tag = re.sub(r"[^a-zA-Z0-9_\u0900-\u097F]+", "_", m.group(1).strip().lower()).strip("_")
@@ -45,16 +57,22 @@ def strip_bg_tag(text: str) -> str:
 
 def parse_line_speaker(line: str) -> Tuple[str, str]:
     ln = str(line or "").strip()
-    m = re.match(r"^([^\s:\-–—]{1,24}(?:\s+[^\s:\-–—]{1,24}){0,2})\s*[:：\-–—]\s*(.+)$", ln)
+    if not ln:
+        return "REDX", ""
+
+    m = re.match(r"^([^\s:：\-–—]{1,24}(?:\s+[^\s:：\-–—]{1,24}){0,2})\s*[:：—–]\s*(.+)$", ln)
+    if not m:
+        m = re.match(r"^([A-Za-z0-9_\u0900-\u097F]{1,18}(?:\s+[A-Za-z0-9_\u0900-\u097F]{1,18}){0,1})\s*-\s*(.+)$", ln)
     if not m:
         return "REDX", ln
+
     speaker = m.group(1).strip()
     text = m.group(2).strip()
-    blocked = (
-        "सीन", "scene", "दृश्य", "पार्ट", "part", "संवाद", "dialogue",
-        "स्क्रिप्ट", "script", "मूड", "sfx", "bgm", "bg", "बैकग्राउंड",
-    )
-    if speaker.lower() in blocked or re.match(r"^(सीन|scene|दृश्य|पार्ट|part)\s*\d+$", speaker.lower()):
+    low_spk = speaker.lower()
+
+    if low_spk in BLOCKED_HEADERS or re.match(r"^(सीन|scene|दृश्य|पार्ट|part)\s*\d+$", low_spk):
+        return "REDX", ln
+    if not text:
         return "REDX", ln
     return speaker, text
 
@@ -63,7 +81,7 @@ def detect_emotion(text: str) -> str:
     low = str(text or "").lower()
     if "!" in low or any(k in low for k in ("चिल्ला", "चीख", "shout", "खबरदार")):
         return "shout"
-    if any(k in low for k in ("रोस्ट", "roast", "ताने", "धज्जियां")):
+    if any(k in low for k in ("रोस्ट", "roast", "ताने", "धज्जियां", "धज्जियाँ")):
         return "roast"
     if any(k in low for k in ("हंस", "हँस", "मज़ाक", "मजाक", "कॉमेडी", "funny", "पंच")):
         return "funny"
@@ -116,10 +134,12 @@ def plan_script_shots(script: str, default_duration_sec: float = 3.0) -> List[Di
 
     for idx, raw_ln in enumerate(lines, start=1):
         speaker, raw_dialogue = parse_line_speaker(raw_ln)
-        location, explicit_bg = detect_location(raw_ln, current_location=current_location)
+        dialogue = strip_bg_tag(raw_dialogue) or raw_dialogue
+        location, explicit_bg = detect_location(dialogue, current_location=current_location)
+        if not explicit_bg and location == current_location:
+            location, explicit_bg = detect_location(raw_ln, current_location=current_location)
         current_location = location
 
-        dialogue = strip_bg_tag(raw_dialogue) or raw_dialogue
         lead = is_lead_speaker(speaker)
         emotion = detect_emotion(dialogue)
         duration_sec = estimate_line_duration(dialogue, emotion, default_duration_sec=default_duration_sec)
@@ -152,7 +172,13 @@ def plan_script_shots(script: str, default_duration_sec: float = 3.0) -> List[Di
             if lead
             else "two_shot_reaction"
         )
-        transition = "whip_pan" if emotion in ("roast", "funny") else "match_zoom" if emotion == "emotional" else "hard_cut"
+        transition = (
+            "whip_pan"
+            if emotion in ("roast", "funny")
+            else "match_zoom"
+            if emotion == "emotional"
+            else "hard_cut"
+        )
         sfx_hint = (
             "footsteps_soil_leaves"
             if location == "farm"

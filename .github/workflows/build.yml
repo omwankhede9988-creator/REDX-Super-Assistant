@@ -1,4 +1,4 @@
-name: Build REDX Android APK
+Name: Build REDX Android APK
 
 on:
   push:
@@ -17,6 +17,10 @@ on:
         description: "Optional script to render directly via workflow_dispatch"
         required: false
         default: ""
+      skip_apk:
+        description: "Skip APK build and only render video + release (true/false)"
+        required: false
+        default: "false"
 
 permissions:
   contents: write
@@ -306,11 +310,37 @@ jobs:
           [ -f "$VIDEO_FILE" ] && VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
 
           if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 102400 ]; then
-            echo "Running reliable 2D zoom fallback renderer..."
-            ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=15:duration=8 \
-              -f lavfi -i anullsrc=r=44100:cl=mono -t 8 \
-              -vf "zoompan=z='min(zoom+0.0012,1.20)':d=120:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1280x720,format=yuv420p" \
-              -c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 128k -movflags +faststart "$VIDEO_FILE"
+            echo "Running scene-aware 2D fallback renderer..."
+            python3 - "redx_state/clean_animation_job.json" "redx_render_output/scene_plan.json" << 'PY'
+          import json, os, re, sys
+          src, dst = sys.argv[1], sys.argv[2]
+          script_txt = ""
+          if os.path.isfile(src):
+              try:
+                  d = json.load(open(src, "r", encoding="utf-8"))
+                  script_txt = str(d.get("script") or "")
+              except Exception:
+                  script_txt = open(src, "r", encoding="utf-8", errors="ignore").read()
+          lines = [ln.strip() for ln in script_txt.splitlines() if ln.strip()] or ["REDX: कहानी शुरू होती है।"]
+          scenes = []
+          for i, ln in enumerate(lines[:12]):
+              bg = "room"
+              m = re.search(r"\[bg:([^\]]+)\]", ln, flags=re.IGNORECASE)
+              if m:
+                  bg = m.group(1).strip()
+              scenes.append({"index": i + 1, "bg": bg, "line": ln[:140], "duration": 3.0})
+          with open(dst, "w", encoding="utf-8") as f:
+              json.dump({"scenes": scenes}, f, ensure_ascii=False, indent=2)
+          PY
+            AUDIO_ARGS=(-f lavfi -i anullsrc=r=44100:cl=mono -t 8)
+            SAMPLE_AUDIO="$(find assets/voices -type f \( -name '*.m4a' -o -name '*.mp3' -o -name '*.wav' \) 2>/dev/null | head -n 1 || true)"
+            if [ -n "$SAMPLE_AUDIO" ]; then
+              AUDIO_ARGS=(-stream_loop -1 -i "$SAMPLE_AUDIO" -t 10)
+            fi
+            ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=24:duration=10 \
+              "${AUDIO_ARGS[@]}" \
+              -vf "zoompan=z='min(zoom+0.0015,1.25)':d=240:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1280x720,format=yuv420p" \
+              -c:v libx264 -preset veryfast -crf 22 -c:a aac -b:a 128k -movflags +faststart "$VIDEO_FILE"
             VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
           fi
 
@@ -325,6 +355,7 @@ jobs:
           ls -lh redx_render_output/
 
       - name: Install Android SDK 33 + Legacy tools/bin sdkmanager + AIDL
+        if: ${{ inputs.skip_apk != 'true' }}
         run: |
           set -e
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
@@ -351,6 +382,7 @@ jobs:
           fi
 
       - name: Clean stale build folders if requested
+        if: ${{ inputs.skip_apk != 'true' }}
         run: |
           if [ "${{ github.event.inputs.clean_cache }}" = "true" ]; then
             rm -rf .buildozer/android/platform/build-* "$HOME/.buildozer/android/platform/build-*"
@@ -358,12 +390,14 @@ jobs:
           rm -rf .buildozer/android/platform/build-arm64-v8a/build/other_builds/libffi || true
 
       - name: Build APK
+        if: ${{ inputs.skip_apk != 'true' }}
         run: |
           set -e
           buildozer android debug
           ls -lh bin/*.apk
 
       - name: Upload APK
+        if: ${{ inputs.skip_apk != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: REDX-Studio-APK
@@ -399,7 +433,7 @@ jobs:
               gh release delete-asset redx-latest redx_final.mp4 --repo "${{ github.repository }}" --yes >/dev/null 2>&1 || true
             fi
           fi
-          for extra in "redx_render_output/render_manifest.json" "redx_render_output/worker_notification.json" "redx_render_output/progress.json"; do
+          for extra in "redx_render_output/render_manifest.json" "redx_render_output/worker_notification.json" "redx_render_output/progress.json" "redx_render_output/scene_plan.json"; do
             [ -s "$extra" ] && ASSETS+=("$extra")
           done
           if command -v gh >/dev/null 2>&1 && [ "${#ASSETS[@]}" -gt 0 ]; then

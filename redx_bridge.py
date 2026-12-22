@@ -51,7 +51,11 @@ TEXT_FIXES: Dict[str, str] = {
     "बल तो": "बिल तो",
 }
 
-LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स"}
+LEAD_ALIASES = {
+    "redx", "redex", "redix", "redux",
+    "a1 redx", "a1 radix", "a1 killu", "a1killu",
+    "रेडिक्स", "रेडक्स",
+}
 
 
 def _clean_script_text(raw: str) -> str:
@@ -69,7 +73,10 @@ def _is_lead_speaker(speaker: str) -> bool:
         return True
     if cleaned in LEAD_ALIASES:
         return True
-    return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
+    return any(
+        tok in cleaned
+        for tok in ("redx", "redex", "redix", "redux", "a1 killu", "a1killu", "रेडिक्स", "रेडक्स")
+    )
 
 
 def _is_valid_mp4(path: str, min_bytes: int = MIN_VALID_VIDEO_BYTES) -> bool:
@@ -260,6 +267,7 @@ class RedxBridge:
         voice_mode: str = "main_lead",
         workflow_file: str = "build.yml",
         part_minutes: int = 1,
+        skip_apk: str = "true",
     ) -> Dict[str, Any]:
         clean = _clean_script_text(script_text)
         if not clean:
@@ -278,6 +286,7 @@ class RedxBridge:
                 "part_minutes": str(int(part_minutes or 1)),
                 "clean_cache": "false",
                 "script_text": clean[:3900],
+                "skip_apk": str(skip_apk or "true"),
             },
         }
         headers = {

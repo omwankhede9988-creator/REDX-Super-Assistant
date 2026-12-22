@@ -20,7 +20,11 @@ DEFAULT_GITHUB_WORKFLOW = "build.yml"
 DEFAULT_RELEASE_TAG = "redx-latest"
 DEFAULT_VIDEO_ASSET = "redx_final.mp4"
 
-LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स"}
+LEAD_ALIASES = {
+    "redx", "redex", "redix", "redux",
+    "a1 redx", "a1 radix", "a1 killu", "a1killu",
+    "रेडिक्स", "रेडक्स",
+}
 
 TEXT_FIXES = {
     "दलि के अंदर": "दिल के अंदर",
@@ -174,7 +178,10 @@ def _is_redx_speaker(name: str) -> bool:
         return False
     if cleaned in LEAD_ALIASES:
         return True
-    return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
+    return any(
+        tok in cleaned
+        for tok in ("redx", "redex", "redix", "redux", "a1 killu", "a1killu", "रेडिक्स", "रेडक्स")
+    )
 
 
 class LockedCharacter:
@@ -760,6 +767,7 @@ class A1RedixBrain:
         voice_key: str = "main_lead",
         part_minutes: int = 1,
         workflow_file: str = "",
+        skip_apk: str = "true",
     ) -> dict:
         safe_script, script_hash = heal_script_text(script_text)
         safe_script = safe_script[:MAX_SCRIPT_INPUT_CHARS]
@@ -810,6 +818,7 @@ class A1RedixBrain:
             "part_minutes": str(int(part_minutes or 1)),
             "clean_cache": "false",
             "script_text": safe_script[:3900],
+            "skip_apk": str(skip_apk or "true"),
         }
         if self.workflow_inputs:
             inputs.update({str(k): str(v) for k, v in self.workflow_inputs.items()})

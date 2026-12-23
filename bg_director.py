@@ -134,7 +134,7 @@ def _load_cached_bg(path: str, width: int, height: int) -> Any:
 def _draw_vertical_gradient(img: "Image.Image", top_rgb: tuple, mid_rgb: tuple, horizon_y: int) -> None:
     if not HAS_PIL:
         return
-    w, h = img.size
+    w, _ = img.size
     grad = Image.new("RGBA", (1, max(1, horizon_y)), (0, 0, 0, 255))
     px = grad.load()
     for y in range(horizon_y):
@@ -147,13 +147,18 @@ def _draw_vertical_gradient(img: "Image.Image", top_rgb: tuple, mid_rgb: tuple, 
 
 
 def _draw_location_props(draw: "ImageDraw.ImageDraw", width: int, height: int, location: str, theme: dict, t: float) -> None:
-    horizon = int(height * 0.66)
+    horizon = int(height * 0.68)
     ink = (8, 10, 16, 220)
     accent = (*theme["accent"], 190)
     lw = max(3, int(min(width, height) * 0.0035))
 
     draw.rectangle([0, horizon, width, height], fill=(*theme["floor"], 255))
     draw.line([(0, horizon), (width, horizon)], fill=ink, width=lw)
+
+    # Subtle atmospheric glow behind the character so the scene doesn't feel flat
+    glow_r = int(min(width, height) * 0.34)
+    cx, cy = width // 2, int(height * 0.48)
+    draw.ellipse([cx - glow_r, cy - glow_r, cx + glow_r, cy + glow_r], fill=(*theme["accent"], 36))
 
     is_night = (location == "street_night")
     loc = "street" if is_night else location
@@ -213,12 +218,12 @@ def _draw_location_props(draw: "ImageDraw.ImageDraw", width: int, height: int, l
 
 def _draw_speed_lines(draw: "ImageDraw.ImageDraw", width: int, height: int, emotion: str, seed: int) -> None:
     cx, cy = width // 2, int(height * 0.46)
-    count = 36 if emotion in ("roast", "shout", "funny") else 16
-    col = (245, 76, 98, 125) if emotion in ("roast", "shout") else (225, 232, 245, 75)
-    base_r = int(min(width, height) * 0.22)
+    count = 28 if emotion in ("roast", "shout", "funny") else 10
+    col = (245, 76, 98, 105) if emotion in ("roast", "shout") else (225, 232, 245, 48)
+    base_r = int(min(width, height) * 0.25)
     jitter_r = max(40, int(min(width, height) * 0.12))
     r_out = max(width, height)
-    lw = max(2, int(min(width, height) * 0.0025))
+    lw = max(2, int(min(width, height) * 0.0022))
     for i in range(count):
         ang = (i / count) * math.tau + (seed * 0.19)
         r_in = base_r + ((i * 37 + seed * 19) % jitter_r)
@@ -230,9 +235,9 @@ def _draw_speed_lines(draw: "ImageDraw.ImageDraw", width: int, height: int, emot
 
 
 def _draw_vignette(draw: "ImageDraw.ImageDraw", width: int, height: int) -> None:
-    border = max(24, min(width, height) // 10)
-    draw.rectangle([0, 0, width, border], fill=(6, 8, 14, 70))
-    draw.rectangle([0, height - border, width, height], fill=(6, 8, 14, 95))
+    border = max(18, min(width, height) // 14)
+    draw.rectangle([0, 0, width, border], fill=(6, 8, 14, 55))
+    draw.rectangle([0, height - border, width, height], fill=(6, 8, 14, 70))
 
 
 def render_background_frame(
@@ -246,7 +251,7 @@ def render_background_frame(
     explicit_bg: str = "",
     auto_bg: bool = True,
 ) -> Any:
-    """हर फ़्रेम के लिए बैकग्राउंड + माइक्रो-कट फ़्लैश तैयार करता है (ज़ूम/शेक worker में एक बार होता है)।"""
+    """हर फ़्रेम के लिए बैकग्राउंड + माइक्रो-कट फ़्लैश तैयार करता है।"""
     if not HAS_PIL:
         return None
 
@@ -263,12 +268,12 @@ def render_background_frame(
 
     base_asset = _load_cached_bg(chosen_asset, width, height) if chosen_asset else None
     if base_asset is not None:
-        tint_alpha = 55 if matched_asset else 110
+        tint_alpha = 45 if matched_asset else 95
         tint = Image.new("RGBA", (width, height), (*theme["sky"], tint_alpha))
         img = Image.alpha_composite(base_asset, tint)
     else:
         img = Image.new("RGBA", (width, height), (*theme["sky"], 255))
-        _draw_vertical_gradient(img, theme["sky"], theme["mid"], int(height * 0.66))
+        _draw_vertical_gradient(img, theme["sky"], theme["mid"], int(height * 0.68))
 
     draw = ImageDraw.Draw(img, "RGBA")
 
@@ -278,7 +283,7 @@ def render_background_frame(
     _draw_vignette(draw, width, height)
 
     if emotion in ("shout", "roast") and (f_idx % 9 == 0):
-        flash = Image.new("RGBA", (width, height), (*theme["accent"], 58))
+        flash = Image.new("RGBA", (width, height), (*theme["accent"], 52))
         img = Image.alpha_composite(img, flash)
 
     if theme_key == "flashback_childhood" and ImageFilter is not None:

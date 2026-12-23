@@ -1,7 +1,7 @@
 import math
 import os
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 try:
     from PIL import Image, ImageDraw, ImageFilter
@@ -13,6 +13,7 @@ except Exception:
     HAS_PIL = False
 
 _BG_CACHE: Dict[str, Any] = {}
+MISSING_BG_KEYS: List[str] = []
 
 try:
     RESAMPLE_LANCZOS = Image.Resampling.LANCZOS
@@ -114,7 +115,7 @@ def _find_matching_bg_asset(bg_pool: List[str], location: str, explicit_bg: str 
     return ""
 
 
-def _load_cached_bg(path: str, width: int, height: int) -> Any:
+def _load_cached_bg(path: str, width: int, height: int) -> Optional["Image.Image"]:
     if not HAS_PIL or not path:
         return None
     key = f"{os.path.abspath(path)}::{width}x{height}"
@@ -135,15 +136,16 @@ def _draw_vertical_gradient(img: "Image.Image", top_rgb: tuple, mid_rgb: tuple, 
     if not HAS_PIL:
         return
     w, _ = img.size
-    grad = Image.new("RGBA", (1, max(1, horizon_y)), (0, 0, 0, 255))
+    h = max(1, min(horizon_y, img.height))
+    grad = Image.new("RGBA", (1, h), (0, 0, 0, 255))
     px = grad.load()
-    for y in range(horizon_y):
-        ratio = y / max(1, horizon_y - 1)
+    for y in range(h):
+        ratio = y / max(1, h - 1)
         r = int(top_rgb[0] + (mid_rgb[0] - top_rgb[0]) * ratio)
         g = int(top_rgb[1] + (mid_rgb[1] - top_rgb[1]) * ratio)
         b = int(top_rgb[2] + (mid_rgb[2] - top_rgb[2]) * ratio)
         px[0, y] = (r, g, b, 255)
-    img.paste(grad.resize((w, horizon_y), RESAMPLE_BICUBIC), (0, 0))
+    img.paste(grad.resize((w, h), RESAMPLE_BICUBIC), (0, 0))
 
 
 def _draw_location_props(draw: "ImageDraw.ImageDraw", width: int, height: int, location: str, theme: dict, t: float) -> None:
@@ -155,7 +157,6 @@ def _draw_location_props(draw: "ImageDraw.ImageDraw", width: int, height: int, l
     draw.rectangle([0, horizon, width, height], fill=(*theme["floor"], 255))
     draw.line([(0, horizon), (width, horizon)], fill=ink, width=lw)
 
-    # Subtle atmospheric glow behind the character so the scene doesn't feel flat
     glow_r = int(min(width, height) * 0.34)
     cx, cy = width // 2, int(height * 0.48)
     draw.ellipse([cx - glow_r, cy - glow_r, cx + glow_r, cy + glow_r], fill=(*theme["accent"], 36))
@@ -240,6 +241,29 @@ def _draw_vignette(draw: "ImageDraw.ImageDraw", width: int, height: int) -> None
     draw.rectangle([0, height - border, width, height], fill=(6, 8, 14, 70))
 
 
+def _apply_camera_move(img: "Image.Image", frame_idx: int, camera_move: str) -> "Image.Image":
+    w, h = img.size
+    move = str(camera_move or "handheld_drift")
+    if move == "punch_zoom_shake":
+        zoom = 1.04 + (0.025 if frame_idx % 2 == 0 else 0.0)
+        dx = int(math.sin(frame_idx * 2.4) * max(4, w * 0.008))
+        dy = int(math.cos(frame_idx * 3.1) * max(3, h * 0.006))
+    elif move == "slow_push_in":
+        zoom = 1.0 + min(0.08, (frame_idx % 40) * 0.002)
+        dx = 0
+        dy = -int(min(18, (frame_idx % 40) * 0.4))
+    else:
+        zoom = 1.015
+        dx = int(math.sin(frame_idx * 0.25) * max(3, w * 0.005))
+        dy = int(math.cos(frame_idx * 0.18) * max(2, h * 0.004))
+
+    zw, zh = max(w, int(w * zoom)), max(h, int(h * zoom))
+    scaled = img.resize((zw, zh), RESAMPLE_BICUBIC)
+    left = max(0, min(zw - w, (zw - w) // 2 + dx))
+    top = max(0, min(zh - h, (zh - h) // 2 + dy))
+    return scaled.crop((left, top, left + w, top + h))
+
+
 def render_background_frame(
     width: int,
     height: int,
@@ -251,7 +275,7 @@ def render_background_frame(
     explicit_bg: str = "",
     auto_bg: bool = True,
 ) -> Any:
-    """हर फ़्रेम के लिए बैकग्राउंड + माइक्रो-कट फ़्लैश तैयार करता है।"""
+    """हर फ़्रेम के लिए बैकग्राउंड + कैमरा मूव + माइक्रो-कट फ़्लैश तैयार करता है।"""
     if not HAS_PIL:
         return None
 
@@ -264,6 +288,9 @@ def render_background_frame(
     t = f_idx * 0.35
 
     matched_asset = _find_matching_bg_asset(bg_pool, location=loc_clean, explicit_bg=explicit_bg)
+    if not matched_asset and theme_key not in MISSING_BG_KEYS:
+        MISSING_BG_KEYS.append(theme_key)
+
     chosen_asset = matched_asset or (bg_pool[sum(ord(c) for c in loc_clean) % len(bg_pool)] if (bg_pool and auto_bg) else "")
 
     base_asset = _load_cached_bg(chosen_asset, width, height) if chosen_asset else None
@@ -289,4 +316,4 @@ def render_background_frame(
     if theme_key == "flashback_childhood" and ImageFilter is not None:
         img = img.filter(ImageFilter.SMOOTH)
 
-    return img
+    return _apply_camera_move(img, f_idx, camera_move)

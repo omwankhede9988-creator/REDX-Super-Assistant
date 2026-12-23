@@ -48,8 +48,7 @@ jobs:
         run: |
           python3 - << 'PY'
           import ast, glob
-          files = sorted(glob.glob("*.py"))
-          for f in files:
+          for f in sorted(glob.glob("*.py")):
               try:
                   with open(f, "r", encoding="utf-8") as fh:
                       ast.parse(fh.read(), filename=f)
@@ -93,9 +92,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v14-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-apk-v15-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
           restore-keys: |
-            redx-apk-v14-${{ runner.os }}-
+            redx-apk-v15-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -277,8 +276,8 @@ jobs:
           TRACE_LOG="redx_render_output/worker_trace.log"
           : > "$TRACE_LOG"
           if [ -n "$WORKER_PATH" ]; then
-            echo "Running worker: $WORKER_PATH" | tee -a "$TRACE_LOG"
-            if python3 -m py_compile "$WORKER_PATH" >>"$TRACE_LOG" 2>&1; then
+            echo "Running worker: $WORKER_PATH"
+            if python3 -m py_compile "$WORKER_PATH" >"$TRACE_LOG" 2>&1; then
               JOB_ARG=""
               if [ -f "redx_state/clean_animation_job.json" ]; then
                 JOB_ARG="redx_state/clean_animation_job.json"
@@ -293,7 +292,9 @@ jobs:
                 RC=$?
               fi
               tail -n 35 "$TRACE_LOG" || true
-              [ "$RC" -eq 0 ] && WORKER_OK=1 || WORKER_OK=0
+              if [ "$RC" -eq 0 ]; then
+                WORKER_OK=1
+              fi
             else
               tail -n 35 "$TRACE_LOG" || true
             fi
@@ -302,7 +303,9 @@ jobs:
 
           VIDEO_FILE="redx_render_output/redx_final.mp4"
           VIDEO_SIZE=0
-          [ -f "$VIDEO_FILE" ] && VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
+          if [ -f "$VIDEO_FILE" ]; then
+            VIDEO_SIZE=$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)
+          fi
 
           if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 102400 ]; then
             echo "Running smooth Not-Your-Type style 2D fallback renderer..."
@@ -393,22 +396,19 @@ jobs:
                   draw = ImageDraw.Draw(base)
                   accent = (232, 74, 98) if sc["index"] % 2 else (72, 196, 232)
 
-                  # Subtle parallax backdrop rings (no jitter)
-                  shift_bg = int((t - 0.5) * 40)
+                  shift_bg = int((t - 0.5) * 32)
                   draw.ellipse([W//2 - 220 + shift_bg, 90, W//2 + 220 + shift_bg, 530], fill=(28, 32, 48))
 
                   if custom_char is not None:
                       th = 380
                       tw = max(80, min(460, int(custom_char.width * (th / max(1, custom_char.height)))))
                       ch = custom_char.resize((tw, th), Image.Resampling.LANCZOS)
-                      cx = (W - tw) // 2 + int((t - 0.5) * 28)
+                      cx = (W - tw) // 2 + int((t - 0.5) * 24)
                       cy = H - th - 155
                       canvas = base.convert("RGBA")
                       canvas.alpha_composite(ch, (cx, cy))
                       base = canvas.convert("RGB")
-                      draw = ImageDraw.Draw(base)
 
-                  # Smooth camera push-in (no rotate/shake)
                   zoom = 1.0 + 0.05 * t
                   zw, zh = int(W / zoom), int(H / zoom)
                   zx, zy = (W - zw) // 2, (H - zh) // 2
@@ -417,7 +417,7 @@ jobs:
 
                   draw.rounded_rectangle([64, 548, W - 64, 684], radius=18, fill=(10, 12, 18), outline=accent, width=3)
                   draw.rounded_rectangle([88, 524, 300, 566], radius=10, fill=accent)
-                  draw.text((104, 530), sc["speaker"][:16], fill=(10, 12, 18), font=font_speaker)
+                  draw.text((104, 530), "REDX", fill=(10, 12, 18), font=font_speaker)
 
                   wrapped = textwrap.wrap(sc["line"], width=46)[:2]
                   y_txt = 582
@@ -435,8 +435,12 @@ jobs:
           PY
 
             SAMPLE_AUDIO=""
-            for p in ("assets/voices/base_calm.m4a", "assets/voices/lead_fast_funny.m4a"):
-              [ -s "$p" ] && SAMPLE_AUDIO="$p" && break
+            for p in "assets/voices/base_calm.m4a" "assets/voices/lead_fast_funny.m4a"; do
+              if [ -s "$p" ]; then
+                SAMPLE_AUDIO="$p"
+                break
+              fi
+            done
 
             TOTAL_DUR="30.0"
             if [ -n "$SAMPLE_AUDIO" ]; then
@@ -456,8 +460,15 @@ jobs:
               fi
             done
           fi
+
+          if [ -s "$VIDEO_FILE" ]; then
+            echo "MP4 ready:"
+            ls -lh "$VIDEO_FILE"
+          else
+            echo "MP4 missing, check worker_trace.log"
+          fi
           rm -rf redx_render_output/frames redx_render_output/frames.txt
-          ls -lh redx_render_output/ || true
+          ls -lh redx_render_output || true
 
       - name: Install Android SDK 33 + Legacy tools/bin sdkmanager + AIDL
         if: ${{ github.event.inputs.skip_apk != 'true' }}
@@ -521,20 +532,20 @@ jobs:
           NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
         run: |
           VIDEO_FILE="redx_render_output/redx_final.mp4"
-          ASSETS=()
           MP4_READY=false
-          if [ -s "$VIDEO_FILE" ] && [ "$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)" -ge 102400 ]; then
-            ASSETS+=("$VIDEO_FILE")
-            MP4_READY=true
-            printf '{"ok":true,"run_id":"%s","percent":100,"stage":"ready","message":"REDX MP4 ready hai.","mp4_ready":true,"size":%s}\n' "${{ github.run_id }}" "$(stat -c%s "$VIDEO_FILE")" > redx_render_output/progress.json
+          if [ -s "$VIDEO_FILE" ]; then
+            SIZE=$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)
+            if [ "$SIZE" -ge 102400 ]; then
+              MP4_READY=true
+              printf '{"ok":true,"run_id":"%s","percent":100,"stage":"ready","message":"REDX MP4 ready hai.","mp4_ready":true,"size":%s}\n' "${{ github.run_id }}" "$SIZE" > redx_render_output/progress.json
+              gh release upload redx-latest "$VIDEO_FILE" --repo "${{ github.repository }}" --clobber || true
+            fi
           fi
-          for extra in "redx_render_output/progress.json" "redx_render_output/scene_plan.json"; do
-            [ -s "$extra" ] && ASSETS+=("$extra")
-          done
-          if command -v gh >/dev/null 2>&1 && [ "${#ASSETS[@]}" -gt 0 ]; then
-            gh release upload redx-latest "${ASSETS[@]}" --repo "${{ github.repository }}" --clobber || \
-            gh release create redx-latest "${ASSETS[@]}" --repo "${{ github.repository }}" \
-              --title "REDX Latest Render" --notes "Latest YouTube 16:9 render" || true
+          if [ -s "redx_render_output/progress.json" ]; then
+            gh release upload redx-latest "redx_render_output/progress.json" --repo "${{ github.repository }}" --clobber || true
+          fi
+          if [ -s "redx_render_output/scene_plan.json" ]; then
+            gh release upload redx-latest "redx_render_output/scene_plan.json" --repo "${{ github.repository }}" --clobber || true
           fi
           if [ -n "$NOTIFY_WEBHOOK_URL" ]; then
             curl -fsS -X POST -H "Content-Type: application/json" \

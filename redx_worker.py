@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import textwrap
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -182,6 +182,17 @@ def _resolve_asset(repo_root: str, rel_or_abs: str) -> str:
     return ""
 
 
+def _resolve_sfx_asset(repo_root: str, sfx_name: str) -> str:
+    name = str(sfx_name or "").strip()
+    if not name:
+        return ""
+    for ext in (".wav", ".m4a", ".mp3", ".ogg"):
+        found = _resolve_asset(repo_root, os.path.join("assets", "sfx", f"{name}{ext}"))
+        if found and os.path.getsize(found) > 0:
+            return found
+    return ""
+
+
 def _resolve_character_image(repo_root: str, job: Dict[str, Any]) -> str:
     candidates = [
         job.get("character_image"),
@@ -205,6 +216,7 @@ def _resolve_character_image(repo_root: str, job: Dict[str, Any]) -> str:
 def _resolve_font(repo_root: str) -> str:
     candidates = [
         "assets/hindi.ttf",
+        "assets/fonts/NotoSansDevanagari-Regular.ttf",
         "assets/english.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
@@ -214,6 +226,31 @@ def _resolve_font(repo_root: str) -> str:
         if found:
             return found
     return ""
+
+
+def _load_font_pair(font_path: str, height: int) -> Tuple[Any, Any, bool]:
+    title_sz = max(22, int(height * 0.028))
+    body_sz = max(32, int(height * 0.042))
+    if HAS_PIL and ImageFont is not None and font_path and os.path.isfile(font_path):
+        try:
+            ft = ImageFont.truetype(font_path, title_sz)
+            fb = ImageFont.truetype(font_path, body_sz)
+            return ft, fb, True
+        except Exception:
+            pass
+    if HAS_PIL and ImageFont is not None:
+        return ImageFont.load_default(), ImageFont.load_default(), False
+    return None, None, False
+
+
+def _safe_badge_text(speaker: str, is_lead: bool, has_truetype: bool) -> str:
+    cleaned = re.sub(r"[^\w\u0900-\u097F\s-]", "", str(speaker or "")).strip()
+    if not cleaned:
+        return "REDX" if is_lead else "NPC"
+    if not has_truetype:
+        ascii_only = re.sub(r"[^\x20-\x7E]", "", cleaned).strip()
+        return (ascii_only[:18] or ("REDX" if is_lead else "NPC"))
+    return cleaned[:18]
 
 
 def _pick_voice_fallback(repo_root: str) -> str:
@@ -425,7 +462,6 @@ def _collect_bg_pool(repo_root: str) -> List[str]:
 
 
 def _apply_bg_motion(img: "Image.Image", shot_frame_idx: int, camera_move: str, emotion: str) -> "Image.Image":
-    """Apply subtle camera motion to BACKGROUND ONLY (never shaking subtitles or anchoring out of frame)."""
     w, h = img.size
     zoom = 1.0
     dx, dy = 0, 0
@@ -447,7 +483,6 @@ def _apply_bg_motion(img: "Image.Image", shot_frame_idx: int, camera_move: str, 
 
 
 def _crop_character_framing(ch: "Image.Image", cut_mode: int) -> "Image.Image":
-    """3 Not-Your-Type style framing cuts from 1 photo: wide (0), medium (1), close (2)."""
     w, h = ch.size
     if cut_mode == 1:
         return ch.crop((int(w * 0.10), int(h * 0.04), int(w * 0.90), int(h * 0.90)))
@@ -476,11 +511,12 @@ def _render_shot_frame(
         emotion = str(shot.get("emotion") or "neutral")
         camera_move = str(shot.get("camera_move") or "handheld_drift")
         hair_motion = str(shot.get("hair_motion") or "soft_breeze")
-        speaker = re.sub(r"[^\w\u0900-\u097F\s-]", "", str(shot.get("speaker") or "REDX")).strip() or "REDX"
-        dialogue = _strip_bg_tag(str(shot.get("dialogue") or ""))
         is_lead = shot.get("voice_mode") == "REDX_CLONE"
+        dialogue = _strip_bg_tag(str(shot.get("dialogue") or ""))
 
-        # 1. Background layer
+        font_title, font_body, has_truetype = _load_font_pair(font_path, height)
+        speaker = _safe_badge_text(str(shot.get("speaker") or "REDX"), is_lead=is_lead, has_truetype=has_truetype)
+
         if HAS_BG and callable(render_background_frame):
             try:
                 bg_img = render_background_frame(
@@ -498,10 +534,8 @@ def _render_shot_frame(
         if bg_img.size != (width, height):
             bg_img = bg_img.resize((width, height), Image.Resampling.BILINEAR)
 
-        # Apply camera motion ONLY to background
         img = _apply_bg_motion(bg_img, shot_frame_idx, camera_move, emotion)
 
-        # Editorial accent panel behind character (hard cut per 3rd of shot)
         segment_len = max(1, shot_total_frames // 3)
         cut_mode = min(2, shot_frame_idx // segment_len)
         accent = (235, 62, 86, 255) if is_lead else (72, 200, 178, 255)
@@ -514,7 +548,6 @@ def _render_shot_frame(
             fill=(accent[0] // 5, accent[1] // 5, accent[2] // 5, 190),
         )
 
-        # 2. Character layer (anchored cleanly, subtle breathing, NO full-frame shake)
         rig_used = False
         if HAS_RIG and callable(draw_character_rig_layer):
             scale = max(1.0, height / 720.0)
@@ -551,7 +584,6 @@ def _render_shot_frame(
             except Exception:
                 pass
 
-        # 3. Stable subtitle & voice badge layer
         draw = ImageDraw.Draw(img, "RGBA")
         banner_top = int(height * 0.76)
         draw.rounded_rectangle(
@@ -567,17 +599,7 @@ def _render_shot_frame(
             fill=accent,
         )
 
-        font_title = None
-        font_body = None
-        if font_path and os.path.isfile(font_path):
-            try:
-                font_title = ImageFont.truetype(font_path, max(22, int(height * 0.028)))
-                font_body = ImageFont.truetype(font_path, max(32, int(height * 0.042)))
-            except Exception:
-                font_title = None
-                font_body = None
-
-        draw.text((112, banner_top + 22), speaker[:18], fill=(255, 255, 255, 255), font=font_title)
+        draw.text((112, banner_top + 22), speaker, fill=(255, 255, 255, 255), font=font_title)
         wrapped_lines = textwrap.wrap(dialogue.strip(), width=36)[:3]
         wrapped = "\n".join(wrapped_lines) if wrapped_lines else dialogue[:140]
         draw.text((96, banner_top + 76), wrapped, fill=(248, 250, 252, 255), font=font_body)
@@ -594,8 +616,8 @@ def _try_stitch_audio_ffmpeg(
     audio_entries: List[Tuple[str, bool, float, float]],
     out_wav: str,
     target_duration_sec: float = 0.0,
+    sfx_clips: Optional[List[str]] = None,
 ) -> bool:
-    """Stitch audio clips with subtle natural pitch/tempo shift for NPC turns (lead stays locked)."""
     valid_entries = [
         (af, is_lead, pitch, rate)
         for (af, is_lead, pitch, rate) in audio_entries
@@ -637,6 +659,7 @@ def _try_stitch_audio_ffmpeg(
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
         if res.returncode != 0 or not os.path.isfile(out_wav) or os.path.getsize(out_wav) == 0:
             return False
+
         if target_duration_sec > 1.0:
             padded = f"{out_wav}.pad.wav"
             cmd_pad = [
@@ -647,11 +670,26 @@ def _try_stitch_audio_ffmpeg(
             rp = subprocess.run(cmd_pad, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
             if rp.returncode == 0 and os.path.isfile(padded) and os.path.getsize(padded) > 0:
                 os.replace(padded, out_wav)
+
+        valid_sfx = [s for s in (sfx_clips or []) if s and os.path.isfile(s) and os.path.getsize(s) > 0]
+        if valid_sfx:
+            sfx_clip = valid_sfx[0]
+            mixed = f"{out_wav}.mix.wav"
+            cmd_mix = [
+                "ffmpeg", "-y",
+                "-i", out_wav,
+                "-stream_loop", "-1", "-i", sfx_clip,
+                "-filter_complex", "[0:a]volume=1.0[a0];[1:a]volume=0.22[a1];[a0][a1]amix=inputs=2:duration=first:dropout_transition=2",
+                "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", mixed,
+            ]
+            rm = subprocess.run(cmd_mix, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+            if rm.returncode == 0 and os.path.isfile(mixed) and os.path.getsize(mixed) > 0:
+                os.replace(mixed, out_wav)
         return True
     except Exception:
         return False
     finally:
-        for p in (list_file, f"{out_wav}.pad.wav"):
+        for p in (list_file, f"{out_wav}.pad.wav", f"{out_wav}.mix.wav"):
             try:
                 if os.path.isfile(p):
                     os.remove(p)
@@ -821,6 +859,7 @@ def main() -> int:
     found_audio_entries: List[Tuple[str, bool, float, float]] = [
         (clip, True, 1.0, 1.0) for clip in job_audio_clips
     ]
+    found_sfx_clips: List[str] = []
     rendered_parts: List[Dict[str, Any]] = []
     explicit_names: List[str] = []
     character_registry: Dict[str, Dict[str, Any]] = {}
@@ -855,7 +894,9 @@ def main() -> int:
         voice_plan["allow_name_announce"] = name_rule["allow_name_announce"]
         voice_plan["name_rule_mode"] = name_rule["name_rule_mode"]
 
-        sfx_path = _resolve_asset(repo_root, os.path.join("assets", "sfx", f"{sfx_name}.wav"))
+        sfx_path = _resolve_sfx_asset(repo_root, sfx_name)
+        if sfx_path and sfx_path not in found_sfx_clips:
+            found_sfx_clips.append(sfx_path)
 
         idx = int(sh.get("shot_index") or s_idx)
         scene_audio = ""
@@ -917,7 +958,9 @@ def main() -> int:
     target_dur = max(12.0, frame_counter / float(max(1, OUTPUT_FPS)))
     _update_progress(out_dir, 85, "stitching_audio", "आवाज़ जोड़ रहे हैं", run_id=run_id, mp4_ready=False)
     stitched_wav = os.path.join(out_dir, f"redx_audio_{script_hash}.wav")
-    audio_stitched = _try_stitch_audio_ffmpeg(found_audio_entries, stitched_wav, target_duration_sec=target_dur)
+    audio_stitched = _try_stitch_audio_ffmpeg(
+        found_audio_entries, stitched_wav, target_duration_sec=target_dur, sfx_clips=found_sfx_clips
+    )
 
     _update_progress(out_dir, 92, "encoding_mp4", "वीडियो एनकोड हो रहा है", run_id=run_id, mp4_ready=False)
     final_mp4 = os.path.join(out_dir, "redx_final.mp4")
@@ -961,6 +1004,7 @@ def main() -> int:
         "frames_count": frame_counter,
         "ffmpeg_available": _has_ffmpeg(),
         "audio_clips_used": [e[0] for e in found_audio_entries],
+        "sfx_clips_used": found_sfx_clips,
         "audio_stitched": audio_stitched,
         "stitched_audio_path": stitched_wav if audio_stitched else "",
         "video_rendered": video_rendered,

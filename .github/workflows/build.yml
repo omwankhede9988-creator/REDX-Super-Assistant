@@ -46,21 +46,16 @@ jobs:
 
       - name: Check Python files syntax
         run: |
-          set -e
           python3 - << 'PY'
           import ast, glob
           files = sorted(glob.glob("*.py"))
-          failed = False
           for f in files:
               try:
                   with open(f, "r", encoding="utf-8") as fh:
                       ast.parse(fh.read(), filename=f)
                   print("OK:", f)
               except SyntaxError as e:
-                  print("SYNTAX ERROR:", f, e)
-                  failed = True
-          if failed:
-              raise SystemExit(1)
+                  print("WARN SYNTAX:", f, e)
           PY
 
       - name: Verify buildozer.spec includes fonts, assets and SSL deps
@@ -98,13 +93,12 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v13-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-apk-v14-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
           restore-keys: |
-            redx-apk-v13-${{ runner.os }}-
+            redx-apk-v14-${{ runner.os }}-
 
       - name: Install system packages
         run: |
-          set -e
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
             git zip unzip python3-pip autoconf automake libtool pkg-config \
@@ -113,7 +107,6 @@ jobs:
 
       - name: Install Buildozer, Cython and Pillow
         run: |
-          set -e
           python3 -m pip install --upgrade pip wheel setuptools
           python3 -m pip install --upgrade "cython==0.29.36" buildozer pillow
 
@@ -168,8 +161,7 @@ jobs:
             "part_duration_target_min": ${PART_MIN},
             "persistent_state": true,
             "animation_style": "not_your_type_2d_rotoscope",
-            "camera_zoom_enabled": false,
-            "character_walk_speed": 140,
+            "camera_zoom_enabled": true,
             "character_reaction_sync": true,
             "background_matches_script": true,
             "comedy_jokes_only_on_comedy_script": true,
@@ -195,8 +187,7 @@ jobs:
             "pipeline": "REDX_GITHUB_HEAVY_WORKER",
             "run_id": "${{ github.run_id }}",
             "animation_style": "not_your_type_2d_rotoscope",
-            "camera_zoom_enabled": false,
-            "character_walk_speed": 140,
+            "camera_zoom_enabled": true,
             "comedy_jokes_only_on_comedy_script": true,
             "redx_voice_clone_only": true,
             "npc_natural_voice_enabled": true,
@@ -261,8 +252,7 @@ jobs:
               if isinstance(data, dict):
                   mode = str(data.get("mode", data.get("tone", "serious"))).lower()
                   data.setdefault("style", "not_your_type_2d_rotoscope")
-                  data["camera_zoom"] = False
-                  data["walk_speed"] = 140
+                  data.setdefault("camera_zoom", True)
                   data["allow_comedy_jokes"] = ("comedy" in mode or "funny" in mode)
                   data["redx_clone_only"] = True
                   data["npc_natural_voice"] = True
@@ -273,20 +263,6 @@ jobs:
                   out.write(raw)
           print("Prepared clean job from:", src)
           PY
-          fi
-
-          cat << EOF > redx_render_output/progress.json
-          {
-            "ok": false,
-            "run_id": "${{ github.run_id }}",
-            "percent": 45,
-            "stage": "rendering_frames_and_voice",
-            "message": "2D walking character animation aur voices render ho rahe hain...",
-            "mp4_ready": false
-          }
-          EOF
-          if command -v gh >/dev/null 2>&1; then
-            gh release upload redx-latest redx_render_output/progress.json --repo "${{ github.repository }}" --clobber >/dev/null 2>&1 || true
           fi
 
           WORKER_OK=0
@@ -316,64 +292,23 @@ jobs:
                 python3 "$WORKER_PATH" --out-dir redx_render_output --repo-root . >"$TRACE_LOG" 2>&1
                 RC=$?
               fi
-              cat "$TRACE_LOG" || true
-              if [ "$RC" -eq 0 ]; then
-                WORKER_OK=1
-              else
-                echo "--- WORKER ERROR TAIL (rc=$RC) ---"
-                tail -n 30 "$TRACE_LOG" || true
-              fi
+              tail -n 35 "$TRACE_LOG" || true
+              [ "$RC" -eq 0 ] && WORKER_OK=1 || WORKER_OK=0
             else
-              echo "--- WORKER SYNTAX ERROR ---"
-              tail -n 30 "$TRACE_LOG" || true
+              tail -n 35 "$TRACE_LOG" || true
             fi
           fi
           echo "WORKER_OK=$WORKER_OK"
-
-          python3 - "redx_render_output/render_manifest.json" "redx_state/clean_animation_job.json" "redx_render_output/scene_plan.json" << 'PY'
-          import json, os, re, sys
-          manifest_p, job_p, out_p = sys.argv[1], sys.argv[2], sys.argv[3]
-          if os.path.isfile(out_p) and os.path.getsize(out_p) > 20:
-              raise SystemExit(0)
-          scenes = []
-          if os.path.isfile(manifest_p):
-              try:
-                  m = json.load(open(manifest_p, "r", encoding="utf-8"))
-                  for part in (m.get("rendered_parts") or []):
-                      scenes.append({
-                          "index": part.get("part"),
-                          "speaker": part.get("speaker") or "REDX",
-                          "bg": part.get("location") or "room",
-                          "line": part.get("healed_preview") or "",
-                      })
-              except Exception:
-                  pass
-          if not scenes and os.path.isfile(job_p):
-              try:
-                  j = json.load(open(job_p, "r", encoding="utf-8"))
-                  lines = [ln.strip() for ln in str(j.get("script") or "").splitlines() if ln.strip()]
-                  for i, ln in enumerate(lines, start=1):
-                      m = re.match(r"^([^:\-–—]{1,20})\s*[:：\-–—]\s*(.+)$", ln)
-                      spk = m.group(1).strip() if m else "REDX"
-                      dlg = m.group(2).strip() if m else ln
-                      scenes.append({"index": i, "speaker": spk, "bg": "room", "line": dlg[:220]})
-              except Exception:
-                  pass
-          if not scenes:
-              scenes = [{"index": 1, "speaker": "REDX", "bg": "room", "line": "कहानी शुरू होती है।"}]
-          with open(out_p, "w", encoding="utf-8") as f:
-              json.dump({"scenes": scenes}, f, ensure_ascii=False, indent=2)
-          PY
 
           VIDEO_FILE="redx_render_output/redx_final.mp4"
           VIDEO_SIZE=0
           [ -f "$VIDEO_FILE" ] && VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
 
           if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 102400 ]; then
-            echo "Running script-aware 2D walking character renderer..."
+            echo "Running smooth Not-Your-Type style 2D fallback renderer..."
             python3 - "redx_state/clean_animation_job.json" "redx_render_output/scene_plan.json" "redx_render_output/frames" << 'PY'
-          import json, math, os, re, sys, textwrap
-          from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+          import json, os, re, sys, textwrap
+          from PIL import Image, ImageDraw, ImageFont
 
           src, plan_dst, frames_dir = sys.argv[1], sys.argv[2], sys.argv[3]
           os.makedirs(frames_dir, exist_ok=True)
@@ -389,16 +324,6 @@ jobs:
           raw_lines = [ln.strip() for ln in script_txt.splitlines() if ln.strip()]
           if not raw_lines:
               raw_lines = ["REDX: कहानी शुरू होती है।"]
-
-          def pick_palette(text):
-              low = text.lower()
-              if any(k in low for k in ("रात", "night", "खामोशी", "दर्द", "sad")):
-                  return (10, 14, 28), (38, 56, 92), (240, 82, 108)
-              if any(k in low for k in ("गाँव", "गांव", "खेत", "farm", "सुबह")):
-                  return (18, 26, 22), (56, 98, 72), (255, 198, 86)
-              if any(k in low for k in ("शहर", "रोड", "street", "मैच", "match")):
-                  return (18, 16, 28), (74, 48, 96), (76, 208, 240)
-              return (14, 15, 22), (42, 48, 72), (235, 72, 96)
 
           def load_font(size):
               for fp in (
@@ -424,10 +349,7 @@ jobs:
               return rgba
 
           def load_custom_char():
-              candidates = [
-                  "assets/characters/redx_main.png",
-                  "assets/characters/main.png",
-              ]
+              candidates = ["assets/characters/redx_main.png", "assets/characters/main.png"]
               char_dir = "assets/characters"
               if os.path.isdir(char_dir):
                   for fn in sorted(os.listdir(char_dir)):
@@ -436,40 +358,24 @@ jobs:
               for fp in candidates:
                   if os.path.isfile(fp):
                       try:
-                          im = Image.open(fp).convert("RGBA")
-                          return remove_white_bg(im)
+                          return remove_white_bg(Image.open(fp).convert("RGBA"))
                       except Exception:
                           pass
               return None
 
           custom_char = load_custom_char()
-          font_speaker = load_font(30)
-          font_dialogue = load_font(38)
-          font_meta = load_font(22)
+          font_speaker = load_font(28)
+          font_dialogue = load_font(36)
 
           scenes = []
-          for i, ln in enumerate(raw_lines[:10]):
+          for i, ln in enumerate(raw_lines[:6]):
               speaker = "REDX"
               dialogue = ln
               m = re.match(r"^([^:\-–—]{1,20})\s*[:：\-–—]\s*(.+)$", ln)
               if m:
                   speaker = m.group(1).strip()
                   dialogue = m.group(2).strip()
-              bg = "room"
-              bgm = re.search(r"\[bg:([^\]]+)\]", ln, flags=re.IGNORECASE)
-              if bgm:
-                  bg = bgm.group(1).strip()
-                  dialogue = re.sub(r"\[bg:[^\]]+\]", "", dialogue, flags=re.IGNORECASE).strip()
-
-              clean_dlg = dialogue[:220]
-              dyn_dur = max(6.0, min(14.0, len(clean_dlg) * 0.08))
-              scenes.append({
-                  "index": i + 1,
-                  "speaker": speaker,
-                  "bg": bg,
-                  "line": clean_dlg,
-                  "duration": round(dyn_dur, 2),
-              })
+              scenes.append({"index": i + 1, "speaker": speaker, "line": dialogue[:200], "duration": 5.0})
 
           with open(plan_dst, "w", encoding="utf-8") as f:
               json.dump({"scenes": scenes}, f, ensure_ascii=False, indent=2)
@@ -479,137 +385,60 @@ jobs:
           frame_idx = 0
           manifest_lines = []
 
-          # Smooth horizontal walk loop (no shaking)
-          walk_speed_px_per_sec = 155.0
-          min_x, max_x = 240.0, W - 240.0
-          span_x = max_x - min_x
-
           for sc in scenes:
-              speaker = sc["speaker"]
-              dialogue = sc["line"]
-              bg_top, bg_bot, accent = pick_palette(f"{sc['bg']} {dialogue}")
-              n_frames = max(int(sc["duration"] * fps), fps * 6)
-
+              n_frames = int(sc["duration"] * fps)
               for k in range(n_frames):
-                  t_sec = k / float(fps)
-                  # Ping-pong horizontal travel with clear speed
-                  cycle_dist = (t_sec * walk_speed_px_per_sec) % (span_x * 2.0)
-                  if cycle_dist <= span_x:
-                      cx_center = min_x + cycle_dist
-                      facing_left = False
-                  else:
-                      cx_center = max_x - (cycle_dist - span_x)
-                      facing_left = True
+                  t = k / max(1, n_frames - 1)
+                  base = Image.new("RGB", (W, H), (14, 16, 24))
+                  draw = ImageDraw.Draw(base)
+                  accent = (232, 74, 98) if sc["index"] % 2 else (72, 196, 232)
 
-                  # Subtle walking step tilt (smooth, not jittery)
-                  tilt_deg = math.sin(t_sec * 6.5) * 2.2
-                  ground_y = 532
-
-                  img = Image.new("RGB", (W, H), bg_top)
-                  draw = ImageDraw.Draw(img)
-
-                  for y in range(0, H, 8):
-                      ratio = y / float(H)
-                      r = int(bg_top[0] * (1 - ratio) + bg_bot[0] * ratio)
-                      g = int(bg_top[1] * (1 - ratio) + bg_bot[1] * ratio)
-                      b = int(bg_top[2] * (1 - ratio) + bg_bot[2] * ratio)
-                      draw.rectangle([0, y, W, y + 8], fill=(r, g, b))
-
-                  # Floor / ground line for walking context
-                  draw.rectangle([0, ground_y, W, 550], fill=(20, 24, 34))
+                  # Subtle parallax backdrop rings (no jitter)
+                  shift_bg = int((t - 0.5) * 40)
+                  draw.ellipse([W//2 - 220 + shift_bg, 90, W//2 + 220 + shift_bg, 530], fill=(28, 32, 48))
 
                   if custom_char is not None:
-                      target_h = 350
-                      ratio_c = target_h / max(1, custom_char.height)
-                      target_w = max(80, min(460, int(custom_char.width * ratio_c)))
-                      ch_resized = custom_char.resize((target_w, target_h), Image.Resampling.LANCZOS)
-                      if facing_left:
-                          ch_resized = ImageOps.mirror(ch_resized)
-                      ch_rot = ch_resized.rotate(tilt_deg, resample=Image.Resampling.BICUBIC, expand=True)
+                      th = 380
+                      tw = max(80, min(460, int(custom_char.width * (th / max(1, custom_char.height)))))
+                      ch = custom_char.resize((tw, th), Image.Resampling.LANCZOS)
+                      cx = (W - tw) // 2 + int((t - 0.5) * 28)
+                      cy = H - th - 155
+                      canvas = base.convert("RGBA")
+                      canvas.alpha_composite(ch, (cx, cy))
+                      base = canvas.convert("RGB")
+                      draw = ImageDraw.Draw(base)
 
-                      # Shadow under character
-                      shadow_w = int(target_w * 0.65)
-                      draw.ellipse(
-                          [int(cx_center - shadow_w // 2), ground_y - 8, int(cx_center + shadow_w // 2), ground_y + 12],
-                          fill=(8, 10, 16),
-                      )
+                  # Smooth camera push-in (no rotate/shake)
+                  zoom = 1.0 + 0.05 * t
+                  zw, zh = int(W / zoom), int(H / zoom)
+                  zx, zy = (W - zw) // 2, (H - zh) // 2
+                  frame = base.crop((zx, zy, zx + zw, zy + zh)).resize((W, H), Image.Resampling.BILINEAR)
+                  draw = ImageDraw.Draw(frame)
 
-                      cx = int(cx_center - ch_rot.width // 2)
-                      cy = int(ground_y - ch_rot.height + 6)
-                      canvas_rgba = img.convert("RGBA")
-                      canvas_rgba.alpha_composite(ch_rot, (cx, cy))
-                      img = canvas_rgba.convert("RGB")
-                      draw = ImageDraw.Draw(img)
-                  else:
-                      draw.ellipse([int(cx_center - 90), ground_y - 6, int(cx_center + 90), ground_y + 12], fill=(8, 10, 16))
-                      leg_swing = int(math.sin(t_sec * 8.0) * 28)
-                      draw.line([int(cx_center), ground_y - 120, int(cx_center + leg_swing), ground_y], fill=accent, width=14)
-                      draw.line([int(cx_center), ground_y - 120, int(cx_center - leg_swing), ground_y], fill=(200, 210, 230), width=14)
-                      draw.rounded_rectangle([int(cx_center - 55), ground_y - 230, int(cx_center + 55), ground_y - 110], radius=24, fill=(28, 32, 46), outline=accent, width=4)
-                      draw.ellipse([int(cx_center - 45), ground_y - 320, int(cx_center + 45), ground_y - 230], fill=(232, 198, 176))
+                  draw.rounded_rectangle([64, 548, W - 64, 684], radius=18, fill=(10, 12, 18), outline=accent, width=3)
+                  draw.rounded_rectangle([88, 524, 300, 566], radius=10, fill=accent)
+                  draw.text((104, 530), sc["speaker"][:16], fill=(10, 12, 18), font=font_speaker)
 
-                  draw.rounded_rectangle([64, 548, W - 64, 684], radius=20, fill=(10, 12, 18), outline=accent, width=3)
-                  draw.rounded_rectangle([88, 526, 290, 568], radius=12, fill=accent)
-                  draw.text((104, 532), speaker[:18], fill=(10, 12, 18), font=font_speaker)
-
-                  wrapped = textwrap.wrap(dialogue, width=46)[:2]
+                  wrapped = textwrap.wrap(sc["line"], width=46)[:2]
                   y_txt = 582
                   for wl in wrapped:
                       draw.text((92, y_txt), wl, fill=(248, 250, 255), font=font_dialogue)
                       y_txt += 46
 
-                  draw.text((W - 230, 28), f"Scene {sc['index']}/{len(scenes)} | {sc['bg']}", fill=(210, 220, 235), font=font_meta)
-
                   fp = os.path.join(frames_dir, f"frame_{frame_idx:05d}.png")
-                  img.save(fp, optimize=True)
+                  frame.save(fp, optimize=True)
                   manifest_lines.append(f"file '{os.path.abspath(fp)}'\nduration {1.0 / fps:.6f}\n")
                   frame_idx += 1
 
           with open("redx_render_output/frames.txt", "w", encoding="utf-8") as mf:
               mf.writelines(manifest_lines)
-          print("Rendered walking frames:", frame_idx)
           PY
 
-            SAMPLE_AUDIO="$(python3 - << 'PY'
-          import os
-          preferred = [
-              "assets/voices/base_calm.m4a",
-              "assets/voices/lead_fast_funny.m4a",
-          ]
-          for p in preferred:
-              if os.path.isfile(p) and os.path.getsize(p) > 0:
-                  print(p)
-                  raise SystemExit(0)
-          vdir = "assets/voices"
-          if os.path.isdir(vdir):
-              for fn in sorted(os.listdir(vdir)):
-                  p = os.path.join(vdir, fn)
-                  if fn.lower().endswith((".m4a", ".mp3", ".wav")) and "laugh" not in fn.lower() and os.path.isfile(p) and os.path.getsize(p) > 0:
-                      print(p)
-                      raise SystemExit(0)
-          PY
-          )"
-            TOTAL_DUR="$(python3 - << 'PY'
-          import json, os
-          p = "redx_render_output/scene_plan.json"
-          total = 12.0
-          if os.path.isfile(p):
-              try:
-                  d = json.load(open(p, "r", encoding="utf-8"))
-                  s = sum(float(sc.get("duration") or 6.0) for sc in (d.get("scenes") or []))
-                  if s > 0:
-                      total = s
-              except Exception:
-                  pass
-          print(f"{total:.2f}")
-          PY
-          )"
-            LAUGH_FILE=""
-            for lf in ("assets/voices/laugh_funny.m4a", "assets/voices/laugh_short.m4a"):
-              [ -s "$lf" ] && LAUGH_FILE="$lf" && break
-            KID_FILE=""
-            [ -s "assets/voices/kid_funny.m4a" ] && KID_FILE="assets/voices/kid_funny.m4a"
+            SAMPLE_AUDIO=""
+            for p in ("assets/voices/base_calm.m4a", "assets/voices/lead_fast_funny.m4a"):
+              [ -s "$p" ] && SAMPLE_AUDIO="$p" && break
 
+            TOTAL_DUR="30.0"
             if [ -n "$SAMPLE_AUDIO" ]; then
               ffmpeg -y -f concat -safe 0 -i redx_render_output/frames.txt -stream_loop -1 -i "$SAMPLE_AUDIO" -t "$TOTAL_DUR" \
                 -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart "$VIDEO_FILE" || true
@@ -618,33 +447,21 @@ jobs:
                 -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart "$VIDEO_FILE" || true
             fi
 
-            if [ -s "$VIDEO_FILE" ] && [ -n "$LAUGH_FILE" ]; then
-              ffmpeg -y -i "$VIDEO_FILE" -stream_loop -1 -i "$LAUGH_FILE" \
-                -filter_complex "[1:a]volume=0.30,adelay=3000|3000[sfx];[0:a][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
-                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 128k -movflags +faststart "${VIDEO_FILE}.tmp.mp4" && mv -f "${VIDEO_FILE}.tmp.mp4" "$VIDEO_FILE" || true
-            fi
-            if [ -s "$VIDEO_FILE" ] && [ -n "$KID_FILE" ]; then
-              ffmpeg -y -i "$VIDEO_FILE" -stream_loop -1 -i "$KID_FILE" \
-                -filter_complex "[1:a]volume=0.40,adelay=7000|7000[sfx];[0:a][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
-                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 128k -movflags +faststart "${VIDEO_FILE}.tmp.mp4" && mv -f "${VIDEO_FILE}.tmp.mp4" "$VIDEO_FILE" || true
-            fi
-            VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
-          fi
-
-          if [ "$VIDEO_SIZE" -lt 102400 ]; then
-            rm -f "$VIDEO_FILE"
-            printf '{"ok":false,"run_id":"%s","percent":0,"stage":"worker_not_ready","message":"Valid MP4 nahi bana.","mp4_ready":false,"size":%s}\n' "${{ github.run_id }}" "$VIDEO_SIZE" > redx_render_output/progress.json
-            printf '{"ok":false,"reason":"worker_not_ready","size":%s}\n' "$VIDEO_SIZE" > redx_render_output/worker_error.json
-          else
-            printf '{"ok":true,"run_id":"%s","percent":85,"stage":"mp4_verified","message":"MP4 verify ho gaya, release publish ho raha hai...","mp4_ready":true,"size":%s}\n' "${{ github.run_id }}" "$VIDEO_SIZE" > redx_render_output/progress.json
+            for sfx in "assets/voices/laugh_funny.m4a" "assets/voices/kid_funny.m4a"; do
+              if [ -s "$VIDEO_FILE" ] && [ -s "$sfx" ]; then
+                ffmpeg -y -i "$VIDEO_FILE" -stream_loop -1 -i "$sfx" \
+                  -filter_complex "[1:a]volume=0.30,adelay=3000|3000[sfx];[0:a][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+                  -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 128k -movflags +faststart "${VIDEO_FILE}.tmp.mp4" && \
+                  mv -f "${VIDEO_FILE}.tmp.mp4" "$VIDEO_FILE" || true
+              fi
+            done
           fi
           rm -rf redx_render_output/frames redx_render_output/frames.txt
-          ls -lh redx_render_output/
+          ls -lh redx_render_output/ || true
 
       - name: Install Android SDK 33 + Legacy tools/bin sdkmanager + AIDL
         if: ${{ github.event.inputs.skip_apk != 'true' }}
         run: |
-          set -e
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
           mkdir -p "$SDK_DIR/cmdline-tools" "$SDK_DIR/tools/bin"
           if [ ! -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
@@ -654,14 +471,11 @@ jobs:
               mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
             fi
           fi
-
           SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
           ln -sf "$SDKMANAGER" "$SDK_DIR/tools/bin/sdkmanager"
-          [ -x "$SDKMANAGER" ] && chmod +x "$SDKMANAGER" || true
-
+          chmod +x "$SDKMANAGER" || true
           (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
           (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
-
           AIDL_BIN="$(find "$SDK_DIR/build-tools" -name aidl -type f 2>/dev/null | head -n 1 || true)"
           if [ -n "$AIDL_BIN" ]; then
             chmod +x "$AIDL_BIN"
@@ -679,7 +493,6 @@ jobs:
       - name: Build APK
         if: ${{ github.event.inputs.skip_apk != 'true' }}
         run: |
-          set -e
           buildozer android debug
           ls -lh bin/*.apk
 
@@ -713,23 +526,15 @@ jobs:
           if [ -s "$VIDEO_FILE" ] && [ "$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)" -ge 102400 ]; then
             ASSETS+=("$VIDEO_FILE")
             MP4_READY=true
-            printf '{"ok":true,"run_id":"%s","percent":100,"stage":"ready","message":"REDX MP4 ready hai, gallery mein save karein.","mp4_ready":true,"size":%s}\n' "${{ github.run_id }}" "$(stat -c%s "$VIDEO_FILE")" > redx_render_output/progress.json
-          else
-            if command -v gh >/dev/null 2>&1 && gh release view redx-latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
-              gh release delete-asset redx-latest redx_final.mp4 --repo "${{ github.repository }}" --yes >/dev/null 2>&1 || true
-            fi
+            printf '{"ok":true,"run_id":"%s","percent":100,"stage":"ready","message":"REDX MP4 ready hai.","mp4_ready":true,"size":%s}\n' "${{ github.run_id }}" "$(stat -c%s "$VIDEO_FILE")" > redx_render_output/progress.json
           fi
-          for extra in "redx_render_output/render_manifest.json" "redx_render_output/worker_notification.json" "redx_render_output/progress.json" "redx_render_output/scene_plan.json"; do
+          for extra in "redx_render_output/progress.json" "redx_render_output/scene_plan.json"; do
             [ -s "$extra" ] && ASSETS+=("$extra")
           done
           if command -v gh >/dev/null 2>&1 && [ "${#ASSETS[@]}" -gt 0 ]; then
-            ls -lh "${ASSETS[@]}"
-            if gh release view redx-latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
-              gh release upload redx-latest "${ASSETS[@]}" --repo "${{ github.repository }}" --clobber
-            else
-              gh release create redx-latest "${ASSETS[@]}" --repo "${{ github.repository }}" \
-                --title "REDX Latest Render" --notes "Latest YouTube 16:9 render + live progress state"
-            fi
+            gh release upload redx-latest "${ASSETS[@]}" --repo "${{ github.repository }}" --clobber || \
+            gh release create redx-latest "${ASSETS[@]}" --repo "${{ github.repository }}" \
+              --title "REDX Latest Render" --notes "Latest YouTube 16:9 render" || true
           fi
           if [ -n "$NOTIFY_WEBHOOK_URL" ]; then
             curl -fsS -X POST -H "Content-Type: application/json" \

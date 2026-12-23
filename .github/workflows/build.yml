@@ -297,12 +297,36 @@ jobs:
             fi
           done
 
+          TRACE_LOG="redx_render_output/worker_trace.log"
+          : > "$TRACE_LOG"
           if [ -n "$WORKER_PATH" ]; then
-            python3 -m py_compile "$WORKER_PATH"
-            if [ -f "redx_state/clean_animation_job.json" ]; then
-              python3 "$WORKER_PATH" --job redx_state/clean_animation_job.json --out-dir redx_render_output --repo-root . && WORKER_OK=1 || WORKER_OK=0
-            elif [ -f "github_animation_job.json" ]; then
-              python3 "$WORKER_PATH" --job github_animation_job.json --out-dir redx_render_output --repo-root . && WORKER_OK=1 || WORKER_OK=0
+            echo "Running worker: $WORKER_PATH" | tee -a "$TRACE_LOG"
+            if python3 -m py_compile "$WORKER_PATH" >>"$TRACE_LOG" 2>&1; then
+              JOB_ARG=""
+              if [ -f "redx_state/clean_animation_job.json" ]; then
+                JOB_ARG="redx_state/clean_animation_job.json"
+              elif [ -f "github_animation_job.json" ]; then
+                JOB_ARG="github_animation_job.json"
+              fi
+              set +e
+              if [ -n "$JOB_ARG" ]; then
+                python3 "$WORKER_PATH" --job "$JOB_ARG" --out-dir redx_render_output --repo-root . >"$TRACE_LOG" 2>&1
+                RC=$?
+              else
+                python3 "$WORKER_PATH" --out-dir redx_render_output --repo-root . >"$TRACE_LOG" 2>&1
+                RC=$?
+              fi
+              set -e
+              cat "$TRACE_LOG" || true
+              if [ "$RC" -eq 0 ]; then
+                WORKER_OK=1
+              else
+                echo "--- WORKER ERROR TAIL (rc=$RC) ---"
+                tail -n 30 "$TRACE_LOG" || true
+              fi
+            else
+              echo "--- WORKER SYNTAX ERROR ---"
+              tail -n 30 "$TRACE_LOG" || true
             fi
           fi
           echo "WORKER_OK=$WORKER_OK"
@@ -390,6 +414,16 @@ jobs:
                           pass
               return ImageFont.load_default()
 
+          def remove_white_bg(rgba):
+              px = rgba.load()
+              w, h = rgba.size
+              for y in range(h):
+                  for x in range(w):
+                      r, g, b, a = px[x, y]
+                      if r >= 238 and g >= 238 and b >= 238:
+                          px[x, y] = (r, g, b, 0)
+              return rgba
+
           def load_custom_char():
               candidates = [
                   "assets/characters/redx_main.png",
@@ -403,7 +437,8 @@ jobs:
               for fp in candidates:
                   if os.path.isfile(fp):
                       try:
-                          return Image.open(fp).convert("RGBA")
+                          im = Image.open(fp).convert("RGBA")
+                          return remove_white_bg(im)
                       except Exception:
                           pass
               return None
@@ -549,8 +584,8 @@ jobs:
             SAMPLE_AUDIO="$(python3 - << 'PY'
           import os
           preferred = [
-              "assets/voices/lead_fast_funny.m4a",
               "assets/voices/base_calm.m4a",
+              "assets/voices/lead_fast_funny.m4a",
           ]
           for p in preferred:
               if os.path.isfile(p) and os.path.getsize(p) > 0:
@@ -558,18 +593,9 @@ jobs:
                   raise SystemExit(0)
           vdir = "assets/voices"
           if os.path.isdir(vdir):
-              files = sorted(
-                  os.path.join(vdir, fn)
-                  for fn in os.listdir(vdir)
-                  if fn.lower().endswith((".m4a", ".mp3", ".wav")) and "laugh" not in fn.lower()
-              )
-              for p in files:
-                  if os.path.isfile(p) and os.path.getsize(p) > 0:
-                      print(p)
-                      raise SystemExit(0)
               for fn in sorted(os.listdir(vdir)):
                   p = os.path.join(vdir, fn)
-                  if fn.lower().endswith((".m4a", ".mp3", ".wav")) and os.path.isfile(p) and os.path.getsize(p) > 0:
+                  if fn.lower().endswith((".m4a", ".mp3", ".wav")) and "laugh" not in fn.lower() and os.path.isfile(p) and os.path.getsize(p) > 0:
                       print(p)
                       raise SystemExit(0)
           PY
@@ -589,15 +615,30 @@ jobs:
           print(f"{total:.2f}")
           PY
           )"
+            LAUGH_FILE=""
+            for lf in ("assets/voices/laugh_funny.m4a", "assets/voices/laugh_short.m4a"):
+              [ -s "$lf" ] && LAUGH_FILE="$lf" && break
+            KID_FILE=""
+            [ -s "assets/voices/kid_funny.m4a" ] && KID_FILE="assets/voices/kid_funny.m4a"
+
             if [ -n "$SAMPLE_AUDIO" ]; then
-              AUDIO_ARGS=(-stream_loop -1 -i "$SAMPLE_AUDIO" -t "$TOTAL_DUR")
+              ffmpeg -y -f concat -safe 0 -i redx_render_output/frames.txt -stream_loop -1 -i "$SAMPLE_AUDIO" -t "$TOTAL_DUR" \
+                -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart "$VIDEO_FILE" || true
             else
-              AUDIO_ARGS=(-f lavfi -i "anullsrc=r=44100:cl=mono" -t "$TOTAL_DUR")
+              ffmpeg -y -f concat -safe 0 -i redx_render_output/frames.txt -f lavfi -i "anullsrc=r=44100:cl=mono" -t "$TOTAL_DUR" \
+                -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart "$VIDEO_FILE" || true
             fi
-            ffmpeg -y -f concat -safe 0 -i redx_render_output/frames.txt \
-              "${AUDIO_ARGS[@]}" \
-              -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p \
-              -c:a aac -b:a 128k -movflags +faststart "$VIDEO_FILE"
+
+            if [ -s "$VIDEO_FILE" ] && [ -n "$LAUGH_FILE" ]; then
+              ffmpeg -y -i "$VIDEO_FILE" -stream_loop -1 -i "$LAUGH_FILE" \
+                -filter_complex "[1:a]volume=0.30,adelay=3000|3000[sfx];[0:a][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 128k -movflags +faststart "${VIDEO_FILE}.tmp.mp4" && mv -f "${VIDEO_FILE}.tmp.mp4" "$VIDEO_FILE" || true
+            fi
+            if [ -s "$VIDEO_FILE" ] && [ -n "$KID_FILE" ]; then
+              ffmpeg -y -i "$VIDEO_FILE" -stream_loop -1 -i "$KID_FILE" \
+                -filter_complex "[1:a]volume=0.40,adelay=7000|7000[sfx];[0:a][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
+                -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 128k -movflags +faststart "${VIDEO_FILE}.tmp.mp4" && mv -f "${VIDEO_FILE}.tmp.mp4" "$VIDEO_FILE" || true
+            fi
             VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
           fi
 

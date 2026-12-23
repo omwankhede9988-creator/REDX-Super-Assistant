@@ -4,12 +4,13 @@ from collections import deque
 from typing import Any, Dict, Optional, Tuple
 
 try:
-    from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+    from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
     HAS_PIL = True
 except Exception:
     Image = None
     ImageChops = None
     ImageDraw = None
+    ImageEnhance = None
     ImageFilter = None
     ImageOps = None
     HAS_PIL = False
@@ -34,7 +35,7 @@ def _find_repo_root() -> str:
 
 def _flood_remove_outer_bg(rgba: Any, tol: int = 28) -> Any:
     """Remove solid/light background connected to the outer edges without punching holes inside."""
-    if not HAS_PIL or ImageFilter is None or ImageChops is None:
+    if not HAS_PIL or ImageFilter is None or ImageChops is None or ImageOps is None:
         return rgba
     try:
         rgba = rgba.convert("RGBA")
@@ -42,7 +43,6 @@ def _flood_remove_outer_bg(rgba: Any, tol: int = 28) -> Any:
         if w < 8 or h < 8:
             return rgba
 
-        # Downscale for fast flood-fill mask, then upscale smoothly
         scale = min(1.0, 320.0 / max(w, h))
         sw = max(8, int(w * scale))
         sh = max(8, int(h * scale))
@@ -51,7 +51,6 @@ def _flood_remove_outer_bg(rgba: Any, tol: int = 28) -> Any:
         alpha_s = small.split()[3]
         a_px = alpha_s.load()
 
-        # Sample border pixels to see if there is a bright/flat box around the character
         border_vals = []
         for x in range(sw):
             for y in (0, sh - 1):
@@ -71,7 +70,6 @@ def _flood_remove_outer_bg(rgba: Any, tol: int = 28) -> Any:
         if bright_count / float(len(border_vals)) < 0.55:
             return rgba
 
-        # Median border color as background seed
         bg_r = sorted(c[0] for c in border_vals)[len(border_vals) // 2]
         bg_g = sorted(c[1] for c in border_vals)[len(border_vals) // 2]
         bg_b = sorted(c[2] for c in border_vals)[len(border_vals) // 2]
@@ -123,39 +121,54 @@ def _flood_remove_outer_bg(rgba: Any, tol: int = 28) -> Any:
         return rgba
 
 
-def _find_character_file(root: str, character_path: Optional[str], is_lead: bool) -> str:
+def _find_character_file(
+    root: str,
+    character_path: Optional[str],
+    is_lead: bool,
+    emotion: str = "neutral",
+) -> str:
+    char_dir = os.path.join(root, "assets", "characters")
+    emo = str(emotion or "neutral").strip().lower()
     candidates = []
+
     if character_path:
         p = str(character_path).strip()
         candidates.append(p if os.path.isabs(p) else os.path.join(root, p))
+
     if is_lead:
         candidates.extend([
-            os.path.join(root, "assets", "characters", "redx_main.png"),
-            os.path.join(root, "assets", "characters", "redx.png"),
-            os.path.join(root, "assets", "characters", "lead.png"),
+            os.path.join(char_dir, f"redx_{emo}.png"),
+            os.path.join(char_dir, "redx_main.png"),
+            os.path.join(char_dir, "redx.png"),
+            os.path.join(char_dir, "lead.png"),
         ])
 
     for cand in candidates:
-        if cand and os.path.isfile(cand):
+        if cand and os.path.isfile(cand) and os.path.getsize(cand) > 0:
             return os.path.abspath(cand)
 
     if not is_lead:
         return ""
 
-    char_dir = os.path.join(root, "assets", "characters")
     if os.path.isdir(char_dir):
         for fn in sorted(os.listdir(char_dir)):
             if fn.lower().endswith((".png", ".webp", ".jpg", ".jpeg")):
-                return os.path.abspath(os.path.join(char_dir, fn))
+                p = os.path.join(char_dir, fn)
+                if os.path.getsize(p) > 0:
+                    return os.path.abspath(p)
     return ""
 
 
-def _load_locked_character_image(character_path: Optional[str] = None, is_lead: bool = True) -> Any:
+def _load_locked_character_image(
+    character_path: Optional[str] = None,
+    is_lead: bool = True,
+    emotion: str = "neutral",
+) -> Any:
     if not HAS_PIL:
         return None
 
     root = _find_repo_root()
-    resolved = _find_character_file(root, character_path=character_path, is_lead=is_lead)
+    resolved = _find_character_file(root, character_path=character_path, is_lead=is_lead, emotion=emotion)
     if not resolved:
         return None
 
@@ -163,7 +176,7 @@ def _load_locked_character_image(character_path: Optional[str] = None, is_lead: 
         mtime = int(os.path.getmtime(resolved))
     except Exception:
         mtime = 0
-    cache_key = f"char_rgba_v2::{resolved}::{mtime}"
+    cache_key = f"char_rgba_v3::{resolved}::{mtime}"
     if cache_key in _CHAR_CACHE:
         return _CHAR_CACHE[cache_key]
 
@@ -189,12 +202,32 @@ def _load_locked_character_image(character_path: Optional[str] = None, is_lead: 
         return None
 
 
+def _apply_emotion_grade(rgba: Any, emotion: str) -> Any:
+    if not HAS_PIL or rgba is None or ImageEnhance is None:
+        return rgba
+    emo = str(emotion or "neutral").lower()
+    try:
+        if emo in ("roast", "shout"):
+            out = ImageEnhance.Contrast(rgba).enhance(1.14)
+            out = ImageEnhance.Color(out).enhance(1.12)
+            return out
+        if emo == "emotional":
+            out = ImageEnhance.Brightness(rgba).enhance(0.94)
+            out = ImageEnhance.Color(out).enhance(0.86)
+            return out
+        if emo == "funny":
+            return ImageEnhance.Color(rgba).enhance(1.15)
+        return rgba
+    except Exception:
+        return rgba
+
+
 def _apply_sketch_and_rim(img: Any, frame_idx: int, emotion: str, is_lead: bool) -> Any:
     if not HAS_PIL or img is None:
         return img
 
     try:
-        rgba = img.convert("RGBA")
+        rgba = _apply_emotion_grade(img.convert("RGBA"), emotion)
         alpha = rgba.split()[3].convert("L")
         w, h = rgba.size
 
@@ -284,22 +317,27 @@ def draw_character_rig_layer(
     s = max(0.65, min(3.4, float(scale or 1.0)))
     ui_s = max(1.0, s / 2.2) if h >= 1400 else max(0.7, s)
 
-    bob_amp = int((12 if emo in ("shout", "roast", "funny") else 6) * ui_s)
-    tilt_amp = 3.2 if emo in ("emotional", "whisper") else 5.5
+    bob_amp = int((10 if emo in ("shout", "roast", "funny") else 5) * ui_s)
+    tilt_amp = 2.6 if emo in ("emotional", "whisper") else 4.2
 
     bob_y = int(math.sin(phase) * bob_amp)
-    wind_mul = 1.45 if hair_mode == "wild_wind" else 1.0
+    wind_mul = 1.35 if hair_mode == "wild_wind" else 1.0
     tilt_deg = math.sin(phase * 0.7) * tilt_amp * wind_mul
-    pulse = (1.0 + (0.04 * math.sin(phase * 1.3))) * pop_in
+    pulse = (1.0 + (0.03 * math.sin(phase * 1.3))) * pop_in
 
-    shake_x = int(math.sin(f_idx * 2.7) * 9 * ui_s) if emo in ("roast", "shout") else int(math.sin(f_idx * 1.9) * 5 * ui_s) if emo == "funny" else 0
-    shake_y = int(math.cos(f_idx * 3.1) * 5 * ui_s) if emo in ("roast", "shout") else 0
+    shake_x = int(math.sin(f_idx * 2.7) * 8 * ui_s) if emo in ("roast", "shout") else int(math.sin(f_idx * 1.9) * 4 * ui_s) if emo == "funny" else 0
+    shake_y = int(math.cos(f_idx * 3.1) * 4 * ui_s) if emo in ("roast", "shout") else 0
 
-    locked_char = _load_locked_character_image(character_path=character_path, is_lead=is_lead)
+    locked_char = _load_locked_character_image(character_path=character_path, is_lead=is_lead, emotion=emo)
 
     if locked_char is not None:
-        safe_scale = max(0.65, min(1.35, float(scale or 1.0)))
-        target_h = max(80, int(h * 0.66 * safe_scale * pulse))
+        safe_scale = max(0.65, min(1.25, float(scale or 1.0)))
+        floor_y = int(h * 0.82)
+        top_margin = max(14, int(h * 0.06))
+        max_safe_h = max(80, floor_y - top_margin)
+
+        desired_h = max(80, int(h * 0.62 * safe_scale * pulse))
+        target_h = min(desired_h, max_safe_h)
         lw, lh = locked_char.size
         target_w = max(48, int(lw * (target_h / float(max(1, lh)))))
 
@@ -311,13 +349,12 @@ def draw_character_rig_layer(
             expand=True,
         ).convert("RGBA")
 
-        px = cx + shake_x - (char_img.width // 2)
-        floor_y = int(h * 0.82)
-        py = min(floor_y - char_img.height + 8, floor_y + bob_y + shake_y - char_img.height)
+        px = max(0, min(w - char_img.width, cx + shake_x - (char_img.width // 2)))
+        py = max(top_margin, min(floor_y - char_img.height, floor_y - char_img.height + min(0, bob_y) + shake_y))
 
         canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         shadow_draw = ImageDraw.Draw(canvas, "RGBA")
-        shadow_w = max(50, int(target_w * 0.34))
+        shadow_w = max(48, int(target_w * 0.34))
         shadow_draw.ellipse(
             [cx + shake_x - shadow_w, floor_y - 10, cx + shake_x + shadow_w, floor_y + 22],
             fill=(8, 10, 16, 130),
@@ -351,7 +388,7 @@ def draw_character_rig_layer(
 
     head_r = int(68 * ui_s * pop_in)
     hx = cx + shake_x
-    hy = by - head_r + int(14 * ui_s)
+    hy = max(int(h * 0.14), by - head_r + int(14 * ui_s))
     draw.ellipse(
         [hx - head_r, hy - head_r, hx + head_r, hy + head_r],
         fill=(235, 190, 162, 255),

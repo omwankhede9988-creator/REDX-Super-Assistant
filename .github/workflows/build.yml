@@ -121,7 +121,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
         run: |
-          set -e
           mkdir -p assets redx_state redx_render_output
           cat << EOF > redx_render_output/progress.json
           {
@@ -144,7 +143,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
           DISPATCH_SCRIPT: ${{ github.event.inputs.script_text }}
         run: |
-          set -e
           mkdir -p assets redx_state redx_render_output/frames
           if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
             printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
@@ -170,7 +168,8 @@ jobs:
             "part_duration_target_min": ${PART_MIN},
             "persistent_state": true,
             "animation_style": "not_your_type_2d_rotoscope",
-            "camera_zoom_enabled": true,
+            "camera_zoom_enabled": false,
+            "character_walk_speed": 140,
             "character_reaction_sync": true,
             "background_matches_script": true,
             "comedy_jokes_only_on_comedy_script": true,
@@ -196,7 +195,8 @@ jobs:
             "pipeline": "REDX_GITHUB_HEAVY_WORKER",
             "run_id": "${{ github.run_id }}",
             "animation_style": "not_your_type_2d_rotoscope",
-            "camera_zoom_enabled": true,
+            "camera_zoom_enabled": false,
+            "character_walk_speed": 140,
             "comedy_jokes_only_on_comedy_script": true,
             "redx_voice_clone_only": true,
             "npc_natural_voice_enabled": true,
@@ -261,7 +261,8 @@ jobs:
               if isinstance(data, dict):
                   mode = str(data.get("mode", data.get("tone", "serious"))).lower()
                   data.setdefault("style", "not_your_type_2d_rotoscope")
-                  data.setdefault("camera_zoom", True)
+                  data["camera_zoom"] = False
+                  data["walk_speed"] = 140
                   data["allow_comedy_jokes"] = ("comedy" in mode or "funny" in mode)
                   data["redx_clone_only"] = True
                   data["npc_natural_voice"] = True
@@ -280,7 +281,7 @@ jobs:
             "run_id": "${{ github.run_id }}",
             "percent": 45,
             "stage": "rendering_frames_and_voice",
-            "message": "Not Your Type 2D frames, zoom aur voices render ho rahe hain...",
+            "message": "2D walking character animation aur voices render ho rahe hain...",
             "mp4_ready": false
           }
           EOF
@@ -308,7 +309,6 @@ jobs:
               elif [ -f "github_animation_job.json" ]; then
                 JOB_ARG="github_animation_job.json"
               fi
-              set +e
               if [ -n "$JOB_ARG" ]; then
                 python3 "$WORKER_PATH" --job "$JOB_ARG" --out-dir redx_render_output --repo-root . >"$TRACE_LOG" 2>&1
                 RC=$?
@@ -316,7 +316,6 @@ jobs:
                 python3 "$WORKER_PATH" --out-dir redx_render_output --repo-root . >"$TRACE_LOG" 2>&1
                 RC=$?
               fi
-              set -e
               cat "$TRACE_LOG" || true
               if [ "$RC" -eq 0 ]; then
                 WORKER_OK=1
@@ -371,10 +370,10 @@ jobs:
           [ -f "$VIDEO_FILE" ] && VIDEO_SIZE="$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)"
 
           if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 102400 ]; then
-            echo "Running script-aware 2D animated scene renderer (custom photo + dynamic duration)..."
+            echo "Running script-aware 2D walking character renderer..."
             python3 - "redx_state/clean_animation_job.json" "redx_render_output/scene_plan.json" "redx_render_output/frames" << 'PY'
-          import hashlib, json, math, os, re, sys, textwrap
-          from PIL import Image, ImageDraw, ImageFilter, ImageFont
+          import json, math, os, re, sys, textwrap
+          from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
           src, plan_dst, frames_dir = sys.argv[1], sys.argv[2], sys.argv[3]
           os.makedirs(frames_dir, exist_ok=True)
@@ -480,18 +479,31 @@ jobs:
           frame_idx = 0
           manifest_lines = []
 
+          # Smooth horizontal walk loop (no shaking)
+          walk_speed_px_per_sec = 155.0
+          min_x, max_x = 240.0, W - 240.0
+          span_x = max_x - min_x
+
           for sc in scenes:
               speaker = sc["speaker"]
               dialogue = sc["line"]
               bg_top, bg_bot, accent = pick_palette(f"{sc['bg']} {dialogue}")
-              h_seed = int(hashlib.md5(speaker.encode("utf-8")).hexdigest(), 16)
-              char_x_base = 340 + (h_seed % 560)
               n_frames = max(int(sc["duration"] * fps), fps * 6)
 
               for k in range(n_frames):
-                  t = k / max(1, n_frames - 1)
-                  bob = int(math.sin(k * 0.35) * 10)
-                  breath = int(math.cos(k * 0.22) * 4)
+                  t_sec = k / float(fps)
+                  # Ping-pong horizontal travel with clear speed
+                  cycle_dist = (t_sec * walk_speed_px_per_sec) % (span_x * 2.0)
+                  if cycle_dist <= span_x:
+                      cx_center = min_x + cycle_dist
+                      facing_left = False
+                  else:
+                      cx_center = max_x - (cycle_dist - span_x)
+                      facing_left = True
+
+                  # Subtle walking step tilt (smooth, not jittery)
+                  tilt_deg = math.sin(t_sec * 6.5) * 2.2
+                  ground_y = 532
 
                   img = Image.new("RGB", (W, H), bg_top)
                   draw = ImageDraw.Draw(img)
@@ -503,54 +515,38 @@ jobs:
                       b = int(bg_top[2] * (1 - ratio) + bg_bot[2] * ratio)
                       draw.rectangle([0, y, W, y + 8], fill=(r, g, b))
 
+                  # Floor / ground line for walking context
+                  draw.rectangle([0, ground_y, W, 550], fill=(20, 24, 34))
+
                   if custom_char is not None:
-                      target_h = 360 + breath
+                      target_h = 350
                       ratio_c = target_h / max(1, custom_char.height)
-                      target_w = max(80, min(520, int(custom_char.width * ratio_c)))
+                      target_w = max(80, min(460, int(custom_char.width * ratio_c)))
                       ch_resized = custom_char.resize((target_w, target_h), Image.Resampling.LANCZOS)
-                      cx = max(40, min(W - target_w - 40, char_x_base - target_w // 2))
-                      cy = max(20, min(H - 180 - target_h, 195 + bob))
+                      if facing_left:
+                          ch_resized = ImageOps.mirror(ch_resized)
+                      ch_rot = ch_resized.rotate(tilt_deg, resample=Image.Resampling.BICUBIC, expand=True)
+
+                      # Shadow under character
+                      shadow_w = int(target_w * 0.65)
+                      draw.ellipse(
+                          [int(cx_center - shadow_w // 2), ground_y - 8, int(cx_center + shadow_w // 2), ground_y + 12],
+                          fill=(8, 10, 16),
+                      )
+
+                      cx = int(cx_center - ch_rot.width // 2)
+                      cy = int(ground_y - ch_rot.height + 6)
                       canvas_rgba = img.convert("RGBA")
-                      canvas_rgba.alpha_composite(ch_resized, (cx, cy))
+                      canvas_rgba.alpha_composite(ch_rot, (cx, cy))
                       img = canvas_rgba.convert("RGB")
                       draw = ImageDraw.Draw(img)
                   else:
-                      draw.ellipse([char_x_base - 150, 170 + bob, char_x_base + 150, 470 + bob], fill=(accent[0] // 4, accent[1] // 4, accent[2] // 4))
-                      torso_w = 130 + breath
-                      draw.rounded_rectangle(
-                          [char_x_base - torso_w // 2, 330 + bob, char_x_base + torso_w // 2, 540],
-                          radius=36,
-                          fill=(28, 32, 46),
-                          outline=accent,
-                          width=4,
-                      )
-                      head_r = 68
-                      head_y = 250 + bob
-                      draw.ellipse(
-                          [char_x_base - head_r, head_y - head_r, char_x_base + head_r, head_y + head_r],
-                          fill=(232, 198, 176),
-                          outline=(20, 22, 30),
-                          width=4,
-                      )
-                      draw.pieslice(
-                          [char_x_base - head_r - 4, head_y - head_r - 12, char_x_base + head_r + 4, head_y + 6],
-                          180,
-                          360,
-                          fill=(22, 24, 34),
-                      )
-                      eye_y = head_y - 6
-                      blink = (k % 48 == 0)
-                      if blink:
-                          draw.line([char_x_base - 36, eye_y, char_x_base - 14, eye_y], fill=(20, 20, 25), width=4)
-                          draw.line([char_x_base + 14, eye_y, char_x_base + 36, eye_y], fill=(20, 20, 25), width=4)
-                      else:
-                          draw.ellipse([char_x_base - 34, eye_y - 10, char_x_base - 16, eye_y + 10], fill=(20, 20, 25))
-                          draw.ellipse([char_x_base + 16, eye_y - 10, char_x_base + 34, eye_y + 10], fill=(20, 20, 25))
-                      mouth_open = 6 + int(abs(math.sin(k * 0.75)) * 16)
-                      draw.ellipse(
-                          [char_x_base - 18, head_y + 24, char_x_base + 18, head_y + 24 + mouth_open],
-                          fill=(140, 42, 54),
-                      )
+                      draw.ellipse([int(cx_center - 90), ground_y - 6, int(cx_center + 90), ground_y + 12], fill=(8, 10, 16))
+                      leg_swing = int(math.sin(t_sec * 8.0) * 28)
+                      draw.line([int(cx_center), ground_y - 120, int(cx_center + leg_swing), ground_y], fill=accent, width=14)
+                      draw.line([int(cx_center), ground_y - 120, int(cx_center - leg_swing), ground_y], fill=(200, 210, 230), width=14)
+                      draw.rounded_rectangle([int(cx_center - 55), ground_y - 230, int(cx_center + 55), ground_y - 110], radius=24, fill=(28, 32, 46), outline=accent, width=4)
+                      draw.ellipse([int(cx_center - 45), ground_y - 320, int(cx_center + 45), ground_y - 230], fill=(232, 198, 176))
 
                   draw.rounded_rectangle([64, 548, W - 64, 684], radius=20, fill=(10, 12, 18), outline=accent, width=3)
                   draw.rounded_rectangle([88, 526, 290, 568], radius=12, fill=accent)
@@ -564,21 +560,14 @@ jobs:
 
                   draw.text((W - 230, 28), f"Scene {sc['index']}/{len(scenes)} | {sc['bg']}", fill=(210, 220, 235), font=font_meta)
 
-                  zoom = 1.0 + 0.06 * t
-                  zw, zh = int(W / zoom), int(H / zoom)
-                  zx = max(0, min(W - zw, (W - zw) // 2))
-                  zy = max(0, min(H - zh, (H - zh) // 2))
-                  cropped = img.crop((zx, zy, zx + zw, zy + zh)).resize((W, H), Image.Resampling.BILINEAR)
-                  cropped = cropped.filter(ImageFilter.SMOOTH)
-
                   fp = os.path.join(frames_dir, f"frame_{frame_idx:05d}.png")
-                  cropped.save(fp, optimize=True)
+                  img.save(fp, optimize=True)
                   manifest_lines.append(f"file '{os.path.abspath(fp)}'\nduration {1.0 / fps:.6f}\n")
                   frame_idx += 1
 
           with open("redx_render_output/frames.txt", "w", encoding="utf-8") as mf:
               mf.writelines(manifest_lines)
-          print("Rendered animated frames:", frame_idx)
+          print("Rendered walking frames:", frame_idx)
           PY
 
             SAMPLE_AUDIO="$(python3 - << 'PY'
@@ -718,7 +707,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
           NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
         run: |
-          set -e
           VIDEO_FILE="redx_render_output/redx_final.mp4"
           ASSETS=()
           MP4_READY=false

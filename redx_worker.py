@@ -383,6 +383,21 @@ def detect_mood(text: str) -> str:
     return "neutral"
 
 
+def pick_npc_voice_key(speaker: str, mood: str) -> str:
+    s = str(speaker or "").lower()
+    if any(k in s for k in ("दादी", "नानी", "माँ", "मां", "आंटी", "grandma")):
+        return "elder_female"
+    if any(k in s for k in ("दादा", "नाना", "पापा", "अंकल", "grandpa")):
+        return "elder_male"
+    if any(k in s for k in ("दीदी", "बहन", "गर्ल", "girl", "मैडम", "miss")):
+        return "girl_sharp" if mood in ("roast", "shout") else "girl_sweet"
+    if mood in ("funny", "roast"):
+        return "friend_energetic"
+    if mood in ("serious", "shout"):
+        return "hero_deep"
+    return "narrator_calm"
+
+
 def build_voice_plan(voice_key: str, mood: str, ref_path: str, is_lead: bool) -> Dict[str, Any]:
     vk = "main_lead" if is_lead else (voice_key if voice_key in VOICE_PROFILES else "narrator_calm")
     base = VOICE_PROFILES[vk]
@@ -397,8 +412,8 @@ def build_voice_plan(voice_key: str, mood: str, ref_path: str, is_lead: bool) ->
         "identity_lock": bool(is_lead),
         "voice_ref_path": ref_path if is_lead else "",
         "mood": mood,
-        "pitch": 1.00 if is_lead else round(base["pitch"] * mod["pitch"], 3),
-        "rate": 1.00 if is_lead else round(base["rate"] * mod["rate"], 3),
+        "pitch": 1.00 if is_lead else round(max(0.75, min(1.25, base["pitch"] * mod["pitch"])), 3),
+        "rate": 1.00 if is_lead else round(max(0.75, min(1.30, base["rate"] * mod["rate"])), 3),
         "gap_ms": int(base["gap_ms"] * mod["gap"]),
     }
 
@@ -409,27 +424,36 @@ def _collect_bg_pool(repo_root: str) -> List[str]:
     return []
 
 
-def _apply_zoom_and_shake(img: "Image.Image", frame_idx: int, camera_move: str, emotion: str) -> "Image.Image":
+def _apply_bg_motion(img: "Image.Image", shot_frame_idx: int, camera_move: str, emotion: str) -> "Image.Image":
+    """Apply subtle camera motion to BACKGROUND ONLY (never shaking subtitles or anchoring out of frame)."""
     w, h = img.size
     zoom = 1.0
     dx, dy = 0, 0
     if camera_move == "punch_zoom_shake" or emotion in ("roast", "shout"):
-        zoom = 1.04 + 0.03 * abs(math.sin(frame_idx * 0.22))
-        dx = int(math.sin(frame_idx * 1.4) * 12)
-        dy = int(math.cos(frame_idx * 1.7) * 8)
+        zoom = 1.03 + 0.015 * abs(math.sin(shot_frame_idx * 0.14))
+        dx = int(math.sin(shot_frame_idx * 0.7) * 5)
+        dy = int(math.cos(shot_frame_idx * 0.9) * 3)
     elif camera_move == "slow_push_in" or emotion == "emotional":
-        zoom = 1.01 + 0.02 * ((frame_idx % 60) / 60.0)
+        zoom = 1.01 + 0.025 * ((shot_frame_idx % 90) / 90.0)
     else:
-        dx = int(math.sin(frame_idx * 0.12) * 8)
-        dy = int(math.cos(frame_idx * 0.10) * 5)
+        dx = int(math.sin(shot_frame_idx * 0.07) * 6)
+        dy = int(math.cos(shot_frame_idx * 0.06) * 3)
 
-    if zoom > 1.001:
-        nw, nh = int(w * zoom), int(h * zoom)
-        resized = img.resize((nw, nh), Image.Resampling.BILINEAR)
-        left = max(0, min(nw - w, (nw - w) // 2 + dx))
-        top = max(0, min(nh - h, (nh - h) // 2 + dy))
-        return resized.crop((left, top, left + w, top + h))
-    return img.transform((w, h), Image.Transform.AFFINE, (1, 0, dx, 0, 1, dy), resample=Image.Resampling.BILINEAR)
+    nw, nh = int(w * zoom), int(h * zoom)
+    resized = img.resize((max(w, nw), max(h, nh)), Image.Resampling.BILINEAR)
+    left = max(0, min(resized.width - w, (resized.width - w) // 2 + dx))
+    top = max(0, min(resized.height - h, (resized.height - h) // 2 + dy))
+    return resized.crop((left, top, left + w, top + h))
+
+
+def _crop_character_framing(ch: "Image.Image", cut_mode: int) -> "Image.Image":
+    """3 Not-Your-Type style framing cuts from 1 photo: wide (0), medium (1), close (2)."""
+    w, h = ch.size
+    if cut_mode == 1:
+        return ch.crop((int(w * 0.10), int(h * 0.04), int(w * 0.90), int(h * 0.90)))
+    if cut_mode == 2:
+        return ch.crop((int(w * 0.20), int(h * 0.02), int(w * 0.80), int(h * 0.62)))
+    return ch
 
 
 def _render_shot_frame(
@@ -437,7 +461,8 @@ def _render_shot_frame(
     width: int,
     height: int,
     shot: Dict[str, Any],
-    frame_idx: int,
+    shot_frame_idx: int,
+    shot_total_frames: int,
     font_path: str,
     bg_pool: List[str],
     char_path: str = "",
@@ -455,61 +480,80 @@ def _render_shot_frame(
         dialogue = _strip_bg_tag(str(shot.get("dialogue") or ""))
         is_lead = shot.get("voice_mode") == "REDX_CLONE"
 
+        # 1. Background layer
         if HAS_BG and callable(render_background_frame):
             try:
-                img = render_background_frame(
-                    width, height, loc, emotion, frame_idx, camera_move, bg_pool,
+                bg_img = render_background_frame(
+                    width, height, loc, emotion, shot_frame_idx, camera_move, bg_pool,
                     explicit_bg=explicit_bg, auto_bg=auto_bg,
                 )
             except TypeError:
-                img = render_background_frame(width, height, loc, emotion, frame_idx, camera_move, bg_pool)
+                bg_img = render_background_frame(width, height, loc, emotion, shot_frame_idx, camera_move, bg_pool)
         else:
-            img = Image.new("RGBA", (width, height), (12, 14, 22, 255))
+            bg_img = Image.new("RGBA", (width, height), (12, 14, 22, 255))
 
-        if img is None:
-            img = Image.new("RGBA", (width, height), (12, 14, 22, 255))
-        img = img.convert("RGBA")
-        if img.size != (width, height):
-            img = img.resize((width, height), Image.Resampling.BILINEAR)
+        if bg_img is None:
+            bg_img = Image.new("RGBA", (width, height), (12, 14, 22, 255))
+        bg_img = bg_img.convert("RGBA")
+        if bg_img.size != (width, height):
+            bg_img = bg_img.resize((width, height), Image.Resampling.BILINEAR)
 
+        # Apply camera motion ONLY to background
+        img = _apply_bg_motion(bg_img, shot_frame_idx, camera_move, emotion)
+
+        # Editorial accent panel behind character (hard cut per 3rd of shot)
+        segment_len = max(1, shot_total_frames // 3)
+        cut_mode = min(2, shot_frame_idx // segment_len)
+        accent = (235, 62, 86, 255) if is_lead else (72, 200, 178, 255)
+
+        panel_draw = ImageDraw.Draw(img, "RGBA")
+        panel_x = int(width * (0.22 if cut_mode == 0 else (0.30 if cut_mode == 1 else 0.26)))
+        panel_draw.rounded_rectangle(
+            [panel_x, int(height * 0.11), width - panel_x, int(height * 0.72)],
+            radius=32,
+            fill=(accent[0] // 5, accent[1] // 5, accent[2] // 5, 190),
+        )
+
+        # 2. Character layer (anchored cleanly, subtle breathing, NO full-frame shake)
         rig_used = False
         if HAS_RIG and callable(draw_character_rig_layer):
             scale = max(1.0, height / 720.0)
+            anchor_x = int(width * (0.50 if cut_mode == 0 else (0.44 if cut_mode == 1 else 0.56)))
             try:
                 img = draw_character_rig_layer(
-                    img=img, frame_idx=frame_idx, emotion=emotion, hair_motion=hair_motion,
-                    is_lead=is_lead, speaker=speaker, anchor=(width // 2, int(height * 0.56)),
+                    img=img, frame_idx=shot_frame_idx, emotion=emotion, hair_motion=hair_motion,
+                    is_lead=is_lead, speaker=speaker, anchor=(anchor_x, int(height * 0.56)),
                     scale=scale, character_path=char_path if is_lead else None,
                 )
                 rig_used = True
             except TypeError:
                 img = draw_character_rig_layer(
-                    img=img, frame_idx=frame_idx, emotion=emotion, hair_motion=hair_motion,
-                    is_lead=is_lead, speaker=speaker, anchor=(width // 2, int(height * 0.56)), scale=scale,
+                    img=img, frame_idx=shot_frame_idx, emotion=emotion, hair_motion=hair_motion,
+                    is_lead=is_lead, speaker=speaker, anchor=(anchor_x, int(height * 0.56)), scale=scale,
                 )
                 rig_used = True
 
         if not rig_used and char_path and os.path.isfile(char_path):
             try:
-                ch = Image.open(char_path).convert("RGBA")
-                target_h = int(height * 0.48)
+                ch = _crop_character_framing(Image.open(char_path).convert("RGBA"), cut_mode)
+                breath = 1.0 + 0.012 * math.sin(shot_frame_idx * 0.16)
+                target_h = int(height * (0.46 if cut_mode == 0 else (0.52 if cut_mode == 1 else 0.56)) * breath)
                 ratio = target_h / max(1, ch.height)
-                target_w = max(80, min(int(width * 0.42), int(ch.width * ratio)))
+                target_w = max(90, min(int(width * 0.46), int(ch.width * ratio)))
                 ch = ch.resize((target_w, target_h), Image.Resampling.LANCZOS)
-                bob = int(math.sin(frame_idx * 0.25) * 12)
-                cx = (width - target_w) // 2
-                cy = max(24, int(height * 0.24) + bob)
+                anchor_x = int(width * (0.50 if cut_mode == 0 else (0.42 if cut_mode == 1 else 0.58)))
+                ground_y = int(height * 0.74)
+                cx = anchor_x - target_w // 2
+                cy = max(24, ground_y - target_h)
+                shadow_draw = ImageDraw.Draw(img, "RGBA")
+                shadow_draw.ellipse([anchor_x - target_w // 3, ground_y - 12, anchor_x + target_w // 3, ground_y + 18], fill=(6, 8, 14, 170))
                 img.alpha_composite(ch, (cx, cy))
             except Exception:
                 pass
 
-        img = _apply_zoom_and_shake(img, frame_idx, camera_move, emotion)
-
+        # 3. Stable subtitle & voice badge layer
         draw = ImageDraw.Draw(img, "RGBA")
-        accent = (235, 62, 86, 255) if is_lead else (72, 200, 178, 255)
-
-        pop_offset = max(0, 24 - frame_idx * 3)
-        banner_top = int(height * 0.76) + pop_offset
+        banner_top = int(height * 0.76)
         draw.rounded_rectangle(
             [60, banner_top, width - 60, height - 48],
             radius=24,
@@ -517,7 +561,6 @@ def _render_shot_frame(
             outline=accent,
             width=4,
         )
-
         draw.rounded_rectangle(
             [92, banner_top + 14, 340, banner_top + 60],
             radius=12,
@@ -547,23 +590,39 @@ def _render_shot_frame(
         return False
 
 
-def _try_stitch_audio_ffmpeg(audio_files: List[str], out_wav: str, target_duration_sec: float = 0.0) -> bool:
-    valid_files = [af for af in audio_files if af and os.path.isfile(af) and os.path.getsize(af) > 0]
-    if not valid_files or not _has_ffmpeg():
+def _try_stitch_audio_ffmpeg(
+    audio_entries: List[Tuple[str, bool, float, float]],
+    out_wav: str,
+    target_duration_sec: float = 0.0,
+) -> bool:
+    """Stitch audio clips with subtle natural pitch/tempo shift for NPC turns (lead stays locked)."""
+    valid_entries = [
+        (af, is_lead, pitch, rate)
+        for (af, is_lead, pitch, rate) in audio_entries
+        if af and os.path.isfile(af) and os.path.getsize(af) > 0
+    ]
+    if not valid_entries or not _has_ffmpeg():
         return False
     norm_dir = f"{out_wav}.norm"
     os.makedirs(norm_dir, exist_ok=True)
     norm_files: List[str] = []
     list_file = f"{out_wav}.concat.txt"
     try:
-        for i, af in enumerate(valid_files):
+        for i, (af, is_lead, pitch, rate) in enumerate(valid_entries):
             nf = os.path.join(norm_dir, f"clip_{i:04d}.wav")
+            if is_lead:
+                af_chain = "volume=1.0"
+            else:
+                p = max(0.80, min(1.20, float(pitch or 1.05)))
+                r = max(0.80, min(1.25, float(rate or 1.00)))
+                af_chain = f"asetrate=44100*{p:.3f},aresample=44100,atempo={r:.3f},bass=g=1.5"
             cmd_norm = [
                 "ffmpeg", "-y", "-i", af,
+                "-af", af_chain,
                 "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", nf,
             ]
-            r = subprocess.run(cmd_norm, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-            if r.returncode == 0 and os.path.isfile(nf) and os.path.getsize(nf) > 0:
+            r_proc = subprocess.run(cmd_norm, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            if r_proc.returncode == 0 and os.path.isfile(nf) and os.path.getsize(nf) > 0:
                 norm_files.append(nf)
         if not norm_files:
             return False
@@ -759,7 +818,9 @@ def main() -> int:
     allow_legacy_audio = bool(job.get("allow_legacy_audio", False))
 
     frame_counter = 0
-    found_audio_clips: List[str] = list(job_audio_clips)
+    found_audio_entries: List[Tuple[str, bool, float, float]] = [
+        (clip, True, 1.0, 1.0) for clip in job_audio_clips
+    ]
     rendered_parts: List[Dict[str, Any]] = []
     explicit_names: List[str] = []
     character_registry: Dict[str, Dict[str, Any]] = {}
@@ -789,7 +850,8 @@ def main() -> int:
 
         emo = str(sh.get("emotion") or "neutral")
         ref_path = resolved_refs.get("main_lead", {}).get("resolved_path", "") if is_lead else ""
-        voice_plan = build_voice_plan(default_voice_key, emo, ref_path, is_lead=is_lead)
+        npc_key = pick_npc_voice_key(spk, emo)
+        voice_plan = build_voice_plan(default_voice_key if is_lead else npc_key, emo, ref_path, is_lead=is_lead)
         voice_plan["allow_name_announce"] = name_rule["allow_name_announce"]
         voice_plan["name_rule_mode"] = name_rule["name_rule_mode"]
 
@@ -800,7 +862,7 @@ def main() -> int:
         if s_idx - 1 < len(scenes_in):
             scene_audio = _resolve_asset(repo_root, str(scenes_in[s_idx - 1].get("audio_path") or ""))
         if scene_audio:
-            found_audio_clips.append(scene_audio)
+            found_audio_entries.append((scene_audio, is_lead, float(voice_plan["pitch"]), float(voice_plan["rate"])))
         else:
             cand_rel_list = [os.path.join("assets", "voices", f"part_{idx}_{script_hash}.wav")]
             if allow_legacy_audio:
@@ -808,19 +870,22 @@ def main() -> int:
             for cand_rel in cand_rel_list:
                 cand_audio = _resolve_asset(repo_root, cand_rel)
                 if cand_audio:
-                    found_audio_clips.append(cand_audio)
+                    found_audio_entries.append((cand_audio, is_lead, float(voice_plan["pitch"]), float(voice_plan["rate"])))
                     break
 
         raw_cuts = int(sh.get("total_cuts") or (OUTPUT_FPS * 6))
         per_shot_cap = max(OUTPUT_FPS * 4, MAX_RENDER_FRAMES // total_shots)
         cuts = min(max(raw_cuts, OUTPUT_FPS * 4), per_shot_cap)
         part_frames = 0
-        for _ in range(cuts):
+        for sf_idx in range(cuts):
             if frame_counter >= MAX_RENDER_FRAMES:
                 break
             frame_counter += 1
             f_path = os.path.join(frames_dir, f"frame_{frame_counter:04d}.png")
-            if _render_shot_frame(f_path, OUTPUT_WIDTH, OUTPUT_HEIGHT, sh, frame_counter, font_path, bg_pool, char_path=char_path):
+            if _render_shot_frame(
+                f_path, OUTPUT_WIDTH, OUTPUT_HEIGHT, sh,
+                sf_idx, cuts, font_path, bg_pool, char_path=char_path,
+            ):
                 part_frames += 1
 
         pct = 15 + int((s_idx / total_shots) * 65)
@@ -844,15 +909,15 @@ def main() -> int:
             "healed_preview": (_strip_bg_tag(raw_dlg) or raw_dlg)[:280],
         })
 
-    if not found_audio_clips:
+    if not found_audio_entries:
         fb_voice = _pick_voice_fallback(repo_root)
         if fb_voice:
-            found_audio_clips.append(fb_voice)
+            found_audio_entries.append((fb_voice, True, 1.0, 1.0))
 
     target_dur = max(12.0, frame_counter / float(max(1, OUTPUT_FPS)))
     _update_progress(out_dir, 85, "stitching_audio", "आवाज़ जोड़ रहे हैं", run_id=run_id, mp4_ready=False)
     stitched_wav = os.path.join(out_dir, f"redx_audio_{script_hash}.wav")
-    audio_stitched = _try_stitch_audio_ffmpeg(found_audio_clips, stitched_wav, target_duration_sec=target_dur)
+    audio_stitched = _try_stitch_audio_ffmpeg(found_audio_entries, stitched_wav, target_duration_sec=target_dur)
 
     _update_progress(out_dir, 92, "encoding_mp4", "वीडियो एनकोड हो रहा है", run_id=run_id, mp4_ready=False)
     final_mp4 = os.path.join(out_dir, "redx_final.mp4")
@@ -895,7 +960,7 @@ def main() -> int:
         "parts_count": len(rendered_parts),
         "frames_count": frame_counter,
         "ffmpeg_available": _has_ffmpeg(),
-        "audio_clips_used": found_audio_clips,
+        "audio_clips_used": [e[0] for e in found_audio_entries],
         "audio_stitched": audio_stitched,
         "stitched_audio_path": stitched_wav if audio_stitched else "",
         "video_rendered": video_rendered,

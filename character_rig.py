@@ -1,5 +1,6 @@
 import math
 import os
+from collections import deque
 from typing import Any, Dict, Optional, Tuple
 
 try:
@@ -31,46 +32,92 @@ def _find_repo_root() -> str:
     return here
 
 
-def _has_white_corners(rgba: Any, threshold: int = 238) -> bool:
-    try:
-        rgb = rgba.convert("RGB")
-        w, h = rgb.size
-        if w < 4 or h < 4:
-            return False
-        corners = [
-            rgb.getpixel((0, 0)),
-            rgb.getpixel((w - 1, 0)),
-            rgb.getpixel((0, h - 1)),
-            rgb.getpixel((w - 1, h - 1)),
-        ]
-        bright_corners = sum(1 for r, g, b in corners if min(r, g, b) >= threshold)
-        return bright_corners >= 3
-    except Exception:
-        return False
-
-
-def _remove_near_white_bg(rgba: Any, threshold: int = 244) -> Any:
-    if not HAS_PIL or ImageChops is None or ImageFilter is None:
+def _flood_remove_outer_bg(rgba: Any, tol: int = 28) -> Any:
+    """Remove solid/light background connected to the outer edges without punching holes inside."""
+    if not HAS_PIL or ImageFilter is None or ImageChops is None:
         return rgba
     try:
         rgba = rgba.convert("RGBA")
-        alpha = rgba.split()[3]
-        alpha_min, _ = alpha.getextrema()
-        if alpha_min < 250 and not _has_white_corners(rgba, threshold=threshold - 6):
-            return rgba
-        if not _has_white_corners(rgba, threshold=threshold - 8):
+        w, h = rgba.size
+        if w < 8 or h < 8:
             return rgba
 
-        rgb = rgba.convert("RGB")
-        bg = Image.new("RGB", rgb.size, (255, 255, 255))
-        diff = ImageChops.difference(rgb, bg)
-        diff_gray = diff.convert("L")
-        cutoff = max(1, 255 - int(threshold))
-        mask = diff_gray.point(lambda p: 0 if p < cutoff else min(255, int((p - cutoff) * 14)), mode="L")
-        mask = mask.filter(ImageFilter.GaussianBlur(radius=0.8))
-        combined_alpha = ImageChops.darker(alpha, mask)
+        # Downscale for fast flood-fill mask, then upscale smoothly
+        scale = min(1.0, 320.0 / max(w, h))
+        sw = max(8, int(w * scale))
+        sh = max(8, int(h * scale))
+        small = rgba.resize((sw, sh), Image.Resampling.BILINEAR)
+        px = small.load()
+        alpha_s = small.split()[3]
+        a_px = alpha_s.load()
+
+        # Sample border pixels to see if there is a bright/flat box around the character
+        border_vals = []
+        for x in range(sw):
+            for y in (0, sh - 1):
+                if a_px[x, y] > 20:
+                    r, g, b, _ = px[x, y]
+                    border_vals.append((r, g, b))
+        for y in range(sh):
+            for x in (0, sw - 1):
+                if a_px[x, y] > 20:
+                    r, g, b, _ = px[x, y]
+                    border_vals.append((r, g, b))
+
+        if not border_vals:
+            return rgba
+
+        bright_count = sum(1 for r, g, b in border_vals if min(r, g, b) >= 210)
+        if bright_count / float(len(border_vals)) < 0.55:
+            return rgba
+
+        # Median border color as background seed
+        bg_r = sorted(c[0] for c in border_vals)[len(border_vals) // 2]
+        bg_g = sorted(c[1] for c in border_vals)[len(border_vals) // 2]
+        bg_b = sorted(c[2] for c in border_vals)[len(border_vals) // 2]
+
+        visited = bytearray(sw * sh)
+        bg_mask = Image.new("L", (sw, sh), 0)
+        m_px = bg_mask.load()
+        q = deque()
+
+        def _matches(x: int, y: int) -> bool:
+            r, g, b, a = px[x, y]
+            if a < 15:
+                return True
+            return (abs(r - bg_r) + abs(g - bg_g) + abs(b - bg_b)) <= (tol * 3)
+
+        for x in range(sw):
+            for y in (0, sh - 1):
+                idx = y * sw + x
+                if not visited[idx] and _matches(x, y):
+                    visited[idx] = 1
+                    q.append((x, y))
+        for y in range(sh):
+            for x in (0, sw - 1):
+                idx = y * sw + x
+                if not visited[idx] and _matches(x, y):
+                    visited[idx] = 1
+                    q.append((x, y))
+
+        while q:
+            x, y = q.popleft()
+            m_px[x, y] = 255
+            for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                if 0 <= nx < sw and 0 <= ny < sh:
+                    nidx = ny * sw + nx
+                    if not visited[nidx] and _matches(nx, ny):
+                        visited[nidx] = 1
+                        q.append((nx, ny))
+
+        bg_mask_full = bg_mask.resize((w, h), Image.Resampling.BILINEAR)
+        bg_mask_full = bg_mask_full.filter(ImageFilter.GaussianBlur(radius=1.6))
+        inv_bg = ImageOps.invert(bg_mask_full)
+
+        orig_alpha = rgba.split()[3]
+        new_alpha = ImageChops.darker(orig_alpha, inv_bg)
         out = rgba.copy()
-        out.putalpha(combined_alpha)
+        out.putalpha(new_alpha)
         return out
     except Exception:
         return rgba
@@ -116,14 +163,14 @@ def _load_locked_character_image(character_path: Optional[str] = None, is_lead: 
         mtime = int(os.path.getmtime(resolved))
     except Exception:
         mtime = 0
-    cache_key = f"char_rgba::{resolved}::{mtime}"
+    cache_key = f"char_rgba_v2::{resolved}::{mtime}"
     if cache_key in _CHAR_CACHE:
         return _CHAR_CACHE[cache_key]
 
     try:
         with Image.open(resolved) as src:
             img = src.convert("RGBA")
-        img = _remove_near_white_bg(img, threshold=244)
+        img = _flood_remove_outer_bg(img, tol=30)
 
         w, h = img.size
         max_side = 1200
@@ -251,8 +298,8 @@ def draw_character_rig_layer(
     locked_char = _load_locked_character_image(character_path=character_path, is_lead=is_lead)
 
     if locked_char is not None:
-        safe_scale = max(0.65, min(1.45, float(scale or 1.0)))
-        target_h = max(80, int(h * 0.74 * safe_scale * pulse))
+        safe_scale = max(0.65, min(1.35, float(scale or 1.0)))
+        target_h = max(80, int(h * 0.66 * safe_scale * pulse))
         lw, lh = locked_char.size
         target_w = max(48, int(lw * (target_h / float(max(1, lh)))))
 
@@ -265,7 +312,7 @@ def draw_character_rig_layer(
         ).convert("RGBA")
 
         px = cx + shake_x - (char_img.width // 2)
-        floor_y = int(h * 0.80)
+        floor_y = int(h * 0.82)
         py = min(floor_y - char_img.height + 8, floor_y + bob_y + shake_y - char_img.height)
 
         canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -283,7 +330,7 @@ def draw_character_rig_layer(
     outline = (18, 18, 24, 255)
     lw_line = max(4, int(5 * ui_s))
 
-    floor_y = int(h * 0.80)
+    floor_y = int(h * 0.82)
     shadow_w = int(150 * ui_s * pop_in)
     draw.ellipse(
         [cx - shadow_w, floor_y - int(12 * ui_s), cx + shadow_w, floor_y + int(22 * ui_s)],

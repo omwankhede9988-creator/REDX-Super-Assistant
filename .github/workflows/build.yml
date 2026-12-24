@@ -93,9 +93,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v16-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-apk-v17-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
           restore-keys: |
-            redx-apk-v16-${{ runner.os }}-
+            redx-apk-v17-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -108,7 +108,7 @@ jobs:
       - name: Install Buildozer, Cython and Pillow
         run: |
           python3 -m pip install --upgrade pip wheel setuptools
-          python3 -m pip install --upgrade "cython==0.29.36" buildozer pillow
+          python3 -m pip install --upgrade "cython==0.29.36" buildozer pillow edge-tts
 
       - name: Initialize live progress state (5%)
         env:
@@ -138,7 +138,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
           DISPATCH_SCRIPT: ${{ github.event.inputs.script_text }}
         run: |
-          mkdir -p assets redx_state redx_render_output/frames
+          mkdir -p assets redx_state redx_render_output/frames redx_render_output/audio
           if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
             printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
           else
@@ -311,14 +311,15 @@ jobs:
           fi
 
           if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 102400 ]; then
-            echo "Running Not-Your-Type smooth 2D storytelling fallback renderer..."
-            python3 - "redx_state/clean_animation_job.json" "redx_render_output/scene_plan.json" "redx_render_output/frames" << 'PY'
-          import json, math, os, re, sys, textwrap
+            echo "Running multi-speaker 2D fallback renderer..."
+            python3 - "redx_state/clean_animation_job.json" "redx_render_output/scene_plan.json" "redx_render_output/frames" "redx_render_output/audio" << 'PY'
+          import asyncio, hashlib, json, math, os, re, subprocess, sys, textwrap
           from collections import deque
           from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-          src, plan_dst, frames_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+          src, plan_dst, frames_dir, audio_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
           os.makedirs(frames_dir, exist_ok=True)
+          os.makedirs(audio_dir, exist_ok=True)
 
           script_txt = ""
           if os.path.isfile(src):
@@ -330,7 +331,7 @@ jobs:
 
           raw_lines = [ln.strip() for ln in script_txt.splitlines() if ln.strip()]
           if not raw_lines:
-              raw_lines = ["REDX: कहानी शुरू होती है।"]
+              raw_lines = ["REDX: कहानी शुरू होती है।", "राहुल: क्या सच में ऐसा हुआ?"]
 
           def load_font(size):
               for fp in (
@@ -392,6 +393,35 @@ jobs:
                           pass
               return None
 
+          def is_redx_speaker(name: str) -> bool:
+              low = re.sub(r"\s+", " ", (name or "").strip().lower())
+              return low in {"redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"} or "redx" in low
+
+          def pick_npc_voice(speaker: str) -> str:
+              voices = ["hi-IN-MadhurNeural", "hi-IN-SwaraNeural", "en-IN-PrabhatNeural", "en-IN-NeerjaNeural"]
+              h = int(hashlib.md5(speaker.lower().encode("utf-8")).hexdigest(), 16)
+              return voices[h % len(voices)]
+
+          def probe_duration(path: str) -> float:
+              try:
+                  out = subprocess.check_output(
+                      ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path],
+                      text=True,
+                  ).strip()
+                  val = float(out)
+                  return val if val > 0.5 else 4.0
+              except Exception:
+                  return 4.0
+
+          async def synth_edge_tts(text: str, voice: str, out_mp3: str) -> bool:
+              try:
+                  import edge_tts
+                  comm = edge_tts.Communicate(text, voice)
+                  await comm.save(out_mp3)
+                  return os.path.isfile(out_mp3) and os.path.getsize(out_mp3) > 500
+              except Exception:
+                  return False
+
           custom_char = load_custom_char()
           font_speaker = load_font(28)
           font_dialogue = load_font(36)
@@ -400,11 +430,78 @@ jobs:
           for i, ln in enumerate(raw_lines[:6]):
               speaker = "REDX"
               dialogue = ln
-              m = re.match(r"^([^:\-–—]{1,20})\s*[:：\-–—]\s*(.+)$", ln)
-              if m:
-                  speaker = m.group(1).strip()
+              m = re.match(r"^([^:\-–—]{1,24})\s*[:：\-–—]\s*(.+)$", ln)
+              if m and len(m.group(1).strip().split()) <= 3:
+                  cand = m.group(1).strip()
+                  if cand.lower() not in ("सीन", "scene", "पार्ट", "part", "संवाद", "dialogue"):
+                      speaker = cand
                   dialogue = m.group(2).strip()
-              scenes.append({"index": i + 1, "speaker": "REDX", "line": dialogue[:200], "duration": 5.0})
+              scenes.append({"index": i + 1, "speaker": speaker, "line": dialogue[:220], "duration": 4.5})
+
+          lead_sample = ""
+          for p in ("assets/voices/base_calm.m4a", "assets/voices/lead_fast_funny.m4a"):
+              if os.path.isfile(p) and os.path.getsize(p) > 500:
+                  lead_sample = p
+                  break
+
+          clip_paths = []
+          for sc in scenes:
+              idx = sc["index"]
+              sp = sc["speaker"]
+              dlg = sc["line"]
+              clip_wav = os.path.join(audio_dir, f"line_{idx:02d}.wav")
+              made = False
+
+              if is_redx_speaker(sp) and lead_sample:
+                  dur_s = max(2.5, min(7.0, probe_duration(lead_sample)))
+                  rc = subprocess.call(
+                      ["ffmpeg", "-y", "-stream_loop", "-1", "-i", lead_sample, "-t", f"{dur_s:.2f}", "-ar", "44100", "-ac", "1", clip_wav],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                  )
+                  made = (rc == 0 and os.path.isfile(clip_wav) and os.path.getsize(clip_wav) > 500)
+                  sc["duration"] = dur_s
+              else:
+                  tmp_mp3 = os.path.join(audio_dir, f"line_{idx:02d}.mp3")
+                  voice = pick_npc_voice(sp)
+                  ok_tts = asyncio.run(synth_edge_tts(dlg, voice, tmp_mp3))
+                  if ok_tts:
+                      rc = subprocess.call(
+                          ["ffmpeg", "-y", "-i", tmp_mp3, "-ar", "44100", "-ac", "1", clip_wav],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      )
+                      made = (rc == 0 and os.path.isfile(clip_wav) and os.path.getsize(clip_wav) > 500)
+                      if made:
+                          sc["duration"] = max(2.2, min(9.0, probe_duration(clip_wav)))
+
+              if not made:
+                  pitch = 1.0 if is_redx_speaker(sp) else (1.18 if (idx % 2 == 0) else 0.86)
+                  dur_s = 4.0
+                  if lead_sample:
+                      rc = subprocess.call(
+                          [
+                              "ffmpeg", "-y", "-stream_loop", "-1", "-i", lead_sample, "-t", f"{dur_s:.2f}",
+                              "-af", f"asetrate=44100*{pitch},aresample=44100", "-ar", "44100", "-ac", "1", clip_wav,
+                          ],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      )
+                      made = (rc == 0 and os.path.isfile(clip_wav) and os.path.getsize(clip_wav) > 500)
+                  if not made:
+                      subprocess.call(
+                          ["ffmpeg", "-y", "-f", "lavfi", "-i", f"anullsrc=r=44100:cl=mono", "-t", f"{dur_s:.2f}", clip_wav],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      )
+                  sc["duration"] = dur_s
+              clip_paths.append(clip_wav)
+
+          concat_audio_txt = os.path.join(audio_dir, "concat_audio.txt")
+          with open(concat_audio_txt, "w", encoding="utf-8") as af:
+              for cp in clip_paths:
+                  af.write(f"file '{os.path.abspath(cp)}'\n")
+          merged_audio = os.path.join(audio_dir, "merged_voice.wav")
+          subprocess.call(
+              ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_audio_txt, "-c:a", "pcm_s16le", merged_audio],
+              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+          )
 
           with open(plan_dst, "w", encoding="utf-8") as f:
               json.dump({"scenes": scenes}, f, ensure_ascii=False, indent=2)
@@ -415,11 +512,12 @@ jobs:
           manifest_lines = []
 
           for sc in scenes:
-              n_frames = int(sc["duration"] * fps)
+              n_frames = max(12, int(sc["duration"] * fps))
               idx = sc["index"]
+              sp_label = sc["speaker"]
               bg_top = (12, 14, 24) if idx % 2 else (16, 18, 30)
               bg_bot = (34, 24, 46) if idx % 2 else (24, 46, 62)
-              accent = (232, 74, 98) if idx % 2 else (72, 196, 232)
+              accent = (232, 74, 98) if is_redx_speaker(sp_label) else (72, 196, 232)
 
               mode = idx % 3
               for k in range(n_frames):
@@ -437,49 +535,31 @@ jobs:
                       )
                       draw.rectangle([0, y, W, y + 12], fill=col)
 
-                  ring_x = W // 2 + int((ease - 0.5) * 70)
-                  draw.ellipse([ring_x - 240, 70, ring_x + 240, 550], fill=(accent[0] // 6, accent[1] // 6, accent[2] // 6))
-
-                  for b_i in range(4):
-                      by = 120 + b_i * 95
-                      bx = int((ease * 120 + b_i * 210) % (W + 260)) - 260
-                      draw.rounded_rectangle([bx, by, bx + 220, by + 10], radius=5, fill=(accent[0] // 3, accent[1] // 3, accent[2] // 3))
-
                   if custom_char is not None:
                       breath = 1.0 + 0.015 * math.sin(t * math.pi * 2.0)
                       th = int(390 * breath)
                       tw = max(80, min(470, int(custom_char.width * (th / max(1, custom_char.height)))))
                       ch = custom_char.resize((tw, th), Image.Resampling.LANCZOS)
-
-                      if mode == 1:
-                          anchor_x = int(W * 0.36 + (ease - 0.5) * 28)
-                      elif mode == 2:
-                          anchor_x = int(W * 0.64 - (ease - 0.5) * 28)
-                      else:
-                          anchor_x = int(W * 0.50 + (ease - 0.5) * 18)
-
+                      if not is_redx_speaker(sp_label):
+                          ch = ch.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                      anchor_x = int(W * (0.46 if is_redx_speaker(sp_label) else 0.56) + (ease - 0.5) * 18)
                       ground_y = H - 150
                       cx = anchor_x - tw // 2
                       cy = ground_y - th
-
-                      draw.ellipse([anchor_x - tw // 3, ground_y - 10, anchor_x + tw // 3, ground_y + 14], fill=(8, 10, 16))
-
                       canvas = base.convert("RGBA")
                       canvas.alpha_composite(ch, (cx, cy))
                       base = canvas.convert("RGB")
 
-                  zoom = 1.0 + 0.08 * ease
+                  zoom = 1.0 + 0.06 * ease
                   zw, zh = int(W / zoom), int(H / zoom)
-                  zx = (W - zw) // 2 + int((ease - 0.5) * 24)
-                  zy = (H - zh) // 2
-                  zx = max(0, min(W - zw, zx))
-                  zy = max(0, min(H - zh, zy))
+                  zx = max(0, min(W - zw, (W - zw) // 2 + int((ease - 0.5) * 20)))
+                  zy = max(0, min(H - zh, (H - zh) // 2))
                   frame = base.crop((zx, zy, zx + zw, zy + zh)).resize((W, H), Image.Resampling.BILINEAR)
                   draw = ImageDraw.Draw(frame)
 
                   draw.rounded_rectangle([64, 548, W - 64, 684], radius=18, fill=(10, 12, 18), outline=accent, width=3)
-                  draw.rounded_rectangle([88, 524, 240, 566], radius=10, fill=accent)
-                  draw.text((104, 530), "REDX", fill=(10, 12, 18), font=font_speaker)
+                  draw.rounded_rectangle([88, 524, 300, 566], radius=10, fill=accent)
+                  draw.text((104, 530), sp_label[:18], fill=(10, 12, 18), font=font_speaker)
 
                   wrapped = textwrap.wrap(sc["line"], width=46)[:2]
                   y_txt = 582
@@ -496,31 +576,13 @@ jobs:
               mf.writelines(manifest_lines)
           PY
 
-            SAMPLE_AUDIO=""
-            for p in "assets/voices/base_calm.m4a" "assets/voices/lead_fast_funny.m4a"; do
-              if [ -s "$p" ]; then
-                SAMPLE_AUDIO="$p"
-                break
-              fi
-            done
-
-            TOTAL_DUR="30.0"
-            if [ -n "$SAMPLE_AUDIO" ]; then
-              ffmpeg -y -f concat -safe 0 -i redx_render_output/frames.txt -stream_loop -1 -i "$SAMPLE_AUDIO" -t "$TOTAL_DUR" \
+            if [ -s "redx_render_output/audio/merged_voice.wav" ]; then
+              ffmpeg -y -f concat -safe 0 -i redx_render_output/frames.txt -i redx_render_output/audio/merged_voice.wav -shortest \
                 -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart "$VIDEO_FILE" || true
             else
-              ffmpeg -y -f concat -safe 0 -i redx_render_output/frames.txt -f lavfi -i "anullsrc=r=44100:cl=mono" -t "$TOTAL_DUR" \
+              ffmpeg -y -f concat -safe 0 -i redx_render_output/frames.txt -f lavfi -i "anullsrc=r=44100:cl=mono" -shortest \
                 -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart "$VIDEO_FILE" || true
             fi
-
-            for sfx in "assets/voices/laugh_funny.m4a" "assets/voices/kid_funny.m4a"; do
-              if [ -s "$VIDEO_FILE" ] && [ -s "$sfx" ]; then
-                ffmpeg -y -i "$VIDEO_FILE" -stream_loop -1 -i "$sfx" \
-                  -filter_complex "[1:a]volume=0.30,adelay=3000|3000[sfx];[0:a][sfx]amix=inputs=2:duration=first:dropout_transition=2[aout]" \
-                  -map 0:v -map "[aout]" -c:v copy -c:a aac -b:a 128k -movflags +faststart "${VIDEO_FILE}.tmp.mp4" && \
-                  mv -f "${VIDEO_FILE}.tmp.mp4" "$VIDEO_FILE" || true
-              fi
-            done
           fi
 
           if [ -s "$VIDEO_FILE" ]; then
@@ -565,7 +627,6 @@ jobs:
 
       - name: Build APK
         if: ${{ github.event.inputs.skip_apk != 'true' }}
-        continue-on-error: true
         run: |
           buildozer android debug
           ls -lh bin/*.apk || true
@@ -602,6 +663,8 @@ jobs:
             if [ "$SIZE" -ge 102400 ]; then
               MP4_READY=true
               printf '{"ok":true,"run_id":"%s","percent":100,"stage":"ready","message":"REDX MP4 ready hai.","mp4_ready":true,"size":%s}\n' "${{ github.run_id }}" "$SIZE" > redx_render_output/progress.json
+              gh release create redx-latest "$VIDEO_FILE" --repo "${{ github.repository }}" \
+                --title "REDX Latest Render" --notes "Live REDX render progress & MP4 release" >/dev/null 2>&1 || \
               gh release upload redx-latest "$VIDEO_FILE" --repo "${{ github.repository }}" --clobber || true
             fi
           fi

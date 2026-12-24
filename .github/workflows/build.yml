@@ -34,6 +34,7 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
       GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
+      GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
       ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
       ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
       GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx3g"
@@ -112,6 +113,7 @@ jobs:
       - name: Initialize live progress state (5%)
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
+          GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
         run: |
           mkdir -p assets redx_state redx_render_output
           cat << EOF > redx_render_output/progress.json
@@ -133,6 +135,7 @@ jobs:
       - name: Prepare assets, style rules, manifest and run worker
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
+          GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
           DISPATCH_SCRIPT: ${{ github.event.inputs.script_text }}
         run: |
           mkdir -p assets redx_state redx_render_output/frames
@@ -418,7 +421,6 @@ jobs:
               bg_bot = (34, 24, 46) if idx % 2 else (24, 46, 62)
               accent = (232, 74, 98) if idx % 2 else (72, 196, 232)
 
-              # Alternate framing / cutaways like Not Your Type (no jitter)
               mode = idx % 3
               for k in range(n_frames):
                   t = k / max(1, n_frames - 1)
@@ -435,18 +437,15 @@ jobs:
                       )
                       draw.rectangle([0, y, W, y + 12], fill=col)
 
-                  # Slow parallax spotlight ring
                   ring_x = W // 2 + int((ease - 0.5) * 70)
                   draw.ellipse([ring_x - 240, 70, ring_x + 240, 550], fill=(accent[0] // 6, accent[1] // 6, accent[2] // 6))
 
-                  # Subtle graphic speed bars (stationary/slow drift, no shake)
                   for b_i in range(4):
                       by = 120 + b_i * 95
                       bx = int((ease * 120 + b_i * 210) % (W + 260)) - 260
                       draw.rounded_rectangle([bx, by, bx + 220, by + 10], radius=5, fill=(accent[0] // 3, accent[1] // 3, accent[2] // 3))
 
                   if custom_char is not None:
-                      # Smooth breathing scale (1.0 -> 1.03) anchored at feet
                       breath = 1.0 + 0.015 * math.sin(t * math.pi * 2.0)
                       th = int(390 * breath)
                       tw = max(80, min(470, int(custom_char.width * (th / max(1, custom_char.height)))))
@@ -463,14 +462,12 @@ jobs:
                       cx = anchor_x - tw // 2
                       cy = ground_y - th
 
-                      # Soft grounded shadow
                       draw.ellipse([anchor_x - tw // 3, ground_y - 10, anchor_x + tw // 3, ground_y + 14], fill=(8, 10, 16))
 
                       canvas = base.convert("RGBA")
                       canvas.alpha_composite(ch, (cx, cy))
                       base = canvas.convert("RGB")
 
-                  # Slow cinematic push-in camera
                   zoom = 1.0 + 0.08 * ease
                   zw, zh = int(W / zoom), int(H / zoom)
                   zx = (W - zw) // 2 + int((ease - 0.5) * 24)
@@ -480,7 +477,6 @@ jobs:
                   frame = base.crop((zx, zy, zx + zw, zy + zh)).resize((W, H), Image.Resampling.BILINEAR)
                   draw = ImageDraw.Draw(frame)
 
-                  # Clean caption box
                   draw.rounded_rectangle([64, 548, W - 64, 684], radius=18, fill=(10, 12, 18), outline=accent, width=3)
                   draw.rounded_rectangle([88, 524, 240, 566], radius=10, fill=accent)
                   draw.text((104, 530), "REDX", fill=(10, 12, 18), font=font_speaker)
@@ -596,6 +592,7 @@ jobs:
       - name: Publish latest video & progress to GitHub Release (for in-app download)
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
+          GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
           NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
         run: |
           VIDEO_FILE="redx_render_output/redx_final.mp4"

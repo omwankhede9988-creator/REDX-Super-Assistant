@@ -273,11 +273,12 @@ class RedxBridge:
         workflow_file: str = "build.yml",
         part_minutes: int = 1,
         skip_apk: str = "true",
-        ref: str = "main",
     ) -> Dict[str, Any]:
-        clean = _clean_script_text(script_text)
-        if not clean:
-            self.last_error = "स्क्रिप्ट खाली है"
+        clean = _clean_script_text(script_text).strip()
+        if len(clean) < 3:
+            self.last_error = "कम से कम 3 अक्षर की स्क्रिप्ट डालें।"
+            self.job_state["status_message"] = self.last_error
+            self._save_state()
             return {"ok": False, "error": self.last_error}
 
         token = self._get_github_token()
@@ -286,49 +287,53 @@ class RedxBridge:
             return {"ok": False, "error": self.last_error}
 
         url = f"https://api.github.com/repos/{self.repo_slug}/actions/workflows/{workflow_file}/dispatches"
-        payload = {
-            "ref": ref,
-            "inputs": {
-                "part_minutes": str(int(part_minutes or 1)),
-                "clean_cache": "false",
-                "script_text": clean[:3900],
-                "skip_apk": str(skip_apk or "true"),
-            },
-        }
         headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
             "User-Agent": "REDX-Studio/1.0",
         }
-        try:
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                headers=headers,
-                method="POST",
-            )
-            with _urlopen_with_ssl_fallback(req, timeout=25) as resp:
-                code = int(getattr(resp, "status", 204) or 204)
-            self.last_error = ""
-            self.job_state["stage"] = "dispatched"
-            self.job_state["status"] = "building"
-            self.job_state["status_message"] = "GitHub रेंडर शुरू हो गया है..."
-            self._save_state()
-            return {"ok": True, "code": code, "message": f"workflow_dispatch OK ({code})"}
-        except urllib.error.HTTPError as exc:
-            body = ""
+
+        last_err = ""
+        for branch in ("main", "master"):
+            payload = {
+                "ref": branch,
+                "inputs": {
+                    "part_minutes": str(int(part_minutes or 1)),
+                    "clean_cache": "false",
+                    "script_text": clean[:3900],
+                    "skip_apk": str(skip_apk or "true"),
+                },
+            }
             try:
-                body = exc.read().decode("utf-8", errors="replace")[:200]
-            except Exception:
-                pass
-            err = f"GitHub dispatch HTTP {exc.code}: {body or exc.reason}"
-            self.last_error = err
-            return {"ok": False, "error": err}
-        except Exception as exc:
-            err = f"GitHub dispatch error: {exc}"
-            self.last_error = err
-            return {"ok": False, "error": err}
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                with _urlopen_with_ssl_fallback(req, timeout=25) as resp:
+                    code = int(getattr(resp, "status", 204) or 204)
+                self.last_error = ""
+                self.job_state["stage"] = "dispatched"
+                self.job_state["status"] = "building"
+                self.job_state["status_message"] = f"GitHub रेंडर शुरू ({branch})..."
+                self._save_state()
+                return {"ok": True, "code": code, "branch": branch, "message": f"workflow_dispatch OK ({code})"}
+            except urllib.error.HTTPError as exc:
+                body = ""
+                try:
+                    body = exc.read().decode("utf-8", errors="replace")[:200]
+                except Exception:
+                    pass
+                last_err = f"GitHub dispatch HTTP {exc.code} ({branch}): {body or exc.reason}"
+                if exc.code in (401, 403):
+                    break
+            except Exception as exc:
+                last_err = f"GitHub dispatch error ({branch}): {exc}"
+
+        self.last_error = last_err or "Dispatch failed"
+        return {"ok": False, "error": self.last_error}
 
     def _load_voices_config(self) -> Dict[str, Any]:
         default_cfg = {
@@ -455,19 +460,14 @@ class RedxBridge:
                 self.job_state["progress_percent"] = max(0, min(100, pct))
                 if msg:
                     self.job_state["status_message"] = msg
-                if stage in ("failed", "worker_not_ready"):
-                    self.last_error = ""
-                    self.job_state["status"] = "building"
-                elif mp4_ready and pct >= 100:
-                    self.last_error = ""
+                if mp4_ready and pct >= 100:
                     self.job_state["status"] = "ready_to_download"
                 else:
-                    self.last_error = ""
                     self.job_state["status"] = "building"
                 self._save_state()
                 return data
         except Exception:
-            self.last_error = ""
+            pass
         return dict(self.job_state)
 
     def _stream_download(
@@ -584,10 +584,8 @@ class RedxBridge:
                     except Exception:
                         pass
                 return gallery_dst or saved
-
-            self.last_error = ""
-        except Exception:
-            self.last_error = ""
+        except Exception as exc:
+            self.last_error = str(exc)
         return ""
 
     def bind_voice_reference(self, voice_key: str, audio_path: str) -> bool:

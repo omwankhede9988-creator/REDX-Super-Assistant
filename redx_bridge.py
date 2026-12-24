@@ -5,6 +5,7 @@ import re
 import shutil
 import ssl
 import time
+import urllib.error
 import urllib.request
 from typing import Any, Callable, Dict, List
 
@@ -182,6 +183,7 @@ class RedxBridge:
         self.audio_dir = str(audio_dir or "a1_redix_audio")
         self.repo_slug = str(repo_slug or "omwankhede9988-creator/REDX-Super-Assistant").strip()
 
+        self.github_token = ""
         self.locked_photo = ""
         self.last_reply = ""
         self.last_output_path = ""
@@ -235,6 +237,7 @@ class RedxBridge:
 
     def _get_github_token(self) -> str:
         candidates = [
+            self.github_token,
             getattr(self.brain, "github_token", ""),
             os.environ.get("REDX_GITHUB_TOKEN", ""),
             os.environ.get("GH_TOKEN", ""),
@@ -249,8 +252,10 @@ class RedxBridge:
                 if os.path.isfile(p):
                     with open(p, "r", encoding="utf-8") as f:
                         data = json.load(f)
-                    if isinstance(data, dict) and data.get("github_token"):
-                        candidates.append(str(data["github_token"]))
+                    if isinstance(data, dict):
+                        for key in ("github_token", "GH_TOKEN", "token"):
+                            if data.get(key):
+                                candidates.append(str(data[key]))
                     break
         except Exception:
             pass
@@ -268,6 +273,7 @@ class RedxBridge:
         workflow_file: str = "build.yml",
         part_minutes: int = 1,
         skip_apk: str = "true",
+        ref: str = "main",
     ) -> Dict[str, Any]:
         clean = _clean_script_text(script_text)
         if not clean:
@@ -281,7 +287,7 @@ class RedxBridge:
 
         url = f"https://api.github.com/repos/{self.repo_slug}/actions/workflows/{workflow_file}/dispatches"
         payload = {
-            "ref": "main",
+            "ref": ref,
             "inputs": {
                 "part_minutes": str(int(part_minutes or 1)),
                 "clean_cache": "false",
@@ -310,6 +316,15 @@ class RedxBridge:
             self.job_state["status_message"] = "GitHub रेंडर शुरू हो गया है..."
             self._save_state()
             return {"ok": True, "code": code, "message": f"workflow_dispatch OK ({code})"}
+        except urllib.error.HTTPError as exc:
+            body = ""
+            try:
+                body = exc.read().decode("utf-8", errors="replace")[:200]
+            except Exception:
+                pass
+            err = f"GitHub dispatch HTTP {exc.code}: {body or exc.reason}"
+            self.last_error = err
+            return {"ok": False, "error": err}
         except Exception as exc:
             err = f"GitHub dispatch error: {exc}"
             self.last_error = err

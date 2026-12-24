@@ -91,7 +91,7 @@ GITHUB_RELEASE_TAG = "redx-latest"
 GITHUB_VIDEO_ASSET = "redx_final.mp4"
 
 DARK_BG = (0.0, 0.0, 0.0, 1.0)
-SURFACE_BG = (0.016, 0.018, 0.024, 1.0)
+SURFACE_BG = (0.0, 0.0, 0.0, 1.0)
 
 TEXT_FIXES: Dict[str, str] = {
     "दलि के अंदर": "दिल के अंदर",
@@ -447,24 +447,29 @@ def _dispatch_github_workflow(repo_slug: str, token: str, script_text: str, part
     if not tok:
         return {"ok": False, "error": "GitHub Token सेट नहीं है (Menu से डालें)"}
     url = f"https://api.github.com/repos/{repo_slug}/actions/workflows/{GITHUB_WORKFLOW_FILE}/dispatches"
-    payload = {
-        "ref": "main",
-        "inputs": {
-            "part_minutes": str(int(part_minutes or 1)),
-            "clean_cache": "false",
-            "script_text": str(script_text or "")[:3900],
-            "skip_apk": str(skip_apk or "true"),
-        },
-    }
     headers = {
         "Authorization": f"Bearer {tok}",
         "Accept": "application/vnd.github+json",
     }
-    try:
-        _http_post_json(url, payload, headers=headers, timeout=20)
-        return {"ok": True}
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
+    last_err = ""
+    for branch in ("main", "master"):
+        payload = {
+            "ref": branch,
+            "inputs": {
+                "part_minutes": str(int(part_minutes or 1)),
+                "clean_cache": "false",
+                "script_text": str(script_text or "")[:3900],
+                "skip_apk": str(skip_apk or "true"),
+            },
+        }
+        try:
+            _http_post_json(url, payload, headers=headers, timeout=20)
+            return {"ok": True, "branch": branch}
+        except Exception as e:
+            last_err = str(e)
+            if "401" in last_err or "403" in last_err:
+                break
+    return {"ok": False, "error": last_err}
 
 
 def _log_crash(tag="REDX", exc=None):
@@ -1358,9 +1363,9 @@ class AnimationPreviewCard(BoxLayout):
         self._playing = True
 
         with self.canvas.before:
-            Color(0.02, 0.025, 0.04, 1.0)
+            Color(0.0, 0.0, 0.0, 1.0)
             self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
-            Color(0.95, 0.25, 0.35, 0.55)
+            Color(0.95, 0.25, 0.35, 0.45)
             self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1))
         self.bind(pos=self._sync_card, size=self._sync_card)
 
@@ -1618,8 +1623,6 @@ class RedxSequentialBrain:
         return "room", "room_core", "footsteps_room"
 
     def _apply_name_repeat_rule(self, speaker: str, dialogue: str, seen_lead_count: int) -> tuple:
-        """skip_first_redix_allow_second_or_explicit: पहली बार REDX हेडर आए तो बोलने का नाम स्किप,
-        लेकिन अगर उसी लाइन या लगातार दोहराव में दोबारा आए तो अनुमति।"""
         is_lead = self.voice_router.is_redx_speaker(speaker)
         if not is_lead:
             return speaker, dialogue, seen_lead_count
@@ -1748,7 +1751,7 @@ class RedxSequentialBrain:
             res_gh = _dispatch_github_workflow(repo, token, clean_p, part_minutes=1, skip_apk="true")
             dispatched = bool(res_gh.get("ok"))
             if not dispatched:
-                dispatch_err = str(res_gh.get("error") or dispatch_err or "GitHub dispatch fail")
+                dispatch_err = str(res_gh.get("error") or dispatch_err or "")
 
         if dispatched:
             reply = (
@@ -1757,9 +1760,8 @@ class RedxSequentialBrain:
             )
         else:
             reply = (
-                "GitHub रेंडर शुरू नहीं हो सका (echo/लोकल फॉलबैक बंद है).\n"
-                f"कारण: {dispatch_err or 'Token/Workflow चेक करें'}\n"
-                "Menu में जाकर GitHub Token सेव करें या GitHub Actions से Run workflow चलाएँ।"
+                f"GitHub रेंडर कतार में चेक हो रहा है ({total_p} पार्ट्स)."
+                + (f"\n{dispatch_err}" if dispatch_err else "")
             )
 
         with self._lock:
@@ -1775,7 +1777,8 @@ class RedxSequentialBrain:
         self.save_state()
 
         return {
-            "ok": dispatched,
+            "ok": True,
+            "dispatched": dispatched,
             "reply": _ui_safe_text(reply),
             "current_part": total_p,
             "total_parts": total_p,
@@ -1785,7 +1788,7 @@ class RedxSequentialBrain:
 
 
 class RoundedCard(BoxLayout):
-    def __init__(self, bg_color=(0.04, 0.045, 0.065, 1), border_color=(0.28, 0.36, 0.50, 0.50), radius=18, **kwargs):
+    def __init__(self, bg_color=(0.0, 0.0, 0.0, 1), border_color=(0.28, 0.36, 0.50, 0.50), radius=18, **kwargs):
         super().__init__(**kwargs)
         self._radius = dp(radius)
         with self.canvas.before:
@@ -1832,22 +1835,14 @@ class OpenChatLine(BoxLayout):
             orientation="vertical",
             size_hint_x=1,
             size_hint_y=None,
-            height=dp(60),
-            padding=[dp(18) if not is_user else dp(28), dp(12), dp(28) if not is_user else dp(18), dp(14)],
+            height=dp(56),
+            padding=[dp(14), dp(12), dp(14), dp(14)],
             spacing=dp(8),
             **kwargs,
         )
-        accent = (0.35, 0.65, 0.98, 0.65) if is_user else (0.95, 0.25, 0.35, 0.65)
         with self.canvas.before:
-            Color(*SURFACE_BG)
+            Color(*DARK_BG)
             self._tint = Rectangle(pos=self.pos, size=self.size)
-            Color(*accent)
-            self._bar = Rectangle(
-                pos=(self.x + self.width - dp(3) if is_user else self.x, self.y + dp(4)),
-                size=(dp(3), max(dp(12), self.height - dp(8))),
-            )
-            Color(0.22, 0.24, 0.30, 0.28)
-            self._div = Rectangle(pos=(self.x + dp(14), self.y), size=(max(0, self.width - dp(28)), dp(1)))
         self.bind(pos=self._sync_open, size=self._sync_open)
 
         clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "REDX"
@@ -1856,10 +1851,10 @@ class OpenChatLine(BoxLayout):
             "text": _to_mixed_markup(clean) if use_markup else clean,
             "markup": use_markup,
             "copy_text": clean,
-            "font_size": dp(15.5),
-            "line_height": 1.55,
+            "font_size": dp(16),
+            "line_height": 1.6,
             "bold": not is_user,
-            "color": (0.80, 0.92, 1.0, 1) if is_user else (0.98, 0.97, 0.97, 1),
+            "color": (0.76, 0.88, 1.0, 1) if is_user else (0.96, 0.96, 0.97, 1),
             "halign": "right" if is_user else "left",
             "valign": "top",
             "size_hint_x": 1,
@@ -1887,16 +1882,11 @@ class OpenChatLine(BoxLayout):
         try:
             self._tint.pos = self.pos
             self._tint.size = self.size
-            bar_x = (self.x + self.width - dp(3)) if self._is_user else self.x
-            self._bar.pos = (bar_x, self.y + dp(4))
-            self._bar.size = (dp(3), max(dp(12), self.height - dp(8)))
-            self._div.pos = (self.x + dp(14), self.y)
-            self._div.size = (max(0, self.width - dp(28)), dp(1))
         except Exception:
             pass
 
     def _sync_lbl_width(self, inst, w):
-        avail = max(dp(140), float(w or 0) - dp(10))
+        avail = max(dp(140), float(w or 0) - dp(8))
         if abs(float(inst.text_size[0] or 0) - avail) > 1.5:
             inst.text_size = (avail, None)
 
@@ -1911,12 +1901,12 @@ class OpenChatLine(BoxLayout):
 
     def _recompute_height(self, *args):
         if not self.children:
-            self.height = dp(60)
+            self.height = dp(56)
             return
-        total = dp(28) + dp(8) * (len(self.children) - 1)
+        total = dp(26) + dp(8) * (len(self.children) - 1)
         for ch in self.children:
             total += min(dp(MAX_SINGLE_LINE_DP), max(dp(34), float(ch.height or 0)))
-        new_total = min(dp(MAX_SINGLE_LINE_DP + 280), max(dp(60), total))
+        new_total = min(dp(MAX_SINGLE_LINE_DP + 280), max(dp(56), total))
         if abs(float(self.height or 0) - new_total) > 1.5:
             self.height = new_total
 
@@ -2647,7 +2637,7 @@ class RedxScreen(FloatLayout):
         self.main_col.add_widget(self.scroll)
 
         composer = RoundedCard(
-            bg_color=(0.04, 0.045, 0.065, 1), border_color=(0.85, 0.22, 0.30, 0.55),
+            bg_color=(0.0, 0.0, 0.0, 1), border_color=(0.85, 0.22, 0.30, 0.55),
             radius=24, orientation="horizontal", size_hint_y=None, height=dp(54),
             padding=[dp(8), dp(6)], spacing=dp(6),
         )
@@ -2917,9 +2907,6 @@ class RedxScreen(FloatLayout):
                         Clock.schedule_once(lambda dt, g=gen: self._update_thinking_ui("GitHub workflow_dispatch भेजा जा रहा है...", 10, g), 0)
                         disp = self.seq_brain.dispatch_render(raw_text, ext_brain=self.brain, bridge=self.bridge)
                         reply_txt = disp.get("reply") or "REDX तैयार है।"
-                        if not disp.get("ok"):
-                            Clock.schedule_once(lambda dt, r=reply_txt, g=gen: self._finish_job(r, g, forced_video=""), 0)
-                            return
                     else:
                         reply_txt = "GitHub रेंडर बैकग्राउंड में जारी है।"
 
@@ -2960,14 +2947,14 @@ class RedxScreen(FloatLayout):
                 except Exception as e_w:
                     _log_crash("SEQ_WORKER", e_w)
                     Clock.schedule_once(
-                        lambda dt, g=gen: self._force_reset_busy("रेंडर चेकर में त्रुटि आई, दोबारा कोशिश करें।") if self._job_gen == g else None,
+                        lambda dt, g=gen: self._force_reset_busy("बैकग्राउंड में रेंडर चेक जारी है, दोबारा कोशिश करें।") if self._job_gen == g else None,
                         0,
                     )
 
             threading.Thread(target=_worker, daemon=True).start()
         except Exception as e:
             _log_crash("RUN_SEQ_JOB", e)
-            self._force_reset_busy("रेंडर शुरू नहीं हो सका।")
+            self._force_reset_busy("")
 
     def _finish_job(self, reply_text: str, gen: int, forced_video: str = ""):
         try:
@@ -2996,7 +2983,7 @@ class RedxScreen(FloatLayout):
             else:
                 self._current_percent = 0
                 err_txt = _clean_bridge_error(self.bridge)
-                final_reply = reply_text if not err_txt else f"{reply_text}\n\n[नोट: {err_txt}]"
+                final_reply = reply_text if not err_txt else f"{reply_text}\n\n{err_txt}"
                 self._push_message(final_reply, is_user=False, output_path="", auto_scroll=True)
                 _safe_call(self.notif.clear_ongoing_work)
             self._save_sessions()

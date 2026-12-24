@@ -41,10 +41,11 @@ class CharacterRig:
     def build_scene_rig(self, lines: List[Dict]) -> Dict:
         frames = []
         for idx, item in enumerate(lines or []):
-            speaker = str(item.get("speaker") or self.character_name)
+            speaker = str(item.get("speaker") or self.character_name).strip() or self.character_name
             mood = str(item.get("mood") or "calm")
             dialogue = str(item.get("dialogue") or "")
             pose = self.build_pose(dialogue=dialogue, mood=mood, frame_index=idx)
+            pose.character = speaker
             frames.append({
                 "index": idx,
                 "speaker": speaker,

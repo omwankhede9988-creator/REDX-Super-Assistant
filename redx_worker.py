@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 import hashlib
 import json
 import math
@@ -65,14 +66,14 @@ TEXT_FIXES: Dict[str, str] = {
 }
 
 VOICE_PROFILES: Dict[str, Dict[str, Any]] = {
-    "main_lead": {"label": "लीड वॉइस (क्लोन लॉक)", "pitch": 1.00, "rate": 1.00, "gap_ms": 180},
-    "hero_deep": {"label": "गंभीर पुरुष (नेचुरल AI)", "pitch": 0.88, "rate": 0.94, "gap_ms": 240},
-    "friend_energetic": {"label": "तेज़ व फ़नी (नेचुरल AI)", "pitch": 1.10, "rate": 1.12, "gap_ms": 120},
-    "girl_sweet": {"label": "कोमल भावुक (नेचुरल AI)", "pitch": 1.14, "rate": 0.97, "gap_ms": 200},
-    "girl_sharp": {"label": "तीखी बेबाक (नेचुरल AI)", "pitch": 1.12, "rate": 1.08, "gap_ms": 140},
-    "elder_male": {"label": "बूढ़ा पुरुष (नेचुरल AI)", "pitch": 0.82, "rate": 0.88, "gap_ms": 280},
-    "elder_female": {"label": "बूढ़ी महिला (नेचुरल AI)", "pitch": 0.98, "rate": 0.90, "gap_ms": 260},
-    "narrator_calm": {"label": "शांत नैरेटर (नेचुरल AI)", "pitch": 0.96, "rate": 0.95, "gap_ms": 260},
+    "main_lead": {"label": "लीड वॉइस (क्लोन लॉक)", "pitch": 1.00, "rate": 1.00, "gap_ms": 180, "edge": ""},
+    "hero_deep": {"label": "गंभीर पुरुष (नेचुरल AI)", "pitch": 0.88, "rate": 0.94, "gap_ms": 240, "edge": "hi-IN-MadhurNeural"},
+    "friend_energetic": {"label": "तेज़ व फ़नी (नेचुरल AI)", "pitch": 1.10, "rate": 1.12, "gap_ms": 120, "edge": "en-IN-PrabhatNeural"},
+    "girl_sweet": {"label": "कोमल भावुक (नेचुरल AI)", "pitch": 1.14, "rate": 0.97, "gap_ms": 200, "edge": "hi-IN-SwaraNeural"},
+    "girl_sharp": {"label": "तीखी बेबाक (नेचुरल AI)", "pitch": 1.12, "rate": 1.08, "gap_ms": 140, "edge": "en-IN-NeerjaNeural"},
+    "elder_male": {"label": "बूढ़ा पुरुष (नेचुरल AI)", "pitch": 0.82, "rate": 0.88, "gap_ms": 280, "edge": "hi-IN-MadhurNeural"},
+    "elder_female": {"label": "बूढ़ी महिला (नेचुरल AI)", "pitch": 0.98, "rate": 0.90, "gap_ms": 260, "edge": "hi-IN-SwaraNeural"},
+    "narrator_calm": {"label": "शांत नैरेटर (नेचुरल AI)", "pitch": 0.96, "rate": 0.95, "gap_ms": 260, "edge": "hi-IN-MadhurNeural"},
 }
 
 EMOTION_MODS: Dict[str, Dict[str, float]] = {
@@ -279,6 +280,38 @@ def _pick_voice_fallback(repo_root: str) -> str:
     return ""
 
 
+def _synth_npc_edge_tts(text: str, voice_name: str, out_wav: str) -> bool:
+    clean_txt = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not clean_txt or not voice_name:
+        return False
+    tmp_mp3 = f"{out_wav}.tmp.mp3"
+    try:
+        import edge_tts
+
+        async def _run():
+            comm = edge_tts.Communicate(clean_txt[:400], voice_name)
+            await comm.save(tmp_mp3)
+
+        asyncio.run(_run())
+        if not (os.path.isfile(tmp_mp3) and os.path.getsize(tmp_mp3) > 500):
+            return False
+        if not _has_ffmpeg():
+            return False
+        res = subprocess.run(
+            ["ffmpeg", "-y", "-i", tmp_mp3, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", out_wav],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90,
+        )
+        return res.returncode == 0 and os.path.isfile(out_wav) and os.path.getsize(out_wav) > 500
+    except Exception:
+        return False
+    finally:
+        try:
+            if os.path.isfile(tmp_mp3):
+                os.remove(tmp_mp3)
+        except Exception:
+            pass
+
+
 def _extract_explicit_bg(text: str) -> str:
     m = re.search(r"(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*([^\n,|]+)", str(text or ""), flags=re.IGNORECASE)
     if not m:
@@ -448,6 +481,7 @@ def build_voice_plan(voice_key: str, mood: str, ref_path: str, is_lead: bool) ->
         "avoid_robotic_tts": not bool(is_lead),
         "identity_lock": bool(is_lead),
         "voice_ref_path": ref_path if is_lead else "",
+        "edge_voice": "" if is_lead else str(base.get("edge") or "hi-IN-MadhurNeural"),
         "mood": mood,
         "pitch": 1.00 if is_lead else round(max(0.75, min(1.25, base["pitch"] * mod["pitch"])), 3),
         "rate": 1.00 if is_lead else round(max(0.75, min(1.30, base["rate"] * mod["rate"])), 3),
@@ -773,8 +807,10 @@ def main() -> int:
     job_path = args.job if os.path.isabs(args.job) else os.path.join(repo_root, args.job)
     out_dir = args.out_dir if os.path.isabs(args.out_dir) else os.path.join(repo_root, args.out_dir)
     frames_dir = os.path.join(out_dir, "frames")
+    npc_audio_dir = os.path.join(out_dir, "npc_audio")
     shutil.rmtree(frames_dir, ignore_errors=True)
     os.makedirs(frames_dir, exist_ok=True)
+    os.makedirs(npc_audio_dir, exist_ok=True)
 
     run_id = str(os.environ.get("GITHUB_RUN_ID") or "")
     _update_progress(out_dir, 5, "init", "जॉब लोड हो रहा है", run_id=run_id, mp4_ready=False)
@@ -908,11 +944,18 @@ def main() -> int:
             cand_rel_list = [os.path.join("assets", "voices", f"part_{idx}_{script_hash}.wav")]
             if allow_legacy_audio:
                 cand_rel_list.append(os.path.join("assets", "voices", f"part_{idx}.wav"))
+            picked_audio = ""
             for cand_rel in cand_rel_list:
                 cand_audio = _resolve_asset(repo_root, cand_rel)
                 if cand_audio:
-                    found_audio_entries.append((cand_audio, is_lead, float(voice_plan["pitch"]), float(voice_plan["rate"])))
+                    picked_audio = cand_audio
                     break
+            if picked_audio:
+                found_audio_entries.append((picked_audio, is_lead, float(voice_plan["pitch"]), float(voice_plan["rate"])))
+            elif not is_lead:
+                npc_wav = os.path.join(npc_audio_dir, f"npc_{idx:03d}.wav")
+                if _synth_npc_edge_tts(_strip_bg_tag(raw_dlg) or raw_dlg, str(voice_plan.get("edge_voice") or ""), npc_wav):
+                    found_audio_entries.append((npc_wav, False, 1.0, float(voice_plan["rate"])))
 
         raw_cuts = int(sh.get("total_cuts") or (OUTPUT_FPS * 6))
         per_shot_cap = max(OUTPUT_FPS * 4, MAX_RENDER_FRAMES // total_shots)

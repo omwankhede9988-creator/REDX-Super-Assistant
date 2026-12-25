@@ -2,8 +2,7 @@ import asyncio
 import hashlib
 import os
 import subprocess
-from typing import Dict, List, Optional
-
+from typing import List, Optional
 
 NPC_VOICES = [
     "hi-IN-MadhurNeural",

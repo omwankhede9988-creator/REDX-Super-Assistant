@@ -5,8 +5,7 @@ try:
     from PIL import Image, ImageDraw
     HAS_PIL = True
 except Exception:
-    Image = None
-    ImageDraw = None
+    Image = ImageDraw = None
     HAS_PIL = False
 
 LOCATION_PALETTES = {
@@ -21,11 +20,13 @@ LOCATION_PALETTES = {
 
 def collect_background_pool(repo_root: str) -> List[str]:
     pool: List[str] = []
-    bg_dir = os.path.join(repo_root, "assets", "backgrounds")
+    bg_dir = os.path.join(os.path.abspath(repo_root or "."), "assets", "backgrounds")
     if os.path.isdir(bg_dir):
         for fn in sorted(os.listdir(bg_dir)):
             if fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-                pool.append(os.path.join(bg_dir, fn))
+                full = os.path.join(bg_dir, fn)
+                if os.path.isfile(full) and os.path.getsize(full) > 0:
+                    pool.append(full)
     return pool
 
 
@@ -39,43 +40,47 @@ def render_background_frame(
     bg_pool: Optional[List[str]] = None,
     explicit_bg: str = "",
     auto_bg: bool = True,
-) -> "Image.Image":
+) -> Optional["Image.Image"]:
     if not HAS_PIL:
         return None
+    w = max(320, int(width))
+    h = max(180, int(height))
     pool = list(bg_pool or [])
-    if pool:
-        chosen = ""
-        if explicit_bg:
-            for p in pool:
-                if explicit_bg.lower() in os.path.basename(p).lower():
-                    chosen = p
-                    break
-        if not chosen and auto_bg:
-            for p in pool:
-                if location.lower() in os.path.basename(p).lower():
-                    chosen = p
-                    break
-        if chosen and os.path.isfile(chosen):
-            try:
-                return Image.open(chosen).convert("RGBA").resize((width, height), Image.Resampling.BILINEAR)
-            except Exception:
-                pass
+    chosen = ""
 
-    top_c, bot_c, glow_c = LOCATION_PALETTES.get(location, LOCATION_PALETTES["room"])
-    if emotion == "emotional":
+    if explicit_bg:
+        exp_low = str(explicit_bg).lower()
+        chosen = next((p for p in pool if exp_low in os.path.basename(p).lower()), "")
+    if not chosen and auto_bg:
+        loc_low = str(location or "").lower()
+        chosen = next((p for p in pool if loc_low and loc_low in os.path.basename(p).lower()), "")
+
+    if chosen and os.path.isfile(chosen):
+        try:
+            with Image.open(chosen) as raw:
+                return raw.convert("RGBA").resize((w, h), Image.Resampling.BILINEAR)
+        except Exception:
+            pass
+
+    top_c, bot_c, glow_c = LOCATION_PALETTES.get(str(location or "room"), LOCATION_PALETTES["room"])
+    emo = str(emotion or "neutral").lower()
+    if emo == "emotional":
         top_c, bot_c = (12, 16, 28, 255), (28, 36, 58, 255)
-    elif emotion in ("funny", "roast"):
+    elif emo in ("funny", "roast"):
         top_c, bot_c = (24, 14, 34, 255), (58, 22, 48, 255)
 
-    img = Image.new("RGBA", (width, height), top_c)
+    img = Image.new("RGBA", (w, h), top_c)
     draw = ImageDraw.Draw(img, "RGBA")
-    for y in range(0, height, 16):
-        t = y / float(max(1, height))
-        col = tuple(int(top_c[i] * (1 - t) + bot_c[i] * t) for i in range(3)) + (255,)
-        draw.rectangle([0, y, width, y + 16], fill=col)
+    for y in range(0, h, 16):
+        t = y / float(max(1, h - 1))
+        col = tuple(int(top_c[i] * (1.0 - t) + bot_c[i] * t) for i in range(3)) + (255,)
+        draw.rectangle([0, y, w, min(h, y + 16)], fill=col)
 
-    gx = width // 2 + int(((frame_idx % 120) / 120.0 - 0.5) * 180)
-    gy = int(height * 0.36)
-    r = int(min(width, height) * 0.32)
-    draw.ellipse([gx - r, gy - r, gx + r, gy + r], fill=(glow_c[0] // 5, glow_c[1] // 5, glow_c[2] // 5, 130))
+    gx = w // 2 + int(((frame_idx % 120) / 120.0 - 0.5) * 180)
+    gy = int(h * 0.36)
+    r = int(min(w, h) * 0.32)
+    draw.ellipse(
+        [gx - r, gy - r, gx + r, gy + r],
+        fill=(glow_c[0] // 5, glow_c[1] // 5, glow_c[2] // 5, 130),
+    )
     return img

@@ -266,13 +266,7 @@ def _build_ssl_context():
             ctx.load_verify_locations(capath=ca_dir)
         return ctx
     except Exception:
-        try:
-            ctx2 = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            ctx2.check_hostname = False
-            ctx2.verify_mode = ssl.CERT_NONE
-            return ctx2
-        except Exception:
-            return None
+        return None
 
 
 _SSL_CTX = _build_ssl_context()
@@ -284,17 +278,9 @@ def _http_post_json(url: str, payload: dict, headers: dict = None, timeout: int 
         req_headers.update(headers)
     data_bytes = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
     req = urllib_request.Request(url=url, data=data_bytes, headers=req_headers, method="POST")
-    try:
-        with urllib_request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return json.loads(raw) if raw else {}
-    except Exception as e:
-        if "CERTIFICATE_VERIFY_FAILED" in str(e) or "ssl" in str(e).lower():
-            unverified = ssl._create_unverified_context()
-            with urllib_request.urlopen(req, timeout=timeout, context=unverified) as resp2:
-                raw2 = resp2.read().decode("utf-8", errors="replace")
-                return json.loads(raw2) if raw2 else {}
-        raise
+    with urllib_request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+        return json.loads(raw) if raw else {}
 
 
 def _http_get_json(url: str, headers: dict = None, timeout: int = 15) -> dict:
@@ -302,17 +288,9 @@ def _http_get_json(url: str, headers: dict = None, timeout: int = 15) -> dict:
     if isinstance(headers, dict):
         req_headers.update(headers)
     req = urllib_request.Request(url=url, headers=req_headers, method="GET")
-    try:
-        with urllib_request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return json.loads(raw) if raw else {}
-    except Exception as e:
-        if "CERTIFICATE_VERIFY_FAILED" in str(e) or "ssl" in str(e).lower():
-            unverified = ssl._create_unverified_context()
-            with urllib_request.urlopen(req, timeout=timeout, context=unverified) as resp2:
-                raw2 = resp2.read().decode("utf-8", errors="replace")
-                return json.loads(raw2) if raw2 else {}
-        raise
+    with urllib_request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+        return json.loads(raw) if raw else {}
 
 
 def _read_secret_file(filename: str) -> str:

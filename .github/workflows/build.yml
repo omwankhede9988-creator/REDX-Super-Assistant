@@ -280,26 +280,39 @@ jobs:
           : > "$TRACE_LOG"
           if [ -n "$WORKER_PATH" ]; then
             echo "Running worker: $WORKER_PATH"
-            if python3 -m py_compile "$WORKER_PATH" >"$TRACE_LOG" 2>&1; then
-              JOB_ARG=""
-              if [ -f "redx_state/clean_animation_job.json" ]; then
-                JOB_ARG="redx_state/clean_animation_job.json"
-              elif [ -f "github_animation_job.json" ]; then
-                JOB_ARG="github_animation_job.json"
-              fi
+            JOB_ARG=""
+            if [ -f "redx_state/clean_animation_job.json" ]; then
+              JOB_ARG="redx_state/clean_animation_job.json"
+            elif [ -f "github_animation_job.json" ]; then
+              JOB_ARG="github_animation_job.json"
+            fi
+
+            set +e
+            python3 -m py_compile "$WORKER_PATH" >>"$TRACE_LOG" 2>&1
+            COMPILE_RC=$?
+            if [ "$COMPILE_RC" -eq 0 ]; then
               if [ -n "$JOB_ARG" ]; then
-                python3 "$WORKER_PATH" --job "$JOB_ARG" --out-dir redx_render_output --repo-root . >"$TRACE_LOG" 2>&1
+                python3 "$WORKER_PATH" --job "$JOB_ARG" --out-dir redx_render_output --repo-root . >>"$TRACE_LOG" 2>&1
                 RC=$?
+                if [ "$RC" -eq 2 ]; then
+                  echo "Retrying worker without --repo-root..." >>"$TRACE_LOG"
+                  python3 "$WORKER_PATH" --job "$JOB_ARG" --out-dir redx_render_output >>"$TRACE_LOG" 2>&1
+                  RC=$?
+                fi
               else
-                python3 "$WORKER_PATH" --out-dir redx_render_output --repo-root . >"$TRACE_LOG" 2>&1
+                python3 "$WORKER_PATH" --out-dir redx_render_output --repo-root . >>"$TRACE_LOG" 2>&1
                 RC=$?
-              fi
-              tail -n 35 "$TRACE_LOG" || true
-              if [ "$RC" -eq 0 ]; then
-                WORKER_OK=1
               fi
             else
-              tail -n 35 "$TRACE_LOG" || true
+              RC="$COMPILE_RC"
+            fi
+            set -e
+
+            tail -n 35 "$TRACE_LOG" || true
+            if [ "$RC" -eq 0 ]; then
+              WORKER_OK=1
+            else
+              echo "WARN: redx_worker.py exited with code $RC; continuing to fallback renderer and APK build."
             fi
           fi
           echo "WORKER_OK=$WORKER_OK"
@@ -487,7 +500,7 @@ jobs:
                       made = (rc == 0 and os.path.isfile(clip_wav) and os.path.getsize(clip_wav) > 500)
                   if not made:
                       subprocess.call(
-                          ["ffmpeg", "-y", "-f", "lavfi", "-i", f"anullsrc=r=44100:cl=mono", "-t", f"{dur_s:.2f}", clip_wav],
+                          ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", f"{dur_s:.2f}", clip_wav],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                       )
                   sc["duration"] = dur_s
@@ -519,7 +532,6 @@ jobs:
               bg_bot = (34, 24, 46) if idx % 2 else (24, 46, 62)
               accent = (232, 74, 98) if is_redx_speaker(sp_label) else (72, 196, 232)
 
-              mode = idx % 3
               for k in range(n_frames):
                   t = k / max(1, n_frames - 1)
                   ease = t * t * (3.0 - 2.0 * t)
@@ -648,6 +660,7 @@ jobs:
             redx_render_output/*.mp4
             redx_render_output/*.json
             redx_render_output/*.txt
+            redx_render_output/*.log
           if-no-files-found: ignore
 
       - name: Publish latest video & progress to GitHub Release (for in-app download)

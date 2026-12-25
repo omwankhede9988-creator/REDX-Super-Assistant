@@ -14,6 +14,7 @@ from urllib import request as urllib_request
 
 from kivy.app import App
 from kivy.clock import Clock
+from kivy.core.audio import SoundLoader
 from kivy.core.clipboard import Clipboard
 from kivy.core.text import LabelBase
 from kivy.core.window import Window
@@ -53,15 +54,9 @@ except Exception:
     ExternalAnimationDirector = None
 
 try:
-    from animation_editor import AnimationEditor, SceneLine
+    from animation_editor import AnimationEditor
 except Exception:
     AnimationEditor = None
-    SceneLine = None
-
-try:
-    from redx_story_renderer import render_story_video as external_render_story_video
-except Exception:
-    external_render_story_video = None
 
 try:
     from jnius import autoclass, PythonJavaClass, java_method
@@ -106,24 +101,6 @@ TEXT_FIXES: Dict[str, str] = {
     "कसी": "किसी",
     "हस्सा": "हिस्सा",
     "लए": "लिए",
-}
-
-VOICE_MODES = {
-    "main_lead": "लीड वॉइस (क्लोन लॉक)",
-    "hero_deep": "गंभीर पुरुष (नेचुरल AI)",
-    "friend_energetic": "तेज़ / फ़नी (नेचुरल AI)",
-    "girl_sweet": "कोमल भावुक (नेचुरल AI)",
-    "elder_male": "बूढ़ा पुरुष (नेचुरल AI)",
-    "elder_female": "बूढ़ी महिला (नेचुरल AI)",
-    "narrator_calm": "शांत नैरेटर (नेचुरल AI)",
-}
-
-WARDROBE_MODES = {
-    "signature_core": "सिग्नेचर कोर",
-    "royal_swag": "रॉयल स्वैग",
-    "street_punch": "स्ट्रीट पंच",
-    "deep_emotion": "डीप इमोशन",
-    "story_flow": "स्टोरी फ्लो",
 }
 
 Window.clearcolor = DARK_BG
@@ -486,7 +463,6 @@ class RedxVoiceRouter:
 
     def __init__(self):
         self.repo_root = self._find_repo_root()
-        self._npc_profiles: Dict[str, Dict] = {}
 
     def _find_repo_root(self) -> str:
         for root in _candidate_roots():
@@ -505,7 +481,7 @@ class RedxVoiceRouter:
         return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
 
     @staticmethod
-    def detect_mood(text: str, voice_mode: str = "main_lead", allow_comedy: bool = False) -> str:
+    def detect_mood(text: str, allow_comedy: bool = False) -> str:
         low = str(text or "").lower()
         if allow_comedy and any(k in low for k in ("हाहा", "haha", "hehe", "हँसी", "हंसी", "lol")):
             return "laugh"
@@ -513,14 +489,10 @@ class RedxVoiceRouter:
             return "serious_rough"
         if allow_comedy and any(k in low for k in ("मज़ाक", "मजाक", "फनी", "अरे भाई", "पागल", "रोस्ट", "funny", "fast")):
             return "fast_funny"
-        if voice_mode == "hero_deep":
-            return "serious_rough"
-        if voice_mode == "friend_energetic" and allow_comedy:
-            return "fast_funny"
         return "calm"
 
-    def route_line(self, speaker: str, text: str, voice_mode: str = "main_lead", allow_comedy: bool = False) -> dict:
-        mood = self.detect_mood(text, voice_mode=voice_mode, allow_comedy=allow_comedy)
+    def route_line(self, speaker: str, text: str, allow_comedy: bool = False) -> dict:
+        mood = self.detect_mood(text, allow_comedy=allow_comedy)
         if self.is_redx_speaker(speaker):
             return {"speaker": "REDX", "locked_to_user": True, "voice_mode": "user_clone", "mood": mood}
         clean_speaker = re.sub(r"\s+", " ", str(speaker or "NPC").strip()) or "NPC"
@@ -977,11 +949,7 @@ class IconActionButton(Button):
 
         with self.canvas.after:
             Color(*self._fg)
-            if self._kind == "plus":
-                d = r * 0.44
-                Line(points=[cx - d, cy, cx + d, cy], width=dp(2.0))
-                Line(points=[cx, cy - d, cx, cy + d], width=dp(2.0))
-            elif self._kind == "menu":
+            if self._kind == "menu":
                 for dy, w in ((dp(5.5), dp(14)), (0.0, dp(10)), (-dp(5.5), dp(14))):
                     Line(points=[cx - w * 0.5, cy + dy, cx + w * 0.5, cy + dy], width=dp(1.8))
             elif self._kind == "mic":
@@ -1161,6 +1129,13 @@ class AndroidNotificationHelper:
                     rt.play()
         except Exception:
             pass
+
+        for candidate in ("assets/notify.wav", "assets/notify.mp3", "assets/ding.ogg"):
+            if os.path.isfile(candidate):
+                snd = SoundLoader.load(candidate)
+                if snd:
+                    snd.play()
+                    break
 
     def show_ongoing_work(self, title="RED X", body="आपका एनिमेशन बन रहा है...", percent: int = -1):
         act = self._get_activity()
@@ -1500,7 +1475,6 @@ class RedxSequentialBrain:
             except Exception as e:
                 _log_crash("ANIM_EDITOR_INIT", e)
                 self.editor = None
-        self.last_rendered_video = ""
 
     def _load_state(self) -> dict:
         try:
@@ -1517,10 +1491,6 @@ class RedxSequentialBrain:
             "total_parts": 0,
             "continuity_hash": "",
             "stitch_ready": False,
-            "last_character": "",
-            "voice_mode": "main_lead",
-            "wardrobe_mode": "signature_core",
-            "animation_mode": "not_your_type_rotoscope",
             "history": [],
         }
 
@@ -1537,34 +1507,12 @@ class RedxSequentialBrain:
             except Exception as e:
                 _log_crash("SAVE_SEQ_STATE", e)
 
-    def _detect_location_outfit_sfx(self, text: str) -> tuple:
-        raw = str(text or "")
-        m = re.search(r"(?:बैकग्राउंड|background|bg)\s*[:=\-]\s*([^\n,|]+)", raw, flags=re.IGNORECASE)
-        if m:
-            tag = re.sub(r"[^a-zA-Z0-9_\u0900-\u097F]+", "_", m.group(1).strip().lower()).strip("_")[:32]
-            if tag:
-                return f"custom_{tag}", "custom_lock", "footsteps_room"
-        low = raw.lower()
-        if any(k in low for k in ("बचपन", "छोटा था", "फ्लैशबैक", "flashback", "childhood")):
-            return "flashback_childhood", "childhood_core", "footsteps_corridor"
-        if any(k in low for k in ("स्कूल", "क्लास", "school")):
-            return "school", "school_uniform", "footsteps_corridor"
-        if any(k in low for k in ("खेत", "गाँव", "गांव", "farm")):
-            return "farm", "farm_wear", "footsteps_soil_leaves"
-        if any(k in low for k in ("बाज़ार", "बाजार", "market")):
-            return "market", "market_wear", "crowd_ambience_light"
-        if any(k in low for k in ("सड़क", "रोड", "घूमने", "street", "रात", "night")):
-            loc = "street_night" if any(n in low for n in ("रात", "night")) else "street"
-            return loc, "street_wear", "footsteps_asphalt"
-        return "room", "room_core", "footsteps_room"
-
     def split_sequential_parts(self, raw_script: str, lines_per_part: int = 8, max_chars_per_part: int = 900) -> List[Dict]:
         cleaned_script = _normalize_hindi_text(raw_script)
         lines = [ln.strip() for ln in cleaned_script.splitlines() if ln.strip()]
         if not lines:
             return []
         allow_comedy = _is_comedy_script(cleaned_script)
-        voice_mode = str(self.state.get("voice_mode") or "main_lead")
         script_hash = hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:12]
         parsed = []
         cur_char = "REDX"
@@ -1577,14 +1525,10 @@ class RedxSequentialBrain:
                 dialogue = m.group(2).strip()
             else:
                 dialogue = ln
-            loc, outfit, sfx = self._detect_location_outfit_sfx(dialogue)
-            route = self.voice_router.route_line(cur_char, dialogue, voice_mode=voice_mode, allow_comedy=allow_comedy)
+            route = self.voice_router.route_line(cur_char, dialogue, allow_comedy=allow_comedy)
             parsed.append({
                 "index": idx,
                 "speaker": route["speaker"],
-                "location": loc,
-                "outfit": outfit,
-                "sfx": sfx,
                 "mood": route["mood"],
                 "voice_route": route,
                 "dialogue": dialogue,
@@ -1612,7 +1556,6 @@ class RedxSequentialBrain:
                 "total_parts": total,
                 "continuity_hash": script_hash,
                 "stitch_ready": True,
-                "last_speaker": chunk[-1]["speaker"],
                 "items": chunk,
             }
             for p_i, chunk in enumerate(buckets)
@@ -1748,7 +1691,6 @@ class OpenChatLine(BoxLayout):
         if FONT_READY:
             lbl_kw["font_name"] = ENGLISH_FONT_NAME if use_markup else PRIMARY_FONT_NAME
         self.txt_lbl = CopyableOpenLabel(**lbl_kw)
-        self._is_user = bool(is_user)
         self.txt_lbl.bind(width=self._sync_lbl_width)
         self.txt_lbl.bind(texture_size=self._sync_lbl_height)
         self.add_widget(self.txt_lbl)
@@ -1867,7 +1809,6 @@ class RedxScreen(FloatLayout):
         self._cfg = _resolve_all_keys_config()
         self._user_scrolling = False
         self._layout_sync_ev = None
-        self._locked_char_path = ""
 
         self.seq_brain = RedxSequentialBrain(self._cfg)
         self.bg_keeper = RedxBackgroundKeeper()
@@ -1905,7 +1846,7 @@ class RedxScreen(FloatLayout):
             "id": f"chat_{int(time.time())}",
             "title": "नई चैट",
             "lines": [],
-            "messages": [{"text": "RED X तैयार है। + से फोटो लॉक करें या स्क्रिप्ट लिखें।", "is_user": False}],
+            "messages": [{"text": "RED X तैयार है। स्क्रिप्ट लिखें।", "is_user": False}],
         }]
 
     def _touch_alive_marker(self):
@@ -1918,56 +1859,6 @@ class RedxScreen(FloatLayout):
         except Exception:
             pass
 
-    def _refresh_char_lock_bar(self):
-        p = self._locked_char_path
-        if not p:
-            for root in _candidate_roots():
-                for rel in ("assets/characters/redx_main.png", "assets/characters/main.png"):
-                    cand = os.path.join(root, rel)
-                    if _valid_file(cand):
-                        p = cand
-                        break
-                if p:
-                    break
-        if p and _valid_file(p):
-            self._locked_char_path = p
-            self.char_thumb.source = p
-            self.char_thumb.reload()
-            self.char_thumb.opacity = 1.0
-            _apply_mixed_label_text(self.char_lbl, f"Locked (char_1): {os.path.basename(p)}")
-            self.char_bar.height = dp(44)
-            self.char_bar.opacity = 1.0
-        else:
-            self.char_bar.height = 0
-            self.char_bar.opacity = 0.0
-
-    def _unlock_character(self, btn=None):
-        self._locked_char_path = ""
-        self._refresh_char_lock_bar()
-
-    def _pick_character_photo(self, btn=None):
-        found = ""
-        for root in _candidate_roots():
-            for d_rel in ("assets/characters", "characters", "."):
-                d = os.path.join(root, d_rel)
-                if os.path.isdir(d):
-                    for fn in sorted(os.listdir(d)):
-                        if fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-                            p = os.path.join(d, fn)
-                            if _valid_file(p):
-                                found = p
-                                break
-                if found:
-                    break
-            if found:
-                break
-        if found:
-            self._locked_char_path = found
-            self._refresh_char_lock_bar()
-            self._push_message(f"कैरेक्टर लॉक: {os.path.basename(found)}", is_user=False)
-        else:
-            self._push_message("assets/characters/ में फोटो डालें या Menu से Token सेट करें।", is_user=False)
-
     def _set_top_loading(self, active: bool, text: str = "", percent: int = 0):
         try:
             pct = max(0, min(100, int(percent)))
@@ -1976,7 +1867,7 @@ class RedxScreen(FloatLayout):
                 self.top_loader.opacity = 0
                 self._top_bar_fg.size = (0, dp(3))
                 return
-            self.top_loader.height = dp(22)
+            self.top_loader.height = dp(20)
             self.top_loader.opacity = 1
             _apply_mixed_label_text(self.top_loader_lbl, f"{text or 'RED X'} ({pct}%)")
             w = max(dp(12), self.top_loader.width * (pct / 100.0))
@@ -2039,7 +1930,6 @@ class RedxScreen(FloatLayout):
             _log_crash("BRIDGE_INIT", e)
             self.bridge = _FallbackBridge()
         _safe_call(setattr, self.bridge, "last_error", "")
-        self._refresh_char_lock_bar()
 
     def _consume_notification_entry(self):
         payload = _safe_call(self.notif.consume_opened_notification_payload) or ""
@@ -2428,6 +2318,7 @@ class RedxScreen(FloatLayout):
             size=lambda *_: setattr(self._main_bg, "size", self.main_col.size),
         )
 
+        # Clean top header (only RED X + menu)
         top = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
         title = make_label(text="RED X", font_size=21, bold=True, color=(0.98, 0.98, 0.99, 1), halign="left", size_hint_y=1)
         menu_btn = IconActionButton(kind="menu", size_dp=38, bg=(0.08, 0.09, 0.11, 1), border=(0.28, 0.30, 0.36, 0.7))
@@ -2435,26 +2326,6 @@ class RedxScreen(FloatLayout):
         top.add_widget(title)
         top.add_widget(menu_btn)
         self.main_col.add_widget(top)
-
-        self.char_bar = RoundedCard(
-            bg_color=(0.07, 0.08, 0.10, 1),
-            border_color=(0.24, 0.26, 0.32, 0.7),
-            radius=14,
-            orientation="horizontal",
-            size_hint_y=None,
-            height=0,
-            padding=[dp(8), dp(4)],
-            spacing=dp(8),
-        )
-        self.char_bar.opacity = 0.0
-        self.char_thumb = KivyImage(source="", size_hint=(None, None), size=(dp(32), dp(32)), allow_stretch=True, keep_ratio=True)
-        self.char_lbl = make_label(text="", font_size=12, bold=False, color=(0.88, 0.90, 0.94, 1), size_hint_y=1)
-        unlock_btn = PillButton(text="Unlock", width=68, height=30, bg=(0.12, 0.13, 0.16, 1), border=(0.40, 0.42, 0.48, 0.7), font_size=11, radius=15)
-        unlock_btn.bind(on_release=self._unlock_character)
-        self.char_bar.add_widget(self.char_thumb)
-        self.char_bar.add_widget(self.char_lbl)
-        self.char_bar.add_widget(unlock_btn)
-        self.main_col.add_widget(self.char_bar)
 
         self.top_loader = FloatLayout(size_hint_y=None, height=0, opacity=0)
         with self.top_loader.canvas.before:
@@ -2497,6 +2368,7 @@ class RedxScreen(FloatLayout):
         self.scroll.add_widget(self.feed)
         self.main_col.add_widget(self.scroll)
 
+        # Clean bottom input bar (no '+' button)
         composer = RoundedCard(
             bg_color=(0.09, 0.09, 0.11, 1),
             border_color=(0.24, 0.25, 0.29, 0.7),
@@ -2504,12 +2376,9 @@ class RedxScreen(FloatLayout):
             orientation="horizontal",
             size_hint_y=None,
             height=dp(56),
-            padding=[dp(8), dp(7)],
+            padding=[dp(10), dp(7)],
             spacing=dp(6),
         )
-
-        self.plus_btn = IconActionButton(kind="plus", size_dp=40, bg=(0.14, 0.15, 0.18, 1), border=(0.30, 0.32, 0.38, 0.7))
-        self.plus_btn.bind(on_release=self._pick_character_photo)
 
         input_font = PRIMARY_FONT_NAME if PRIMARY_FONT_NAME != "Roboto" else ENGLISH_FONT_NAME
         inp_kw = {
@@ -2538,7 +2407,6 @@ class RedxScreen(FloatLayout):
         )
         send_btn.bind(on_release=self._send_text)
 
-        composer.add_widget(self.plus_btn)
         composer.add_widget(self.txt_input)
         composer.add_widget(self.mic_btn)
         composer.add_widget(send_btn)

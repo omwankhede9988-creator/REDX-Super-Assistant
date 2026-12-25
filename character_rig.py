@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 def _find_font(size: int) -> ImageFont.ImageFont:
     candidates = [
+        "assets/hindi.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
         "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
@@ -44,7 +45,6 @@ def _load_character_sprite(
             except Exception:
                 pass
 
-    # Fallback: stylized 2D silhouette when no sprite PNG is found
     w, h = size
     sprite = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(sprite)

@@ -3,62 +3,70 @@ name: REDX Animation Render
 on:
   workflow_dispatch:
     inputs:
-      script_text:
-        description: "Script lines (REDX: ... / NPC: ...)"
-        required: true
-        default: "REDX: आज कहानी शुरू होती है।\nराहुल: क्या सच में ऐसा हुआ?"
+      script:
+        description: "Animation script (REDX: ... / NPC: ...)"
+        required: false
+        default: "REDX: आज कहानी शुरू होती है। NPC: क्या सच में ऐसा हुआ?"
+        type: string
 
 permissions:
   contents: write
 
-concurrency:
-  group: redx-render-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GITHUB_RUN_ID: ${{ github.run_id }}
+    timeout-minutes: 15
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
       - name: Install FFmpeg, Fonts and Python deps
         run: |
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core fonts-noto-extra
-          python3 -m pip install --upgrade pip pillow edge-tts
+          python -m pip install --upgrade pip
+          pip install pillow edge-tts
 
       - name: Prepare job
         env:
-          SCRIPT_TEXT: ${{ github.event.inputs.script_text }}
+          INPUT_SCRIPT: ${{ inputs.script }}
         run: |
-          mkdir -p redx_render_output
-          python3 - << 'PY'
+          mkdir -p out
+          python - <<'PY'
           import json, os
-          script_val = (os.environ.get("SCRIPT_TEXT") or "").strip()
-          if not script_val:
-              script_val = "REDX: आज कहानी शुरू होती है।\nराहुल: क्या सच में ऐसा हुआ?"
-          with open("github_animation_job.json", "w", encoding="utf-8") as f:
-              json.dump({"script": script_val}, f, ensure_ascii=False, indent=2)
+          script = (os.environ.get("INPUT_SCRIPT") or "").strip()
+          if not script:
+              script = "REDX: आज कहानी शुरू होती है। NPC: क्या सच में ऐसा हुआ?"
+          with open("job.json", "w", encoding="utf-8") as f:
+              json.dump({"script": script}, f, ensure_ascii=False, indent=2)
           PY
 
       - name: Run REDX Worker
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
-          python3 redx_worker.py --job github_animation_job.json --out-dir redx_render_output --repo-root .
+          python redx_worker.py --job job.json --out-dir out --repo-root .
 
       - name: Publish MP4 and progress to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          gh release create redx-latest redx_render_output/progress.json \
-            --repo "${{ github.repository }}" \
-            --title "REDX Latest Render" \
-            --notes "Latest MP4 & progress" >/dev/null 2>&1 || \
-          gh release upload redx-latest redx_render_output/progress.json \
-            --repo "${{ github.repository }}" --clobber
-          if [ -s "redx_render_output/redx_final.mp4" ]; then
-            gh release upload redx-latest redx_render_output/redx_final.mp4 \
-              --repo "${{ github.repository }}" --clobber
+          if ! gh release view redx-latest --repo "$REPO" >/dev/null 2>&1; then
+            gh release create redx-latest --repo "$REPO" --title "REDX Latest Render" --notes "Latest YouTube 16:9 render"
+          fi
+          files=()
+          for f in out/redx_final.mp4 out/progress.json; do
+            if [ -f "$f" ]; then
+              files+=("$f")
+            fi
+          done
+          if [ ${#files[@]} -gt 0 ]; then
+            gh release upload redx-latest "${files[@]}" --repo "$REPO" --clobber
           fi

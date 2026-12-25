@@ -70,6 +70,8 @@ def _synth_tts_segment(text: str, speaker: str, out_wav: str) -> bool:
             stderr=subprocess.DEVNULL,
             timeout=30,
         )
+        if not os.path.isfile(tmp_mp3) or os.path.getsize(tmp_mp3) < 300:
+            return False
         subprocess.run(
             ["ffmpeg", "-y", "-i", tmp_mp3, "-ar", "44100", "-ac", "2", out_wav],
             check=True,
@@ -77,16 +79,15 @@ def _synth_tts_segment(text: str, speaker: str, out_wav: str) -> bool:
             stderr=subprocess.DEVNULL,
             timeout=30,
         )
-        if os.path.isfile(tmp_mp3):
-            os.remove(tmp_mp3)
-        return os.path.isfile(out_wav) and os.path.getsize(out_wav) > 0
+        return os.path.isfile(out_wav) and os.path.getsize(out_wav) > 500
     except Exception:
+        return False
+    finally:
         if os.path.isfile(tmp_mp3):
             try:
                 os.remove(tmp_mp3)
             except Exception:
                 pass
-        return False
 
 
 def _build_base_bg(w: int, h: int, scene_idx: int) -> Image.Image:
@@ -152,7 +153,13 @@ def _draw_subtitle_box(frame: Image.Image, text: str) -> None:
     y0 = h - box_h - 36
     x0 = 70
     x1 = w - 70
-    d.rounded_rectangle([x0, y0, x1, y0 + box_h], radius=16, fill=(10, 12, 18, 215), outline=(255, 180, 90, 160), width=2)
+    d.rounded_rectangle(
+        [x0, y0, x1, y0 + box_h],
+        radius=16,
+        fill=(10, 12, 18, 215),
+        outline=(255, 180, 90, 160),
+        width=2,
+    )
 
     for idx, ln in enumerate(lines):
         bbox = d.textbbox((0, 0), ln, font=font)
@@ -189,7 +196,7 @@ def main() -> None:
     with open(args.job, "r", encoding="utf-8") as f:
         job_data = json.load(f)
     script_text = str(job_data.get("script") or "REDX: आज कहानी शुरू होती है।")
-    segments = _parse_lines(script_text)
+    segments = _parse_lines(script_text)[:12]
 
     fps = 12
     w, h = 1280, 720
@@ -243,12 +250,19 @@ def main() -> None:
     _write_progress(args.out_dir, run_id, 75, False, "Muxing audio and MP4")
 
     merged_wav = os.path.join(frames_dir, "merged.wav")
-    cmd_audio = ["ffmpeg", "-y"]
-    for p in audio_parts:
-        cmd_audio += ["-i", p]
-    filter_inputs = "".join(f"[{i}:a]" for i in range(len(audio_parts)))
-    cmd_audio += ["-filter_complex", f"{filter_inputs}concat=n={len(audio_parts)}:v=0:a=1[outa]", "-map", "[outa]", merged_wav]
-    subprocess.run(cmd_audio, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if len(audio_parts) == 1:
+        merged_wav = audio_parts[0]
+    else:
+        concat_list = os.path.join(frames_dir, "audio_list.txt")
+        with open(concat_list, "w", encoding="utf-8") as af:
+            for p in audio_parts:
+                af.write(f"file '{os.path.abspath(p)}'\n")
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list, "-c:a", "pcm_s16le", merged_wav],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
 
     final_mp4 = os.path.join(args.out_dir, "redx_final.mp4")
     subprocess.run(
@@ -270,7 +284,14 @@ def main() -> None:
         stderr=subprocess.DEVNULL,
     )
 
-    _write_progress(args.out_dir, run_id, 100, True, "Render complete")
+    ready = os.path.isfile(final_mp4) and os.path.getsize(final_mp4) >= 50000
+    _write_progress(
+        args.out_dir,
+        run_id,
+        100 if ready else 90,
+        ready,
+        "Render complete" if ready else "MP4 size check failed",
+    )
 
 
 if __name__ == "__main__":

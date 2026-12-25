@@ -4,10 +4,9 @@ import math
 import os
 import re
 import subprocess
-import sys
 import tempfile
-from typing import Dict, List, Tuple
-from PIL import Image, ImageDraw, ImageFont
+from typing import List, Tuple
+from PIL import Image, ImageDraw
 
 from character_rig import build_speaker_badge, render_character_frame, _find_font
 
@@ -51,7 +50,6 @@ def _probe_audio_duration(audio_path: str) -> float:
 
 
 def _synth_tts_segment(text: str, speaker: str, out_wav: str) -> bool:
-    # Try edge-tts if available; otherwise silent/tone fallback
     voice = "hi-IN-MadhurNeural" if speaker == "REDX" else "hi-IN-SwaraNeural"
     tmp_mp3 = out_wav + ".mp3"
     try:
@@ -81,38 +79,43 @@ def _synth_tts_segment(text: str, speaker: str, out_wav: str) -> bool:
         return False
 
 
-def _draw_anime_bg(w: int, h: int, t: float, scene_idx: int) -> Image.Image:
-    # Dusk Naruto-style sky gradient
-    img = Image.new("RGBA", (w, h), (18, 22, 42, 255))
-    d = ImageDraw.Draw(img)
-
+def _build_base_bg(w: int, h: int, scene_idx: int) -> Image.Image:
+    # Fast vertical gradient using a 1xH column resized to WxH
     palettes = [
         ((24, 24, 56), (224, 96, 48)),
         ((16, 34, 58), (242, 148, 52)),
         ((28, 18, 44), (190, 56, 88)),
     ]
     c1, c2 = palettes[scene_idx % len(palettes)]
+    col = Image.new("RGBA", (1, h))
     for y in range(h):
         k = y / max(1, h - 1)
         r = int(c1[0] * (1 - k) + c2[0] * k)
         g = int(c1[1] * (1 - k) + c2[1] * k)
         b = int(c1[2] * (1 - k) + c2[2] * k)
-        d.line([(0, y), (w, y)], fill=(r, g, b, 255))
+        col.putpixel((0, y), (r, g, b, 255))
 
-    # Anime speed lines from edges
+    bg = col.resize((w, h), Image.Resampling.BILINEAR)
+    d = ImageDraw.Draw(bg)
+    roof_y = int(h * 0.78)
+    d.rectangle([0, roof_y, w, h], fill=(14, 15, 22, 255))
+    d.line([(0, roof_y), (w, roof_y)], fill=(255, 145, 70, 180), width=4)
+    return bg
+
+
+def _draw_anime_bg(base_bg: Image.Image, t: float) -> Image.Image:
+    w, h = base_bg.size
+    img = base_bg.copy()
+    d = ImageDraw.Draw(img)
+
     cx, cy = w * 0.5, h * 0.42
-    for i in range(28):
-        ang = (i / 28.0) * math.tau + (t * 0.15)
+    for i in range(18):
+        ang = (i / 18.0) * math.tau + (t * 0.15)
         r_in = 260 + ((i * 37) % 140)
         r_out = max(w, h)
         x1, y1 = cx + math.cos(ang) * r_in, cy + math.sin(ang) * r_in
         x2, y2 = cx + math.cos(ang) * r_out, cy + math.sin(ang) * r_out
         d.line([(x1, y1), (x2, y2)], fill=(255, 225, 190, 48), width=2)
-
-    # Rooftop silhouette
-    roof_y = int(h * 0.78)
-    d.rectangle([0, roof_y, w, h], fill=(14, 15, 22, 255))
-    d.line([(0, roof_y), (w, roof_y)], fill=(255, 145, 70, 180), width=4)
     return img
 
 
@@ -121,7 +124,6 @@ def _draw_subtitle_box(frame: Image.Image, text: str) -> None:
     font = _find_font(36)
     d = ImageDraw.Draw(frame)
 
-    # Wrap text cleanly
     words = text.split()
     lines = []
     cur = ""
@@ -180,7 +182,7 @@ def main() -> None:
     script_text = str(job_data.get("script") or "REDX: आज कहानी शुरू होती है।")
     segments = _parse_lines(script_text)
 
-    fps = 16
+    fps = 12
     w, h = 1280, 720
     frames_dir = tempfile.mkdtemp(prefix="redx_frames_")
     audio_parts = []
@@ -195,7 +197,7 @@ def main() -> None:
         dur = _probe_audio_duration(wav_path) if has_tts else max(2.2, min(5.0, len(dialogue) * 0.12))
         if not has_tts:
             subprocess.run(
-                ["ffmpeg", "-y", "-f", "lavfi", "-i", f"anullsrc=r=44100:cl=stereo", "-t", f"{dur:.2f}", wav_path],
+                ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", f"{dur:.2f}", wav_path],
                 check=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -203,11 +205,12 @@ def main() -> None:
         audio_parts.append(wav_path)
 
         badge = build_speaker_badge(speaker, height=54)
+        base_bg = _build_base_bg(w, h, seg_i)
         n_frames = max(8, int(round(dur * fps)))
 
         for f_i in range(n_frames):
             local_t = f_i / fps
-            bg = _draw_anime_bg(w, h, total_t + local_t, seg_i)
+            bg = _draw_anime_bg(base_bg, total_t + local_t)
             char_img = render_character_frame(
                 repo_root=args.repo_root,
                 speaker=speaker,
@@ -219,11 +222,7 @@ def main() -> None:
             cx = (w - char_img.width) // 2
             cy = h - char_img.height - 92
             bg.paste(char_img, (cx, cy), char_img)
-
-            # Speaker badge top-left
             bg.paste(badge, (44, 34), badge)
-
-            # Single-line / clean subtitle
             _draw_subtitle_box(bg, dialogue)
 
             out_png = os.path.join(frames_dir, f"frame_{frame_idx:05d}.png")
@@ -234,18 +233,13 @@ def main() -> None:
 
     _write_progress(args.out_dir, run_id, 75, False, "Muxing audio and MP4")
 
-    concat_txt = os.path.join(frames_dir, "audio_list.txt")
-    with open(concat_txt, "w", encoding="utf-8") as f:
-        for p in audio_parts:
-            f.write(f"file '{p}'\n")
-
     merged_wav = os.path.join(frames_dir, "merged.wav")
-    subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-c", "copy", merged_wav],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    cmd_audio = ["ffmpeg", "-y"]
+    for p in audio_parts:
+        cmd_audio += ["-i", p]
+    filter_inputs = "".join(f"[{i}:a]" for i in range(len(audio_parts)))
+    cmd_audio += ["-filter_complex", f"{filter_inputs}concat=n={len(audio_parts)}:v=0:a=1[outa]", "-map", "[outa]", merged_wav]
+    subprocess.run(cmd_audio, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     final_mp4 = os.path.join(args.out_dir, "redx_final.mp4")
     subprocess.run(
@@ -255,6 +249,7 @@ def main() -> None:
             "-i", os.path.join(frames_dir, "frame_%05d.png"),
             "-i", merged_wav,
             "-c:v", "libx264",
+            "-preset", "veryfast",
             "-pix_fmt", "yuv420p",
             "-c:a", "aac",
             "-b:a", "128k",

@@ -9,7 +9,7 @@ source.include_patterns = assets/*.ttf,*.ttf,assets/redx_runtime.json,assets/voi
 source.exclude_dirs = tests,bin,.git,.github,__pycache__,.buildozer,redx_render_output,redx_voice_packets,redx_exports
 version = 1.0.0
 
-requirements = python3,kivy,jnius,android,openssl,certifi,charset-normalizer,idna,urllib3,requests
+requirements = python3,kivy,pyjnius,android,openssl,certifi,charset-normalizer,idna,urllib3,requests
 
 orientation = portrait
 fullscreen = 0

@@ -28,7 +28,9 @@ class CharacterRig:
     def __init__(self, character_name: str = "REDX", outfit_lock: str = "signature_core"):
         self.character_name = str(character_name or "REDX").strip()
         self.outfit_lock = str(outfit_lock or "signature_core").strip()
-        self.identity_hash = hashlib.sha1(f"{self.character_name}:{self.outfit_lock}".encode("utf-8")).hexdigest()[:12]
+        self.identity_hash = hashlib.sha1(
+            f"{self.character_name}:{self.outfit_lock}".encode("utf-8")
+        ).hexdigest()[:12]
 
     def build_pose(self, dialogue: str, mood: str = "calm", frame_index: int = 0) -> RigPose:
         m = str(mood or "calm").lower()
@@ -73,7 +75,11 @@ class CharacterRig:
             ).__dict__
             for i, x in enumerate(lines or [])
         ]
-        payload = {"rig_identity": self.identity_hash, "character": self.character_name, "frames": frames}
+        payload = {
+            "rig_identity": self.identity_hash,
+            "character": self.character_name,
+            "frames": frames,
+        }
         out_abs = os.path.abspath(out_path)
         os.makedirs(os.path.dirname(out_abs), exist_ok=True)
         tmp = f"{out_abs}.tmp"
@@ -122,8 +128,9 @@ def _remove_outer_white_bg(rgba: "Image.Image") -> "Image.Image":
                     visited.add((nx, ny))
                     q.append((nx, ny))
 
-    alpha = rgba.split()[3].filter(ImageFilter.GaussianBlur(radius=0.7))
-    rgba.putalpha(alpha)
+    if ImageFilter is not None:
+        alpha = rgba.split()[3].filter(ImageFilter.GaussianBlur(radius=0.7))
+        rgba.putalpha(alpha)
     return rgba
 
 
@@ -163,7 +170,10 @@ def draw_character_rig_layer(
 
             shadow_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
             sdraw = ImageDraw.Draw(shadow_layer, "RGBA")
-            sdraw.ellipse([ax - tw // 3, int(ay + th * 0.30), ax + tw // 3, int(ay + th * 0.38)], fill=(4, 6, 12, 165))
+            sdraw.ellipse(
+                [ax - tw // 3, int(ay + th * 0.30), ax + tw // 3, int(ay + th * 0.38)],
+                fill=(4, 6, 12, 165),
+            )
             canvas = Image.alpha_composite(canvas, shadow_layer)
 
             dx = int(ax - tw // 2 + sway * 0.35)
@@ -180,20 +190,29 @@ def draw_character_rig_layer(
     hx = int(ax + sway * 0.25)
     hy = int(ay - 40 * sc + bob)
 
-    # Shadow
-    draw.ellipse([ax - int(72 * sc), int(ay + 188 * sc), ax + int(72 * sc), int(ay + 216 * sc)], fill=(4, 6, 12, 160))
-    # Torso
-    draw.rounded_rectangle([ax - int(92 * sc), int(ay + 35 * sc + bob), ax + int(92 * sc), int(ay + 190 * sc + bob)], radius=int(32 * sc), fill=(26, 30, 44, 240), outline=accent, width=3)
-    # Head
+    draw.ellipse(
+        [ax - int(72 * sc), int(ay + 188 * sc), ax + int(72 * sc), int(ay + 216 * sc)],
+        fill=(4, 6, 12, 160),
+    )
+    draw.rounded_rectangle(
+        [ax - int(92 * sc), int(ay + 35 * sc + bob), ax + int(92 * sc), int(ay + 190 * sc + bob)],
+        radius=int(32 * sc),
+        fill=(26, 30, 44, 240),
+        outline=accent,
+        width=3,
+    )
     draw.ellipse([hx - r, hy - r, hx + r, hy + r], fill=(235, 196, 168, 255), outline=(20, 22, 30, 255), width=3)
-    # Hair strands
+
     for s_i in range(-2, 3):
         draw.line(
-            [(hx + int(s_i * 18 * sc), hy - r + int(10 * sc)), (hx + int(s_i * 26 * sc + sway), hy - r - int(36 * sc))],
+            [
+                (hx + int(s_i * 18 * sc), hy - r + int(10 * sc)),
+                (hx + int(s_i * 26 * sc + sway), hy - r - int(36 * sc)),
+            ],
             fill=(18, 20, 28, 255),
             width=max(4, int(10 * sc)),
         )
-    # Eyes
+
     eye_y = hy - int(10 * sc)
     for ex in (hx - int(26 * sc), hx + int(26 * sc)):
         if emo == "emotional":
@@ -201,9 +220,13 @@ def draw_character_rig_layer(
         else:
             draw.ellipse([ex - int(9 * sc), eye_y - int(8 * sc), ex + int(9 * sc), eye_y + int(8 * sc)], fill=(255, 255, 255, 255))
             draw.ellipse([ex - int(4 * sc), eye_y - int(4 * sc), ex + int(4 * sc), eye_y + int(4 * sc)], fill=(18, 20, 28, 255))
-    # Mouth
+
     mouth_open = 0.25 + 0.45 * abs(math.sin(frame_idx * 0.45))
     mh = max(3, int(24 * mouth_open * sc))
-    draw.rounded_rectangle([hx - int(18 * sc), hy + int(24 * sc), hx + int(18 * sc), hy + int(24 * sc) + mh], radius=5, fill=(140, 32, 46, 255))
+    draw.rounded_rectangle(
+        [hx - int(18 * sc), hy + int(24 * sc), hx + int(18 * sc), hy + int(24 * sc) + mh],
+        radius=5,
+        fill=(140, 32, 46, 255),
+    )
 
     return Image.alpha_composite(canvas, overlay)

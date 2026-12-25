@@ -86,7 +86,7 @@ MAX_SINGLE_LINE_DP = 1600
 MIN_VALID_MP4_BYTES = 50000
 
 GITHUB_REPO_SLUG = "omwankhede9988-creator/REDX-Super-Assistant"
-GITHUB_WORKFLOW_FILE = "build.yml"
+GITHUB_WORKFLOW_FILE = "render.yml"
 GITHUB_RELEASE_TAG = "redx-latest"
 GITHUB_VIDEO_ASSET = "redx_final.mp4"
 
@@ -441,7 +441,7 @@ def _resolve_all_keys_config() -> dict:
     }
 
 
-def _dispatch_github_workflow(repo_slug: str, token: str, script_text: str, part_minutes: int = 1, skip_apk: str = "true") -> dict:
+def _dispatch_github_workflow(repo_slug: str, token: str, script_text: str) -> dict:
     tok = str(token or "").strip()
     if not tok:
         return {"ok": False, "error": "GitHub Token सेट नहीं है (Menu से डालें)"}
@@ -455,10 +455,7 @@ def _dispatch_github_workflow(repo_slug: str, token: str, script_text: str, part
         payload = {
             "ref": branch,
             "inputs": {
-                "part_minutes": str(int(part_minutes or 1)),
-                "clean_cache": "false",
                 "script_text": str(script_text or "")[:3900],
-                "skip_apk": str(skip_apk or "true"),
             },
         }
         try:
@@ -509,37 +506,8 @@ _install_global_excepthook()
 class RedxVoiceRouter:
     LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स"}
 
-    DEFAULT_CONFIG = {
-        "lead_character": {
-            "name": "REDX",
-            "voice_mode": "user_clone",
-            "samples": {
-                "calm": "assets/voices/base_calm.m4a",
-                "fast_funny": "assets/voices/lead_fast_funny.m4a",
-                "laugh": "assets/voices/laugh_short.m4a",
-                "serious_rough": "assets/voices/serious_rough.m4a",
-            },
-        },
-        "supporting_characters": {
-            "voice_mode": "natural_non_robotic_ai",
-            "avoid_robotic_tts": True,
-            "allow_per_character_profiles": True,
-            "presets": {
-                "default": {"style": "conversational_warm", "pitch_shift": 0.0, "pace": 1.0},
-                "hero_deep": {"style": "deep_cinematic", "pitch_shift": -2.0, "pace": 0.94},
-                "friend_energetic": {"style": "expressive_buddy", "pitch_shift": 1.5, "pace": 1.06},
-                "girl_sweet": {"style": "warm_expressive", "pitch_shift": 3.0, "pace": 1.02},
-                "elder_male": {"style": "textured_elder", "pitch_shift": -2.8, "pace": 0.90},
-                "elder_female": {"style": "soft_elder_human", "pitch_shift": 1.2, "pace": 0.92},
-                "narrator_calm": {"style": "documentary_human", "pitch_shift": -0.4, "pace": 0.98},
-            },
-        },
-    }
-
     def __init__(self):
         self.repo_root = self._find_repo_root()
-        self.voices_json_path = os.path.join(self.repo_root, "assets", "voices", "voices.json")
-        self.config = self._load_config()
         self._npc_profiles: Dict[str, Dict] = {}
 
     def _find_repo_root(self) -> str:
@@ -548,26 +516,6 @@ class RedxVoiceRouter:
             if os.path.isfile(cand):
                 return root
         return _candidate_roots()[0] if _candidate_roots() else "."
-
-    def _load_config(self) -> dict:
-        cfg = json.loads(json.dumps(self.DEFAULT_CONFIG))
-        if not os.path.isfile(self.voices_json_path):
-            return cfg
-        try:
-            with open(self.voices_json_path, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
-            if isinstance(loaded, dict):
-                lead = loaded.get("lead_character")
-                if isinstance(lead, dict):
-                    cfg["lead_character"]["name"] = str(lead.get("name") or "REDX")
-                    if isinstance(lead.get("samples"), dict):
-                        cfg["lead_character"]["samples"].update(lead["samples"])
-                supp = loaded.get("supporting_characters")
-                if isinstance(supp, dict):
-                    cfg["supporting_characters"].update(supp)
-        except Exception as e:
-            _log_crash("VOICES_JSON_LOAD", e)
-        return cfg
 
     @classmethod
     def is_redx_speaker(cls, speaker: str) -> bool:
@@ -593,54 +541,12 @@ class RedxVoiceRouter:
             return "fast_funny"
         return "calm"
 
-    def resolve_sample_path(self, mood: str) -> str:
-        samples = (self.config.get("lead_character") or {}).get("samples") or {}
-        ordered = [samples.get(mood), samples.get("calm")] + list(samples.values())
-        for rel in ordered:
-            if not rel:
-                continue
-            for root in [self.repo_root] + _candidate_roots():
-                p = rel if os.path.isabs(rel) else os.path.join(root, rel)
-                if _valid_file(p):
-                    return p
-        return ""
-
     def route_line(self, speaker: str, text: str, voice_mode: str = "main_lead", allow_comedy: bool = False) -> dict:
         mood = self.detect_mood(text, voice_mode=voice_mode, allow_comedy=allow_comedy)
         if self.is_redx_speaker(speaker):
-            sample_path = self.resolve_sample_path(mood)
-            return {
-                "speaker": "REDX",
-                "locked_to_user": True,
-                "voice_mode": "user_clone",
-                "mood": mood,
-                "reference_sample": sample_path,
-                "sample_ready": bool(sample_path),
-            }
-
+            return {"speaker": "REDX", "locked_to_user": True, "voice_mode": "user_clone", "mood": mood}
         clean_speaker = re.sub(r"\s+", " ", str(speaker or "NPC").strip()) or "NPC"
-        key = clean_speaker.lower()
-        if key not in self._npc_profiles:
-            presets = (self.config.get("supporting_characters") or {}).get("presets") or self.DEFAULT_CONFIG["supporting_characters"]["presets"]
-            preset_keys = list(presets.keys()) or ["default"]
-            h = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16)
-            preset_name = preset_keys[h % len(preset_keys)]
-            base = dict(presets.get(preset_name, {"style": "conversational_warm", "pitch_shift": 0.0, "pace": 1.0}))
-            base.update({
-                "preset": preset_name,
-                "avoid_robotic_tts": True,
-                "humanize_jitter": True,
-                "natural_breath": True,
-            })
-            self._npc_profiles[key] = base
-
-        return {
-            "speaker": clean_speaker,
-            "locked_to_user": False,
-            "voice_mode": "natural_non_robotic_ai",
-            "mood": mood,
-            "profile": self._npc_profiles[key],
-        }
+        return {"speaker": clean_speaker, "locked_to_user": False, "voice_mode": "natural_non_robotic_ai", "mood": mood}
 
 
 def _active_job_file_path():
@@ -1057,7 +963,6 @@ class PillButton(Button):
 
 
 class IconActionButton(Button):
-    """साफ़ आइकन बटन (Menu, +, Mic) — बिना किसी टेक्स्ट लेबल के।"""
     def __init__(self, kind="mic", size_dp=42, bg=(0.11, 0.12, 0.15, 1), border=(0.28, 0.30, 0.36, 0.7), fg=(0.95, 0.96, 0.99, 1), **kwargs):
         super().__init__(
             text="",
@@ -1675,18 +1580,6 @@ class RedxSequentialBrain:
             return loc, "street_wear", "footsteps_asphalt"
         return "room", "room_core", "footsteps_room"
 
-    def _apply_name_repeat_rule(self, speaker: str, dialogue: str, seen_lead_count: int, prev_was_lead: bool) -> tuple:
-        is_lead = self.voice_router.is_redx_speaker(speaker)
-        if not is_lead:
-            return speaker, dialogue, seen_lead_count
-        next_count = seen_lead_count + 1
-        repeated_in_line = len(re.findall(r"(?:redx|redix|redux|रेडिक्स|रेडक्स)", dialogue, flags=re.IGNORECASE)) >= 2
-        if next_count == 1 and not repeated_in_line:
-            return "REDX", dialogue, next_count
-        if not prev_was_lead or repeated_in_line:
-            return "REDX", dialogue, next_count
-        return "REDX", dialogue, next_count
-
     def split_sequential_parts(self, raw_script: str, lines_per_part: int = 8, max_chars_per_part: int = 900) -> List[Dict]:
         cleaned_script = _normalize_hindi_text(raw_script)
         lines = [ln.strip() for ln in cleaned_script.splitlines() if ln.strip()]
@@ -1697,8 +1590,6 @@ class RedxSequentialBrain:
         script_hash = hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:12]
         parsed = []
         cur_char = "REDX"
-        seen_lead = 0
-        prev_was_lead = False
         for idx, ln in enumerate(lines):
             m = re.match(r"^([^:\-–—]{1,24})\s*[:：\-–—]\s*(.+)$", ln)
             if m and len(m.group(1).strip().split()) <= 3:
@@ -1708,8 +1599,6 @@ class RedxSequentialBrain:
                 dialogue = m.group(2).strip()
             else:
                 dialogue = ln
-            cur_char, dialogue, seen_lead = self._apply_name_repeat_rule(cur_char, dialogue, seen_lead, prev_was_lead)
-            prev_was_lead = self.voice_router.is_redx_speaker(cur_char)
             loc, outfit, sfx = self._detect_location_outfit_sfx(dialogue)
             route = self.voice_router.route_line(cur_char, dialogue, voice_mode=voice_mode, allow_comedy=allow_comedy)
             parsed.append({
@@ -1739,55 +1628,23 @@ class RedxSequentialBrain:
             buckets.append(cur_bucket)
 
         total = len(buckets)
-        parts = []
-        for p_i, chunk in enumerate(buckets):
-            parts.append({
+        return [
+            {
                 "part_number": p_i + 1,
                 "total_parts": total,
                 "continuity_hash": script_hash,
                 "stitch_ready": True,
                 "last_speaker": chunk[-1]["speaker"],
                 "items": chunk,
-            })
-        return parts
-
-    def _export_director_job(self, raw_script: str, voice_mode: str, wardrobe_mode: str, allow_comedy: bool) -> str:
-        if self.director is None:
-            return ""
-        try:
-            pkg = self.director.build_animation_package(
-                script_text=raw_script,
-                character_lock={
-                    "identity_lock": True,
-                    "style_preset": "not_your_type_2d_rotoscope",
-                    "camera_zoom_enabled": True,
-                    "comedy_jokes_only_on_comedy_script": True,
-                    "allow_comedy_jokes": allow_comedy,
-                    "voice_mode": voice_mode,
-                    "wardrobe_mode": wardrobe_mode,
-                    "lead_voice_lock": "REDX",
-                    "supporting_voice_mode": "natural_non_robotic_ai",
-                    "name_repeat_rule": "skip_first_redix_allow_second_or_explicit",
-                },
-                project_title="REDX_Animation",
-            )
-            job_dir = os.path.join(_app_dir(), "redx_anim_out")
-            out = self.director.export_files(pkg, out_dir=job_dir)
-            return str(out.get("worker_job_path") or "") if isinstance(out, dict) else ""
-        except Exception as e:
-            _log_crash("DIRECTOR_EXPORT", e)
-            return ""
+            }
+            for p_i, chunk in enumerate(buckets)
+        ]
 
     def dispatch_render(self, raw_script: str, ext_brain=None, bridge=None) -> dict:
         clean_p = _clip_safe_text(_normalize_hindi_text(str(raw_script or "").strip()), MAX_INPUT_CHARS)
-        allow_comedy = _is_comedy_script(clean_p)
         parts = self.split_sequential_parts(clean_p, lines_per_part=8, max_chars_per_part=900)
         total_p = len(parts) if parts else 1
         script_hash = parts[0]["continuity_hash"] if parts else hashlib.sha1(clean_p.encode("utf-8")).hexdigest()[:12]
-        voice_mode = str(self.state.get("voice_mode") or "main_lead")
-        wardrobe_mode = str(self.state.get("wardrobe_mode") or "signature_core")
-
-        job_path = self._export_director_job(clean_p, voice_mode, wardrobe_mode, allow_comedy)
 
         dispatched = False
         dispatch_err = ""
@@ -1805,15 +1662,14 @@ class RedxSequentialBrain:
         if not dispatched:
             token = str(getattr(ext_brain, "github_token", "") or self.cfg.get("github_token") or _load_runtime_github_token() or "").strip()
             repo = str(getattr(ext_brain, "github_repo", "") or GITHUB_REPO_SLUG).strip()
-            res_gh = _dispatch_github_workflow(repo, token, clean_p, part_minutes=1, skip_apk="true")
+            res_gh = _dispatch_github_workflow(repo, token, clean_p)
             dispatched = bool(res_gh.get("ok"))
             if not dispatched:
                 dispatch_err = str(res_gh.get("error") or dispatch_err or "")
 
-        if dispatched:
-            reply = f"GitHub रेंडर शुरू ({total_p} पार्ट्स)।"
-        else:
-            reply = f"GitHub रेंडर चेक हो रहा है ({total_p} पार्ट्स)।" + (f"\n{dispatch_err}" if dispatch_err else "")
+        reply = f"GitHub रेंडर शुरू ({total_p} पार्ट्स)।" if dispatched else (
+            f"GitHub रेंडर चेक हो रहा है ({total_p} पार्ट्स)।" + (f"\n{dispatch_err}" if dispatch_err else "")
+        )
 
         with self._lock:
             self.state["turn_count"] = int(self.state.get("turn_count", 0) or 0) + 1
@@ -1834,7 +1690,6 @@ class RedxSequentialBrain:
             "current_part": total_p,
             "total_parts": total_p,
             "continuity_hash": script_hash,
-            "job_path": job_path,
         }
 
 
@@ -2524,7 +2379,6 @@ class RedxScreen(FloatLayout):
 
         def _apply(dt):
             self._layout_sync_ev = None
-            _safe_call(self.feed.do_layout)
             if scroll_to_end and not self._user_scrolling:
                 _safe_call(setattr, self.scroll, "scroll_y", 0)
 
@@ -2596,7 +2450,6 @@ class RedxScreen(FloatLayout):
             size=lambda *_: setattr(self._main_bg, "size", self.main_col.size),
         )
 
-        # साफ़ टॉप बार: सिर्फ़ RED X + Menu आइकन
         top = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
         title = make_label(text="RED X", font_size=21, bold=True, color=(0.98, 0.98, 0.99, 1), halign="left", size_hint_y=1)
         menu_btn = IconActionButton(kind="menu", size_dp=38, bg=(0.08, 0.09, 0.11, 1), border=(0.28, 0.30, 0.36, 0.7))
@@ -2605,7 +2458,6 @@ class RedxScreen(FloatLayout):
         top.add_widget(menu_btn)
         self.main_col.add_widget(top)
 
-        # Character Lock Bar (फोटो लॉक होने पर दिखेगा)
         self.char_bar = RoundedCard(
             bg_color=(0.07, 0.08, 0.10, 1),
             border_color=(0.24, 0.26, 0.32, 0.7),
@@ -2626,7 +2478,6 @@ class RedxScreen(FloatLayout):
         self.char_bar.add_widget(unlock_btn)
         self.main_col.add_widget(self.char_bar)
 
-        # टॉप लोडिंग पट्टी
         self.top_loader = FloatLayout(size_hint_y=None, height=0, opacity=0)
         with self.top_loader.canvas.before:
             Color(0.12, 0.12, 0.14, 1.0)
@@ -2668,7 +2519,6 @@ class RedxScreen(FloatLayout):
         self.scroll.add_widget(self.feed)
         self.main_col.add_widget(self.scroll)
 
-        # कंपोज़र: + | इनपुट | Mic आइकन | ↑ एरो
         composer = RoundedCard(
             bg_color=(0.09, 0.09, 0.11, 1),
             border_color=(0.24, 0.25, 0.29, 0.7),

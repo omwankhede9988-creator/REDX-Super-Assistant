@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: redx-render-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -35,9 +39,11 @@ jobs:
           mkdir -p redx_render_output
           python3 - << 'PY'
           import json, os
-          txt = os.environ.get("SCRIPT_TEXT", "").strip()
+          script_val = (os.environ.get("SCRIPT_TEXT") or "").strip()
+          if not script_val:
+              script_val = "REDX: आज कहानी शुरू होती है।\nराहुल: क्या सच में ऐसा हुआ?"
           with open("github_animation_job.json", "w", encoding="utf-8") as f:
-              json.dump({"script": txt}, f, ensure_ascii=False, indent=2)
+              json.dump({"script": script_val}, f, ensure_ascii=False, indent=2)
           PY
 
       - name: Run REDX Worker
@@ -46,9 +52,13 @@ jobs:
 
       - name: Publish MP4 and progress to Release
         run: |
-          gh release create redx-latest redx_render_output/progress.json --repo "${{ github.repository }}" \
-            --title "REDX Latest Render" --notes "Latest MP4 & progress" >/dev/null 2>&1 || \
-          gh release upload redx-latest redx_render_output/progress.json --repo "${{ github.repository }}" --clobber || true
+          gh release create redx-latest redx_render_output/progress.json \
+            --repo "${{ github.repository }}" \
+            --title "REDX Latest Render" \
+            --notes "Latest MP4 & progress" >/dev/null 2>&1 || \
+          gh release upload redx-latest redx_render_output/progress.json \
+            --repo "${{ github.repository }}" --clobber
           if [ -s "redx_render_output/redx_final.mp4" ]; then
-            gh release upload redx-latest redx_render_output/redx_final.mp4 --repo "${{ github.repository }}" --clobber
+            gh release upload redx-latest redx_render_output/redx_final.mp4 \
+              --repo "${{ github.repository }}" --clobber
           fi

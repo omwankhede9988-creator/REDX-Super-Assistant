@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       script:
-        description: "Animation script (REDX: ... / NPC: ...)"
+        description: "Animation script"
         required: false
-        default: "REDX: आज कहानी शुरू होती है। NPC: क्या सच में ऐसा हुआ?"
+        default: "REDX: आज कहानी शुरू होती है।"
         type: string
 
 permissions:
@@ -18,19 +18,17 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install FFmpeg, Fonts and Python deps
+      - name: Install deps
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core fonts-noto-extra
-          python -m pip install --upgrade pip
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core
+          pip install --upgrade pip
           pip install pillow edge-tts
 
       - name: Prepare job
@@ -38,35 +36,19 @@ jobs:
           INPUT_SCRIPT: ${{ inputs.script }}
         run: |
           mkdir -p out
-          python - <<'PY'
-          import json, os
-          script = (os.environ.get("INPUT_SCRIPT") or "").strip()
-          if not script:
-              script = "REDX: आज कहानी शुरू होती है। NPC: क्या सच में ऐसा हुआ?"
-          with open("job.json", "w", encoding="utf-8") as f:
-              json.dump({"script": script}, f, ensure_ascii=False, indent=2)
-          PY
+          python -c 'import json,os; s=(os.environ.get("INPUT_SCRIPT") or "").strip() or "REDX: आज कहानी शुरू होती है।"; open("job.json","w",encoding="utf-8").write(json.dumps({"script":s},ensure_ascii=False))'
 
-      - name: Run REDX Worker
+      - name: Run worker
         env:
           GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
           python redx_worker.py --job job.json --out-dir out --repo-root .
 
-      - name: Publish MP4 and progress to Release
+      - name: Upload to release
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          if ! gh release view redx-latest --repo "$REPO" >/dev/null 2>&1; then
-            gh release create redx-latest --repo "$REPO" --title "REDX Latest Render" --notes "Latest YouTube 16:9 render"
-          fi
-          files=()
-          for f in out/redx_final.mp4 out/progress.json; do
-            if [ -f "$f" ]; then
-              files+=("$f")
-            fi
-          done
-          if [ ${#files[@]} -gt 0 ]; then
-            gh release upload redx-latest "${files[@]}" --repo "$REPO" --clobber
-          fi
+          gh release view redx-latest --repo "$REPO" >/dev/null 2>&1 || gh release create redx-latest --repo "$REPO" --title "REDX Latest Render"
+          [ -f out/redx_final.mp4 ] && gh release upload redx-latest out/redx_final.mp4 --repo "$REPO" --clobber || true
+          [ -f out/progress.json ] && gh release upload redx-latest out/progress.json --repo "$REPO" --clobber || true

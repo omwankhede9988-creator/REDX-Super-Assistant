@@ -52,4 +52,3 @@ jobs:
           if [ -s "redx_render_output/redx_final.mp4" ]; then
             gh release upload redx-latest redx_render_output/redx_final.mp4 --repo "${{ github.repository }}" --clobber
           fi
-

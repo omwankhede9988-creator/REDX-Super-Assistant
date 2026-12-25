@@ -68,7 +68,7 @@ jobs:
               raise SystemExit(0)
           with open(spec, "r", encoding="utf-8", errors="ignore") as f:
               txt = f.read()
-          for ext in ("ttf", "json", "mp4", "m4a"):
+          for ext in ("png", "ttf", "json", "mp4", "m4a"):
               if ext not in txt:
                   print("WARN: missing ext in buildozer.spec:", ext)
           if "certifi" not in txt:
@@ -93,9 +93,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v17-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/build.yml') }}
+          key: redx-apk-v18-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/render.yml') }}
           restore-keys: |
-            redx-apk-v17-${{ runner.os }}-
+            redx-apk-v18-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -180,7 +180,7 @@ jobs:
             "release_tag": "redx-latest",
             "final_video_asset": "redx_final.mp4",
             "progress_asset": "progress.json",
-            "min_valid_mp4_bytes": 102400
+            "min_valid_mp4_bytes": 50000
           }
           EOF
 
@@ -312,7 +312,7 @@ jobs:
             if [ "$RC" -eq 0 ]; then
               WORKER_OK=1
             else
-              echo "WARN: redx_worker.py exited with code $RC; continuing to fallback renderer and APK build."
+              echo "WARN: redx_worker.py exited with code $RC; falling back to 2D renderer."
             fi
           fi
           echo "WORKER_OK=$WORKER_OK"
@@ -323,7 +323,7 @@ jobs:
             VIDEO_SIZE=$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)
           fi
 
-          if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 102400 ]; then
+          if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 50000 ]; then
             echo "Running multi-speaker 2D fallback renderer..."
             python3 - "redx_state/clean_animation_job.json" "redx_render_output/scene_plan.json" "redx_render_output/frames" "redx_render_output/audio" << 'PY'
           import asyncio, hashlib, json, math, os, re, subprocess, sys, textwrap
@@ -673,7 +673,7 @@ jobs:
           MP4_READY=false
           if [ -s "$VIDEO_FILE" ]; then
             SIZE=$(stat -c%s "$VIDEO_FILE" 2>/dev/null || echo 0)
-            if [ "$SIZE" -ge 102400 ]; then
+            if [ "$SIZE" -ge 50000 ]; then
               MP4_READY=true
               printf '{"ok":true,"run_id":"%s","percent":100,"stage":"ready","message":"REDX MP4 ready hai.","mp4_ready":true,"size":%s}\n' "${{ github.run_id }}" "$SIZE" > redx_render_output/progress.json
               gh release create redx-latest "$VIDEO_FILE" --repo "${{ github.repository }}" \

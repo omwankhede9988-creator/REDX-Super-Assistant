@@ -91,7 +91,6 @@ GITHUB_RELEASE_TAG = "redx-latest"
 GITHUB_VIDEO_ASSET = "redx_final.mp4"
 
 DARK_BG = (0.0, 0.0, 0.0, 1.0)
-SURFACE_BG = (0.0, 0.0, 0.0, 1.0)
 
 TEXT_FIXES: Dict[str, str] = {
     "दलि के अंदर": "दिल के अंदर",
@@ -582,7 +581,7 @@ class RedxVoiceRouter:
     @staticmethod
     def detect_mood(text: str, voice_mode: str = "main_lead", allow_comedy: bool = False) -> str:
         low = str(text or "").lower()
-        if allow_comedy and any(k in low for k in ("हाहा", "haha", "hehe", "हँसी", "हंसी", "lol", "😂")):
+        if allow_comedy and any(k in low for k in ("हाहा", "haha", "hehe", "हँसी", "हंसी", "lol")):
             return "laugh"
         if any(k in low for k in ("खतरा", "बदला", "सीरियस", "सख्त", "मर", "युद्ध", "धमकी", "serious", "rough")):
             return "serious_rough"
@@ -1057,6 +1056,60 @@ class PillButton(Button):
             pass
 
 
+class IconActionButton(Button):
+    """साफ़ आइकन बटन (Menu, +, Mic) — बिना किसी टेक्स्ट लेबल के।"""
+    def __init__(self, kind="mic", size_dp=42, bg=(0.11, 0.12, 0.15, 1), border=(0.28, 0.30, 0.36, 0.7), fg=(0.95, 0.96, 0.99, 1), **kwargs):
+        super().__init__(
+            text="",
+            size_hint=(None, None),
+            size=(dp(size_dp), dp(size_dp)),
+            background_normal="",
+            background_down="",
+            background_color=(0, 0, 0, 0),
+            **kwargs,
+        )
+        self._kind = kind
+        self._bg = bg
+        self._border = border
+        self._fg = fg
+        self._active = False
+        self.bind(pos=self._redraw, size=self._redraw)
+        self._redraw()
+
+    def set_active(self, active: bool):
+        self._active = bool(active)
+        self._redraw()
+
+    def _redraw(self, *args):
+        self.canvas.before.clear()
+        self.canvas.after.clear()
+        r = min(self.width, self.height) * 0.5
+        cx, cy = self.x + self.width * 0.5, self.y + self.height * 0.5
+        bg = (0.78, 0.16, 0.24, 1.0) if self._active else self._bg
+        with self.canvas.before:
+            Color(*bg)
+            Ellipse(pos=self.pos, size=self.size)
+            Color(*self._border)
+            Line(circle=(cx, cy, max(1.0, r - dp(0.8))), width=dp(1.0))
+
+        with self.canvas.after:
+            Color(*self._fg)
+            if self._kind == "plus":
+                d = r * 0.44
+                Line(points=[cx - d, cy, cx + d, cy], width=dp(2.0))
+                Line(points=[cx, cy - d, cx, cy + d], width=dp(2.0))
+            elif self._kind == "menu":
+                for dy, w in ((dp(5.5), dp(14)), (0.0, dp(10)), (-dp(5.5), dp(14))):
+                    Line(points=[cx - w * 0.5, cy + dy, cx + w * 0.5, cy + dy], width=dp(1.8))
+            elif self._kind == "mic":
+                mw, mh = dp(8), dp(13)
+                Line(rounded_rectangle=(cx - mw * 0.5, cy - dp(2), mw, mh, dp(4)), width=dp(1.8))
+                Line(points=[cx - dp(7), cy + dp(1), cx - dp(7), cy - dp(3)], width=dp(1.5))
+                Line(points=[cx + dp(7), cy + dp(1), cx + dp(7), cy - dp(3)], width=dp(1.5))
+                Line(circle=(cx, cy - dp(2), dp(7), 180, 360), width=dp(1.5))
+                Line(points=[cx, cy - dp(9), cx, cy - dp(13)], width=dp(1.8))
+
+
 def _save_file_to_android_gallery(src_path, media_kind="video"):
     if not _valid_mp4(src_path):
         return ""
@@ -1218,7 +1271,7 @@ class AndroidNotificationHelper:
 
         try:
             RingtoneManager = autoclass("android.media.RingtoneManager")
-            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) or RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) or RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             if uri is not None:
                 rt = RingtoneManager.getRingtone(act.getApplicationContext(), uri)
                 if rt is not None:
@@ -1226,7 +1279,7 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-    def show_ongoing_work(self, title="REDX", body="आपका एनिमेशन बन रहा है...", percent: int = -1):
+    def show_ongoing_work(self, title="RED X", body="आपका एनिमेशन बन रहा है...", percent: int = -1):
         act = self._get_activity()
         if not act:
             return
@@ -1242,7 +1295,7 @@ class AndroidNotificationHelper:
             icon_id = getattr(act.getApplicationInfo(), "icon", 0) or 17301659
             builder = Notification.Builder(act, self.CHANNEL_ID) if int(BuildVersion.SDK_INT) >= 26 else Notification.Builder(act)
             builder.setSmallIcon(icon_id)
-            builder.setContentTitle(_ui_safe_text(title) or "REDX")
+            builder.setContentTitle(_ui_safe_text(title) or "RED X")
             builder.setContentText(_ui_safe_text(body) or "आपका एनिमेशन बन रहा है...")
             builder.setContentIntent(pi)
             builder.setOngoing(True)
@@ -1270,7 +1323,7 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-    def push_notification(self, title="REDX", body="एनिमेशन 100% तैयार है।", payload="", play_alert=True):
+    def push_notification(self, title="RED X", body="एनिमेशन 100% तैयार है।", payload="", play_alert=True):
         self.clear_ongoing_work()
         act = self._get_activity()
         if not act:
@@ -1285,10 +1338,10 @@ class AndroidNotificationHelper:
             self._ensure_channel(act, nm)
             self._notif_seq += 1
             nid = int(self._notif_seq)
-            pi = self._build_open_pending_intent(act, nid, payload or body or "REDX")
+            pi = self._build_open_pending_intent(act, nid, payload or body or "RED X")
             icon_id = getattr(act.getApplicationInfo(), "icon", 0) or 17301659
             builder = Notification.Builder(act, self.CHANNEL_ID) if int(BuildVersion.SDK_INT) >= 26 else Notification.Builder(act)
-            safe_title = _ui_safe_text(title) or "REDX"
+            safe_title = _ui_safe_text(title) or "RED X"
             safe_body = _ui_safe_text(body) or "एनिमेशन 100% तैयार है।"
             builder.setSmallIcon(icon_id)
             builder.setContentTitle(safe_title)
@@ -1311,7 +1364,7 @@ class FloatingDots(FloatLayout):
         self._dot_items = []
         with self.canvas:
             for _ in range(3):
-                col = Color(1.0, 0.24, 0.34, 1.0)
+                col = Color(0.92, 0.25, 0.34, 1.0)
                 ell = Ellipse(pos=self.pos, size=(dp(9), dp(9)))
                 self._dot_items.append((col, ell))
         self.bind(pos=self._update_dots, size=self._update_dots)
@@ -1331,7 +1384,7 @@ class FloatingDots(FloatLayout):
                 r = dp(8 + norm * 3.5)
                 ell.pos = (base_x + idx * spacing + (dp(9) - r) * 0.5, base_y + norm * dp(6))
                 ell.size = (r, r)
-                col.rgba = (1.0, 0.22 + 0.35 * norm, 0.32 + 0.35 * norm, 0.38 + 0.62 * norm)
+                col.rgba = (0.92, 0.22 + 0.30 * norm, 0.30 + 0.30 * norm, 0.42 + 0.58 * norm)
         except Exception:
             pass
 
@@ -1351,7 +1404,7 @@ class AnimationPreviewCard(BoxLayout):
             orientation="vertical",
             size_hint_x=1,
             size_hint_y=None,
-            height=dp(236),
+            height=dp(242),
             padding=[dp(10), dp(10)],
             spacing=dp(8),
             **kwargs,
@@ -1363,16 +1416,16 @@ class AnimationPreviewCard(BoxLayout):
         self._playing = True
 
         with self.canvas.before:
-            Color(0.0, 0.0, 0.0, 1.0)
-            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
-            Color(0.32, 0.34, 0.38, 0.55)
-            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=dp(1))
+            Color(0.06, 0.07, 0.09, 1.0)
+            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(16)])
+            Color(0.24, 0.26, 0.32, 0.75)
+            self._bd = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(16)), width=dp(1))
         self.bind(pos=self._sync_card, size=self._sync_card)
 
-        self.stage = FloatLayout(size_hint_y=None, height=dp(156))
+        self.stage = FloatLayout(size_hint_y=None, height=dp(160))
         with self.stage.canvas.before:
-            Color(0.0, 0.0, 0.0, 1.0)
-            self._st_bg = Rectangle(pos=self.stage.pos, size=self.stage.size)
+            Color(0.02, 0.02, 0.03, 1.0)
+            self._st_bg = RoundedRectangle(pos=self.stage.pos, size=self.stage.size, radius=[dp(12)])
         self.stage.bind(
             pos=lambda *_: setattr(self._st_bg, "pos", self.stage.pos),
             size=lambda *_: setattr(self._st_bg, "size", self.stage.size),
@@ -1390,7 +1443,7 @@ class AnimationPreviewCard(BoxLayout):
         self.stage.add_widget(self.img_view)
 
         self.info_lbl = make_label(
-            text="REDX एनिमेशन तैयार | नीचे से गैलरी में डाउनलोड करें",
+            text="REDX MP4 तैयार (100%) - नीचे से गैलरी में सेव करें",
             font_size=13,
             bold=True,
             color=(0.94, 0.95, 0.98, 1),
@@ -1404,23 +1457,23 @@ class AnimationPreviewCard(BoxLayout):
 
         self.add_widget(self.stage)
 
-        btn_row = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
+        btn_row = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
         if has_frames:
             self.play_btn = PillButton(
-                text="Pause", width=76, height=38,
-                bg=(0.08, 0.08, 0.10, 1), border=(0.35, 0.37, 0.42, 0.7), font_size=12, radius=18,
+                text="Pause", width=76, height=40,
+                bg=(0.09, 0.10, 0.12, 1), border=(0.35, 0.37, 0.42, 0.7), font_size=12, radius=18,
             )
             self.play_btn.bind(on_release=self._toggle_play)
             btn_row.add_widget(self.play_btn)
-            self._anim_ev = Clock.schedule_interval(self._next_frame, 0.22)
+            self._anim_ev = Clock.schedule_interval(self._next_frame, 0.20)
         else:
             self._anim_ev = None
 
         self.dl_btn = PillButton(
-            text="गैलरी में डाउनलोड",
-            height=38,
-            bg=(0.10, 0.26, 0.18, 1),
-            border=(0.28, 0.78, 0.52, 0.75),
+            text="गैलरी में डाउनलोड करें",
+            height=40,
+            bg=(0.74, 0.15, 0.22, 1),
+            border=(0.92, 0.32, 0.38, 0.85),
             font_size=13,
             radius=18,
         )
@@ -1462,7 +1515,7 @@ class AnimationPreviewCard(BoxLayout):
         try:
             self._bg.pos = self.pos
             self._bg.size = self.size
-            self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
+            self._bd.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(16))
         except Exception:
             pass
 
@@ -1622,13 +1675,15 @@ class RedxSequentialBrain:
             return loc, "street_wear", "footsteps_asphalt"
         return "room", "room_core", "footsteps_room"
 
-    def _apply_name_repeat_rule(self, speaker: str, dialogue: str, seen_lead_count: int) -> tuple:
+    def _apply_name_repeat_rule(self, speaker: str, dialogue: str, seen_lead_count: int, prev_was_lead: bool) -> tuple:
         is_lead = self.voice_router.is_redx_speaker(speaker)
         if not is_lead:
             return speaker, dialogue, seen_lead_count
         next_count = seen_lead_count + 1
         repeated_in_line = len(re.findall(r"(?:redx|redix|redux|रेडिक्स|रेडक्स)", dialogue, flags=re.IGNORECASE)) >= 2
         if next_count == 1 and not repeated_in_line:
+            return "REDX", dialogue, next_count
+        if not prev_was_lead or repeated_in_line:
             return "REDX", dialogue, next_count
         return "REDX", dialogue, next_count
 
@@ -1643,6 +1698,7 @@ class RedxSequentialBrain:
         parsed = []
         cur_char = "REDX"
         seen_lead = 0
+        prev_was_lead = False
         for idx, ln in enumerate(lines):
             m = re.match(r"^([^:\-–—]{1,24})\s*[:：\-–—]\s*(.+)$", ln)
             if m and len(m.group(1).strip().split()) <= 3:
@@ -1652,7 +1708,8 @@ class RedxSequentialBrain:
                 dialogue = m.group(2).strip()
             else:
                 dialogue = ln
-            cur_char, dialogue, seen_lead = self._apply_name_repeat_rule(cur_char, dialogue, seen_lead)
+            cur_char, dialogue, seen_lead = self._apply_name_repeat_rule(cur_char, dialogue, seen_lead, prev_was_lead)
+            prev_was_lead = self.voice_router.is_redx_speaker(cur_char)
             loc, outfit, sfx = self._detect_location_outfit_sfx(dialogue)
             route = self.voice_router.route_line(cur_char, dialogue, voice_mode=voice_mode, allow_comedy=allow_comedy)
             parsed.append({
@@ -1839,7 +1896,7 @@ class OpenChatLine(BoxLayout):
             self._tint = Rectangle(pos=self.pos, size=self.size)
         self.bind(pos=self._sync_open, size=self._sync_open)
 
-        clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "REDX"
+        clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "RED X"
         use_markup = FONT_READY and (HINDI_FONT_NAME != "Roboto") and (ENGLISH_FONT_NAME != "Roboto") and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
         lbl_kw = {
             "text": _to_mixed_markup(clean) if use_markup else clean,
@@ -1900,37 +1957,37 @@ class OpenChatLine(BoxLayout):
         total = dp(20) + dp(6) * (len(self.children) - 1)
         for ch in self.children:
             total += min(dp(MAX_SINGLE_LINE_DP), max(dp(32), float(ch.height or 0)))
-        new_total = min(dp(MAX_SINGLE_LINE_DP + 280), max(dp(52), total))
+        new_total = min(dp(MAX_SINGLE_LINE_DP + 300), max(dp(52), total))
         if abs(float(self.height or 0) - new_total) > 1.5:
             self.height = new_total
 
 
 class ThinkingRow(BoxLayout):
     def __init__(self, work_label="REDX रेंडर शुरू कर रहा है... 1%", **kwargs):
-        super().__init__(orientation="vertical", size_hint_y=None, height=dp(68), padding=[dp(10), dp(4), dp(64), dp(4)], spacing=dp(4), **kwargs)
+        super().__init__(orientation="vertical", size_hint_y=None, height=dp(76), padding=[dp(10), dp(6), dp(14), dp(6)], spacing=dp(6), **kwargs)
         top_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(36), spacing=dp(6))
         self.dots = FloatingDots()
         top_row.add_widget(self.dots)
-        self.lbl = make_label(text=work_label, font_size=13, bold=False, color=(0.85, 0.87, 0.90, 1), size_hint_x=1, size_hint_y=None, height=dp(34))
+        self.lbl = make_label(text=work_label, font_size=13, bold=True, color=(0.90, 0.91, 0.94, 1), size_hint_x=1, size_hint_y=None, height=dp(34))
         top_row.add_widget(self.lbl)
         self.add_widget(top_row)
 
         self._pct = 1
         with self.canvas.before:
-            Color(0.14, 0.14, 0.16, 1.0)
-            self._bar_bg = RoundedRectangle(pos=(self.x + dp(10), self.y + dp(4)), size=(dp(200), dp(6)), radius=[dp(3)])
+            Color(0.12, 0.13, 0.16, 1.0)
+            self._bar_bg = RoundedRectangle(pos=(self.x + dp(10), self.y + dp(4)), size=(dp(200), dp(7)), radius=[dp(3.5)])
             Color(0.88, 0.22, 0.30, 1.0)
-            self._bar_fg = RoundedRectangle(pos=(self.x + dp(10), self.y + dp(4)), size=(dp(10), dp(6)), radius=[dp(3)])
+            self._bar_fg = RoundedRectangle(pos=(self.x + dp(10), self.y + dp(4)), size=(dp(10), dp(7)), radius=[dp(3.5)])
         self.bind(pos=self._sync_bar, size=self._sync_bar)
 
     def _sync_bar(self, *args):
         try:
-            w = max(dp(40), self.width - dp(74))
+            w = max(dp(40), self.width - dp(24))
             self._bar_bg.pos = (self.x + dp(10), self.y + dp(4))
-            self._bar_bg.size = (w, dp(6))
+            self._bar_bg.size = (w, dp(7))
             pct = max(1, min(100, int(self._pct)))
             self._bar_fg.pos = (self.x + dp(10), self.y + dp(4))
-            self._bar_fg.size = (max(dp(10), w * (pct / 100.0)), dp(6))
+            self._bar_fg.size = (max(dp(12), w * (pct / 100.0)), dp(7))
         except Exception:
             pass
 
@@ -1977,6 +2034,7 @@ class RedxScreen(FloatLayout):
         self._cfg = _resolve_all_keys_config()
         self._user_scrolling = False
         self._layout_sync_ev = None
+        self._locked_char_path = ""
 
         self.seq_brain = RedxSequentialBrain(self._cfg)
         self.bg_keeper = RedxBackgroundKeeper()
@@ -2014,7 +2072,7 @@ class RedxScreen(FloatLayout):
             "id": f"chat_{int(time.time())}",
             "title": "नई चैट",
             "lines": [],
-            "messages": [{"text": "REDX तैयार है। स्क्रिप्ट लिखें या Sync दबाकर GitHub डायरेक्टर प्लान लोड करें।", "is_user": False}],
+            "messages": [{"text": "RED X तैयार है। + से फोटो लॉक करें या स्क्रिप्ट लिखें।", "is_user": False}],
         }]
 
     def _touch_alive_marker(self):
@@ -2027,6 +2085,56 @@ class RedxScreen(FloatLayout):
         except Exception:
             pass
 
+    def _refresh_char_lock_bar(self):
+        p = self._locked_char_path
+        if not p:
+            for root in _candidate_roots():
+                for rel in ("assets/characters/redx_main.png", "assets/characters/main.png"):
+                    cand = os.path.join(root, rel)
+                    if _valid_file(cand):
+                        p = cand
+                        break
+                if p:
+                    break
+        if p and _valid_file(p):
+            self._locked_char_path = p
+            self.char_thumb.source = p
+            self.char_thumb.reload()
+            self.char_thumb.opacity = 1.0
+            _apply_mixed_label_text(self.char_lbl, f"Locked (char_1): {os.path.basename(p)}")
+            self.char_bar.height = dp(44)
+            self.char_bar.opacity = 1.0
+        else:
+            self.char_bar.height = 0
+            self.char_bar.opacity = 0.0
+
+    def _unlock_character(self, btn=None):
+        self._locked_char_path = ""
+        self._refresh_char_lock_bar()
+
+    def _pick_character_photo(self, btn=None):
+        found = ""
+        for root in _candidate_roots():
+            for d_rel in ("assets/characters", "characters", "."):
+                d = os.path.join(root, d_rel)
+                if os.path.isdir(d):
+                    for fn in sorted(os.listdir(d)):
+                        if fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                            p = os.path.join(d, fn)
+                            if _valid_file(p):
+                                found = p
+                                break
+                if found:
+                    break
+            if found:
+                break
+        if found:
+            self._locked_char_path = found
+            self._refresh_char_lock_bar()
+            self._push_message(f"कैरेक्टर लॉक: {os.path.basename(found)}", is_user=False)
+        else:
+            self._push_message("assets/characters/ में फोटो डालें या Menu से Token सेट करें।", is_user=False)
+
     def _set_top_loading(self, active: bool, text: str = "", percent: int = 0):
         try:
             pct = max(0, min(100, int(percent)))
@@ -2037,7 +2145,7 @@ class RedxScreen(FloatLayout):
                 return
             self.top_loader.height = dp(22)
             self.top_loader.opacity = 1
-            _apply_mixed_label_text(self.top_loader_lbl, f"{text or 'REDX'} ({pct}%)")
+            _apply_mixed_label_text(self.top_loader_lbl, f"{text or 'RED X'} ({pct}%)")
             w = max(dp(12), self.top_loader.width * (pct / 100.0))
             self._top_bar_fg.pos = (self.top_loader.x, self.top_loader.y)
             self._top_bar_fg.size = (w, dp(3))
@@ -2098,6 +2206,7 @@ class RedxScreen(FloatLayout):
             _log_crash("BRIDGE_INIT", e)
             self.bridge = _FallbackBridge()
         _safe_call(setattr, self.bridge, "last_error", "")
+        self._refresh_char_lock_bar()
 
     def _consume_notification_entry(self):
         payload = _safe_call(self.notif.consume_opened_notification_payload) or ""
@@ -2208,7 +2317,7 @@ class RedxScreen(FloatLayout):
         self._active_session_id = session_id
         self.feed.clear_widgets()
         s = self._get_current_session()
-        msgs = s.get("messages") or [{"text": "REDX तैयार है।", "is_user": False}]
+        msgs = s.get("messages") or [{"text": "RED X तैयार है।", "is_user": False}]
         for m in msgs:
             is_u = bool(m.get("is_user", False))
             self._push_message(
@@ -2234,22 +2343,13 @@ class RedxScreen(FloatLayout):
         self._save_sessions()
         self._load_session_into_feed(new_id)
 
-    def _delete_session(self, target_id):
-        remaining = [s for s in self._sessions if s.get("id") != target_id]
-        if not remaining:
-            remaining = self._default_sessions()
-        self._sessions = remaining[:12]
-        self._save_sessions()
-        if self._active_session_id == target_id:
-            self._load_session_into_feed(self._sessions[0]["id"])
-
     def _export_json_backup(self, silent=False):
         try:
             parent = os.path.dirname(os.path.abspath(self._backup_file))
             if parent:
                 os.makedirs(parent, exist_ok=True)
             payload = {
-                "app": "REDX",
+                "app": "RED X",
                 "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "seq_state": self.seq_brain.state if self.seq_brain else {},
                 "sessions": self._sessions[:12],
@@ -2353,16 +2453,24 @@ class RedxScreen(FloatLayout):
         _safe_call(pop.open)
 
     def _open_history_drawer(self, btn=None):
-        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10)])
-        tok_b = PillButton(text="GitHub Token", height=36, bg=(0.12, 0.12, 0.16, 1), border=(0.45, 0.45, 0.55, 0.7), font_size=12, radius=16)
-        dl_rel_b = PillButton(text="Release MP4", height=36, bg=(0.12, 0.12, 0.16, 1), border=(0.45, 0.45, 0.55, 0.7), font_size=12, radius=16)
-        tok_b.bind(on_release=lambda b: (_safe_call(pop.dismiss), self._open_token_popup()))
-        dl_rel_b.bind(on_release=lambda b: (_safe_call(pop.dismiss), self._manual_release_download()))
+        box = BoxLayout(orientation="vertical", spacing=dp(7), padding=[dp(10), dp(10)])
+        pop = Popup(title="RED X", content=box, size_hint=(0.88, 0.62), background_color=(0.0, 0.0, 0.0, 1))
 
-        pop = Popup(title="RED X", content=box, size_hint=(0.86, 0.36), background_color=(0.0, 0.0, 0.0, 1))
-        box.add_widget(tok_b)
-        box.add_widget(dl_rel_b)
-        close_b = PillButton(text="बंद", height=36, bg=(0.16, 0.08, 0.10, 1), border=(0.75, 0.22, 0.28, 0.75), font_size=12, radius=16)
+        items = [
+            ("Sync Plan", self._sync_github_plan),
+            ("Release MP4", lambda b: self._manual_release_download()),
+            ("GitHub Token", lambda b: self._open_token_popup()),
+            ("Backup", lambda b: self._export_json_backup(silent=False)),
+            ("Restore", lambda b: self._restore_json_backup()),
+            ("New Chat", lambda b: self._start_new_chat()),
+            ("Stop", self._stop_job),
+        ]
+        for label, cb in items:
+            b = PillButton(text=label, height=36, bg=(0.10, 0.11, 0.14, 1), border=(0.36, 0.38, 0.45, 0.7), font_size=12, radius=16)
+            b.bind(on_release=lambda widget, fn=cb: (_safe_call(pop.dismiss), fn(widget)))
+            box.add_widget(b)
+
+        close_b = PillButton(text="बंद", height=36, bg=(0.24, 0.08, 0.11, 1), border=(0.75, 0.22, 0.28, 0.75), font_size=12, radius=16)
         close_b.bind(on_release=lambda b: _safe_call(pop.dismiss))
         box.add_widget(close_b)
         _safe_call(pop.open)
@@ -2488,31 +2596,37 @@ class RedxScreen(FloatLayout):
             size=lambda *_: setattr(self._main_bg, "size", self.main_col.size),
         )
 
-        top = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(6))
-        title = make_label(text="RED X", font_size=20, bold=True, color=(0.98, 0.98, 0.99, 1), halign="left", size_hint_y=1)
-        title.size_hint_x = None
-        title.width = dp(82)
-
-        sync_btn = PillButton(text="Sync", width=60, height=34, bg=(0.06, 0.06, 0.07, 1), border=(0.55, 0.16, 0.22, 0.8), font_size=12, radius=17)
-        bak_btn = PillButton(text="Backup", width=72, height=34, bg=(0.06, 0.06, 0.07, 1), border=(0.28, 0.30, 0.34, 0.7), font_size=12, radius=17)
-        res_btn = PillButton(text="Restore", width=76, height=34, bg=(0.06, 0.06, 0.07, 1), border=(0.28, 0.30, 0.34, 0.7), font_size=12, radius=17)
-        new_btn = PillButton(text="New", width=56, height=34, bg=(0.06, 0.06, 0.07, 1), border=(0.28, 0.30, 0.34, 0.7), font_size=12, radius=17)
-        stop_btn = PillButton(text="Stop", width=58, height=34, bg=(0.14, 0.04, 0.06, 1), border=(0.75, 0.18, 0.26, 0.85), font_size=12, radius=17)
-
-        sync_btn.bind(on_release=self._sync_github_plan)
-        bak_btn.bind(on_release=lambda b: self._export_json_backup(silent=False))
-        res_btn.bind(on_release=lambda b: self._restore_json_backup())
-        new_btn.bind(on_release=lambda b: self._start_new_chat())
-        stop_btn.bind(on_release=self._stop_job)
-
+        # साफ़ टॉप बार: सिर्फ़ RED X + Menu आइकन
+        top = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        title = make_label(text="RED X", font_size=21, bold=True, color=(0.98, 0.98, 0.99, 1), halign="left", size_hint_y=1)
+        menu_btn = IconActionButton(kind="menu", size_dp=38, bg=(0.08, 0.09, 0.11, 1), border=(0.28, 0.30, 0.36, 0.7))
+        menu_btn.bind(on_release=self._open_history_drawer)
         top.add_widget(title)
-        top.add_widget(sync_btn)
-        top.add_widget(bak_btn)
-        top.add_widget(res_btn)
-        top.add_widget(new_btn)
-        top.add_widget(stop_btn)
+        top.add_widget(menu_btn)
         self.main_col.add_widget(top)
 
+        # Character Lock Bar (फोटो लॉक होने पर दिखेगा)
+        self.char_bar = RoundedCard(
+            bg_color=(0.07, 0.08, 0.10, 1),
+            border_color=(0.24, 0.26, 0.32, 0.7),
+            radius=14,
+            orientation="horizontal",
+            size_hint_y=None,
+            height=0,
+            padding=[dp(8), dp(4)],
+            spacing=dp(8),
+        )
+        self.char_bar.opacity = 0.0
+        self.char_thumb = KivyImage(source="", size_hint=(None, None), size=(dp(32), dp(32)), allow_stretch=True, keep_ratio=True)
+        self.char_lbl = make_label(text="", font_size=12, bold=False, color=(0.88, 0.90, 0.94, 1), size_hint_y=1)
+        unlock_btn = PillButton(text="Unlock", width=68, height=30, bg=(0.12, 0.13, 0.16, 1), border=(0.40, 0.42, 0.48, 0.7), font_size=11, radius=15)
+        unlock_btn.bind(on_release=self._unlock_character)
+        self.char_bar.add_widget(self.char_thumb)
+        self.char_bar.add_widget(self.char_lbl)
+        self.char_bar.add_widget(unlock_btn)
+        self.main_col.add_widget(self.char_bar)
+
+        # टॉप लोडिंग पट्टी
         self.top_loader = FloatLayout(size_hint_y=None, height=0, opacity=0)
         with self.top_loader.canvas.before:
             Color(0.12, 0.12, 0.14, 1.0)
@@ -2554,21 +2668,24 @@ class RedxScreen(FloatLayout):
         self.scroll.add_widget(self.feed)
         self.main_col.add_widget(self.scroll)
 
+        # कंपोज़र: + | इनपुट | Mic आइकन | ↑ एरो
         composer = RoundedCard(
-            bg_color=(0.09, 0.09, 0.10, 1),
-            border_color=(0.24, 0.25, 0.28, 0.65),
+            bg_color=(0.09, 0.09, 0.11, 1),
+            border_color=(0.24, 0.25, 0.29, 0.7),
             radius=28,
             orientation="horizontal",
             size_hint_y=None,
             height=dp(56),
-            padding=[dp(12), dp(6)],
-            spacing=dp(8),
+            padding=[dp(8), dp(7)],
+            spacing=dp(6),
         )
 
+        self.plus_btn = IconActionButton(kind="plus", size_dp=40, bg=(0.14, 0.15, 0.18, 1), border=(0.30, 0.32, 0.38, 0.7))
+        self.plus_btn.bind(on_release=self._pick_character_photo)
+
         input_font = PRIMARY_FONT_NAME if PRIMARY_FONT_NAME != "Roboto" else ENGLISH_FONT_NAME
-        input_hint = "स्क्रिप्ट या कमांड लिखें..." if input_font == "RedxHindi" else "स्क्रिप्ट या कमांड लिखें..."
         inp_kw = {
-            "hint_text": input_hint,
+            "hint_text": "स्क्रिप्ट या कमांड लिखें...",
             "multiline": True,
             "allow_copy": True,
             "background_color": (0, 0, 0, 0),
@@ -2583,10 +2700,7 @@ class RedxScreen(FloatLayout):
         self.txt_input = TextInput(**inp_kw)
         self.txt_input.bind(focus=self._on_input_focus)
 
-        self.mic_btn = PillButton(
-            text="Mic", width=42, height=40,
-            bg=(0.16, 0.16, 0.18, 1), border=(0.30, 0.31, 0.35, 0.6), font_size=12, radius=20,
-        )
+        self.mic_btn = IconActionButton(kind="mic", size_dp=40, bg=(0.16, 0.16, 0.19, 1), border=(0.32, 0.34, 0.39, 0.7))
         self.mic_btn.bind(on_release=self._start_mic)
 
         send_btn = PillButton(
@@ -2596,6 +2710,7 @@ class RedxScreen(FloatLayout):
         )
         send_btn.bind(on_release=self._send_text)
 
+        composer.add_widget(self.plus_btn)
         composer.add_widget(self.txt_input)
         composer.add_widget(self.mic_btn)
         composer.add_widget(send_btn)
@@ -2645,12 +2760,12 @@ class RedxScreen(FloatLayout):
                 if SpeechRecognizer.isRecognitionAvailable(act) and _LiveRecognitionListener is not None:
                     def _on_live_text(spoken_txt):
                         if hasattr(self, "mic_btn"):
-                            self.mic_btn.set_label("Mic")
+                            self.mic_btn.set_active(False)
                         append_voice_to_input(self.txt_input, spoken_txt)
 
                     def _on_live_err(err_code):
                         if hasattr(self, "mic_btn"):
-                            self.mic_btn.set_label("Mic")
+                            self.mic_btn.set_active(False)
                         if int(err_code or 0) in (SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_AUDIO):
                             self._launch_mic_intent_fallback(act)
 
@@ -2669,9 +2784,9 @@ class RedxScreen(FloatLayout):
                     sr_ref = self._speech_recognizer
                     ri_ref = rec_intent
                     if hasattr(self, "mic_btn"):
-                        self.mic_btn.set_label("...")
+                        self.mic_btn.set_active(True)
                     main_h.post(lambda: _safe_call(sr_ref.startListening, ri_ref))
-                    Clock.schedule_once(lambda dt: self.mic_btn.set_label("Mic"), 8.0)
+                    Clock.schedule_once(lambda dt: self.mic_btn.set_active(False), 8.0)
                     return
             except Exception as e_sr:
                 _log_crash("LIVE_SR_INIT", e_sr)
@@ -2833,7 +2948,7 @@ class RedxScreen(FloatLayout):
                     if not skip_dispatch:
                         Clock.schedule_once(lambda dt, g=gen: self._update_thinking_ui("GitHub dispatch...", 10, g), 0)
                         disp = self.seq_brain.dispatch_render(raw_text, ext_brain=self.brain, bridge=self.bridge)
-                        reply_txt = disp.get("reply") or "REDX तैयार है।"
+                        reply_txt = disp.get("reply") or "RED X तैयार है।"
                     else:
                         reply_txt = "GitHub रेंडर जारी है।"
 

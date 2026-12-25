@@ -4,51 +4,73 @@ on:
   workflow_dispatch:
     inputs:
       script:
-        description: "Animation script"
+        description: "Optional script override"
         required: false
-        default: "REDX: आज कहानी शुरू होती है।"
-        type: string
+        default: ""
+      out_dir:
+        description: "Output directory"
+        required: false
+        default: "out_render"
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repo
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install deps
+      - name: Install system and Python tools
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-core
-          pip install --upgrade pip
+          sudo apt-get install -y ffmpeg fonts-noto-devanagari
+          python -m pip install --upgrade pip
           pip install pillow edge-tts
 
-      - name: Prepare job
-        env:
-          INPUT_SCRIPT: ${{ inputs.script }}
+      - name: Prepare job file
         run: |
-          mkdir -p out
-          python -c 'import json,os; s=(os.environ.get("INPUT_SCRIPT") or "").strip() or "REDX: आज कहानी शुरू होती है।"; open("job.json","w",encoding="utf-8").write(json.dumps({"script":s},ensure_ascii=False))'
+          mkdir -p "${{ inputs.out_dir }}"
+          python - <<'EOF'
+          import json, os
+          out_dir = os.environ.get("OUT_DIR", "out_render")
+          script_in = os.environ.get("SCRIPT_IN", "").strip()
+          job_path = os.path.join(out_dir, "job.json")
+          if not script_in and os.path.isfile("job.json"):
+              with open("job.json", "r", encoding="utf-8") as f:
+                  data = json.load(f)
+          else:
+              data = {"script": script_in or "REDX: आज कहानी शुरू होती है।"}
+          with open(job_path, "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+          EOF
+        env:
+          OUT_DIR: ${{ inputs.out_dir }}
+          SCRIPT_IN: ${{ inputs.script }}
 
-      - name: Run worker
-        env:
-          GITHUB_RUN_ID: ${{ github.run_id }}
+      - name: Run REDX worker
         run: |
-          python redx_worker.py --job job.json --out-dir out --repo-root .
+          python redx_worker.py --job "${{ inputs.out_dir }}/job.json" --out-dir "${{ inputs.out_dir }}" --repo-root "."
 
-      - name: Upload to release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
+      - name: Check generated files
         run: |
-          gh release view redx-latest --repo "$REPO" >/dev/null 2>&1 || gh release create redx-latest --repo "$REPO" --title "REDX Latest Render"
-          [ -f out/redx_final.mp4 ] && gh release upload redx-latest out/redx_final.mp4 --repo "$REPO" --clobber || true
-          [ -f out/progress.json ] && gh release upload redx-latest out/progress.json --repo "$REPO" --clobber || true
+          ls -la "${{ inputs.out_dir }}" || true
+          find . -maxdepth 3 -name "*.apk" -o -name "*.mp4" || true
+
+      - name: Upload render artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: redx-render-${{ github.run_number }}
+          path: |
+            ${{ inputs.out_dir }}/*.mp4
+            ${{ inputs.out_dir }}/*.json
+            **/*.apk
+          if-no-files-found: warn

@@ -11,19 +11,29 @@ from PIL import Image, ImageDraw
 from character_rig import build_speaker_badge, render_character_frame, _find_font
 
 
+def _is_redx_name(name: str) -> bool:
+    low = re.sub(r"\s+", " ", (name or "").strip().lower())
+    return low in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स") or "redx" in low
+
+
 def _parse_lines(script_text: str) -> List[Tuple[str, str]]:
     lines = []
     cur_speaker = "REDX"
+    redx_seen_count = 0
+
     for raw in (script_text or "").splitlines():
         s = raw.strip()
         if not s:
             continue
         m = re.match(r"^([^:\-–—]{1,24})\s*[:：\-–—]\s*(.+)$", s)
         if m and len(m.group(1).strip().split()) <= 3:
-            speaker = m.group(1).strip()
+            raw_speaker = m.group(1).strip()
             dialogue = m.group(2).strip()
-            if speaker.lower() in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"):
-                speaker = "REDX"
+            if _is_redx_name(raw_speaker):
+                redx_seen_count += 1
+                speaker = "REDX" if redx_seen_count >= 2 else "Narrator"
+            else:
+                speaker = raw_speaker
             cur_speaker = speaker
         else:
             dialogue = s
@@ -80,7 +90,6 @@ def _synth_tts_segment(text: str, speaker: str, out_wav: str) -> bool:
 
 
 def _build_base_bg(w: int, h: int, scene_idx: int) -> Image.Image:
-    # Fast vertical gradient using a 1xH column resized to WxH
     palettes = [
         ((24, 24, 56), (224, 96, 48)),
         ((16, 34, 58), (242, 148, 52)),

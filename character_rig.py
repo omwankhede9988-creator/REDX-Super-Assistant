@@ -2,23 +2,31 @@ import hashlib
 import math
 import os
 import re
-from typing import Dict, Tuple
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from typing import Dict, List, Tuple
+
+try:
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    HAS_PIL = True
+except Exception:
+    Image = ImageDraw = ImageFilter = ImageFont = None
+    HAS_PIL = False
 
 _CHARACTER_REGISTRY: Dict[str, Dict] = {}
 
 LEAD_ALIASES = {
     "redx", "redex", "redix", "redux",
-    "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स",
+    "a1 redx", "a1 radix", "a1 killu", "a1killu",
+    "रेडिक्स", "रेडक्स",
 }
 
 
-def _find_font(size: int) -> ImageFont.ImageFont:
+def _find_font(size: int):
+    if not HAS_PIL:
+        return None
     candidates = [
         "assets/hindi.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
         "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     ]
     for p in candidates:
@@ -49,113 +57,111 @@ def _get_locked_character_profile(speaker: str) -> Dict:
         profile = {
             "label": "रेडिक्स",
             "is_lead": True,
-            "skin": (236, 192, 162, 255),
-            "hair": (16, 18, 26, 255),
-            "trim": (228, 56, 68, 255),
-            "outfit_default": (24, 26, 34, 255),
-            "outfit_school": (28, 44, 78, 255),
-            "outfit_childhood": (154, 116, 62, 255),
+            "skin": (228, 178, 145, 255),
+            "hair": (22, 24, 34, 255),
+            "accent": (225, 58, 72, 255),
+            "outfit_room": (30, 36, 52, 255),
+            "outfit_village": (68, 86, 62, 255),
+            "outfit_school": (34, 56, 92, 255),
+            "outfit_street": (46, 48, 62, 255),
         }
     else:
         h = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16)
-        skin_choices = [
-            (238, 196, 168, 255),
-            (214, 168, 138, 255),
-            (194, 148, 120, 255),
+        skins = [
+            (234, 188, 158, 255),
+            (210, 160, 128, 255),
+            (186, 138, 110, 255),
         ]
-        trim_choices = [
-            (64, 184, 224, 255),
-            (236, 158, 48, 255),
-            (148, 112, 228, 255),
-            (72, 204, 142, 255),
+        accents = [
+            (56, 189, 248, 255),
+            (245, 158, 11, 255),
+            (168, 85, 247, 255),
+            (34, 197, 94, 255),
         ]
         profile = {
             "label": (speaker or "किरदार").strip(),
             "is_lead": False,
-            "skin": skin_choices[h % len(skin_choices)],
-            "hair": (18 + (h % 28), 20 + ((h >> 4) % 24), 30 + ((h >> 8) % 30), 255),
-            "trim": trim_choices[(h >> 12) % len(trim_choices)],
-            "outfit_default": (32, 42, 62, 255),
-            "outfit_school": (34, 52, 84, 255),
-            "outfit_childhood": (146, 122, 74, 255),
+            "skin": skins[h % len(skins)],
+            "hair": (24 + (h % 35), 22 + ((h >> 3) % 30), 32 + ((h >> 6) % 30), 255),
+            "accent": accents[(h >> 9) % len(accents)],
+            "outfit_room": (38, 52, 74, 255),
+            "outfit_village": (118, 92, 58, 255),
+            "outfit_school": (42, 66, 102, 255),
+            "outfit_street": (58, 64, 78, 255),
         }
 
     _CHARACTER_REGISTRY[key] = profile
     return profile
 
 
-def _pick_outfit_color(profile: Dict, emotion: str) -> Tuple[int, int, int, int]:
-    emo = (emotion or "").lower()
-    if "school" in emo or "स्कूल" in emo:
+def _pick_outfit(profile: Dict, location: str) -> Tuple[int, int, int, int]:
+    loc = (location or "").lower()
+    if any(k in loc for k in ("village", "farm", "गांव", "खेत")):
+        return profile["outfit_village"]
+    if any(k in loc for k in ("school", "स्कूल")):
         return profile["outfit_school"]
-    if "child" in emo or "flashback" in emo or "बचपन" in emo:
-        return profile["outfit_childhood"]
-    return profile["outfit_default"]
+    if any(k in loc for k in ("street", "market", "सड़क", "बाज़ार")):
+        return profile["outfit_street"]
+    return profile["outfit_room"]
 
 
-def _build_character_sprite(
-    speaker: str,
-    emotion: str = "calm",
-    size: Tuple[int, int] = (420, 520),
-) -> Image.Image:
-    profile = _get_locked_character_profile(speaker)
+def render_scene_background(
+    location: str = "village",
+    crowd_density: int = 0,
+    t: float = 0.0,
+    size: Tuple[int, int] = (1280, 720),
+):
+    if not HAS_PIL:
+        return None
     w, h = size
-    sprite = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(sprite)
+    loc = (location or "village").lower()
 
-    cloak_color = _pick_outfit_color(profile, emotion)
-    trim_color = profile["trim"]
-    skin_color = profile["skin"]
-    hair_color = profile["hair"]
+    # Sky gradient based on location
+    if "night" in loc or "रात" in loc:
+        top_c, bot_c = (12, 16, 36, 255), (34, 28, 58, 255)
+    elif any(k in loc for k in ("village", "farm", "गांव", "खेत")):
+        top_c, bot_c = (46, 118, 168, 255), (146, 178, 102, 255)
+    elif any(k in loc for k in ("market", "street", "बाज़ार", "सड़क")):
+        top_c, bot_c = (36, 72, 118, 255), (112, 92, 74, 255)
+    else:
+        top_c, bot_c = (28, 34, 52, 255), (56, 62, 82, 255)
 
-    # Dark 2D silhouette outfit
-    d.rounded_rectangle(
-        [w * 0.24, h * 0.44, w * 0.76, h * 0.96],
-        radius=48,
-        fill=cloak_color,
-        outline=trim_color,
-        width=5,
-    )
-    d.polygon(
-        [(w * 0.34, h * 0.44), (w * 0.50, h * 0.62), (w * 0.66, h * 0.44)],
-        fill=trim_color,
-    )
-
-    # Head
-    d.ellipse(
-        [w * 0.31, h * 0.14, w * 0.69, h * 0.48],
-        fill=skin_color,
-        outline=(18, 20, 28, 255),
-        width=5,
-    )
-
-    # Hair spikes (Not Your Type dark 2D style)
-    spikes = [
-        (w * 0.28, h * 0.24, w * 0.20, h * 0.12, w * 0.38, h * 0.18),
-        (w * 0.40, h * 0.18, w * 0.44, h * 0.04, w * 0.52, h * 0.16),
-        (w * 0.54, h * 0.17, w * 0.66, h * 0.05, w * 0.65, h * 0.21),
-        (w * 0.64, h * 0.23, w * 0.78, h * 0.16, w * 0.70, h * 0.31),
-    ]
-    for pts in spikes:
-        d.polygon(pts, fill=hair_color)
-
-    # Eyewear / visor on lead
-    if profile["is_lead"]:
-        d.rectangle(
-            [w * 0.31, h * 0.22, w * 0.69, h * 0.29],
-            fill=(30, 34, 46, 255),
-            outline=(190, 198, 214, 255),
-            width=3,
+    grad = Image.new("RGBA", (1, h))
+    for y in range(h):
+        k = y / max(1, h - 1)
+        grad.putpixel(
+            (0, y),
+            (
+                int(top_c[0] * (1 - k) + bot_c[0] * k),
+                int(top_c[1] * (1 - k) + bot_c[1] * k),
+                int(top_c[2] * (1 - k) + bot_c[2] * k),
+                255,
+            ),
         )
-        d.rectangle(
-            [w * 0.43, h * 0.225, w * 0.57, h * 0.285],
-            fill=(214, 220, 232, 255),
-        )
+    bg = grad.resize((w, h), Image.Resampling.BILINEAR)
+    d = ImageDraw.Draw(bg)
 
-    # Eyes
-    d.ellipse([w * 0.38, h * 0.31, w * 0.46, h * 0.36], fill=(18, 20, 28, 255))
-    d.ellipse([w * 0.54, h * 0.31, w * 0.62, h * 0.36], fill=(18, 20, 28, 255))
-    return sprite
+    horizon = int(h * 0.66)
+    # Distant hills / roofs
+    for i in range(6):
+        x0 = i * (w // 5) - 40
+        hill_h = horizon - (45 + (i % 3) * 28)
+        d.ellipse([x0, hill_h, x0 + 340, horizon + 120], fill=(28, 42, 48, 190))
+
+    # Ground
+    ground_c = (36, 56, 38, 255) if any(k in loc for k in ("village", "farm", "गांव", "खेत")) else (30, 33, 42, 255)
+    d.rectangle([0, horizon, w, h], fill=ground_c)
+
+    # Crowd silhouettes when script mentions people/crowd
+    n_crowd = max(0, min(14, int(crowd_density or 0)))
+    for i in range(n_crowd):
+        sway = math.sin(t * 2.0 + i) * 3.0
+        cx = int(((i + 0.5) / max(1, n_crowd)) * w + sway)
+        cy = horizon - 18
+        d.ellipse([cx - 14, cy - 58, cx + 14, cy - 30], fill=(20, 24, 34, 210))
+        d.rounded_rectangle([cx - 22, cy - 30, cx + 22, cy + 28], radius=10, fill=(24, 30, 42, 210))
+
+    return bg
 
 
 def render_character_frame(
@@ -164,76 +170,83 @@ def render_character_frame(
     t: float,
     speaking: bool = True,
     emotion: str = "calm",
-    size: Tuple[int, int] = (420, 520),
-) -> Image.Image:
-    base = _build_character_sprite(speaker, emotion=emotion, size=size)
-    w, h = base.size
+    location: str = "village",
+    size: Tuple[int, int] = (460, 560),
+):
+    if not HAS_PIL:
+        return None
+    profile = _get_locked_character_profile(speaker)
+    w, h = size
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
 
-    breath = math.sin(t * 4.2) * 7.0
-    bob_y = int(round(math.sin(t * 6.5) * (6.0 if speaking else 2.5)))
-    sway_x = int(round(math.cos(t * 3.1) * 5.0))
+    bob = int(round(math.sin(t * 5.2) * (6.0 if speaking else 2.5)))
+    gesture = math.sin(t * 4.0) * 18.0
+    outfit = _pick_outfit(profile, location)
+    accent = profile["accent"]
+    skin = profile["skin"]
+    hair = profile["hair"]
 
-    aura = Image.new("RGBA", (w + 90, h + 90), (0, 0, 0, 0))
-    ad = ImageDraw.Draw(aura)
-    pulse = 0.5 + 0.5 * math.sin(t * 7.5)
-    aura_color = (
-        (235, 68, 78, int(65 + 55 * pulse))
-        if emotion in ("serious_rough", "fast_funny")
-        else (56, 189, 248, int(45 + 40 * pulse))
-    )
-    ad.ellipse([30, 50 + breath, w + 60, h + 50], fill=aura_color)
-    aura = aura.filter(ImageFilter.GaussianBlur(radius=22))
+    # Torso (distinct original silhouette, not block)
+    torso_top = int(h * 0.43 + bob)
+    torso_bot = int(h * 0.94)
+    d.rounded_rectangle([w * 0.30, torso_top, w * 0.70, torso_bot], radius=44, fill=outfit, outline=(15, 18, 26, 255), width=4)
+    d.polygon([(w * 0.42, torso_top), (w * 0.50, torso_top + 68), (w * 0.58, torso_top)], fill=accent)
 
-    out = Image.new("RGBA", (w + 90, h + 90), (0, 0, 0, 0))
-    out.paste(aura, (0, 0), aura)
+    # Left & Right Arms + Hands (animated gestures)
+    shoulder_y = torso_top + 26
+    l_hand_x = w * 0.21 + (gesture * 0.35 if speaking else 0)
+    l_hand_y = shoulder_y + (95 if emotion in ("angry", "shout") else 120)
+    d.line([(w * 0.32, shoulder_y), (l_hand_x, l_hand_y)], fill=outfit, width=30)
+    d.ellipse([l_hand_x - 16, l_hand_y - 16, l_hand_x + 16, l_hand_y + 16], fill=skin, outline=(15, 18, 26, 255), width=3)
 
-    rd = ImageDraw.Draw(out)
-    ribbon_y = int(h * 0.28 + 45 + bob_y)
-    pts = [
-        (45 + w * 0.66 + sway_x, ribbon_y),
-        (45 + w * 0.86 + sway_x, ribbon_y + math.sin(t * 11.0) * 18.0),
-        (45 + w * 1.02 + sway_x, ribbon_y + math.cos(t * 11.0) * 26.0),
-    ]
-    rd.line(pts, fill=(225, 52, 48, 235), width=12)
+    r_hand_x = w * 0.79 - (gesture * 0.45 if speaking else 0)
+    r_hand_y = shoulder_y + (72 if speaking else 120)
+    d.line([(w * 0.68, shoulder_y), (r_hand_x, r_hand_y)], fill=outfit, width=30)
+    d.ellipse([r_hand_x - 16, r_hand_y - 16, r_hand_x + 16, r_hand_y + 16], fill=skin, outline=(15, 18, 26, 255), width=3)
 
-    out.paste(base, (45 + sway_x, 45 + bob_y), base)
+    # Neck & Head (original rounded-oval proportions)
+    head_cx = w * 0.50
+    head_cy = int(h * 0.27 + bob)
+    d.rectangle([head_cx - 24, head_cy + 58, head_cx + 24, torso_top + 12], fill=skin)
+    d.ellipse([head_cx - 72, head_cy - 82, head_cx + 72, head_cy + 78], fill=skin, outline=(15, 18, 26, 255), width=4)
 
-    if speaking:
-        mouth_open = max(0.15, abs(math.sin(t * 15.0)))
-        md = ImageDraw.Draw(out)
-        cx = 45 + sway_x + w * 0.50
-        cy = 45 + bob_y + h * 0.41
-        mw = 26
-        mh = max(5, int(18 * mouth_open))
-        md.ellipse(
-            [cx - mw, cy - mh * 0.5, cx + mw, cy + mh * 0.5],
-            fill=(120, 28, 32, 235),
-        )
+    # Original swept hair (distinct from Not Your Type spikes)
+    d.pieslice([head_cx - 76, head_cy - 92, head_cx + 76, head_cy + 14], start=185, end=355, fill=hair)
+    if profile["is_lead"]:
+        # Sleek red headband accent for REDX
+        d.rectangle([head_cx - 70, head_cy - 34, head_cx + 70, head_cy - 16], fill=accent)
 
-    return out
+    # Eyes + eyebrows
+    brow_offset = -10 if emotion in ("angry", "shout", "serious_rough") else 0
+    for ex in (head_cx - 28, head_cx + 28):
+        d.ellipse([ex - 13, head_cy - 6, ex + 13, head_cy + 14], fill=(255, 255, 255, 255))
+        d.ellipse([ex - 6, head_cy, ex + 6, head_cy + 10], fill=(18, 20, 28, 255))
+        d.line([(ex - 16, head_cy - 16 + brow_offset), (ex + 16, head_cy - 20 + brow_offset)], fill=hair, width=5)
+
+    # Mouth / lip-sync
+    mouth_open = abs(math.sin(t * 14.0)) if speaking else 0.05
+    mh = max(4, int(18 * mouth_open))
+    d.rounded_rectangle([head_cx - 22, head_cy + 36 - mh // 2, head_cx + 22, head_cy + 36 + mh // 2], radius=6, fill=(135, 36, 44, 255))
+
+    return img
 
 
-def build_speaker_badge(speaker: str, height: int = 54) -> Image.Image:
+def build_speaker_badge(speaker: str, height: int = 54):
+    if not HAS_PIL:
+        return None
     profile = _get_locked_character_profile(speaker)
     clean = profile["label"]
     font = _find_font(28)
     dummy = Image.new("RGBA", (10, 10))
     dd = ImageDraw.Draw(dummy)
     bbox = dd.textbbox((0, 0), clean, font=font)
-    tw = max(80, bbox[2] - bbox[0] + 44)
+    tw = max(90, (bbox[2] - bbox[0]) + 44)
     badge = Image.new("RGBA", (tw, height), (0, 0, 0, 0))
     d = ImageDraw.Draw(badge)
-    d.rounded_rectangle(
-        [0, 0, tw - 1, height - 1],
-        radius=14,
-        fill=(215, 38, 52, 255),
-        outline=(255, 220, 180, 255),
-        width=2,
-    )
-    d.text(
-        (22, (height - (bbox[3] - bbox[1])) // 2 - 2),
-        clean,
-        font=font,
-        fill=(255, 255, 255, 255),
-    )
+    bg_col = (215, 38, 52, 255) if profile["is_lead"] else (32, 46, 74, 255)
+    d.rounded_rectangle([0, 0, tw - 1, height - 1], radius=14, fill=bg_col, outline=(255, 220, 180, 255), width=2)
+    tx = (tw - (bbox[2] - bbox[0])) // 2 - bbox[0]
+    ty = (height - (bbox[3] - bbox[1])) // 2 - bbox[1]
+    d.text((tx, ty), clean, font=font, fill=(255, 255, 255, 255))
     return badge

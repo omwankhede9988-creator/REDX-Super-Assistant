@@ -1,6 +1,5 @@
 import json
 import os
-import random
 import re
 import shutil
 import subprocess
@@ -15,7 +14,6 @@ class SceneLine:
     text: str
     mood: str = "calm"          # calm | fast_funny | laugh | serious_rough
     duration: Optional[float] = None
-    character_voice_id: Optional[str] = None
     background: Optional[str] = None
     reaction: Optional[str] = None
 
@@ -33,39 +31,14 @@ class RenderPlan:
 
 class AnimationEditor:
     """
-    REDX-Super-Assistant के लिए स्मार्ट एनिमेशन + ऑडियो राउटिंग + ऑटो-हीलिंग एडिटर।
-    - REDX के लिए assets/voices/voices.json के सैंपल्स (user_clone)
-    - अन्य कैरेक्टर्स के लिए natural_non_robotic_ai प्रोफ़ाइल
+    REDX-Super-Assistant के लिए बिना-वॉइस 2D डार्क एनिमेशन एडिटर।
+    - नाम के हिसाब से कैरेक्टर लॉक (नया नाम आए तभी नया किरदार)
     - Not Your Type 2D स्टाइल + कैमरा ज़ूम + कॉमेडी-टोन गार्ड
     """
 
     LEAD_ALIASES = {
         "redx", "redex", "redix", "redux",
         "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स",
-    }
-
-    DEFAULT_VOICES_CONFIG = {
-        "lead_character": {
-            "name": "REDX",
-            "voice_mode": "user_clone",
-            "samples": {
-                "calm": "assets/voices/base_calm.m4a",
-                "fast_funny": "assets/voices/lead_fast_funny.m4a",
-                "laugh": "assets/voices/laugh_short.m4a",
-                "serious_rough": "assets/voices/serious_rough.m4a",
-            },
-        },
-        "supporting_characters": {
-            "voice_mode": "natural_non_robotic_ai",
-            "avoid_robotic_tts": True,
-            "allow_per_character_profiles": True,
-            "presets": {
-                "default": {"style": "conversational_warm", "pitch_shift": 0.0, "pace": 1.0},
-                "villain": {"style": "deep_cinematic", "pitch_shift": -2.0, "pace": 0.94},
-                "sidekick": {"style": "expressive_buddy", "pitch_shift": 1.5, "pace": 1.06},
-                "narrator": {"style": "documentary_calm", "pitch_shift": -0.5, "pace": 0.98},
-            },
-        },
     }
 
     MOOD_FX = {
@@ -99,44 +72,28 @@ class AnimationEditor:
         },
     }
 
-    def __init__(self, repo_root: str = ".", voices_json: str = "assets/voices/voices.json"):
+    def __init__(self, repo_root: str = ".", voices_json: str = ""):
         self.repo_root = Path(repo_root).resolve()
-        self.voices_json_path = self._resolve_path(voices_json)
-        self.config = self._load_and_heal_voices_config()
         self.ffmpeg = shutil.which("ffmpeg")
         self.ffprobe = shutil.which("ffprobe")
-        self._npc_voice_cache: Dict[str, Dict] = {}
+        self._speaker_registry: Dict[str, str] = {}
 
     def _resolve_path(self, rel_or_abs: str) -> Path:
         p = Path(rel_or_abs)
         return p if p.is_absolute() else (self.repo_root / p)
 
-    def _load_and_heal_voices_config(self) -> Dict:
-        cfg = json.loads(json.dumps(self.DEFAULT_VOICES_CONFIG))
-        if not self.voices_json_path.exists():
-            return cfg
-        try:
-            loaded = json.loads(self.voices_json_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                lead = loaded.get("lead_character", {})
-                if isinstance(lead, dict):
-                    cfg["lead_character"]["name"] = lead.get("name", "REDX")
-                    if isinstance(lead.get("samples"), dict):
-                        cfg["lead_character"]["samples"].update(lead["samples"])
-                supp = loaded.get("supporting_characters", {})
-                if isinstance(supp, dict):
-                    cfg["supporting_characters"].update(supp)
-        except Exception:
-            pass
-        return cfg
-
-    def is_lead_character(self, speaker: str) -> bool:
-        cleaned = re.sub(r"\s+", " ", (speaker or "").strip().lower())
+    def normalize_speaker(self, speaker: str) -> str:
+        cleaned = re.sub(r"\s+", " ", (speaker or "").strip())
         if not cleaned:
-            return False
-        if cleaned in self.LEAD_ALIASES:
-            return True
-        return any(tok in cleaned for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
+            return "रेडिक्स"
+        low = cleaned.lower()
+        if low in self.LEAD_ALIASES or any(
+            tok in low for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स")
+        ):
+            return "रेडिक्स"
+        if low not in self._speaker_registry:
+            self._speaker_registry[low] = cleaned
+        return self._speaker_registry[low]
 
     def _enforce_tone_mood(self, mood: str, script_tone: str) -> Tuple[str, Optional[str]]:
         tone = (script_tone or "serious").strip().lower()
@@ -144,48 +101,6 @@ class AnimationEditor:
         if not is_comedy and mood in {"fast_funny", "laugh"}:
             return "serious_rough", f"Tone '{tone}' में comedy mood '{mood}' को serious_rough में बदला गया।"
         return (mood if mood in self.MOOD_FX else "calm"), None
-
-    def resolve_voice_route(self, line: SceneLine, effective_mood: str) -> Dict:
-        if self.is_lead_character(line.speaker):
-            samples = self.config["lead_character"].get("samples", {})
-            chosen_rel = samples.get(effective_mood) or samples.get("calm")
-            chosen_path = self._resolve_path(chosen_rel) if chosen_rel else None
-
-            if not chosen_path or not chosen_path.exists():
-                for fallback_rel in samples.values():
-                    fp = self._resolve_path(fallback_rel)
-                    if fp.exists():
-                        chosen_path = fp
-                        break
-
-            return {
-                "mode": "user_clone",
-                "speaker": "REDX",
-                "mood": effective_mood,
-                "reference_sample": str(chosen_path) if chosen_path else None,
-                "sample_exists": bool(chosen_path and chosen_path.exists()),
-            }
-
-        speaker_key = re.sub(r"\s+", " ", (line.speaker or "npc").strip().lower()) or "npc"
-        if speaker_key not in self._npc_voice_cache:
-            presets = self.config["supporting_characters"].get("presets", {})
-            preset_name = line.character_voice_id if line.character_voice_id in presets else None
-            if not preset_name:
-                preset_keys = list(presets.keys()) or ["default"]
-                rng = random.Random(speaker_key)
-                preset_name = rng.choice(preset_keys)
-            profile = dict(presets.get(preset_name, {"style": "conversational_warm", "pitch_shift": 0.0, "pace": 1.0}))
-            profile["preset_name"] = preset_name
-            profile["humanize_jitter"] = True
-            profile["avoid_robotic_tts"] = True
-            self._npc_voice_cache[speaker_key] = profile
-
-        return {
-            "mode": "natural_non_robotic_ai",
-            "speaker": line.speaker,
-            "mood": effective_mood,
-            "profile": self._npc_voice_cache[speaker_key],
-        }
 
     def get_media_duration(self, media_path: Path) -> Optional[float]:
         if not self.ffprobe or not media_path.exists():
@@ -215,13 +130,13 @@ class AnimationEditor:
         height: int = 720,
         fps: int = 24,
     ) -> RenderPlan:
-        audio_paths_by_index = audio_paths_by_index or {}
+        self._speaker_registry.clear()
         plan = RenderPlan(output_path=output_path, width=width, height=height, fps=fps, script_tone=script_tone)
 
         source_lines = list(lines or [])
         if not source_lines:
-            source_lines = [SceneLine(speaker="REDX", text="कहानी शुरू होती है।", mood="calm")]
-            plan.warnings.append("कोई स्क्रिप्ट लाइन नहीं मिली; डिफ़ॉल्ट REDX सीन बनाया गया।")
+            source_lines = [SceneLine(speaker="रेडिक्स", text="कहानी शुरू होती है।", mood="calm")]
+            plan.warnings.append("कोई स्क्रिप्ट लाइन नहीं मिली; डिफ़ॉल्ट रेडिक्स सीन बनाया गया।")
 
         valid_visuals = [str(self._resolve_path(v)) for v in visual_assets if self._resolve_path(v).exists()]
         if not valid_visuals:
@@ -232,10 +147,7 @@ class AnimationEditor:
             if note:
                 plan.warnings.append(f"Line {idx}: {note}")
 
-            route = self.resolve_voice_route(line, mood)
-            if route["mode"] == "user_clone" and not route.get("sample_exists"):
-                plan.warnings.append(f"Line {idx}: REDX सैंपल नहीं मिला ({mood}), डिफ़ॉल्ट पर गिरा।")
-
+            speaker = self.normalize_speaker(line.speaker)
             bg_override = self._resolve_path(line.background) if line.background else None
             visual = (
                 str(bg_override)
@@ -243,20 +155,18 @@ class AnimationEditor:
                 else (valid_visuals[idx % len(valid_visuals)] if valid_visuals else None)
             )
 
-            audio_file = audio_paths_by_index.get(idx)
-            measured_dur = self.get_media_duration(Path(audio_file)) if audio_file else None
-            duration = line.duration or (measured_dur + 0.25 if measured_dur else max(2.2, len(line.text.split()) * 0.42))
+            duration = line.duration or max(2.4, len(line.text.split()) * 0.42)
             fx = self.MOOD_FX.get(mood, self.MOOD_FX["calm"])
 
             plan.scenes.append({
                 "index": idx,
-                "speaker": route["speaker"],
+                "speaker": speaker,
                 "mood": mood,
                 "reaction": line.reaction or mood,
                 "duration": round(duration, 2),
                 "visual": visual,
-                "audio": audio_file,
-                "voice_route": route,
+                "audio": None,
+                "voice_mode": "none_manual_byo",
                 "fx": fx,
             })
 
@@ -317,21 +227,13 @@ class AnimationEditor:
             else:
                 cmd += ["-f", "lavfi", "-i", f"color=c=#111318:s={plan.width}x{plan.height}:r={plan.fps}"]
 
-            has_audio = bool(scene["audio"] and Path(scene["audio"]).exists())
-            if has_audio:
-                cmd += ["-i", scene["audio"]]
-            else:
-                cmd += ["-f", "lavfi", "-t", f"{dur:.2f}", "-i", "anullsrc=r=44100:cl=stereo"]
-
             cmd += [
                 "-vf", vf,
                 "-t", f"{dur:.2f}",
                 "-c:v", "libx264",
                 "-preset", "veryfast",
                 "-crf", "20",
-                "-c:a", "aac",
-                "-b:a", "192k",
-                "-shortest",
+                "-an",
                 str(seg_out),
             ]
 
@@ -342,10 +244,9 @@ class AnimationEditor:
                 fallback_cmd = [
                     self.ffmpeg, "-y",
                     "-f", "lavfi", "-i", f"color=c=#111318:s={plan.width}x{plan.height}:r={plan.fps}",
-                    "-f", "lavfi", "-t", f"{dur:.2f}", "-i", "anullsrc=r=44100:cl=stereo",
                     "-t", f"{dur:.2f}",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac",
+                    "-an",
                     str(seg_out),
                 ]
                 fb = subprocess.run(fallback_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
@@ -367,7 +268,7 @@ class AnimationEditor:
             "-f", "concat", "-safe", "0",
             "-i", str(concat_list),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-            "-c:a", "aac", "-b:a", "192k",
+            "-an",
             "-movflags", "+faststart",
             str(out_path),
         ]

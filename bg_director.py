@@ -1,3 +1,4 @@
+import math
 import os
 from typing import List, Optional
 
@@ -15,6 +16,7 @@ LOCATION_PALETTES = {
     "farm": ((16, 34, 24, 255), (42, 74, 46, 255), (144, 224, 118, 255)),
     "street": ((20, 22, 32, 255), (52, 46, 66, 255), (242, 146, 72, 255)),
     "street_night": ((8, 10, 20, 255), (20, 28, 52, 255), (96, 168, 255, 255)),
+    "rain_night": ((6, 10, 18, 255), (18, 28, 44, 255), (110, 178, 232, 255)),
 }
 
 
@@ -28,6 +30,30 @@ def collect_background_pool(repo_root: str) -> List[str]:
                 if os.path.isfile(full) and os.path.getsize(full) > 0:
                     pool.append(full)
     return pool
+
+
+def _draw_location_details(draw, w: int, h: int, loc: str, frame_idx: int, glow_c):
+    ground_y = int(h * 0.78)
+    draw.rectangle([0, ground_y, w, h], fill=(10, 11, 16, 255))
+
+    if loc == "school":
+        draw.rounded_rectangle([int(w * 0.14), int(h * 0.18), int(w * 0.86), int(h * 0.56)], radius=10, fill=(20, 38, 34, 255), outline=(76, 104, 96, 255), width=3)
+    elif loc == "flashback_childhood":
+        for x in range(int(w * 0.10), int(w * 0.90), 90):
+            draw.line([x, ground_y, x, ground_y - 44], fill=(110, 86, 58, 200), width=3)
+    elif loc in ("street_night", "rain_night"):
+        for lx in (int(w * 0.20), int(w * 0.80)):
+            draw.line([lx, ground_y, lx, int(h * 0.28)], fill=(64, 72, 92, 255), width=5)
+            draw.ellipse([lx - 14, int(h * 0.25), lx + 14, int(h * 0.31)], fill=(glow_c[0], glow_c[1], glow_c[2], 210))
+        if loc == "rain_night":
+            for i in range(28):
+                rx = (i * 67 + frame_idx * 23) % w
+                ry = (i * 43 + frame_idx * 37) % ground_y
+                draw.line([rx, ry, rx - 6, ry + 20], fill=(130, 178, 224, 150), width=2)
+    elif loc == "farm":
+        for fx in range(40, w, 120):
+            sway = int(math.sin((frame_idx + fx) * 0.06) * 8)
+            draw.line([fx, ground_y, fx + sway, ground_y - 68], fill=(92, 168, 86, 220), width=4)
 
 
 def render_background_frame(
@@ -52,8 +78,8 @@ def render_background_frame(
         exp_low = str(explicit_bg).lower()
         chosen = next((p for p in pool if exp_low in os.path.basename(p).lower()), "")
     if not chosen and auto_bg:
-        loc_low = str(location or "").lower()
-        chosen = next((p for p in pool if loc_low and loc_low in os.path.basename(p).lower()), "")
+        loc_key = str(location or "room").lower()
+        chosen = next((p for p in pool if loc_key and loc_key in os.path.basename(p).lower()), "")
 
     if chosen and os.path.isfile(chosen):
         try:
@@ -62,7 +88,8 @@ def render_background_frame(
         except Exception:
             pass
 
-    top_c, bot_c, glow_c = LOCATION_PALETTES.get(str(location or "room"), LOCATION_PALETTES["room"])
+    loc_key = str(location or "room").strip().lower()
+    top_c, bot_c, glow_c = LOCATION_PALETTES.get(loc_key, LOCATION_PALETTES["room"])
     emo = str(emotion or "neutral").lower()
     if emo == "emotional":
         top_c, bot_c = (12, 16, 28, 255), (28, 36, 58, 255)
@@ -76,11 +103,14 @@ def render_background_frame(
         col = tuple(int(top_c[i] * (1.0 - t) + bot_c[i] * t) for i in range(3)) + (255,)
         draw.rectangle([0, y, w, min(h, y + 16)], fill=col)
 
-    gx = w // 2 + int(((frame_idx % 120) / 120.0 - 0.5) * 180)
-    gy = int(h * 0.36)
+    pan_amp = 140 if "pan" in str(camera_move or "").lower() else 60
+    gx = w // 2 + int(math.sin(frame_idx * 0.05) * pan_amp)
+    gy = int(h * 0.34)
     r = int(min(w, h) * 0.32)
     draw.ellipse(
         [gx - r, gy - r, gx + r, gy + r],
         fill=(glow_c[0] // 5, glow_c[1] // 5, glow_c[2] // 5, 130),
     )
+
+    _draw_location_details(draw, w, h, loc_key, frame_idx, glow_c)
     return img

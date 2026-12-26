@@ -86,6 +86,7 @@ GITHUB_RELEASE_TAG = "redx-latest"
 GITHUB_VIDEO_ASSET = "redx_final.mp4"
 
 DARK_BG = (0.0, 0.0, 0.0, 1.0)
+ACCENT_RED = (0.88, 0.18, 0.26, 1.0)
 
 TEXT_FIXES: Dict[str, str] = {
     "दलि के अंदर": "दिल के अंदर",
@@ -706,7 +707,7 @@ def _clip_safe_text(text, max_chars=MAX_RENDER_CHARS):
 def _split_text_for_lines(text: str, chunk_chars: int = CHUNK_CHAR_LIMIT) -> List[str]:
     clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS))
     if not clean:
-        return ["Redux"]
+        return ["REDX"]
     if len(clean) <= chunk_chars:
         return [clean]
 
@@ -864,6 +865,36 @@ def make_label(text="", font_size=15, bold=False, color=(0.95, 0.96, 0.99, 1), h
     lbl = Label(**kw)
     lbl.bind(size=lambda inst, s: setattr(inst, "text_size", (max(dp(40), s[0]), s[1] if size_hint_y is not None else None)))
     return lbl
+
+
+class RedxHeaderLogo(BoxLayout):
+    def __init__(self, **kwargs):
+        super().__init__(orientation="horizontal", size_hint_x=None, width=dp(120), **kwargs)
+        red_lbl = Label(
+            text="RED ",
+            color=(0.98, 0.98, 0.99, 1),
+            font_size=dp(22),
+            bold=True,
+            size_hint_x=None,
+            width=dp(68),
+            halign="left",
+            valign="middle",
+        )
+        x_lbl = Label(
+            text="X",
+            color=ACCENT_RED,
+            font_size=dp(24),
+            bold=True,
+            size_hint_x=None,
+            width=dp(36),
+            halign="left",
+            valign="middle",
+        )
+        for lbl in (red_lbl, x_lbl):
+            lbl.bind(size=lambda inst, sz: setattr(inst, "text_size", sz))
+            if FONT_READY:
+                _safe_call(setattr, lbl, "font_name", ENGLISH_FONT_NAME)
+            self.add_widget(lbl)
 
 
 class PillButton(Button):
@@ -1055,7 +1086,7 @@ class AndroidNotificationHelper:
                 NotificationManager = autoclass("android.app.NotificationManager")
                 channel = NotificationChannel(
                     self.CHANNEL_ID,
-                    "Redux एनिमेशन व प्रोग्रेस",
+                    "REDX एनिमेशन व प्रोग्रेस",
                     NotificationManager.IMPORTANCE_HIGH,
                 )
                 channel.setDescription("1% से 99% तक ऊपर टिकी प्रोग्रेस और 100% पर अलर्ट")
@@ -1078,7 +1109,7 @@ class AndroidNotificationHelper:
             if opened or payload:
                 intent.removeExtra("redx_from_notif")
                 intent.removeExtra("redx_notif_payload")
-                return payload or "नोटिफिकेशन से Redux खोला गया।"
+                return payload or "नोटिफिकेशन से REDX खोला गया।"
         except Exception:
             pass
         return ""
@@ -1095,7 +1126,7 @@ class AndroidNotificationHelper:
             Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP
         )
         open_intent.putExtra("redx_from_notif", True)
-        open_intent.putExtra("redx_notif_payload", str(payload_str or "Redux"))
+        open_intent.putExtra("redx_notif_payload", str(payload_str or "REDX"))
 
         pi_flags = PendingIntent.FLAG_UPDATE_CURRENT
         if int(BuildVersion.SDK_INT) >= 23:
@@ -1134,7 +1165,7 @@ class AndroidNotificationHelper:
                     snd.play()
                     break
 
-    def show_ongoing_work(self, title="Redux", body="आपका एनिमेशन बन रहा है...", percent: int = -1):
+    def show_ongoing_work(self, title="REDX", body="आपका एनिमेशन बन रहा है...", percent: int = -1):
         act = self._get_activity()
         if not act:
             return
@@ -1150,7 +1181,7 @@ class AndroidNotificationHelper:
             icon_id = getattr(act.getApplicationInfo(), "icon", 0) or 17301659
             builder = Notification.Builder(act, self.CHANNEL_ID) if int(BuildVersion.SDK_INT) >= 26 else Notification.Builder(act)
             builder.setSmallIcon(icon_id)
-            builder.setContentTitle(_ui_safe_text(title) or "Redux")
+            builder.setContentTitle(_ui_safe_text(title) or "REDX")
             builder.setContentText(_ui_safe_text(body) or "आपका एनिमेशन बन रहा है...")
             builder.setContentIntent(pi)
             builder.setOngoing(True)
@@ -1178,7 +1209,7 @@ class AndroidNotificationHelper:
         except Exception:
             pass
 
-    def push_notification(self, title="Redux", body="एनिमेशन 100% तैयार है।", payload="", play_alert=True):
+    def push_notification(self, title="REDX", body="एनिमेशन 100% तैयार है।", payload="", play_alert=True):
         self.clear_ongoing_work()
         act = self._get_activity()
         if not act:
@@ -1193,10 +1224,10 @@ class AndroidNotificationHelper:
             self._ensure_channel(act, nm)
             self._notif_seq += 1
             nid = int(self._notif_seq)
-            pi = self._build_open_pending_intent(act, nid, payload or body or "Redux")
+            pi = self._build_open_pending_intent(act, nid, payload or body or "REDX")
             icon_id = getattr(act.getApplicationInfo(), "icon", 0) or 17301659
             builder = Notification.Builder(act, self.CHANNEL_ID) if int(BuildVersion.SDK_INT) >= 26 else Notification.Builder(act)
-            safe_title = _ui_safe_text(title) or "Redux"
+            safe_title = _ui_safe_text(title) or "REDX"
             safe_body = _ui_safe_text(body) or "एनिमेशन 100% तैयार है।"
             builder.setSmallIcon(icon_id)
             builder.setContentTitle(safe_title)
@@ -1298,7 +1329,7 @@ class AnimationPreviewCard(BoxLayout):
         self.stage.add_widget(self.img_view)
 
         self.info_lbl = make_label(
-            text="Redux MP4 तैयार (100%) - नीचे से गैलरी में सेव करें",
+            text="REDX MP4 तैयार (100%) - नीचे से गैलरी में सेव करें",
             font_size=13,
             bold=True,
             color=(0.94, 0.95, 0.98, 1),
@@ -1669,7 +1700,7 @@ class OpenChatLine(BoxLayout):
             self._tint = Rectangle(pos=self.pos, size=self.size)
         self.bind(pos=self._sync_open, size=self._sync_open)
 
-        clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "Redux"
+        clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "REDX"
         use_markup = FONT_READY and (HINDI_FONT_NAME != "Roboto") and (ENGLISH_FONT_NAME != "Roboto") and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
         lbl_kw = {
             "text": _to_mixed_markup(clean) if use_markup else clean,
@@ -1735,7 +1766,7 @@ class OpenChatLine(BoxLayout):
 
 
 class ThinkingRow(BoxLayout):
-    def __init__(self, work_label="Redux रेंडर शुरू कर रहा है... 1%", **kwargs):
+    def __init__(self, work_label="REDX रेंडर शुरू कर रहा है... 1%", **kwargs):
         super().__init__(orientation="vertical", size_hint_y=None, height=dp(76), padding=[dp(10), dp(6), dp(14), dp(6)], spacing=dp(6), **kwargs)
         top_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(36), spacing=dp(6))
         self.dots = FloatingDots()
@@ -1843,7 +1874,7 @@ class RedxScreen(FloatLayout):
             "id": f"chat_{int(time.time())}",
             "title": "नई चैट",
             "lines": [],
-            "messages": [{"text": "Redux तैयार है। स्क्रिप्ट लिखें।", "is_user": False}],
+            "messages": [{"text": "REDX तैयार है। स्क्रिप्ट लिखें।", "is_user": False}],
         }]
 
     def _touch_alive_marker(self):
@@ -1866,7 +1897,7 @@ class RedxScreen(FloatLayout):
                 return
             self.top_loader.height = dp(20)
             self.top_loader.opacity = 1
-            _apply_mixed_label_text(self.top_loader_lbl, f"{text or 'Redux'} ({pct}%)")
+            _apply_mixed_label_text(self.top_loader_lbl, f"{text or 'REDX'} ({pct}%)")
             w = max(dp(12), self.top_loader.width * (pct / 100.0))
             self._top_bar_fg.pos = (self.top_loader.x, self.top_loader.y)
             self._top_bar_fg.size = (w, dp(3))
@@ -2037,7 +2068,7 @@ class RedxScreen(FloatLayout):
         self._active_session_id = session_id
         self.feed.clear_widgets()
         s = self._get_current_session()
-        msgs = s.get("messages") or [{"text": "Redux तैयार है।", "is_user": False}]
+        msgs = s.get("messages") or [{"text": "REDX तैयार है।", "is_user": False}]
         for m in msgs:
             is_u = bool(m.get("is_user", False))
             self._push_message(
@@ -2069,7 +2100,7 @@ class RedxScreen(FloatLayout):
             if parent:
                 os.makedirs(parent, exist_ok=True)
             payload = {
-                "app": "Redux",
+                "app": "REDX",
                 "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "seq_state": self.seq_brain.state if self.seq_brain else {},
                 "sessions": self._sessions[:12],
@@ -2174,7 +2205,7 @@ class RedxScreen(FloatLayout):
 
     def _open_history_drawer(self, btn=None):
         box = BoxLayout(orientation="vertical", spacing=dp(7), padding=[dp(10), dp(10)])
-        pop = Popup(title="Redux", content=box, size_hint=(0.88, 0.62), background_color=(0.0, 0.0, 0.0, 1))
+        pop = Popup(title="REDX", content=box, size_hint=(0.88, 0.62), background_color=(0.0, 0.0, 0.0, 1))
 
         items = [
             ("Sync Plan", self._sync_github_plan),
@@ -2271,7 +2302,7 @@ class RedxScreen(FloatLayout):
         row.set_progress(work_label, percent=self._current_percent)
         self._thinking_row = row
         self.feed.add_widget(row)
-        _safe_call(self.notif.show_ongoing_work, "Redux", work_label, self._current_percent)
+        _safe_call(self.notif.show_ongoing_work, "REDX", work_label, self._current_percent)
         self._schedule_feed_layout(scroll_to_end=not self._user_scrolling)
 
     def _update_thinking_ui(self, msg: str, percent: int, gen: int):
@@ -2282,7 +2313,7 @@ class RedxScreen(FloatLayout):
         self._set_top_loading(True, msg, pct_val)
         if self._thinking_row is not None:
             _safe_call(self._thinking_row.set_progress, msg, pct_val)
-        _safe_call(self.notif.show_ongoing_work, "Redux", f"{msg} ({pct_val}%)", pct_val)
+        _safe_call(self.notif.show_ongoing_work, "REDX", f"{msg} ({pct_val}%)", pct_val)
 
     def _hide_thinking(self):
         if self._thinking_row is not None:
@@ -2312,13 +2343,12 @@ class RedxScreen(FloatLayout):
             size=lambda *_: setattr(self._main_bg, "size", self.main_col.size),
         )
 
-        # Clean top header (Redux + menu)
+        # Clean top header (Menu + RED X)
         top = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
         menu_btn = IconActionButton(kind="menu", size_dp=38, bg=(0.08, 0.09, 0.11, 1), border=(0.28, 0.30, 0.36, 0.7))
         menu_btn.bind(on_release=self._open_history_drawer)
-        title = make_label(text="Redux", font_size=21, bold=True, color=(0.98, 0.98, 0.99, 1), halign="left", size_hint_y=1)
         top.add_widget(menu_btn)
-        top.add_widget(title)
+        top.add_widget(RedxHeaderLogo())
         self.main_col.add_widget(top)
 
         self.top_loader = FloatLayout(size_hint_y=None, height=0, opacity=0)
@@ -2362,7 +2392,7 @@ class RedxScreen(FloatLayout):
         self.scroll.add_widget(self.feed)
         self.main_col.add_widget(self.scroll)
 
-        # Clean bottom pill input bar (no '+' button, no floating arrow)
+        # Clean bottom pill input bar (no '+' button, mic + upward arrow)
         composer = RoundedCard(
             bg_color=(0.09, 0.09, 0.11, 1),
             border_color=(0.24, 0.25, 0.29, 0.7),
@@ -2415,7 +2445,7 @@ class RedxScreen(FloatLayout):
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
             intent.putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", ["hi-IN", "en-IN"])
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Redux सुन रहा है...")
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "REDX सुन रहा है...")
             act.startActivityForResult(intent, int(self._req_mic))
             return True
         except Exception as e2:
@@ -2425,7 +2455,7 @@ class RedxScreen(FloatLayout):
     def _start_mic(self, btn=None):
         try:
             if not (HAS_ANDROID and autoclass):
-                append_voice_to_input(self.txt_input, "Redux स्क्रिप्ट")
+                append_voice_to_input(self.txt_input, "REDX स्क्रिप्ट")
                 return
             act = _get_android_activity()
             if not act:
@@ -2608,7 +2638,7 @@ class RedxScreen(FloatLayout):
                 self._show_thinking(initial_lbl, percent=start_pct)
             else:
                 self._set_top_loading(True, initial_lbl, start_pct)
-                _safe_call(self.notif.show_ongoing_work, "Redux", initial_lbl, start_pct)
+                _safe_call(self.notif.show_ongoing_work, "REDX", initial_lbl, start_pct)
 
             _save_active_job_state({
                 "status": "running",
@@ -2630,7 +2660,7 @@ class RedxScreen(FloatLayout):
                     if not skip_dispatch:
                         Clock.schedule_once(lambda dt, g=gen: self._update_thinking_ui("GitHub dispatch...", 10, g), 0)
                         disp = self.seq_brain.dispatch_render(raw_text, ext_brain=self.brain, bridge=self.bridge)
-                        reply_txt = disp.get("reply") or "Redux तैयार है।"
+                        reply_txt = disp.get("reply") or "REDX तैयार है।"
                     else:
                         reply_txt = "GitHub रेंडर जारी है।"
 
@@ -2699,7 +2729,7 @@ class RedxScreen(FloatLayout):
                 final_reply = reply_text if "100%" in reply_text else f"{reply_text}\n\nवीडियो तैयार (100%)"
                 self._push_message(final_reply, is_user=False, output_path=out_path, auto_scroll=True)
                 self.notif.push_notification(
-                    title="Redux तैयार है (100%)",
+                    title="REDX तैयार है (100%)",
                     body="एनिमेशन पूरा हो गया — गैलरी में सेव है।",
                     payload=out_path,
                     play_alert=True,
@@ -2784,7 +2814,7 @@ class RedxMainApp(App):
             _safe_call(self._screen.bg_keeper.start_background_heartbeat, self._screen._save_sessions)
             if getattr(self._screen, "_busy", False):
                 pct = max(1, min(99, int(getattr(self._screen, "_current_percent", 1) or 1)))
-                _safe_call(self._screen.notif.show_ongoing_work, "Redux", f"एनिमेशन बन रहा है ({pct}%)", pct)
+                _safe_call(self._screen.notif.show_ongoing_work, "REDX", f"एनिमेशन बन रहा है ({pct}%)", pct)
         return True
 
     def on_stop(self):

@@ -458,18 +458,12 @@ def _install_global_excepthook():
 _install_global_excepthook()
 
 
-class RedxVoiceRouter:
+class RedxCharacterRouter:
     LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स"}
 
     def __init__(self):
-        self.repo_root = self._find_repo_root()
-
-    def _find_repo_root(self) -> str:
-        for root in _candidate_roots():
-            cand = os.path.join(root, "assets", "voices", "voices.json")
-            if os.path.isfile(cand):
-                return root
-        return _candidate_roots()[0] if _candidate_roots() else "."
+        self.repo_root = _candidate_roots()[0] if _candidate_roots() else "."
+        self._locked_characters: Dict[str, str] = {}
 
     @classmethod
     def is_redx_speaker(cls, speaker: str) -> bool:
@@ -494,9 +488,12 @@ class RedxVoiceRouter:
     def route_line(self, speaker: str, text: str, allow_comedy: bool = False) -> dict:
         mood = self.detect_mood(text, allow_comedy=allow_comedy)
         if self.is_redx_speaker(speaker):
-            return {"speaker": "REDX", "locked_to_user": True, "voice_mode": "user_clone", "mood": mood}
-        clean_speaker = re.sub(r"\s+", " ", str(speaker or "NPC").strip()) or "NPC"
-        return {"speaker": clean_speaker, "locked_to_user": False, "voice_mode": "natural_non_robotic_ai", "mood": mood}
+            return {"speaker": "रेडिक्स", "locked_character": True, "mode": "animation_only", "mood": mood}
+        clean_speaker = re.sub(r"\s+", " ", str(speaker or "रेडिक्स").strip()) or "रेडिक्स"
+        key = clean_speaker.lower()
+        if key not in self._locked_characters:
+            self._locked_characters[key] = clean_speaker
+        return {"speaker": self._locked_characters[key], "locked_character": True, "mode": "animation_only", "mood": mood}
 
 
 def _active_job_file_path():
@@ -693,7 +690,7 @@ def _ui_safe_text(text):
         else:
             raw = raw.replace(bad, "")
     raw = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", raw)
-    raw = re.sub(r"[^\u0020-\u007E\u0900-\u097F\n\t↓]", "", raw)
+    raw = re.sub(r"[^\u0020-\u007E\u0900-\u097F\n\t]", "", raw)
     raw = raw.replace("\t", "    ")
     return _normalize_hindi_text(raw)
 
@@ -1467,11 +1464,11 @@ class RedxSequentialBrain:
         self.state = self._load_state()
         self._lock = threading.Lock()
         self.director = ExternalAnimationDirector() if callable(ExternalAnimationDirector) else None
-        self.voice_router = RedxVoiceRouter()
+        self.char_router = RedxCharacterRouter()
         self.editor = None
         if callable(AnimationEditor):
             try:
-                self.editor = AnimationEditor(repo_root=self.voice_router.repo_root)
+                self.editor = AnimationEditor(repo_root=self.char_router.repo_root)
             except Exception as e:
                 _log_crash("ANIM_EDITOR_INIT", e)
                 self.editor = None
@@ -1515,7 +1512,7 @@ class RedxSequentialBrain:
         allow_comedy = _is_comedy_script(cleaned_script)
         script_hash = hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:12]
         parsed = []
-        cur_char = "REDX"
+        cur_char = "रेडिक्स"
         for idx, ln in enumerate(lines):
             m = re.match(r"^([^:\-–—]{1,24})\s*[:：\-–—]\s*(.+)$", ln)
             if m and len(m.group(1).strip().split()) <= 3:
@@ -1525,12 +1522,12 @@ class RedxSequentialBrain:
                 dialogue = m.group(2).strip()
             else:
                 dialogue = ln
-            route = self.voice_router.route_line(cur_char, dialogue, allow_comedy=allow_comedy)
+            route = self.char_router.route_line(cur_char, dialogue, allow_comedy=allow_comedy)
             parsed.append({
                 "index": idx,
                 "speaker": route["speaker"],
                 "mood": route["mood"],
-                "voice_route": route,
+                "char_route": route,
                 "dialogue": dialogue,
             })
 
@@ -2223,11 +2220,8 @@ class RedxScreen(FloatLayout):
             if k > dp(35):
                 lift_pad = min(win_h * 0.48, k + dp(16))
                 self.main_col.padding = [dp(10), dp(10), dp(10), lift_pad]
-                down_y = min(0.58, (lift_pad + dp(78)) / win_h)
-                self.down_btn.pos_hint = {"right": 0.97, "y": down_y}
             else:
                 self.main_col.padding = [dp(10), dp(10), dp(10), dp(14)]
-                self.down_btn.pos_hint = {"right": 0.97, "y": 0.145}
             if not self._user_scrolling:
                 self._schedule_feed_layout(scroll_to_end=True)
         except Exception:
@@ -2368,7 +2362,7 @@ class RedxScreen(FloatLayout):
         self.scroll.add_widget(self.feed)
         self.main_col.add_widget(self.scroll)
 
-        # Clean bottom pill input bar (no '+' button)
+        # Clean bottom pill input bar (no '+' button, no floating arrow)
         composer = RoundedCard(
             bg_color=(0.09, 0.09, 0.11, 1),
             border_color=(0.24, 0.25, 0.29, 0.7),
@@ -2412,14 +2406,6 @@ class RedxScreen(FloatLayout):
         composer.add_widget(send_btn)
         self.main_col.add_widget(composer)
         self.add_widget(self.main_col)
-
-        self.down_btn = PillButton(
-            text="↓", width=38, height=38,
-            bg=(0.09, 0.09, 0.11, 0.95), border=(0.35, 0.36, 0.40, 0.7),
-            font_size=16, radius=19, pos_hint={"right": 0.97, "y": 0.145},
-        )
-        self.down_btn.bind(on_release=lambda b: self._scroll_end(0))
-        self.add_widget(self.down_btn)
 
     def _launch_mic_intent_fallback(self, act):
         try:

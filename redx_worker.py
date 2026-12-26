@@ -19,7 +19,6 @@ def _is_redx_name(name: str) -> bool:
 def _parse_lines(script_text: str) -> List[Tuple[str, str]]:
     lines = []
     cur_speaker = "REDX"
-    redx_seen_count = 0
 
     for raw in (script_text or "").splitlines():
         s = raw.strip()
@@ -29,11 +28,7 @@ def _parse_lines(script_text: str) -> List[Tuple[str, str]]:
         if m and len(m.group(1).strip().split()) <= 3:
             raw_speaker = m.group(1).strip()
             dialogue = m.group(2).strip()
-            if _is_redx_name(raw_speaker):
-                redx_seen_count += 1
-                speaker = "REDX" if redx_seen_count >= 2 else "Narrator"
-            else:
-                speaker = raw_speaker
+            speaker = "REDX" if _is_redx_name(raw_speaker) else raw_speaker
             cur_speaker = speaker
         else:
             dialogue = s
@@ -60,7 +55,7 @@ def _probe_audio_duration(audio_path: str) -> float:
 
 
 def _synth_tts_segment(text: str, speaker: str, out_wav: str) -> bool:
-    voice = "hi-IN-MadhurNeural" if speaker == "REDX" else "hi-IN-SwaraNeural"
+    voice = "hi-IN-MadhurNeural" if _is_redx_name(speaker) else "hi-IN-SwaraNeural"
     tmp_mp3 = out_wav + ".mp3"
     try:
         subprocess.run(
@@ -176,6 +171,8 @@ def _write_progress(out_dir: str, run_id: str, percent: int, mp4_ready: bool, me
         "percent": int(percent),
         "mp4_ready": bool(mp4_ready),
         "message": message,
+        "render_mode": "animation_only",
+        "character_locked": True,
     }
     p = os.path.join(out_dir, "progress.json")
     with open(p, "w", encoding="utf-8") as f:

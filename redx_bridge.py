@@ -15,18 +15,18 @@ except Exception:
     certifi = None
 
 try:
-    from redx_brain import A1RedixBrain, VOICE_PROFILES, _extract_explicit_speaker_name
+    from redx_brain import A1RedixBrain, ANIMATION_MODES, _extract_explicit_speaker_name
 except Exception:
     A1RedixBrain = None
-    VOICE_PROFILES = {
-        "main_lead": {"label": "लीड वॉइस"},
-        "hero_deep": {"label": "गंभीर आवाज़"},
-        "friend_energetic": {"label": "तेज़ व फ़नी आवाज़"},
-        "girl_sweet": {"label": "कोमल व भावुक आवाज़"},
-        "girl_sharp": {"label": "तीखी व बेबाक आवाज़"},
-        "elder_male": {"label": "बूढ़ा पुरुष आवाज़"},
-        "elder_female": {"label": "बूढ़ी महिला आवाज़"},
-        "narrator_calm": {"label": "शांत नैरेटर आवाज़"},
+    ANIMATION_MODES = {
+        "main_lead": {"label": "रेडिक्स लीड (2D एनिमेशन)"},
+        "hero_deep": {"label": "गंभीर पुरुष कैरेक्टर"},
+        "friend_energetic": {"label": "तेज़ व फ़नी कैरेक्टर"},
+        "girl_sweet": {"label": "कोमल व भावुक कैरेक्टर"},
+        "girl_sharp": {"label": "तीखी व बेबाक कैरेक्टर"},
+        "elder_male": {"label": "बूढ़ा पुरुष कैरेक्टर"},
+        "elder_female": {"label": "बूढ़ी महिला कैरेक्टर"},
+        "narrator_calm": {"label": "शांत नैरेटर कैरेक्टर"},
     }
 
     def _extract_explicit_speaker_name(line_text: str) -> str:
@@ -184,15 +184,12 @@ class RedxBridge:
         self.repo_slug = str(repo_slug or "omwankhede9988-creator/REDX-Super-Assistant").strip()
 
         self.github_token = ""
-        self.locked_photo = ""
         self.last_reply = ""
         self.last_output_path = ""
         self.last_gallery_path = ""
         self.last_error = ""
         self.is_paused = False
-        self.voice_profiles = dict(VOICE_PROFILES)
-        self.voice_refs: Dict[str, str] = {}
-        self.voice_lock_config: Dict[str, Any] = self._load_voices_config()
+        self.animation_modes = dict(ANIMATION_MODES)
 
         self.job_state: Dict[str, Any] = {
             "job_id": "",
@@ -226,14 +223,9 @@ class RedxBridge:
 
         self._load_state()
         if self.brain is not None:
-            if getattr(self.brain, "locked_photo", ""):
-                self.locked_photo = self.brain.locked_photo
             b_out = str(getattr(self.brain, "last_output_path", "") or "")
             if _is_valid_mp4(b_out):
                 self.last_output_path = b_out
-            b_refs = getattr(self.brain, "voice_refs", None)
-            if isinstance(b_refs, dict):
-                self.voice_refs.update(b_refs)
 
     def _get_github_token(self) -> str:
         candidates = [
@@ -269,8 +261,8 @@ class RedxBridge:
     def dispatch_github_animation(
         self,
         script_text: str = "",
-        voice_mode: str = "main_lead",
-        workflow_file: str = "build.yml",
+        character_key: str = "main_lead",
+        workflow_file: str = "render.yml",
         part_minutes: int = 1,
         skip_apk: str = "true",
     ) -> Dict[str, Any]:
@@ -335,37 +327,6 @@ class RedxBridge:
         self.last_error = last_err or "Dispatch failed"
         return {"ok": False, "error": self.last_error}
 
-    def _load_voices_config(self) -> Dict[str, Any]:
-        default_cfg = {
-            "lead_character": {
-                "name": "REDX",
-                "voice_mode": "user_clone",
-                "samples": {
-                    "calm": "assets/voices/base_calm.m4a",
-                    "fast_funny": "assets/voices/lead_fast_funny.m4a",
-                    "laugh": "assets/voices/laugh_short.m4a",
-                    "serious_rough": "assets/voices/serious_rough.m4a",
-                },
-            },
-            "supporting_characters": {
-                "voice_mode": "natural_non_robotic_ai",
-                "avoid_robotic_tts": True,
-                "allow_per_character_profiles": True,
-            },
-        }
-        for root in (".", os.path.dirname(self.memory_path) or ".", "/sdcard/REDX"):
-            cand = os.path.join(root, "assets", "voices", "voices.json")
-            if os.path.isfile(cand):
-                try:
-                    with open(cand, "r", encoding="utf-8") as f:
-                        loaded = json.load(f)
-                    if isinstance(loaded, dict):
-                        default_cfg.update(loaded)
-                        return default_cfg
-                except Exception:
-                    pass
-        return default_cfg
-
     def set_app_foreground(self, fg: bool):
         self.is_paused = not bool(fg)
 
@@ -373,14 +334,14 @@ class RedxBridge:
         self._save_state()
 
     def clear_media(self):
-        self.locked_photo = ""
         self.last_output_path = ""
         self.last_gallery_path = ""
         self._save_state()
 
     def set_media(self, path="", name="", kind="", thumb_path="", attachments=None):
-        if kind == "photo" and path:
-            self.lock_photo(path)
+        if kind == "video" and _is_valid_mp4(path):
+            self.last_output_path = path
+            self._save_state()
 
     def has_saveable_media(self, media_path="", media_kind=""):
         cand = media_path or self.last_output_path
@@ -588,31 +549,17 @@ class RedxBridge:
             self.last_error = str(exc)
         return ""
 
-    def bind_voice_reference(self, voice_key: str, audio_path: str) -> bool:
-        if voice_key not in self.voice_profiles or not audio_path:
-            return False
-        self.voice_refs[voice_key] = str(audio_path)
-        if self.brain is not None and hasattr(self.brain, "bind_voice_reference"):
-            try:
-                self.brain.bind_voice_reference(voice_key, audio_path)
-            except Exception as exc:
-                self.last_error = str(exc)
-        self._save_state()
-        return True
-
     def _load_state(self):
         try:
             if self.memory_path and os.path.exists(self.memory_path):
                 with open(self.memory_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 if isinstance(data, dict):
-                    self.locked_photo = str(data.get("locked_photo") or "")
                     self.last_reply = str(data.get("last_reply") or "")
                     cand_out = str(data.get("last_output_path") or "")
                     self.last_output_path = cand_out if _is_valid_mp4(cand_out) else ""
                     cand_gal = str(data.get("last_gallery_path") or "")
                     self.last_gallery_path = cand_gal if _is_valid_mp4(cand_gal) else ""
-                    self.voice_refs = dict(data.get("voice_refs") or {})
                     js = data.get("job_state")
                     if isinstance(js, dict):
                         self.job_state.update(js)
@@ -631,11 +578,9 @@ class RedxBridge:
             with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(
                     {
-                        "locked_photo": self.locked_photo,
                         "last_reply": self.last_reply,
                         "last_output_path": self.last_output_path if _is_valid_mp4(self.last_output_path) else "",
                         "last_gallery_path": self.last_gallery_path if _is_valid_mp4(self.last_gallery_path) else "",
-                        "voice_refs": self.voice_refs,
                         "job_state": self.job_state,
                         "updated_at": int(time.time()),
                     },
@@ -647,44 +592,11 @@ class RedxBridge:
         except Exception:
             pass
 
-    def lock_photo(self, photo_path: str) -> str:
-        src = str(photo_path or "").strip()
-        if not src:
-            return self.locked_photo
-
-        dst = src
-        try:
-            if os.path.isfile(src):
-                os.makedirs(self.media_dir, exist_ok=True)
-                ext = os.path.splitext(src)[1] or ".jpg"
-                target = os.path.join(self.media_dir, f"locked_character{ext}")
-                shutil.copy2(src, target)
-                dst = target
-        except Exception:
-            dst = src
-
-        self.locked_photo = dst
-        if self.brain is not None and hasattr(self.brain, "lock_photo"):
-            try:
-                self.brain.lock_photo(dst)
-            except Exception:
-                pass
-        self._save_state()
-        return dst
-
-    def set_voice_profile(self, voice_key: str, char_index: int = 0) -> bool:
-        if voice_key not in self.voice_profiles:
+    def set_character_profile(self, character_key: str, char_index: int = 0) -> bool:
+        if character_key not in self.animation_modes:
             return False
-        if self.brain is not None and hasattr(self.brain, "set_voice_profile"):
-            try:
-                self.brain.set_voice_profile(voice_key, char_index=char_index)
-                if char_index == 0:
-                    self.job_state["profile_key"] = voice_key
-                self._save_state()
-                return True
-            except Exception:
-                return False
-        self.job_state["profile_key"] = voice_key
+        if char_index == 0:
+            self.job_state["profile_key"] = character_key
         self._save_state()
         return True
 
@@ -731,19 +643,18 @@ class RedxBridge:
 
     def _build_scene_plans(self, parts: List[str], default_prof: str) -> List[Dict[str, Any]]:
         plans = []
-        lead_samples = (self.voice_lock_config.get("lead_character") or {}).get("samples") or {}
         for idx, chunk in enumerate(parts, start=1):
             lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
             first_line = lines[0] if lines else chunk
-            spk = _extract_explicit_speaker_name(first_line) or "REDX"
+            spk = _extract_explicit_speaker_name(first_line) or "रेडिक्स"
             is_lead = _is_lead_speaker(spk)
             meta = _detect_scene_meta(chunk)
             plans.append({
                 "part": idx,
-                "speaker": "REDX" if is_lead else spk,
-                "voice_mode": "user_clone" if is_lead else "natural_non_robotic_ai",
-                "voice_profile": "main_lead" if is_lead else default_prof,
-                "reference_sample": lead_samples.get(meta["mood"], lead_samples.get("calm", "")) if is_lead else "",
+                "speaker": "रेडिक्स" if is_lead else spk,
+                "render_mode": "animation_only",
+                "character_locked": True,
+                "animation_profile": "main_lead" if is_lead else default_prof,
                 "max_simultaneous_speakers": 1,
                 "overlap_allowed": False,
                 **meta,
@@ -784,7 +695,7 @@ class RedxBridge:
 
         script_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
         default_prof = profile_key or str(self.job_state.get("profile_key") or "main_lead")
-        if default_prof not in self.voice_profiles:
+        if default_prof not in self.animation_modes:
             default_prof = "main_lead"
 
         parts = self._split_script_parts(text, max_chars=1200)
@@ -949,12 +860,10 @@ class RedxBridge:
 
     def get_status(self) -> dict:
         return {
-            "locked_photo": self.locked_photo,
             "last_output_path": self.last_output_path if _is_valid_mp4(self.last_output_path) else "",
             "last_gallery_path": self.last_gallery_path if _is_valid_mp4(self.last_gallery_path) else "",
             "last_error": self.last_error,
             "has_brain": self.brain is not None,
-            "voice_profiles": list(self.voice_profiles.keys()),
-            "voice_refs": dict(self.voice_refs),
+            "animation_modes": list(self.animation_modes.keys()),
             "job_state": self.job_state,
         }

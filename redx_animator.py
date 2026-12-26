@@ -125,11 +125,11 @@ class AnimatedSceneFrame:
     timecode: str
     speaker_mode: str
     active_speakers: List[str]
-    voice_bindings: List[Dict[str, Any]]
+    character_bindings: List[Dict[str, Any]]
     emotion: str
     reaction_mode: str
     bgm_behavior: str
-    audio_mode: str
+    animation_mode: str
     bgm_enabled: bool
     punch_cue: bool
     location_key: str
@@ -145,7 +145,7 @@ class AnimatedSceneFrame:
 
 class RedxAnimator:
     """
-    REDX टाइमलाइन, वॉइस-लॉक कॉन्ट्रैक्ट, स्मूथ मोशन डायरेक्शन और
+    REDX टाइमलाइन, नाम-आधारित कैरेक्टर लॉक, स्मूथ मोशन डायरेक्शन और
     GitHub Actions रेंडर मेनिफ़ेस्ट एक्सपोर्ट मॉड्यूल।
     """
 
@@ -170,37 +170,33 @@ class RedxAnimator:
                 if isinstance(val, dict) and val:
                     base.update(val)
                     break
-        base.setdefault("lead_character", "REDX")
-        base.setdefault("lead_voice_profile", "main_lead")
-        base.setdefault("lead_voice_engine", "user_clone")
-        base.setdefault("lead_voice_locked", True)
-        base.setdefault("npc_voice_engine", "natural_non_robotic_ai")
-        base.setdefault("avoid_robotic_tts", True)
+        base.setdefault("lead_character", "रेडिक्स")
+        base.setdefault("character_locked", True)
+        base.setdefault("render_mode", "animation_only")
         base.setdefault("anti_ai_flat", True)
         return base
 
-    def _build_voice_bindings(self, speakers: List[str], base_lock: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def _build_character_bindings(self, speakers: List[str], base_lock: Dict[str, Any]) -> List[Dict[str, Any]]:
         bindings: List[Dict[str, Any]] = []
-        lead_ref = str(base_lock.get("lead_voice_ref") or "assets/voices/voices.json")
+        locked_map: Dict[str, str] = {}
         for spk in speakers:
-            is_lead = _is_redx_speaker(spk)
-            if is_lead:
+            clean_spk = re.sub(r"\s+", " ", str(spk or "").strip()) or "रेडिक्स"
+            if _is_redx_speaker(clean_spk):
                 bindings.append({
-                    "speaker": spk,
-                    "voice_key": "main_lead",
-                    "voice_engine": "user_clone",
-                    "voice_locked": True,
-                    "avoid_robotic_tts": False,
-                    "voice_ref": lead_ref,
+                    "speaker": "रेडिक्स",
+                    "character_key": "main_lead",
+                    "character_locked": True,
+                    "mode": "animation_only",
                 })
             else:
+                key = clean_spk.lower()
+                if key not in locked_map:
+                    locked_map[key] = clean_spk
                 bindings.append({
-                    "speaker": spk,
-                    "voice_key": "natural_npc",
-                    "voice_engine": "natural_non_robotic_ai",
-                    "voice_locked": False,
-                    "avoid_robotic_tts": True,
-                    "voice_ref": "",
+                    "speaker": locked_map[key],
+                    "character_key": f"char_{key}",
+                    "character_locked": True,
+                    "mode": "animation_only",
                 })
         return bindings
 
@@ -259,19 +255,16 @@ class RedxAnimator:
             cues = list(sc.get("action_cues") or sc.get("realistic_actions") or [])
             part_num = max(1, min(total_parts, int(sc.get("part_number") or 1)))
 
-            speakers = [str(s).strip() for s in (sc.get("active_speakers") or ["REDX"]) if str(s).strip()]
+            speakers = [str(s).strip() for s in (sc.get("active_speakers") or ["रेडिक्स"]) if str(s).strip()]
             if not speakers:
-                speakers = ["REDX"]
+                speakers = ["रेडिक्स"]
 
             raw_emotion = str(sc.get("emotion") or sc.get("mood") or "शांत / सहज संवाद")
             emotion = _enforce_emotion_by_tone(raw_emotion, script_tone)
             motion_spec = _smooth_motion_spec(emotion, script_tone)
-            bindings = self._build_voice_bindings(speakers, scene_lock)
+            bindings = self._build_character_bindings(speakers, scene_lock)
 
-            audio_mode = str(audio_dec.get("mode") or sc.get("voice_style") or "locked_voice_sync")
-            if any(b.get("voice_locked") for b in bindings):
-                audio_mode = f"{audio_mode}_redx_clone_locked"
-
+            anim_mode = str(audio_dec.get("mode") or sc.get("animation_mode") or "character_locked_motion")
             punch_cue = bool(audio_dec.get("punch_cue", False)) if comedy_allowed else False
 
             frames.append(
@@ -285,15 +278,15 @@ class RedxAnimator:
                     timecode=tc,
                     speaker_mode=str(sc.get("speaker_mode") or audio_dec.get("mode") or "solo_lead"),
                     active_speakers=speakers,
-                    voice_bindings=bindings,
+                    character_bindings=bindings,
                     emotion=emotion,
                     reaction_mode=str(sc.get("reaction_mode") or "cinema_beat_a"),
                     bgm_behavior=str(
                         sc.get("bgm_active_behavior")
                         or sc.get("background_shift")
-                        or "बीजीएम/माहौल के साथ स्वाभाविक हरकत व रिएक्शन"
+                        or "माहौल के साथ स्वाभाविक हरकत व रिएक्शन"
                     ),
-                    audio_mode=audio_mode,
+                    animation_mode=anim_mode,
                     bgm_enabled=bool(audio_dec.get("bgm_enabled", False)),
                     punch_cue=punch_cue,
                     location_key=loc_key,
@@ -339,7 +332,7 @@ class RedxAnimator:
             "ok": True,
             "project_name": project_name,
             "repo": "omwankhede9988-creator/REDX-Super-Assistant",
-            "workflow": "build.yml",
+            "workflow": "render.yml",
             "release_tag": "redx-latest",
             "output_dir": self.output_dir,
             "output_asset": "redx_final.mp4",
@@ -349,9 +342,9 @@ class RedxAnimator:
                 "comedy_jokes_only_on_comedy_script": True,
                 "comedy_jokes_allowed": timeline.get("comedy_jokes_allowed", False),
             },
-            "voice_policy": {
-                "redx_lead": "user_clone_locked",
-                "other_characters": "natural_non_robotic_ai",
+            "character_policy": {
+                "redx_lead": "name_locked_animation_only",
+                "other_characters": "name_locked_distinct_2d",
             },
             "visual_policy": {
                 "background": "explicit_bg_first_else_auto",
@@ -393,7 +386,7 @@ class RedxAnimator:
                     f"पार्ट {fr['part_number']}/{fr['total_parts']} | सीन {fr['scene_id']} [{fr['timecode']}] | BG: {fr['location_key']} ({fr['bg_selection_mode']}) | भाव: {fr['emotion']}"
                 )
                 lines.append(f"बोलने वाले ({fr['speaker_mode']}): {', '.join(fr['active_speakers'])}")
-                lines.append(f"मोशन: {fr['motion_spec'].get('motion_curve')} | बीजीएम/रिएक्शन: {fr['bgm_behavior']} | ऑडियो: {fr['audio_mode']}")
+                lines.append(f"मोशन: {fr['motion_spec'].get('motion_curve')} | बीजीएम/रिएक्शन: {fr['bgm_behavior']} | मोड: {fr['animation_mode']}")
                 if fr["action_cues"]:
                     lines.append(f"हरकत/रिएक्शन: {' / '.join(fr['action_cues'])}")
                 lines.append(f"संवाद: {fr['script_segment']}")
@@ -448,7 +441,7 @@ class RedxAnimatorPipeline(RedxAnimator):
             loc = f"custom_{explicit_bg}" if explicit_bg else _infer_location_auto(clean_seg, current_loc)
             current_loc = loc
 
-            speaker = "REDX"
+            speaker = "रेडिक्स"
             m = re.match(r"^([^:\-–—]{1,24})\s*[:：\-–—]\s*(.+)$", clean_seg)
             if m and len(m.group(1).strip().split()) <= 3:
                 cand_speaker = m.group(1).strip()
@@ -474,7 +467,7 @@ class RedxAnimatorPipeline(RedxAnimator):
                 "emotion": "कॉमेडी / स्वाभाविक रिएक्शन" if _is_comedy_tone(script_tone) else "भावुक / सहज रिएक्शन",
                 "realistic_actions": ["चेहरे के भाव व लिप-सिंक", "स्मूथ कैमरा व हेयर मोशन"],
                 "visual_frame_spec": {"background_mode": f"{'script_directed' if explicit_bg else 'auto_selected'}:{loc}", "location": loc, "explicit_bg": explicit_bg},
-                "audio_track_spec": {"mode": "locked_voice_sync", "bgm_enabled": False},
+                "audio_track_spec": {"mode": "character_locked_motion", "bgm_enabled": False},
                 "script_segment": clean_seg,
             })
 
@@ -488,12 +481,9 @@ class RedxAnimatorPipeline(RedxAnimator):
             "estimated_minutes": est_min,
             "total_duration_ms": cursor,
             "cast_lock": {
-                "lead_character": "REDX",
-                "lead_voice_profile": "main_lead",
-                "lead_voice_engine": "user_clone",
-                "lead_voice_locked": True,
-                "npc_voice_engine": "natural_non_robotic_ai",
-                "avoid_robotic_tts": True,
+                "lead_character": "रेडिक्स",
+                "character_locked": True,
+                "render_mode": "animation_only",
             },
             "scenes": scenes,
         }

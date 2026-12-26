@@ -24,11 +24,11 @@ def parse_line_speaker(line: str) -> Tuple[str, str]:
     ln = str(line or "").strip()
     m = SPEAKER_PREFIX_RE.match(ln)
     if not m:
-        return "REDX", ln
+        return "रेडिक्स", ln
     cand = m.group(1).strip()
     if cand.lower() in ("सीन", "scene", "पार्ट", "part", "bg", "बैकग्राउंड"):
-        return "REDX", ln
-    return cand, m.group(2).strip()
+        return "रेडिक्स", ln
+    return ("रेडिक्स" if is_lead_speaker(cand) else cand), m.group(2).strip()
 
 
 def detect_emotion_and_sfx(text: str) -> Tuple[str, str]:
@@ -72,7 +72,7 @@ def plan_script_shots(script_text: str, default_duration_sec: float = 5.0, fps: 
     fps = max(12, min(60, int(fps or 24)))
     raw_lines = [ln.strip() for ln in str(script_text or "").splitlines() if ln.strip()]
     if not raw_lines:
-        raw_lines = ["REDX: आज कहानी शुरू होती है।", "राहुल: क्या सच में ऐसा हुआ?"]
+        raw_lines = ["रेडिक्स: आज कहानी शुरू होती है।", "राहुल: क्या सच में ऐसा हुआ?"]
 
     shots: List[Dict] = []
     current_loc = "room"
@@ -104,8 +104,10 @@ def plan_script_shots(script_text: str, default_duration_sec: float = 5.0, fps: 
 
         shots.append({
             "shot_index": idx,
-            "speaker": spk,
-            "voice_mode": "REDX_CLONE" if lead else "NPC_NATURAL_AI",
+            "speaker": "रेडिक्स" if lead else spk,
+            "render_mode": "animation_only",
+            "character_locked": True,
+            "character_key": "main_lead" if lead else f"char_{key}",
             "dialogue": dlg,
             "emotion": emo,
             "sfx": sfx,

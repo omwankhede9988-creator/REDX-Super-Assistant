@@ -58,12 +58,12 @@ def _get_locked_character_profile(speaker: str) -> Dict:
             "label": "रेडिक्स",
             "is_lead": True,
             "skin": (228, 178, 145, 255),
-            "hair": (22, 24, 34, 255),
+            "hair": (20, 22, 34, 255),
             "accent": (225, 58, 72, 255),
-            "outfit_room": (24, 28, 42, 255),
-            "outfit_village": (68, 86, 62, 255),
+            "outfit_room": (24, 28, 44, 255),
+            "outfit_village": (62, 86, 62, 255),
             "outfit_school": (34, 56, 92, 255),
-            "outfit_street": (46, 48, 62, 255),
+            "outfit_street": (46, 48, 66, 255),
         }
     else:
         h = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16)
@@ -82,7 +82,7 @@ def _get_locked_character_profile(speaker: str) -> Dict:
             "label": (speaker or "किरदार").strip(),
             "is_lead": False,
             "skin": skins[h % len(skins)],
-            "hair": (24 + (h % 35), 22 + ((h >> 3) % 30), 32 + ((h >> 6) % 30), 255),
+            "hair": (28 + (h % 35), 24 + ((h >> 3) % 30), 36 + ((h >> 6) % 30), 255),
             "accent": accents[(h >> 9) % len(accents)],
             "outfit_room": (38, 52, 74, 255),
             "outfit_village": (118, 92, 58, 255),
@@ -103,6 +103,60 @@ def _pick_outfit(profile: Dict, location: str) -> Tuple[int, int, int, int]:
     if any(k in loc for k in ("street", "market", "सड़क", "बाज़ार")):
         return profile["outfit_street"]
     return profile["outfit_room"]
+
+
+def _draw_hand_with_fingers(
+    d: ImageDraw.ImageDraw,
+    hx: float,
+    hy: float,
+    skin: Tuple[int, int, int, int],
+    t: float,
+    side: int,
+    speaking: bool,
+) -> None:
+    d.ellipse([hx - 14, hy - 14, hx + 14, hy + 14], fill=skin, outline=(12, 14, 20, 255), width=3)
+    spread = (0.35 + 0.22 * math.sin(t * 7.0)) if speaking else 0.18
+    for i in range(-1, 3):
+        ang = (side * 0.45) + i * spread
+        fx = hx + math.cos(ang) * 18
+        fy = hy + math.sin(ang) * 18
+        d.line([(hx, hy), (fx, fy)], fill=skin, width=5)
+
+
+def _draw_hair_style(
+    d: ImageDraw.ImageDraw,
+    head_cx: float,
+    head_cy: float,
+    hair: Tuple[int, int, int, int],
+    accent: Tuple[int, int, int, int],
+    is_lead: bool,
+    t: float,
+) -> None:
+    sway = math.sin(t * 3.2) * 5.0
+    if is_lead:
+        # Original REDX layered spikes + visor trim
+        spikes = [
+            (head_cx - 76, head_cy - 10),
+            (head_cx - 64, head_cy - 88 + sway),
+            (head_cx - 28, head_cy - 66),
+            (head_cx - 6, head_cy - 104 + sway),
+            (head_cx + 22, head_cy - 72),
+            (head_cx + 54, head_cy - 94 + sway),
+            (head_cx + 76, head_cy - 10),
+        ]
+        d.polygon(spikes, fill=hair)
+        d.rounded_rectangle([head_cx - 68, head_cy - 34, head_cx + 68, head_cy - 14], radius=6, fill=accent)
+    else:
+        # Distinct side-swept silhouette for supporting characters
+        d.pieslice([head_cx - 78, head_cy - 92, head_cx + 78, head_cy + 18], start=180, end=360, fill=hair)
+        d.polygon(
+            [
+                (head_cx - 74, head_cy - 10),
+                (head_cx - 86, head_cy + 46 + sway),
+                (head_cx - 48, head_cy + 26),
+            ],
+            fill=hair,
+        )
 
 
 def render_scene_background(
@@ -148,6 +202,10 @@ def render_scene_background(
     d = ImageDraw.Draw(bg)
 
     horizon = int(h * 0.66)
+
+    # Sun / moon glow
+    orb_c = (220, 232, 255, 110) if is_rain_night else (255, 206, 128, 125)
+    d.ellipse([w - 250, 58, w - 110, 198], fill=orb_c)
 
     # Distant hills
     for i in range(6):
@@ -213,17 +271,17 @@ def render_character_frame(
     d.rounded_rectangle([w * 0.30, torso_top, w * 0.70, torso_bot], radius=44, fill=outfit, outline=(12, 14, 20, 255), width=4)
     d.polygon([(w * 0.42, torso_top), (w * 0.50, torso_top + 68), (w * 0.58, torso_top)], fill=accent)
 
-    # Animated Arms + Hands
+    # Animated Arms + Hands + Fingers
     shoulder_y = torso_top + 26
     l_hand_x = w * 0.21 + (gesture * 0.35 if speaking else 0)
     l_hand_y = shoulder_y + (95 if emotion in ("angry", "shout", "serious_rough") else 120)
     d.line([(w * 0.32, shoulder_y), (l_hand_x, l_hand_y)], fill=outfit, width=30)
-    d.ellipse([l_hand_x - 16, l_hand_y - 16, l_hand_x + 16, l_hand_y + 16], fill=skin, outline=(12, 14, 20, 255), width=3)
+    _draw_hand_with_fingers(d, l_hand_x, l_hand_y, skin, t, side=-1, speaking=speaking)
 
     r_hand_x = w * 0.79 - (gesture * 0.45 if speaking else 0)
     r_hand_y = shoulder_y + (72 if speaking else 120)
     d.line([(w * 0.68, shoulder_y), (r_hand_x, r_hand_y)], fill=outfit, width=30)
-    d.ellipse([r_hand_x - 16, r_hand_y - 16, r_hand_x + 16, r_hand_y + 16], fill=skin, outline=(12, 14, 20, 255), width=3)
+    _draw_hand_with_fingers(d, r_hand_x, r_hand_y, skin, t + 0.4, side=1, speaking=speaking)
 
     # Neck & Head
     head_cx = w * 0.50
@@ -232,9 +290,7 @@ def render_character_frame(
     d.ellipse([head_cx - 72, head_cy - 82, head_cx + 72, head_cy + 78], fill=skin, outline=(12, 14, 20, 255), width=4)
 
     # Hair + REDX headband accent
-    d.pieslice([head_cx - 76, head_cy - 92, head_cx + 76, head_cy + 14], start=185, end=355, fill=hair)
-    if profile["is_lead"]:
-        d.rounded_rectangle([head_cx - 68, head_cy - 34, head_cx + 68, head_cy - 14], radius=6, fill=accent)
+    _draw_hair_style(d, head_cx, head_cy, hair, accent, profile["is_lead"], t)
 
     # Eyes + blink + eyebrows
     blink = (0.18 < (t % 1.0) < 0.23)

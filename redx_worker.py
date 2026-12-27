@@ -62,6 +62,17 @@ def _detect_location_and_crowd(text: str) -> Tuple[str, int]:
     return loc, crowd
 
 
+def _detect_emotion(text: str, seg_i: int) -> str:
+    low = (text or "").lower()
+    if any(k in low for k in ("चिल्ला", "चीख", "गुस्सा", "shout", "angry")):
+        return "shout"
+    if any(k in low for k in ("दर्द", "दुख", "रोना", "आंसू", "sad", "emotional")):
+        return "emotional"
+    if any(k in low for k in ("हंस", "मज़ाक", "funny", "joke")):
+        return "funny"
+    return "serious_rough" if seg_i % 2 == 1 else "calm"
+
+
 def _probe_audio_duration(audio_path: str) -> float:
     if not os.path.isfile(audio_path) or os.path.getsize(audio_path) == 0:
         return 0.0
@@ -248,6 +259,7 @@ def main() -> None:
     try:
         for seg_i, (speaker, dialogue) in enumerate(segments):
             loc, crowd = _detect_location_and_crowd(dialogue)
+            emotion = _detect_emotion(dialogue, seg_i)
             wav_path = os.path.join(frames_dir, f"seg_{seg_i:02d}.wav")
             has_tts = _synth_tts_segment(dialogue, speaker, wav_path) if voice_enabled else False
             dur = _probe_audio_duration(wav_path) if has_tts else max(2.4, min(6.0, len(dialogue) * 0.12))
@@ -265,16 +277,19 @@ def main() -> None:
                 "speaker": speaker,
                 "location": loc,
                 "crowd": crowd,
+                "emotion": emotion,
                 "duration": round(dur, 2),
                 "line": dialogue[:240],
             })
 
             badge = build_speaker_badge(speaker, height=54)
             n_frames = max(10, int(round(dur * fps)))
+            shot_mode = seg_i % 3  # 0: center, 1: left offset, 2: right offset
 
             for f_i in range(n_frames):
                 local_t = f_i / fps
                 t_now = total_t + local_t
+                prog = f_i / max(1, n_frames - 1)
                 base_bg = _build_base_bg(w, h, seg_i, loc, crowd, t_now)
                 bg = _draw_anime_bg(base_bg, t_now)
                 char_img = render_character_frame(
@@ -282,20 +297,33 @@ def main() -> None:
                     speaker=speaker,
                     t=t_now,
                     speaking=True,
-                    emotion="serious_rough" if seg_i % 2 == 1 else "calm",
+                    emotion=emotion,
                     location=loc,
                     size=(440, 540),
                 )
                 if char_img is not None:
-                    cx = (w - char_img.width) // 2
+                    if shot_mode == 1:
+                        cx = int(w * 0.18)
+                    elif shot_mode == 2:
+                        cx = int(w - char_img.width - w * 0.18)
+                    else:
+                        cx = (w - char_img.width) // 2
                     cy = h - char_img.height - 92
                     bg.paste(char_img, (cx, cy), char_img)
+
+                # Subtle camera zoom-in per scene
+                zoom = 1.0 + 0.05 * prog
+                zw, zh = int(w / zoom), int(h / zoom)
+                zx = max(0, min(w - zw, (w - zw) // 2))
+                zy = max(0, min(h - zh, (h - zh) // 2))
+                framed = bg.crop((zx, zy, zx + zw, zy + zh)).resize((w, h), Image.Resampling.BILINEAR)
+
                 if badge is not None:
-                    bg.paste(badge, (44, 34), badge)
-                _draw_subtitle_box(bg, dialogue)
+                    framed.paste(badge, (44, 34), badge)
+                _draw_subtitle_box(framed, dialogue)
 
                 out_png = os.path.join(frames_dir, f"frame_{frame_idx:05d}.png")
-                bg.convert("RGB").save(out_png)
+                framed.convert("RGB").save(out_png)
                 frame_idx += 1
 
             total_t += dur

@@ -48,7 +48,7 @@ ANIMATION_MODES = {
         "tone_hint": "स्वाभाविक, जीवंत, बिना रोबोटिक/फ्लैट झलक के",
         "render_mode": "animation_only",
         "character_locked": True,
-        "motion_style": "not_your_type_2d_rotoscope",
+        "motion_style": "redx_original_2d",
         "breath_gap_ms": 180,
     },
     "hero_deep": {
@@ -215,6 +215,15 @@ def _detect_location_outfit_sfx(text: str) -> tuple:
     if any(k in low for k in ("सड़क", "रोड", "घूमने", "street", "रात", "night")):
         return "street_night" if any(n in low for n in ("रात", "night")) else "street", "street_wear", "footsteps_asphalt"
     return "room", "room_core", "footsteps_room"
+
+
+def _detect_crowd_density(text: str) -> int:
+    low = str(text or "").lower()
+    if any(k in low for k in ("भीड़", "बहुत लोग", "लोगों", "मेला", "crowd", "everyone")):
+        return 10
+    if any(k in low for k in ("सब", "दोस्त", "गांव वाले", "गाँव वाले", "people")):
+        return 5
+    return 0
 
 
 def _detect_line_character_profile(line_text: str, fallback_key: str = "main_lead", speaker_name: str = "") -> tuple:
@@ -441,7 +450,7 @@ class A1RedixBrain:
             "render_mode": "animation_only",
             "character_locked": True,
             "mood": mood,
-            "motion_style": base.get("motion_style", "not_your_type_2d_rotoscope"),
+            "motion_style": base.get("motion_style", "redx_original_2d"),
             "breath_gap_ms": base.get("breath_gap_ms", 180),
         }
 
@@ -452,11 +461,12 @@ class A1RedixBrain:
         spec = self._compute_motion_spec(detected_ck, mood)
         prof = self.animation_modes.get(detected_ck, self.animation_modes["main_lead"])
         loc, outfit, sfx = _detect_location_outfit_sfx(chunk)
+        crowd = _detect_crowd_density(chunk)
         if explicit_name:
             self.set_explicit_name(explicit_name, character_key=detected_ck)
         name_part = f" | नाम: {explicit_name}" if explicit_name else ""
         return (
-            f"Part {part_num}/{total_parts}{name_part} [{loc}/{outfit}/{sfx}] | {prof['label']} "
+            f"Part {part_num}/{total_parts}{name_part} [{loc}/{outfit}/{sfx}/crowd={crowd}] | {prof['label']} "
             f"(style={spec['motion_style']}, gap={spec['breath_gap_ms']}ms, mood={mood}): "
             f"{str(chunk or '').strip()[:180]}"
         )
@@ -489,6 +499,7 @@ class A1RedixBrain:
             spk = _extract_explicit_speaker_name(ch_txt.splitlines()[0]) if ch_txt.splitlines() else ""
             ck, mood = _detect_line_character_profile(ch_txt, fallback_key=self.main_character_key, speaker_name=spk)
             loc, outfit, sfx = _detect_location_outfit_sfx(ch_txt)
+            crowd = _detect_crowd_density(ch_txt)
             out.append({
                 "part": i,
                 "total_parts": total,
@@ -498,6 +509,7 @@ class A1RedixBrain:
                 "location": loc,
                 "outfit": outfit,
                 "sfx": sfx,
+                "crowd": crowd,
                 "motion_spec": self._compute_motion_spec(ck, mood),
                 "text": ch_txt,
             })
@@ -611,6 +623,8 @@ class A1RedixBrain:
             "project": self.project_name,
             "ref": self.github_ref,
             "render_mode": "animation_only",
+            "voice_enabled": False,
+            "photo_upload_enabled": False,
             "character_key": ck,
             "animation_spec": prof,
             "characters": [c.to_dict() for c in self.characters if c.name],

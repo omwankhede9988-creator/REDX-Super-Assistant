@@ -2,13 +2,13 @@ import hashlib
 import math
 import os
 import re
-from typing import Dict, List, Tuple
+from typing import Dict, Tuple
 
 try:
-    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    from PIL import Image, ImageDraw, ImageFont
     HAS_PIL = True
 except Exception:
-    Image = ImageDraw = ImageFilter = ImageFont = None
+    Image = ImageDraw = ImageFont = None
     HAS_PIL = False
 
 _CHARACTER_REGISTRY: Dict[str, Dict] = {}
@@ -60,7 +60,7 @@ def _get_locked_character_profile(speaker: str) -> Dict:
             "skin": (228, 178, 145, 255),
             "hair": (22, 24, 34, 255),
             "accent": (225, 58, 72, 255),
-            "outfit_room": (30, 36, 52, 255),
+            "outfit_room": (24, 28, 42, 255),
             "outfit_village": (68, 86, 62, 255),
             "outfit_school": (34, 56, 92, 255),
             "outfit_street": (46, 48, 62, 255),
@@ -96,9 +96,9 @@ def _get_locked_character_profile(speaker: str) -> Dict:
 
 def _pick_outfit(profile: Dict, location: str) -> Tuple[int, int, int, int]:
     loc = (location or "").lower()
-    if any(k in loc for k in ("village", "farm", "गांव", "खेत")):
+    if any(k in loc for k in ("village", "farm", "गांव", "गाँव", "खेत")):
         return profile["outfit_village"]
-    if any(k in loc for k in ("school", "स्कूल")):
+    if any(k in loc for k in ("school", "स्कूल", "क्लास")):
         return profile["outfit_school"]
     if any(k in loc for k in ("street", "market", "सड़क", "बाज़ार")):
         return profile["outfit_street"]
@@ -116,15 +116,21 @@ def render_scene_background(
     w, h = size
     loc = (location or "village").lower()
 
-    # Sky gradient based on location
-    if "night" in loc or "रात" in loc:
-        top_c, bot_c = (12, 16, 36, 255), (34, 28, 58, 255)
-    elif any(k in loc for k in ("village", "farm", "गांव", "खेत")):
+    is_rain_night = any(k in loc for k in ("rain", "night", "बारिश", "रात"))
+    is_village = any(k in loc for k in ("village", "farm", "गांव", "गाँव", "खेत"))
+    is_school = any(k in loc for k in ("school", "स्कूल", "क्लास"))
+    is_market = any(k in loc for k in ("market", "street", "बाज़ार", "सड़क"))
+
+    if is_rain_night:
+        top_c, bot_c = (10, 14, 28, 255), (28, 36, 58, 255)
+    elif is_village:
         top_c, bot_c = (46, 118, 168, 255), (146, 178, 102, 255)
-    elif any(k in loc for k in ("market", "street", "बाज़ार", "सड़क")):
+    elif is_market:
         top_c, bot_c = (36, 72, 118, 255), (112, 92, 74, 255)
+    elif is_school:
+        top_c, bot_c = (24, 34, 52, 255), (48, 66, 94, 255)
     else:
-        top_c, bot_c = (28, 34, 52, 255), (56, 62, 82, 255)
+        top_c, bot_c = (14, 16, 24, 255), (34, 38, 54, 255)
 
     grad = Image.new("RGBA", (1, h))
     for y in range(h):
@@ -142,15 +148,26 @@ def render_scene_background(
     d = ImageDraw.Draw(bg)
 
     horizon = int(h * 0.66)
-    # Distant hills / roofs
+
+    # Distant hills
     for i in range(6):
         x0 = i * (w // 5) - 40
         hill_h = horizon - (45 + (i % 3) * 28)
-        d.ellipse([x0, hill_h, x0 + 340, horizon + 120], fill=(28, 42, 48, 190))
+        d.ellipse([x0, hill_h, x0 + 340, horizon + 120], fill=(24, 36, 44, 190))
 
     # Ground
-    ground_c = (36, 56, 38, 255) if any(k in loc for k in ("village", "farm", "गांव", "खेत")) else (30, 33, 42, 255)
+    ground_c = (36, 56, 38, 255) if is_village else (20, 22, 30, 255)
     d.rectangle([0, horizon, w, h], fill=ground_c)
+
+    # Location props
+    if is_school:
+        d.rounded_rectangle([180, 110, w - 180, 340], radius=12, fill=(24, 46, 40, 235), outline=(86, 106, 98, 255), width=4)
+    elif is_rain_night:
+        step = int(t * 240)
+        for i in range(36):
+            rx = (i * 79 + step) % w
+            ry = (i * 53 + step * 2) % horizon
+            d.line([(rx, ry), (rx - 8, ry + 26)], fill=(130, 175, 220, 160), width=2)
 
     # Crowd silhouettes when script mentions people/crowd
     n_crowd = max(0, min(14, int(crowd_density or 0)))
@@ -158,8 +175,8 @@ def render_scene_background(
         sway = math.sin(t * 2.0 + i) * 3.0
         cx = int(((i + 0.5) / max(1, n_crowd)) * w + sway)
         cy = horizon - 18
-        d.ellipse([cx - 14, cy - 58, cx + 14, cy - 30], fill=(20, 24, 34, 210))
-        d.rounded_rectangle([cx - 22, cy - 30, cx + 22, cy + 28], radius=10, fill=(24, 30, 42, 210))
+        d.ellipse([cx - 14, cy - 58, cx + 14, cy - 30], fill=(18, 22, 32, 220))
+        d.rounded_rectangle([cx - 22, cy - 30, cx + 22, cy + 28], radius=10, fill=(22, 28, 40, 220))
 
     return bg
 
@@ -187,41 +204,46 @@ def render_character_frame(
     skin = profile["skin"]
     hair = profile["hair"]
 
-    # Torso (distinct original silhouette, not block)
+    # Ground shadow
+    d.ellipse([w * 0.24, h * 0.91, w * 0.76, h * 0.98], fill=(0, 0, 0, 110))
+
+    # Torso
     torso_top = int(h * 0.43 + bob)
     torso_bot = int(h * 0.94)
-    d.rounded_rectangle([w * 0.30, torso_top, w * 0.70, torso_bot], radius=44, fill=outfit, outline=(15, 18, 26, 255), width=4)
+    d.rounded_rectangle([w * 0.30, torso_top, w * 0.70, torso_bot], radius=44, fill=outfit, outline=(12, 14, 20, 255), width=4)
     d.polygon([(w * 0.42, torso_top), (w * 0.50, torso_top + 68), (w * 0.58, torso_top)], fill=accent)
 
-    # Left & Right Arms + Hands (animated gestures)
+    # Animated Arms + Hands
     shoulder_y = torso_top + 26
     l_hand_x = w * 0.21 + (gesture * 0.35 if speaking else 0)
-    l_hand_y = shoulder_y + (95 if emotion in ("angry", "shout") else 120)
+    l_hand_y = shoulder_y + (95 if emotion in ("angry", "shout", "serious_rough") else 120)
     d.line([(w * 0.32, shoulder_y), (l_hand_x, l_hand_y)], fill=outfit, width=30)
-    d.ellipse([l_hand_x - 16, l_hand_y - 16, l_hand_x + 16, l_hand_y + 16], fill=skin, outline=(15, 18, 26, 255), width=3)
+    d.ellipse([l_hand_x - 16, l_hand_y - 16, l_hand_x + 16, l_hand_y + 16], fill=skin, outline=(12, 14, 20, 255), width=3)
 
     r_hand_x = w * 0.79 - (gesture * 0.45 if speaking else 0)
     r_hand_y = shoulder_y + (72 if speaking else 120)
     d.line([(w * 0.68, shoulder_y), (r_hand_x, r_hand_y)], fill=outfit, width=30)
-    d.ellipse([r_hand_x - 16, r_hand_y - 16, r_hand_x + 16, r_hand_y + 16], fill=skin, outline=(15, 18, 26, 255), width=3)
+    d.ellipse([r_hand_x - 16, r_hand_y - 16, r_hand_x + 16, r_hand_y + 16], fill=skin, outline=(12, 14, 20, 255), width=3)
 
-    # Neck & Head (original rounded-oval proportions)
+    # Neck & Head
     head_cx = w * 0.50
     head_cy = int(h * 0.27 + bob)
     d.rectangle([head_cx - 24, head_cy + 58, head_cx + 24, torso_top + 12], fill=skin)
-    d.ellipse([head_cx - 72, head_cy - 82, head_cx + 72, head_cy + 78], fill=skin, outline=(15, 18, 26, 255), width=4)
+    d.ellipse([head_cx - 72, head_cy - 82, head_cx + 72, head_cy + 78], fill=skin, outline=(12, 14, 20, 255), width=4)
 
-    # Original swept hair (distinct from Not Your Type spikes)
+    # Hair + REDX headband accent
     d.pieslice([head_cx - 76, head_cy - 92, head_cx + 76, head_cy + 14], start=185, end=355, fill=hair)
     if profile["is_lead"]:
-        # Sleek red headband accent for REDX
-        d.rectangle([head_cx - 70, head_cy - 34, head_cx + 70, head_cy - 16], fill=accent)
+        d.rounded_rectangle([head_cx - 68, head_cy - 34, head_cx + 68, head_cy - 14], radius=6, fill=accent)
 
-    # Eyes + eyebrows
+    # Eyes + blink + eyebrows
+    blink = (0.18 < (t % 1.0) < 0.23)
+    eye_h = 3 if blink else 20
     brow_offset = -10 if emotion in ("angry", "shout", "serious_rough") else 0
     for ex in (head_cx - 28, head_cx + 28):
-        d.ellipse([ex - 13, head_cy - 6, ex + 13, head_cy + 14], fill=(255, 255, 255, 255))
-        d.ellipse([ex - 6, head_cy, ex + 6, head_cy + 10], fill=(18, 20, 28, 255))
+        d.ellipse([ex - 13, head_cy - 6, ex + 13, head_cy - 6 + eye_h], fill=(255, 255, 255, 255))
+        if not blink:
+            d.ellipse([ex - 6, head_cy, ex + 6, head_cy + 10], fill=(16, 18, 26, 255))
         d.line([(ex - 16, head_cy - 16 + brow_offset), (ex + 16, head_cy - 20 + brow_offset)], fill=hair, width=5)
 
     # Mouth / lip-sync

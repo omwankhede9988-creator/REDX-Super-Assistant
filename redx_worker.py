@@ -3,12 +3,16 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import tempfile
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 from PIL import Image, ImageDraw
 
-from character_rig import build_speaker_badge, render_character_frame, _find_font
+try:
+    from character_rig import _find_font, build_speaker_badge, render_character_frame, render_scene_background
+except Exception:
+    from character_renderer import _find_font, build_speaker_badge, render_character_frame, render_scene_background  # type: ignore
 
 
 def _is_redx_name(name: str) -> bool:
@@ -17,7 +21,7 @@ def _is_redx_name(name: str) -> bool:
 
 
 def _parse_lines(script_text: str) -> List[Tuple[str, str]]:
-    lines = []
+    lines: List[Tuple[str, str]] = []
     cur_speaker = "REDX"
 
     for raw in (script_text or "").splitlines():
@@ -34,6 +38,28 @@ def _parse_lines(script_text: str) -> List[Tuple[str, str]]:
             dialogue = s
         lines.append((cur_speaker, dialogue))
     return lines or [("REDX", "आज कहानी शुरू होती है।")]
+
+
+def _detect_location_and_crowd(text: str) -> Tuple[str, int]:
+    low = (text or "").lower()
+    if any(k in low for k in ("गांव", "गाँव", "खेत", "village", "farm")):
+        loc = "village"
+    elif any(k in low for k in ("स्कूल", "क्लास", "school", "classroom")):
+        loc = "school"
+    elif any(k in low for k in ("बारिश", "रात", "rain", "night")):
+        loc = "rain_night"
+    elif any(k in low for k in ("बाज़ार", "मेला", "सड़क", "market", "street")):
+        loc = "market"
+    else:
+        loc = "room"
+
+    if any(k in low for k in ("भीड़", "बहुत लोग", "लोगों", "मेला", "crowd", "everyone")):
+        crowd = 10
+    elif any(k in low for k in ("सब", "दोस्त", "गांव वाले", "people")):
+        crowd = 5
+    else:
+        crowd = 0
+    return loc, crowd
 
 
 def _probe_audio_duration(audio_path: str) -> float:
@@ -55,6 +81,8 @@ def _probe_audio_duration(audio_path: str) -> float:
 
 
 def _synth_tts_segment(text: str, speaker: str, out_wav: str) -> bool:
+    if not shutil.which("edge-tts"):
+        return False
     voice = "hi-IN-MadhurNeural" if _is_redx_name(speaker) else "hi-IN-SwaraNeural"
     tmp_mp3 = out_wav + ".mp3"
     try:
@@ -85,7 +113,14 @@ def _synth_tts_segment(text: str, speaker: str, out_wav: str) -> bool:
                 pass
 
 
-def _build_base_bg(w: int, h: int, scene_idx: int) -> Image.Image:
+def _build_base_bg(w: int, h: int, scene_idx: int, location: str, crowd: int, t: float) -> Image.Image:
+    try:
+        bg = render_scene_background(location=location, crowd_density=crowd, t=t, size=(w, h))
+        if bg is not None:
+            return bg.convert("RGBA")
+    except Exception:
+        pass
+
     palettes = [
         ((24, 24, 56), (224, 96, 48)),
         ((16, 34, 58), (242, 148, 52)),
@@ -95,11 +130,15 @@ def _build_base_bg(w: int, h: int, scene_idx: int) -> Image.Image:
     col = Image.new("RGBA", (1, h))
     for y in range(h):
         k = y / max(1, h - 1)
-        r = int(c1[0] * (1 - k) + c2[0] * k)
-        g = int(c1[1] * (1 - k) + c2[1] * k)
-        b = int(c1[2] * (1 - k) + c2[2] * k)
-        col.putpixel((0, y), (r, g, b, 255))
-
+        col.putpixel(
+            (0, y),
+            (
+                int(c1[0] * (1 - k) + c2[0] * k),
+                int(c1[1] * (1 - k) + c2[1] * k),
+                int(c1[2] * (1 - k) + c2[2] * k),
+                255,
+            ),
+        )
     bg = col.resize((w, h), Image.Resampling.BILINEAR)
     d = ImageDraw.Draw(bg)
     roof_y = int(h * 0.78)
@@ -114,13 +153,13 @@ def _draw_anime_bg(base_bg: Image.Image, t: float) -> Image.Image:
     d = ImageDraw.Draw(img)
 
     cx, cy = w * 0.5, h * 0.42
-    for i in range(18):
-        ang = (i / 18.0) * math.tau + (t * 0.15)
+    for i in range(14):
+        ang = (i / 14.0) * math.tau + (t * 0.15)
         r_in = 260 + ((i * 37) % 140)
         r_out = max(w, h)
         x1, y1 = cx + math.cos(ang) * r_in, cy + math.sin(ang) * r_in
         x2, y2 = cx + math.cos(ang) * r_out, cy + math.sin(ang) * r_out
-        d.line([(x1, y1), (x2, y2)], fill=(255, 225, 190, 48), width=2)
+        d.line([(x1, y1), (x2, y2)], fill=(255, 225, 190, 36), width=2)
     return img
 
 
@@ -130,7 +169,7 @@ def _draw_subtitle_box(frame: Image.Image, text: str) -> None:
     d = ImageDraw.Draw(frame)
 
     words = text.split()
-    lines = []
+    lines: List[str] = []
     cur = ""
     for word in words:
         test = f"{cur} {word}".strip()
@@ -151,7 +190,7 @@ def _draw_subtitle_box(frame: Image.Image, text: str) -> None:
     d.rounded_rectangle(
         [x0, y0, x1, y0 + box_h],
         radius=16,
-        fill=(10, 12, 18, 215),
+        fill=(0, 0, 0, 220),
         outline=(255, 180, 90, 160),
         width=2,
     )
@@ -193,102 +232,124 @@ def main() -> None:
     with open(args.job, "r", encoding="utf-8") as f:
         job_data = json.load(f)
     script_text = str(job_data.get("script") or "REDX: आज कहानी शुरू होती है।")
-    segments = _parse_lines(script_text)[:12]
+    voice_enabled = bool(job_data.get("voice_enabled", False))
+    segments = _parse_lines(script_text)[:40]
 
-    fps = 12
+    fps = 16
     w, h = 1280, 720
     frames_dir = tempfile.mkdtemp(prefix="redx_frames_")
-    audio_parts = []
+    audio_parts: List[str] = []
+    scene_plan: List[Dict] = []
     frame_idx = 0
     total_t = 0.0
 
     _write_progress(args.out_dir, run_id, 30, False, "Rendering anime frames")
 
-    for seg_i, (speaker, dialogue) in enumerate(segments):
-        wav_path = os.path.join(frames_dir, f"seg_{seg_i:02d}.wav")
-        has_tts = _synth_tts_segment(dialogue, speaker, wav_path)
-        dur = _probe_audio_duration(wav_path) if has_tts else max(2.2, min(5.0, len(dialogue) * 0.12))
-        if not has_tts:
+    try:
+        for seg_i, (speaker, dialogue) in enumerate(segments):
+            loc, crowd = _detect_location_and_crowd(dialogue)
+            wav_path = os.path.join(frames_dir, f"seg_{seg_i:02d}.wav")
+            has_tts = _synth_tts_segment(dialogue, speaker, wav_path) if voice_enabled else False
+            dur = _probe_audio_duration(wav_path) if has_tts else max(2.4, min(6.0, len(dialogue) * 0.12))
+            if not has_tts:
+                subprocess.run(
+                    ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", f"{dur:.2f}", wav_path],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            audio_parts.append(wav_path)
+
+            scene_plan.append({
+                "index": seg_i + 1,
+                "speaker": speaker,
+                "location": loc,
+                "crowd": crowd,
+                "duration": round(dur, 2),
+                "line": dialogue[:240],
+            })
+
+            badge = build_speaker_badge(speaker, height=54)
+            n_frames = max(10, int(round(dur * fps)))
+
+            for f_i in range(n_frames):
+                local_t = f_i / fps
+                t_now = total_t + local_t
+                base_bg = _build_base_bg(w, h, seg_i, loc, crowd, t_now)
+                bg = _draw_anime_bg(base_bg, t_now)
+                char_img = render_character_frame(
+                    repo_root=args.repo_root,
+                    speaker=speaker,
+                    t=t_now,
+                    speaking=True,
+                    emotion="serious_rough" if seg_i % 2 == 1 else "calm",
+                    location=loc,
+                    size=(440, 540),
+                )
+                if char_img is not None:
+                    cx = (w - char_img.width) // 2
+                    cy = h - char_img.height - 92
+                    bg.paste(char_img, (cx, cy), char_img)
+                if badge is not None:
+                    bg.paste(badge, (44, 34), badge)
+                _draw_subtitle_box(bg, dialogue)
+
+                out_png = os.path.join(frames_dir, f"frame_{frame_idx:05d}.png")
+                bg.convert("RGB").save(out_png)
+                frame_idx += 1
+
+            total_t += dur
+
+        with open(os.path.join(args.out_dir, "scene_plan.json"), "w", encoding="utf-8") as sp:
+            json.dump({"scenes": scene_plan}, sp, ensure_ascii=False, indent=2)
+
+        _write_progress(args.out_dir, run_id, 75, False, "Muxing audio and MP4")
+
+        merged_wav = os.path.join(frames_dir, "merged.wav")
+        if len(audio_parts) == 1:
+            merged_wav = audio_parts[0]
+        else:
+            concat_list = os.path.join(frames_dir, "audio_list.txt")
+            with open(concat_list, "w", encoding="utf-8") as af:
+                for p in audio_parts:
+                    af.write(f"file '{os.path.abspath(p)}'\n")
             subprocess.run(
-                ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", f"{dur:.2f}", wav_path],
+                ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list, "-c:a", "pcm_s16le", merged_wav],
                 check=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-        audio_parts.append(wav_path)
 
-        badge = build_speaker_badge(speaker, height=54)
-        base_bg = _build_base_bg(w, h, seg_i)
-        n_frames = max(8, int(round(dur * fps)))
-
-        for f_i in range(n_frames):
-            local_t = f_i / fps
-            bg = _draw_anime_bg(base_bg, total_t + local_t)
-            char_img = render_character_frame(
-                repo_root=args.repo_root,
-                speaker=speaker,
-                t=total_t + local_t,
-                speaking=True,
-                emotion="serious_rough" if seg_i % 2 == 1 else "calm",
-                size=(420, 520),
-            )
-            cx = (w - char_img.width) // 2
-            cy = h - char_img.height - 92
-            bg.paste(char_img, (cx, cy), char_img)
-            bg.paste(badge, (44, 34), badge)
-            _draw_subtitle_box(bg, dialogue)
-
-            out_png = os.path.join(frames_dir, f"frame_{frame_idx:05d}.png")
-            bg.convert("RGB").save(out_png)
-            frame_idx += 1
-
-        total_t += dur
-
-    _write_progress(args.out_dir, run_id, 75, False, "Muxing audio and MP4")
-
-    merged_wav = os.path.join(frames_dir, "merged.wav")
-    if len(audio_parts) == 1:
-        merged_wav = audio_parts[0]
-    else:
-        concat_list = os.path.join(frames_dir, "audio_list.txt")
-        with open(concat_list, "w", encoding="utf-8") as af:
-            for p in audio_parts:
-                af.write(f"file '{os.path.abspath(p)}'\n")
+        final_mp4 = os.path.join(args.out_dir, "redx_final.mp4")
         subprocess.run(
-            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list, "-c:a", "pcm_s16le", merged_wav],
+            [
+                "ffmpeg", "-y",
+                "-framerate", str(fps),
+                "-i", os.path.join(frames_dir, "frame_%05d.png"),
+                "-i", merged_wav,
+                "-c:v", "libx264",
+                "-preset", "veryfast",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac",
+                "-b:a", "128k",
+                "-shortest",
+                final_mp4,
+            ],
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
 
-    final_mp4 = os.path.join(args.out_dir, "redx_final.mp4")
-    subprocess.run(
-        [
-            "ffmpeg", "-y",
-            "-framerate", str(fps),
-            "-i", os.path.join(frames_dir, "frame_%05d.png"),
-            "-i", merged_wav,
-            "-c:v", "libx264",
-            "-preset", "veryfast",
-            "-pix_fmt", "yuv420p",
-            "-c:a", "aac",
-            "-b:a", "128k",
-            "-shortest",
-            final_mp4,
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-    ready = os.path.isfile(final_mp4) and os.path.getsize(final_mp4) >= 50000
-    _write_progress(
-        args.out_dir,
-        run_id,
-        100 if ready else 90,
-        ready,
-        "Render complete" if ready else "MP4 size check failed",
-    )
+        ready = os.path.isfile(final_mp4) and os.path.getsize(final_mp4) >= 50000
+        _write_progress(
+            args.out_dir,
+            run_id,
+            100 if ready else 90,
+            ready,
+            "Render complete" if ready else "MP4 size check failed",
+        )
+    finally:
+        shutil.rmtree(frames_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

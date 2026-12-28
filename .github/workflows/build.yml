@@ -33,8 +33,8 @@ jobs:
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
-      GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
-      GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
       ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
       ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
       GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx3g"
@@ -97,9 +97,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v21-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
+          key: redx-apk-v23-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
           restore-keys: |
-            redx-apk-v21-${{ runner.os }}-
+            redx-apk-v23-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -116,8 +116,8 @@ jobs:
 
       - name: Initialize live progress state (5%)
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir -p assets redx_state redx_render_output
           cat << EOF > redx_render_output/progress.json
@@ -138,8 +138,8 @@ jobs:
 
       - name: Prepare assets, style rules, manifest and run worker
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           DISPATCH_SCRIPT: ${{ github.event.inputs.script_text }}
         run: |
           mkdir -p assets redx_state redx_render_output/frames
@@ -641,8 +641,8 @@ jobs:
 
       - name: Publish latest video & progress to GitHub Release (for in-app download)
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
         run: |
           VIDEO_FILE="redx_render_output/redx_final.mp4"
@@ -665,12 +665,12 @@ jobs:
           fi
           if [ -n "$NOTIFY_WEBHOOK_URL" ]; then
             python3 - "$NOTIFY_WEBHOOK_URL" "${{ github.run_id }}" "$MP4_READY" "${{ github.repository }}" << 'PY' || true
-            import json, sys, urllib.request
-            url, run_id, ready, repo = sys.argv[1:5]
-            payload = json.dumps({"run_id": run_id, "mp4_ready": ready == "true", "repo": repo}).encode("utf-8")
-            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-            urllib.request.urlopen(req, timeout=15)
-            PY
+          import json, sys, urllib.request
+          url, run_id, ready, repo = sys.argv[1:5]
+          payload = json.dumps({"run_id": run_id, "mp4_ready": ready == "true", "repo": repo}).encode("utf-8")
+          req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+          urllib.request.urlopen(req, timeout=15)
+          PY
           fi
 
       - name: Upload logs on failure

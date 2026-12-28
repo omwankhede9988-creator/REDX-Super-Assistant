@@ -87,6 +87,9 @@ GITHUB_VIDEO_ASSET = "redx_final.mp4"
 
 DARK_BG = (0.0, 0.0, 0.0, 1.0)
 ACCENT_RED = (0.88, 0.18, 0.26, 1.0)
+YELLOW_BTN_BG = (0.96, 0.78, 0.16, 1.0)
+YELLOW_BTN_BD = (1.0, 0.88, 0.36, 0.95)
+WHITE_FG = (1.0, 1.0, 1.0, 1.0)
 
 TEXT_FIXES: Dict[str, str] = {
     "दलि के अंदर": "दिल के अंदर",
@@ -459,6 +462,81 @@ def _install_global_excepthook():
 _install_global_excepthook()
 
 
+def _get_android_activity():
+    if not (HAS_ANDROID and autoclass):
+        return None
+    try:
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        act = getattr(PythonActivity, "mActivity", None)
+        if act:
+            return act
+        return getattr(PythonActivity, "mSingleton", None)
+    except Exception:
+        return None
+
+
+class AndroidSpeakerTTS:
+    def __init__(self):
+        self._tts = None
+        self._ready = False
+        self._init_attempt_done = False
+
+    def _ensure_tts(self):
+        if not (HAS_ANDROID and autoclass):
+            return False
+        if self._init_attempt_done:
+            return self._ready
+        self._init_attempt_done = True
+        try:
+            act = _get_android_activity()
+            if not act:
+                return False
+            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+            Locale = autoclass("java.util.Locale")
+            ref = self
+
+            class _InitListener(PythonJavaClass):
+                __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
+                __javacontext__ = "app"
+
+                @java_method("(I)V")
+                def onInit(self, status):
+                    try:
+                        if int(status) == TextToSpeech.SUCCESS and ref._tts is not None:
+                            res = ref._tts.setLanguage(Locale("hi", "IN"))
+                            if res < 0:
+                                ref._tts.setLanguage(Locale.US)
+                            ref._ready = True
+                    except Exception:
+                        ref._ready = False
+
+            self._listener = _InitListener()
+            self._tts = TextToSpeech(act.getApplicationContext(), self._listener)
+            return True
+        except Exception as e:
+            _log_crash("TTS_INIT", e)
+            return False
+
+    def speak(self, text: str):
+        clean = re.sub(r"\s+", " ", str(text or "").strip())
+        if not clean:
+            return
+        if not self._ensure_tts() or self._tts is None:
+            return
+        try:
+            TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+            self._tts.speak(clean[:600], TextToSpeech.QUEUE_FLUSH, None, f"redx_{int(time.time() * 1000)}")
+        except Exception as e:
+            _log_crash("TTS_SPEAK", e)
+
+    def stop(self):
+        if self._tts is not None:
+            _safe_call(self._tts.stop)
+
+
+_SPEAKER_TTS = AndroidSpeakerTTS()
+
+
 class RedxCharacterRouter:
     LEAD_ALIASES = {"redx", "redex", "redix", "redux", "a1 redx", "a1 radix", "रेडिक्स", "रेडक्स"}
 
@@ -535,19 +613,6 @@ def _clear_active_job_state():
             os.remove(path)
     except Exception:
         pass
-
-
-def _get_android_activity():
-    if not (HAS_ANDROID and autoclass):
-        return None
-    try:
-        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-        act = getattr(PythonActivity, "mActivity", None)
-        if act:
-            return act
-        return getattr(PythonActivity, "mSingleton", None)
-    except Exception:
-        return None
 
 
 def _ensure_android_softinput_resize():
@@ -987,6 +1052,12 @@ class IconActionButton(Button):
                 Line(points=[cx + dp(7), cy + dp(1), cx + dp(7), cy - dp(3)], width=dp(1.5))
                 Line(circle=(cx, cy - dp(2), dp(7), 180, 360), width=dp(1.5))
                 Line(points=[cx, cy - dp(9), cx, cy - dp(13)], width=dp(1.8))
+            elif self._kind == "send_yellow":
+                Line(points=[cx, cy - dp(8), cx, cy + dp(8)], width=dp(2.4))
+                Line(points=[cx - dp(6.5), cy + dp(1.5), cx, cy + dp(8.5), cx + dp(6.5), cy + dp(1.5)], width=dp(2.4))
+            elif self._kind == "speaker":
+                Line(points=[cx - dp(8), cy - dp(3), cx - dp(3), cy - dp(3), cx + dp(3), cy + dp(7), cx + dp(3), cy - dp(7), cx - dp(3), cy - dp(3)], width=dp(1.8))
+                Line(circle=(cx + dp(4), cy, dp(5), -45, 45), width=dp(1.6))
 
 
 def _save_file_to_android_gallery(src_path, media_kind="video"):
@@ -1701,6 +1772,7 @@ class OpenChatLine(BoxLayout):
         self.bind(pos=self._sync_open, size=self._sync_open)
 
         clean = _ui_safe_text(_clip_safe_text(text, MAX_RENDER_CHARS)) or "REDX"
+        self._clean_text = clean
         use_markup = FONT_READY and (HINDI_FONT_NAME != "Roboto") and (ENGLISH_FONT_NAME != "Roboto") and (HINDI_FONT_NAME != ENGLISH_FONT_NAME)
         lbl_kw = {
             "text": _to_mixed_markup(clean) if use_markup else clean,
@@ -1722,6 +1794,20 @@ class OpenChatLine(BoxLayout):
         self.txt_lbl.bind(width=self._sync_lbl_width)
         self.txt_lbl.bind(texture_size=self._sync_lbl_height)
         self.add_widget(self.txt_lbl)
+
+        if not is_user:
+            spk_row = BoxLayout(orientation="horizontal", size_hint_x=1, size_hint_y=None, height=dp(30))
+            spk_row.add_widget(BoxLayout(size_hint_x=1))
+            self.spk_btn = IconActionButton(
+                kind="speaker",
+                size_dp=28,
+                bg=(0.10, 0.11, 0.14, 1),
+                border=(0.30, 0.32, 0.38, 0.65),
+                fg=(0.95, 0.96, 0.99, 1),
+            )
+            self.spk_btn.bind(on_release=lambda *_: _SPEAKER_TTS.speak(self._clean_text))
+            spk_row.add_widget(self.spk_btn)
+            self.add_widget(spk_row)
 
         if not is_user and _valid_mp4(output_path):
             self.anim_card = AnimationPreviewCard(
@@ -1759,8 +1845,8 @@ class OpenChatLine(BoxLayout):
             return
         total = dp(20) + dp(6) * (len(self.children) - 1)
         for ch in self.children:
-            total += min(dp(MAX_SINGLE_LINE_DP), max(dp(32), float(ch.height or 0)))
-        new_total = min(dp(MAX_SINGLE_LINE_DP + 300), max(dp(52), total))
+            total += min(dp(MAX_SINGLE_LINE_DP), max(dp(28), float(ch.height or 0)))
+        new_total = min(dp(MAX_SINGLE_LINE_DP + 340), max(dp(52), total))
         if abs(float(self.height or 0) - new_total) > 1.5:
             self.height = new_total
 
@@ -2138,6 +2224,7 @@ class RedxScreen(FloatLayout):
 
     def _stop_job(self, btn=None):
         self._job_gen += 1
+        _safe_call(_SPEAKER_TTS.stop)
         self._force_reset_busy("रोक दिया गया।")
 
     def _manual_release_download(self):
@@ -2392,7 +2479,7 @@ class RedxScreen(FloatLayout):
         self.scroll.add_widget(self.feed)
         self.main_col.add_widget(self.scroll)
 
-        # Clean bottom pill input bar (no '+' button, mic + upward arrow)
+        # Bottom pill input bar (no '+' button; mic on left, yellow circle + white upward arrow on right)
         composer = RoundedCard(
             bg_color=(0.09, 0.09, 0.11, 1),
             border_color=(0.24, 0.25, 0.29, 0.7),
@@ -2403,6 +2490,9 @@ class RedxScreen(FloatLayout):
             padding=[dp(10), dp(7)],
             spacing=dp(6),
         )
+
+        self.mic_btn = IconActionButton(kind="mic", size_dp=40, bg=(0.16, 0.16, 0.19, 1), border=(0.32, 0.34, 0.39, 0.7))
+        self.mic_btn.bind(on_release=self._start_mic)
 
         input_font = PRIMARY_FONT_NAME if PRIMARY_FONT_NAME != "Roboto" else ENGLISH_FONT_NAME
         inp_kw = {
@@ -2421,18 +2511,17 @@ class RedxScreen(FloatLayout):
         self.txt_input = TextInput(**inp_kw)
         self.txt_input.bind(focus=self._on_input_focus)
 
-        self.mic_btn = IconActionButton(kind="mic", size_dp=40, bg=(0.16, 0.16, 0.19, 1), border=(0.32, 0.34, 0.39, 0.7))
-        self.mic_btn.bind(on_release=self._start_mic)
-
-        send_btn = PillButton(
-            text="↑", width=42, height=40,
-            bg=(0.94, 0.95, 0.97, 1), border=(0.94, 0.95, 0.97, 1), fg=(0.05, 0.05, 0.06, 1),
-            font_size=18, radius=20,
+        send_btn = IconActionButton(
+            kind="send_yellow",
+            size_dp=42,
+            bg=YELLOW_BTN_BG,
+            border=YELLOW_BTN_BD,
+            fg=WHITE_FG,
         )
         send_btn.bind(on_release=self._send_text)
 
-        composer.add_widget(self.txt_input)
         composer.add_widget(self.mic_btn)
+        composer.add_widget(self.txt_input)
         composer.add_widget(send_btn)
         self.main_col.add_widget(composer)
         self.add_widget(self.main_col)

@@ -16,7 +16,7 @@ except Exception:
 
 MAX_SCRIPT_INPUT_CHARS = 32000
 DEFAULT_GITHUB_REPO = "omwankhede9988-creator/REDX-Super-Assistant"
-DEFAULT_GITHUB_WORKFLOW = "render.yml"
+DEFAULT_GITHUB_WORKFLOW = "build.yml"
 DEFAULT_RELEASE_TAG = "redx-latest"
 DEFAULT_VIDEO_ASSET = "redx_final.mp4"
 

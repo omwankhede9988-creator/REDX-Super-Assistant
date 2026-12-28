@@ -7,12 +7,24 @@ import shutil
 import subprocess
 import tempfile
 from typing import Dict, List, Tuple
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 try:
     from character_rig import _find_font, build_speaker_badge, render_character_frame, render_scene_background
 except Exception:
     from character_renderer import _find_font, build_speaker_badge, render_character_frame, render_scene_background  # type: ignore
+
+
+def _safe_font(size: int):
+    f = None
+    if callable(_find_font):
+        try:
+            f = _find_font(size)
+        except Exception:
+            f = None
+    if f is not None:
+        return f
+    return ImageFont.load_default()
 
 
 def _is_redx_name(name: str) -> bool:
@@ -151,7 +163,7 @@ def _build_base_bg(w: int, h: int, scene_idx: int, location: str, crowd: int, t:
             ),
         )
     bg = col.resize((w, h), Image.Resampling.BILINEAR)
-    d = ImageDraw.Draw(bg)
+    d = ImageDraw.Draw(bg, "RGBA")
     roof_y = int(h * 0.78)
     d.rectangle([0, roof_y, w, h], fill=(14, 15, 22, 255))
     d.line([(0, roof_y), (w, roof_y)], fill=(255, 145, 70, 180), width=4)
@@ -160,8 +172,8 @@ def _build_base_bg(w: int, h: int, scene_idx: int, location: str, crowd: int, t:
 
 def _draw_anime_bg(base_bg: Image.Image, t: float) -> Image.Image:
     w, h = base_bg.size
-    img = base_bg.copy()
-    d = ImageDraw.Draw(img)
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay, "RGBA")
 
     cx, cy = w * 0.5, h * 0.42
     for i in range(14):
@@ -171,13 +183,14 @@ def _draw_anime_bg(base_bg: Image.Image, t: float) -> Image.Image:
         x1, y1 = cx + math.cos(ang) * r_in, cy + math.sin(ang) * r_in
         x2, y2 = cx + math.cos(ang) * r_out, cy + math.sin(ang) * r_out
         d.line([(x1, y1), (x2, y2)], fill=(255, 225, 190, 36), width=2)
-    return img
+    return Image.alpha_composite(base_bg.convert("RGBA"), overlay)
 
 
 def _draw_subtitle_box(frame: Image.Image, text: str) -> None:
     w, h = frame.size
-    font = _find_font(36)
-    d = ImageDraw.Draw(frame)
+    font = _safe_font(36)
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay, "RGBA")
 
     words = text.split()
     lines: List[str] = []
@@ -213,6 +226,9 @@ def _draw_subtitle_box(frame: Image.Image, text: str) -> None:
         ly = y0 + 13 + idx * 48
         d.text((lx + 2, ly + 2), ln, font=font, fill=(0, 0, 0, 255))
         d.text((lx, ly), ln, font=font, fill=(255, 250, 235, 255))
+
+    composited = Image.alpha_composite(frame.convert("RGBA"), overlay)
+    frame.paste(composited)
 
 
 def _write_progress(out_dir: str, run_id: str, percent: int, mp4_ready: bool, message: str) -> None:
@@ -302,24 +318,26 @@ def main() -> None:
                     size=(440, 540),
                 )
                 if char_img is not None:
+                    char_rgba = char_img.convert("RGBA")
                     if shot_mode == 1:
                         cx = int(w * 0.18)
                     elif shot_mode == 2:
-                        cx = int(w - char_img.width - w * 0.18)
+                        cx = int(w - char_rgba.width - w * 0.18)
                     else:
-                        cx = (w - char_img.width) // 2
-                    cy = h - char_img.height - 92
-                    bg.paste(char_img, (cx, cy), char_img)
+                        cx = (w - char_rgba.width) // 2
+                    cy = h - char_rgba.height - 92
+                    bg = Image.alpha_composite(bg, _place_rgba(w, h, char_rgba, cx, cy))
 
                 # Subtle camera zoom-in per scene
                 zoom = 1.0 + 0.05 * prog
-                zw, zh = int(w / zoom), int(h / zoom)
+                zw, zh = max(1, int(w / zoom)), max(1, int(h / zoom))
                 zx = max(0, min(w - zw, (w - zw) // 2))
                 zy = max(0, min(h - zh, (h - zh) // 2))
                 framed = bg.crop((zx, zy, zx + zw, zy + zh)).resize((w, h), Image.Resampling.BILINEAR)
 
                 if badge is not None:
-                    framed.paste(badge, (44, 34), badge)
+                    badge_rgba = badge.convert("RGBA")
+                    framed = Image.alpha_composite(framed, _place_rgba(w, h, badge_rgba, 44, 34))
                 _draw_subtitle_box(framed, dialogue)
 
                 out_png = os.path.join(frames_dir, f"frame_{frame_idx:05d}.png")
@@ -340,7 +358,8 @@ def main() -> None:
             concat_list = os.path.join(frames_dir, "audio_list.txt")
             with open(concat_list, "w", encoding="utf-8") as af:
                 for p in audio_parts:
-                    af.write(f"file '{os.path.abspath(p)}'\n")
+                    safe_p = os.path.abspath(p).replace("'", "'\\''")
+                    af.write(f"file '{safe_p}'\n")
             subprocess.run(
                 ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list, "-c:a", "pcm_s16le", merged_wav],
                 check=True,
@@ -378,6 +397,12 @@ def main() -> None:
         )
     finally:
         shutil.rmtree(frames_dir, ignore_errors=True)
+
+
+def _place_rgba(canvas_w: int, canvas_h: int, layer: Image.Image, x: int, y: int) -> Image.Image:
+    out = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    out.paste(layer, (int(x), int(y)), layer)
+    return out
 
 
 if __name__ == "__main__":

@@ -11,6 +11,12 @@ except Exception:
     Image = ImageDraw = ImageFont = None
     HAS_PIL = False
 
+try:
+    from character_presets import resolve_character_preset, resolve_scene_style
+except Exception:
+    resolve_character_preset = None
+    resolve_scene_style = None
+
 _CHARACTER_REGISTRY: Dict[str, Dict] = {}
 
 LEAD_ALIASES = {
@@ -49,15 +55,42 @@ def _normalize_speaker_key(speaker: str) -> Tuple[str, bool]:
     return low, False
 
 
-def _get_locked_character_profile(speaker: str) -> Dict:
+def _get_locked_character_profile(speaker: str, line_text: str = "") -> Dict:
     key, is_lead = _normalize_speaker_key(speaker)
     if key in _CHARACTER_REGISTRY:
         return _CHARACTER_REGISTRY[key]
+
+    if callable(resolve_character_preset):
+        try:
+            preset = resolve_character_preset(speaker, line_text)
+            outfits = preset.get("outfits") or {}
+            profile = {
+                "label": preset.get("label") or ("रेडिक्स" if is_lead else (speaker or "किरदार").strip()),
+                "is_lead": bool(preset.get("is_lead", is_lead)),
+                "gender": preset.get("gender", "male"),
+                "hair_style": preset.get("hair_style", "spiky_lead" if is_lead else "crew_cut"),
+                "outline_width": int(preset.get("outline_width", 5)),
+                "skin": preset.get("skin", (235, 178, 146, 255)),
+                "hair": preset.get("hair", (20, 18, 30, 255)),
+                "accent": preset.get("accent", (236, 64, 92, 255)),
+                "outfit_room": outfits.get("room", (36, 32, 54, 255)),
+                "outfit_village": outfits.get("village", (58, 86, 64, 255)),
+                "outfit_school": outfits.get("school", (38, 60, 96, 255)),
+                "outfit_street": outfits.get("market", (52, 48, 72, 255)),
+                "outfit_night": outfits.get("rain_night", (28, 30, 56, 255)),
+            }
+            _CHARACTER_REGISTRY[key] = profile
+            return profile
+        except Exception:
+            pass
 
     if is_lead:
         profile = {
             "label": "रेडिक्स",
             "is_lead": True,
+            "gender": "male",
+            "hair_style": "spiky_lead",
+            "outline_width": 5,
             "skin": (235, 178, 146, 255),
             "hair": (22, 18, 30, 255),
             "accent": (236, 64, 92, 255),
@@ -65,6 +98,7 @@ def _get_locked_character_profile(speaker: str) -> Dict:
             "outfit_village": (58, 86, 64, 255),
             "outfit_school": (38, 60, 96, 255),
             "outfit_street": (52, 48, 72, 255),
+            "outfit_night": (28, 30, 56, 255),
         }
     else:
         h = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16)
@@ -82,6 +116,9 @@ def _get_locked_character_profile(speaker: str) -> Dict:
         profile = {
             "label": (speaker or "किरदार").strip(),
             "is_lead": False,
+            "gender": "male",
+            "hair_style": "crew_cut",
+            "outline_width": 5,
             "skin": skins[h % len(skins)],
             "hair": (32 + (h % 35), 24 + ((h >> 3) % 30), 42 + ((h >> 6) % 30), 255),
             "accent": accents[(h >> 9) % len(accents)],
@@ -89,6 +126,7 @@ def _get_locked_character_profile(speaker: str) -> Dict:
             "outfit_village": (118, 92, 58, 255),
             "outfit_school": (42, 66, 102, 255),
             "outfit_street": (64, 62, 82, 255),
+            "outfit_night": (34, 42, 74, 255),
         }
 
     _CHARACTER_REGISTRY[key] = profile
@@ -107,6 +145,8 @@ def _shade(rgba: Tuple[int, int, int, int], factor: float, alpha: int = None) ->
 
 def _pick_outfit(profile: Dict, location: str) -> Tuple[int, int, int, int]:
     loc = (location or "").lower()
+    if any(k in loc for k in ("rain", "night", "ghost", "भूत", "बारिश", "रात")):
+        return profile.get("outfit_night", profile["outfit_room"])
     if any(k in loc for k in ("village", "farm", "गांव", "गाँव", "खेत")):
         return profile["outfit_village"]
     if any(k in loc for k in ("school", "स्कूल", "क्लास")):
@@ -146,13 +186,14 @@ def _draw_hair_style(
     head_cy: float,
     hair: Tuple[int, int, int, int],
     accent: Tuple[int, int, int, int],
+    hair_style: str,
     is_lead: bool,
     t: float,
 ) -> None:
     sway = math.sin(t * 3.8) * 5.5
     rim = _shade(hair, 1.65)
     outline = (10, 11, 18, 255)
-    if is_lead:
+    if is_lead or hair_style == "spiky_lead":
         spikes = [
             (head_cx - 78, head_cy - 8),
             (head_cx - 66, head_cy - 94 + sway),
@@ -173,6 +214,24 @@ def _draw_hair_style(
             radius=6,
             fill=accent,
         )
+    elif hair_style == "long_side_sweep":
+        d.pieslice(
+            [int(head_cx - 82), int(head_cy - 96), int(head_cx + 82), int(head_cy + 26)],
+            start=180,
+            end=360,
+            fill=hair,
+            outline=outline,
+        )
+        for side in (-1, 1):
+            d.polygon(
+                [
+                    (head_cx + side * 66, head_cy - 16),
+                    (head_cx + side * 94, head_cy + 92 + sway),
+                    (head_cx + side * 48, head_cy + 68),
+                ],
+                fill=hair,
+                outline=outline,
+            )
     else:
         d.pieslice(
             [int(head_cx - 78), int(head_cy - 92), int(head_cx + 78), int(head_cy + 18)],
@@ -187,14 +246,6 @@ def _draw_hair_style(
             end=330,
             fill=rim,
             width=4,
-        )
-        d.polygon(
-            [
-                (head_cx - 74, head_cy - 10),
-                (head_cx - 86, head_cy + 46 + sway),
-                (head_cx - 48, head_cy + 26),
-            ],
-            fill=hair,
         )
 
 
@@ -296,23 +347,21 @@ def render_scene_background(
     if not HAS_PIL:
         return None
     w, h = size
-    loc = (location or "village").lower()
-
-    is_rain_night = any(k in loc for k in ("rain", "night", "बारिश", "रात", "ghost", "भूत"))
-    is_village = any(k in loc for k in ("village", "farm", "गांव", "गाँव", "खेत"))
-    is_school = any(k in loc for k in ("school", "स्कूल", "क्लास"))
-    is_market = any(k in loc for k in ("market", "street", "सड़क", "बाज़ार"))
-
-    if is_rain_night:
-        top_c, bot_c = (12, 16, 38, 255), (34, 28, 66, 255)
-    elif is_village:
-        top_c, bot_c = (48, 122, 174, 255), (142, 176, 102, 255)
-    elif is_market:
-        top_c, bot_c = (38, 74, 124, 255), (116, 94, 76, 255)
-    elif is_school:
-        top_c, bot_c = (28, 36, 58, 255), (56, 68, 98, 255)
+    if callable(resolve_scene_style):
+        scene_key, style = resolve_scene_style(location)
+        top_c, bot_c = style["top"], style["bottom"]
     else:
-        top_c, bot_c = (36, 28, 34, 255), (72, 54, 48, 255)
+        loc = (location or "village").lower()
+        if any(k in loc for k in ("rain", "night", "बारिश", "रात", "ghost", "भूत")):
+            scene_key, top_c, bot_c = "rain_night", (12, 16, 38, 255), (34, 28, 66, 255)
+        elif any(k in loc for k in ("village", "farm", "गांव", "गाँव", "खेत")):
+            scene_key, top_c, bot_c = "village", (48, 122, 174, 255), (142, 176, 102, 255)
+        elif any(k in loc for k in ("market", "street", "सड़क", "बाज़ार")):
+            scene_key, top_c, bot_c = "market", (38, 74, 124, 255), (116, 94, 76, 255)
+        elif any(k in loc for k in ("school", "स्कूल", "क्लास")):
+            scene_key, top_c, bot_c = "school", (28, 36, 58, 255), (56, 68, 98, 255)
+        else:
+            scene_key, top_c, bot_c = "room", (36, 28, 34, 255), (72, 54, 48, 255)
 
     grad = Image.new("RGBA", (1, h))
     for y in range(h):
@@ -330,25 +379,23 @@ def render_scene_background(
     d = ImageDraw.Draw(bg, "RGBA")
 
     horizon = int(h * 0.66)
-    if not is_rain_night and not is_village and not is_school and not is_market:
-        # Warm room lamp + framed posters (Not Your Type room vibe)
+    if scene_key == "room":
         d.rounded_rectangle([140, 120, 320, 270], radius=10, fill=(54, 44, 48, 230), outline=(18, 16, 20, 255), width=4)
         d.rounded_rectangle([960, 120, 1140, 270], radius=10, fill=(64, 48, 56, 230), outline=(18, 16, 20, 255), width=4)
         d.ellipse([540, -40, 740, 120], fill=(255, 208, 128, 130))
         d.polygon([(580, 70), (700, 70), (960, h), (320, h)], fill=(255, 198, 110, 32))
     else:
-        orb_c = (196, 150, 255, 135) if is_rain_night else (255, 206, 128, 135)
+        orb_c = (196, 150, 255, 135) if scene_key == "rain_night" else (255, 206, 128, 135)
         d.ellipse([w - 250, 58, w - 110, 198], fill=orb_c)
         for i in range(6):
             x0 = i * (w // 5) - 40
             hill_h = horizon - (45 + (i % 3) * 28)
             d.ellipse([x0, hill_h, x0 + 340, horizon + 120], fill=(24, 28, 48, 200))
 
-    ground_c = (38, 58, 40, 255) if is_village else (20, 20, 32, 255)
+    ground_c = (38, 58, 40, 255) if scene_key == "village" else (20, 20, 32, 255)
     d.rectangle([0, horizon, w, h], fill=ground_c)
 
-    if is_rain_night:
-        # Ghost house silhouette with purple/pink rim light
+    if scene_key == "rain_night":
         d.polygon([(460, horizon), (640, 250), (820, horizon)], fill=(26, 22, 46, 255), outline=(196, 92, 235, 220))
         d.rounded_rectangle([545, 385, 625, horizon], radius=6, fill=(255, 196, 92, 165))
         step = int(t * 240)
@@ -356,7 +403,7 @@ def render_scene_background(
             rx = (i * 79 + step) % w
             ry = (i * 53 + step * 2) % max(1, horizon)
             d.line([(rx, ry), (rx - 8, ry + 26)], fill=(150, 175, 240, 150), width=2)
-    elif is_school:
+    elif scene_key == "school":
         d.rounded_rectangle([180, 110, w - 180, 340], radius=12, fill=(24, 46, 40, 235), outline=(86, 106, 98, 255), width=4)
 
     n_crowd = max(0, min(14, int(crowd_density or 0)))
@@ -395,13 +442,14 @@ def render_character_frame(
     accent = profile["accent"]
     skin = profile["skin"]
     hair = profile["hair"]
+    outline_w = int(profile.get("outline_width", 5))
     outline = (10, 11, 18, 255)
 
     d.ellipse([int(w * 0.24), int(h * 0.91), int(w * 0.76), int(h * 0.98)], fill=(0, 0, 0, 125))
 
     torso_top = int(h * 0.43 + bob)
     torso_bot = int(h * 0.94)
-    d.rounded_rectangle([int(w * 0.30), torso_top, int(w * 0.70), torso_bot], radius=44, fill=outfit, outline=outline, width=5)
+    d.rounded_rectangle([int(w * 0.30), torso_top, int(w * 0.70), torso_bot], radius=44, fill=outfit, outline=outline, width=outline_w)
     d.rounded_rectangle([int(w * 0.33), torso_top + 8, int(w * 0.42), torso_bot - 14], radius=18, fill=_shade(outfit, 1.32, 130))
     d.polygon([(int(w * 0.42), torso_top), (int(w * 0.50), torso_top + 68), (int(w * 0.58), torso_top)], fill=accent)
 
@@ -424,9 +472,9 @@ def render_character_frame(
 
     rx = max(12.0, 74.0 * squash)
     ry = max(12.0, 82.0 / squash)
-    d.ellipse([int(head_cx - rx), int(head_cy - ry), int(head_cx + rx), int(head_cy + ry)], fill=skin, outline=outline, width=5)
+    d.ellipse([int(head_cx - rx), int(head_cy - ry), int(head_cx + rx), int(head_cy + ry)], fill=skin, outline=outline, width=outline_w)
 
-    _draw_hair_style(d, head_cx, head_cy, hair, accent, profile["is_lead"], t)
+    _draw_hair_style(d, head_cx, head_cy, hair, accent, profile.get("hair_style", "crew_cut"), profile["is_lead"], t)
     _draw_eyes_and_brows(d, head_cx, head_cy, hair, emo, t, speaking)
     _draw_mouth(d, head_cx, head_cy, skin, emo, t, speaking)
 

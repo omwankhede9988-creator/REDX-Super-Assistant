@@ -58,37 +58,37 @@ def _get_locked_character_profile(speaker: str) -> Dict:
         profile = {
             "label": "रेडिक्स",
             "is_lead": True,
-            "skin": (232, 182, 148, 255),
-            "hair": (18, 20, 32, 255),
-            "accent": (228, 56, 72, 255),
-            "outfit_room": (24, 28, 44, 255),
-            "outfit_village": (62, 86, 62, 255),
-            "outfit_school": (34, 56, 92, 255),
-            "outfit_street": (46, 48, 66, 255),
+            "skin": (235, 178, 146, 255),
+            "hair": (22, 18, 30, 255),
+            "accent": (236, 64, 92, 255),
+            "outfit_room": (36, 32, 54, 255),
+            "outfit_village": (58, 86, 64, 255),
+            "outfit_school": (38, 60, 96, 255),
+            "outfit_street": (52, 48, 72, 255),
         }
     else:
         h = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16)
         skins = [
-            (236, 190, 160, 255),
-            (214, 164, 132, 255),
-            (188, 140, 112, 255),
+            (238, 188, 158, 255),
+            (218, 162, 130, 255),
+            (190, 138, 112, 255),
         ]
         accents = [
-            (56, 189, 248, 255),
-            (245, 158, 11, 255),
-            (168, 85, 247, 255),
-            (34, 197, 94, 255),
+            (188, 86, 255, 255),
+            (250, 168, 42, 255),
+            (56, 196, 248, 255),
+            (62, 214, 128, 255),
         ]
         profile = {
             "label": (speaker or "किरदार").strip(),
             "is_lead": False,
             "skin": skins[h % len(skins)],
-            "hair": (28 + (h % 35), 24 + ((h >> 3) % 30), 36 + ((h >> 6) % 30), 255),
+            "hair": (32 + (h % 35), 24 + ((h >> 3) % 30), 42 + ((h >> 6) % 30), 255),
             "accent": accents[(h >> 9) % len(accents)],
-            "outfit_room": (38, 52, 74, 255),
+            "outfit_room": (46, 50, 74, 255),
             "outfit_village": (118, 92, 58, 255),
             "outfit_school": (42, 66, 102, 255),
-            "outfit_street": (58, 64, 78, 255),
+            "outfit_street": (64, 62, 82, 255),
         }
 
     _CHARACTER_REGISTRY[key] = profile
@@ -124,16 +124,20 @@ def _draw_hand_with_fingers(
     t: float,
     side: int,
     speaking: bool,
+    punch_pose: bool = False,
 ) -> None:
-    outline = (14, 16, 24, 255)
-    spread = (0.36 + 0.20 * math.sin(t * 7.2)) if speaking else 0.16
+    outline = (10, 11, 18, 255)
+    if punch_pose and side == 1:
+        d.ellipse([int(hx - 22), int(hy - 22), int(hx + 22), int(hy + 22)], fill=skin, outline=outline, width=5)
+        return
+    spread = (0.38 + 0.22 * math.sin(t * 8.0)) if speaking else 0.16
     for i in range(-1, 3):
         ang = (side * 0.45) + i * spread
-        fx = hx + math.cos(ang) * 18
-        fy = hy + math.sin(ang) * 18
-        d.line([(hx, hy), (fx, fy)], fill=outline, width=9)
-        d.line([(hx, hy), (fx, fy)], fill=skin, width=5)
-    d.ellipse([hx - 14, hy - 14, hx + 14, hy + 14], fill=skin, outline=outline, width=3)
+        fx = hx + math.cos(ang) * 19
+        fy = hy + math.sin(ang) * 19
+        d.line([(int(hx), int(hy)), (int(fx), int(fy))], fill=outline, width=10)
+        d.line([(int(hx), int(hy)), (int(fx), int(fy))], fill=skin, width=5)
+    d.ellipse([int(hx - 15), int(hy - 15), int(hx + 15), int(hy + 15)], fill=skin, outline=outline, width=4)
 
 
 def _draw_hair_style(
@@ -145,24 +149,45 @@ def _draw_hair_style(
     is_lead: bool,
     t: float,
 ) -> None:
-    sway = math.sin(t * 3.2) * 5.0
-    rim = _shade(hair, 1.55)
+    sway = math.sin(t * 3.8) * 5.5
+    rim = _shade(hair, 1.65)
+    outline = (10, 11, 18, 255)
     if is_lead:
         spikes = [
-            (head_cx - 76, head_cy - 10),
-            (head_cx - 64, head_cy - 90 + sway),
+            (head_cx - 78, head_cy - 8),
+            (head_cx - 66, head_cy - 94 + sway),
             (head_cx - 28, head_cy - 66),
-            (head_cx - 6, head_cy - 106 + sway),
+            (head_cx - 6, head_cy - 110 + sway),
             (head_cx + 22, head_cy - 72),
-            (head_cx + 54, head_cy - 96 + sway),
-            (head_cx + 76, head_cy - 10),
+            (head_cx + 56, head_cy - 98 + sway),
+            (head_cx + 78, head_cy - 8),
         ]
-        d.polygon(spikes, fill=hair, outline=(12, 14, 22, 255))
-        d.line([(head_cx - 60, head_cy - 72 + sway * 0.7), (head_cx - 6, head_cy - 90 + sway * 0.7)], fill=rim, width=3)
-        d.rounded_rectangle([head_cx - 68, head_cy - 34, head_cx + 68, head_cy - 14], radius=6, fill=accent)
+        d.polygon(spikes, fill=hair, outline=outline)
+        d.line(
+            [(int(head_cx - 60), int(head_cy - 72 + sway * 0.7)), (int(head_cx - 6), int(head_cy - 92 + sway * 0.7))],
+            fill=rim,
+            width=3,
+        )
+        d.rounded_rectangle(
+            [int(head_cx - 68), int(head_cy - 34), int(head_cx + 68), int(head_cy - 14)],
+            radius=6,
+            fill=accent,
+        )
     else:
-        d.pieslice([head_cx - 78, head_cy - 92, head_cx + 78, head_cy + 18], start=180, end=360, fill=hair, outline=(12, 14, 22, 255))
-        d.arc([head_cx - 68, head_cy - 82, head_cx + 68, head_cy + 10], start=205, end=330, fill=rim, width=4)
+        d.pieslice(
+            [int(head_cx - 78), int(head_cy - 92), int(head_cx + 78), int(head_cy + 18)],
+            start=180,
+            end=360,
+            fill=hair,
+            outline=outline,
+        )
+        d.arc(
+            [int(head_cx - 68), int(head_cy - 82), int(head_cx + 68), int(head_cy + 10)],
+            start=205,
+            end=330,
+            fill=rim,
+            width=4,
+        )
         d.polygon(
             [
                 (head_cx - 74, head_cy - 10),
@@ -189,32 +214,37 @@ def _draw_eyes_and_brows(
     brow_tilt = 0.0
     brow_y_off = 0.0
     if emo in ("angry", "shout", "serious_rough", "roast"):
-        brow_tilt = 7.0
-        brow_y_off = -7.0
+        brow_tilt = 10.0
+        brow_y_off = -10.0
     elif emo == "emotional":
-        brow_tilt = -5.0
+        brow_tilt = -6.0
         brow_y_off = -4.0
     elif emo in ("funny", "comedy"):
-        brow_y_off = -8.0 + math.sin(t * 9.0) * 2.5
+        brow_y_off = -9.0 + math.sin(t * 9.5) * 3.0
 
-    look_x = math.sin(t * 2.1) * (3.5 if speaking else 1.5)
-    look_y = math.cos(t * 1.6) * 1.5
+    look_x = math.sin(t * 2.4) * (4.0 if speaking else 1.5)
+    look_y = math.cos(t * 1.8) * 1.8
 
     for side, ex in ((-1, head_cx - 28), (1, head_cx + 28)):
         if blink:
-            d.line([(ex - 13, head_cy + 2), (ex + 13, head_cy + 2)], fill=(20, 22, 30, 255), width=4)
+            d.line([(int(ex - 14), int(head_cy + 2)), (int(ex + 14), int(head_cy + 2))], fill=(14, 15, 22, 255), width=5)
         else:
-            eye_h = 16 if emo == "emotional" else 21
-            d.ellipse([ex - 13, head_cy - 6, ex + 13, head_cy - 6 + eye_h], fill=(252, 252, 255, 255), outline=(22, 24, 34, 255), width=2)
+            eye_h = 26 if emo in ("shout", "angry", "roast") else (17 if emo == "emotional" else 22)
+            d.ellipse(
+                [int(ex - 14), int(head_cy - 8), int(ex + 14), int(head_cy - 8 + eye_h)],
+                fill=(254, 254, 255, 255),
+                outline=(12, 14, 22, 255),
+                width=3,
+            )
             px, py = ex + look_x, head_cy + 2 + look_y
-            d.ellipse([px - 6, py - 5, px + 6, py + 6], fill=(16, 18, 28, 255))
-            d.ellipse([px - 4, py - 4, px + 1, py + 1], fill=(255, 255, 255, 245))
+            d.ellipse([int(px - 6.5), int(py - 5.5), int(px + 6.5), int(py + 6.5)], fill=(12, 14, 22, 255))
+            d.ellipse([int(px - 4), int(py - 4), int(px + 1), int(py + 1)], fill=(255, 255, 255, 250))
             if emo == "emotional":
-                d.ellipse([ex - 5, head_cy + 10, ex + 5, head_cy + 15], fill=(120, 195, 255, 190))
+                d.ellipse([int(ex - 5), int(head_cy + 10), int(ex + 5), int(head_cy + 16)], fill=(120, 195, 255, 200))
 
-        y0 = head_cy - 18 + brow_y_off - (side * brow_tilt * 0.5)
-        y1 = head_cy - 18 + brow_y_off + (side * brow_tilt * 0.5)
-        d.line([(ex - 16, y0), (ex + 16, y1)], fill=hair, width=5)
+        y0 = head_cy - 20 + brow_y_off - (side * brow_tilt * 0.5)
+        y1 = head_cy - 20 + brow_y_off + (side * brow_tilt * 0.5)
+        d.line([(int(ex - 18), int(y0)), (int(ex + 18), int(y1))], fill=(12, 14, 22, 255), width=6)
 
 
 def _draw_mouth(
@@ -227,23 +257,34 @@ def _draw_mouth(
     speaking: bool,
 ) -> None:
     emo = (emotion or "calm").lower()
-    my = head_cy + 39
+    my = head_cy + 40
     if not speaking:
         if emo in ("funny", "comedy"):
-            d.arc([head_cx - 20, my - 10, head_cx + 20, my + 12], start=15, end=165, fill=(95, 28, 36, 255), width=4)
+            d.arc([int(head_cx - 22), int(my - 10), int(head_cx + 22), int(my + 14)], start=15, end=165, fill=(75, 18, 28, 255), width=5)
         elif emo == "emotional":
-            d.arc([head_cx - 16, my - 2, head_cx + 16, my + 14], start=195, end=345, fill=(105, 42, 52, 255), width=3)
+            d.arc([int(head_cx - 16), int(my - 2), int(head_cx + 16), int(my + 14)], start=195, end=345, fill=(95, 36, 48, 255), width=4)
         else:
-            d.line([(head_cx - 15, my + 2), (head_cx + 15, my + 2)], fill=(95, 32, 40, 255), width=4)
+            d.line([(int(head_cx - 15), int(my + 2)), (int(head_cx + 15), int(my + 2))], fill=(75, 24, 32, 255), width=5)
         return
 
-    syllable = abs(math.sin(t * 13.5)) * 0.72 + abs(math.cos(t * 7.3)) * 0.28
-    mh = max(5, int(22 * syllable))
-    mw = 18 if syllable < 0.35 else 24
-    d.rounded_rectangle([head_cx - mw, my - mh // 2, head_cx + mw, my + mh // 2], radius=max(3, mh // 2), fill=(125, 28, 38, 255), outline=(45, 16, 22, 255), width=2)
-    if mh >= 10:
-        d.rounded_rectangle([head_cx - mw + 4, my - mh // 2 + 2, head_cx + mw - 4, my - mh // 2 + 7], radius=2, fill=(246, 246, 250, 255))
-        d.ellipse([head_cx - 10, my + 1, head_cx + 10, my + mh // 2 + 1], fill=_shade(skin, 0.82))
+    syllable = abs(math.sin(t * 14.0)) * 0.72 + abs(math.cos(t * 7.5)) * 0.28
+    max_h = 34 if emo in ("shout", "angry", "roast") else 24
+    mh = max(6, int(max_h * syllable))
+    mw = 20 if syllable < 0.35 else 28
+    d.rounded_rectangle(
+        [int(head_cx - mw), int(my - mh // 2), int(head_cx + mw), int(my + mh // 2)],
+        radius=max(4, mh // 2),
+        fill=(145, 24, 38, 255),
+        outline=(14, 12, 18, 255),
+        width=3,
+    )
+    if mh >= 11:
+        d.rounded_rectangle(
+            [int(head_cx - mw + 4), int(my - mh // 2 + 2), int(head_cx + mw - 4), int(my - mh // 2 + 8)],
+            radius=2,
+            fill=(248, 248, 252, 255),
+        )
+        d.ellipse([int(head_cx - 11), int(my + 2), int(head_cx + 11), int(my + mh // 2 + 1)], fill=_shade(skin, 0.80))
 
 
 def render_scene_background(
@@ -257,21 +298,21 @@ def render_scene_background(
     w, h = size
     loc = (location or "village").lower()
 
-    is_rain_night = any(k in loc for k in ("rain", "night", "बारिश", "रात"))
+    is_rain_night = any(k in loc for k in ("rain", "night", "बारिश", "रात", "ghost", "भूत"))
     is_village = any(k in loc for k in ("village", "farm", "गांव", "गाँव", "खेत"))
     is_school = any(k in loc for k in ("school", "स्कूल", "क्लास"))
-    is_market = any(k in loc for k in ("market", "street", "बाज़ार", "सड़क"))
+    is_market = any(k in loc for k in ("market", "street", "सड़क", "बाज़ार"))
 
     if is_rain_night:
-        top_c, bot_c = (10, 14, 28, 255), (28, 36, 58, 255)
+        top_c, bot_c = (12, 16, 38, 255), (34, 28, 66, 255)
     elif is_village:
-        top_c, bot_c = (46, 118, 168, 255), (146, 178, 102, 255)
+        top_c, bot_c = (48, 122, 174, 255), (142, 176, 102, 255)
     elif is_market:
-        top_c, bot_c = (36, 72, 118, 255), (112, 92, 74, 255)
+        top_c, bot_c = (38, 74, 124, 255), (116, 94, 76, 255)
     elif is_school:
-        top_c, bot_c = (24, 34, 52, 255), (48, 66, 94, 255)
+        top_c, bot_c = (28, 36, 58, 255), (56, 68, 98, 255)
     else:
-        top_c, bot_c = (14, 16, 24, 255), (34, 38, 54, 255)
+        top_c, bot_c = (36, 28, 34, 255), (72, 54, 48, 255)
 
     grad = Image.new("RGBA", (1, h))
     for y in range(h):
@@ -289,25 +330,34 @@ def render_scene_background(
     d = ImageDraw.Draw(bg, "RGBA")
 
     horizon = int(h * 0.66)
-    orb_c = (220, 232, 255, 110) if is_rain_night else (255, 206, 128, 125)
-    d.ellipse([w - 250, 58, w - 110, 198], fill=orb_c)
+    if not is_rain_night and not is_village and not is_school and not is_market:
+        # Warm room lamp + framed posters (Not Your Type room vibe)
+        d.rounded_rectangle([140, 120, 320, 270], radius=10, fill=(54, 44, 48, 230), outline=(18, 16, 20, 255), width=4)
+        d.rounded_rectangle([960, 120, 1140, 270], radius=10, fill=(64, 48, 56, 230), outline=(18, 16, 20, 255), width=4)
+        d.ellipse([540, -40, 740, 120], fill=(255, 208, 128, 130))
+        d.polygon([(580, 70), (700, 70), (960, h), (320, h)], fill=(255, 198, 110, 32))
+    else:
+        orb_c = (196, 150, 255, 135) if is_rain_night else (255, 206, 128, 135)
+        d.ellipse([w - 250, 58, w - 110, 198], fill=orb_c)
+        for i in range(6):
+            x0 = i * (w // 5) - 40
+            hill_h = horizon - (45 + (i % 3) * 28)
+            d.ellipse([x0, hill_h, x0 + 340, horizon + 120], fill=(24, 28, 48, 200))
 
-    for i in range(6):
-        x0 = i * (w // 5) - 40
-        hill_h = horizon - (45 + (i % 3) * 28)
-        d.ellipse([x0, hill_h, x0 + 340, horizon + 120], fill=(24, 36, 44, 190))
-
-    ground_c = (36, 56, 38, 255) if is_village else (20, 22, 30, 255)
+    ground_c = (38, 58, 40, 255) if is_village else (20, 20, 32, 255)
     d.rectangle([0, horizon, w, h], fill=ground_c)
 
-    if is_school:
-        d.rounded_rectangle([180, 110, w - 180, 340], radius=12, fill=(24, 46, 40, 235), outline=(86, 106, 98, 255), width=4)
-    elif is_rain_night:
+    if is_rain_night:
+        # Ghost house silhouette with purple/pink rim light
+        d.polygon([(460, horizon), (640, 250), (820, horizon)], fill=(26, 22, 46, 255), outline=(196, 92, 235, 220))
+        d.rounded_rectangle([545, 385, 625, horizon], radius=6, fill=(255, 196, 92, 165))
         step = int(t * 240)
         for i in range(36):
             rx = (i * 79 + step) % w
             ry = (i * 53 + step * 2) % max(1, horizon)
-            d.line([(rx, ry), (rx - 8, ry + 26)], fill=(130, 175, 220, 160), width=2)
+            d.line([(rx, ry), (rx - 8, ry + 26)], fill=(150, 175, 240, 150), width=2)
+    elif is_school:
+        d.rounded_rectangle([180, 110, w - 180, 340], radius=12, fill=(24, 46, 40, 235), outline=(86, 106, 98, 255), width=4)
 
     n_crowd = max(0, min(14, int(crowd_density or 0)))
     for i in range(n_crowd):
@@ -337,44 +387,44 @@ def render_character_frame(
     d = ImageDraw.Draw(img, "RGBA")
 
     emo = (emotion or "calm").lower()
-    squash = 1.0 + (math.sin(t * 10.0) * 0.04 if (speaking and emo in ("funny", "comedy", "roast")) else 0.0)
-    bob = int(round(math.sin(t * 5.2) * (7.0 if speaking else 2.5)))
-    gesture = math.sin(t * 4.0) * 18.0
+    punch_pose = emo in ("shout", "angry", "roast") and speaking
+    squash = 1.0 + (math.sin(t * 11.0) * 0.05 if (speaking and emo in ("funny", "comedy", "roast", "shout")) else 0.0)
+    bob = int(round(math.sin(t * 5.6) * (8.0 if speaking else 2.5)))
+    gesture = math.sin(t * 4.4) * 20.0
     outfit = _pick_outfit(profile, location)
     accent = profile["accent"]
     skin = profile["skin"]
     hair = profile["hair"]
-    outline = (12, 14, 22, 255)
+    outline = (10, 11, 18, 255)
 
-    d.ellipse([w * 0.24, h * 0.91, w * 0.76, h * 0.98], fill=(0, 0, 0, 115))
+    d.ellipse([int(w * 0.24), int(h * 0.91), int(w * 0.76), int(h * 0.98)], fill=(0, 0, 0, 125))
 
     torso_top = int(h * 0.43 + bob)
     torso_bot = int(h * 0.94)
-    d.rounded_rectangle([w * 0.30, torso_top, w * 0.70, torso_bot], radius=44, fill=outfit, outline=outline, width=4)
-    d.rounded_rectangle([w * 0.33, torso_top + 8, w * 0.42, torso_bot - 14], radius=18, fill=_shade(outfit, 1.32, 130))
-    d.polygon([(w * 0.42, torso_top), (w * 0.50, torso_top + 68), (w * 0.58, torso_top)], fill=accent)
+    d.rounded_rectangle([int(w * 0.30), torso_top, int(w * 0.70), torso_bot], radius=44, fill=outfit, outline=outline, width=5)
+    d.rounded_rectangle([int(w * 0.33), torso_top + 8, int(w * 0.42), torso_bot - 14], radius=18, fill=_shade(outfit, 1.32, 130))
+    d.polygon([(int(w * 0.42), torso_top), (int(w * 0.50), torso_top + 68), (int(w * 0.58), torso_top)], fill=accent)
 
     shoulder_y = torso_top + 26
     l_hand_x = w * 0.21 + (gesture * 0.35 if speaking else 0)
     l_hand_y = shoulder_y + (95 if emo in ("angry", "shout", "serious_rough") else 120)
-    d.line([(w * 0.32, shoulder_y), (l_hand_x, l_hand_y)], fill=outline, width=36)
-    d.line([(w * 0.32, shoulder_y), (l_hand_x, l_hand_y)], fill=outfit, width=29)
-    _draw_hand_with_fingers(d, l_hand_x, l_hand_y, skin, t, side=-1, speaking=speaking)
+    d.line([(int(w * 0.32), shoulder_y), (int(l_hand_x), int(l_hand_y))], fill=outline, width=38)
+    d.line([(int(w * 0.32), shoulder_y), (int(l_hand_x), int(l_hand_y))], fill=outfit, width=30)
+    _draw_hand_with_fingers(d, l_hand_x, l_hand_y, skin, t, side=-1, speaking=speaking, punch_pose=False)
 
     r_hand_x = w * 0.79 - (gesture * 0.45 if speaking else 0)
-    r_hand_y = shoulder_y + (72 if speaking else 120)
-    d.line([(w * 0.68, shoulder_y), (r_hand_x, r_hand_y)], fill=outline, width=36)
-    d.line([(w * 0.68, shoulder_y), (r_hand_x, r_hand_y)], fill=outfit, width=29)
-    _draw_hand_with_fingers(d, r_hand_x, r_hand_y, skin, t + 0.4, side=1, speaking=speaking)
+    r_hand_y = shoulder_y - (42 if punch_pose else (72 if speaking else 120))
+    d.line([(int(w * 0.68), shoulder_y), (int(r_hand_x), int(r_hand_y))], fill=outline, width=38)
+    d.line([(int(w * 0.68), shoulder_y), (int(r_hand_x), int(r_hand_y))], fill=outfit, width=30)
+    _draw_hand_with_fingers(d, r_hand_x, r_hand_y, skin, t + 0.4, side=1, speaking=speaking, punch_pose=punch_pose)
 
     head_cx = w * 0.50
     head_cy = int(h * 0.27 + bob)
-    d.rectangle([head_cx - 24, head_cy + 58, head_cx + 24, torso_top + 14], fill=_shade(skin, 0.88))
+    d.rectangle([int(head_cx - 24), int(head_cy + 58), int(head_cx + 24), int(torso_top + 14)], fill=_shade(skin, 0.88))
 
-    rx = 72.0 * squash
-    ry = 80.0 / squash
-    d.ellipse([head_cx - rx, head_cy - ry, head_cx + rx, head_cy + ry], fill=skin, outline=outline, width=4)
-    d.pieslice([head_cx - rx + 6, head_cy - ry + 6, head_cx + rx - 6, head_cy + ry - 6], start=10, end=120, fill=_shade(skin, 0.90, 95))
+    rx = max(12.0, 74.0 * squash)
+    ry = max(12.0, 82.0 / squash)
+    d.ellipse([int(head_cx - rx), int(head_cy - ry), int(head_cx + rx), int(head_cy + ry)], fill=skin, outline=outline, width=5)
 
     _draw_hair_style(d, head_cx, head_cy, hair, accent, profile["is_lead"], t)
     _draw_eyes_and_brows(d, head_cx, head_cy, hair, emo, t, speaking)

@@ -81,7 +81,7 @@ MAX_SINGLE_LINE_DP = 1600
 MIN_VALID_MP4_BYTES = 50000
 
 GITHUB_REPO_SLUG = "omwankhede9988-creator/REDX-Super-Assistant"
-GITHUB_WORKFLOW_FILE = "render.yml"
+GITHUB_WORKFLOW_FILE = "build.yml"
 GITHUB_RELEASE_TAG = "redx-latest"
 GITHUB_VIDEO_ASSET = "redx_final.mp4"
 
@@ -403,7 +403,7 @@ def _resolve_all_keys_config() -> dict:
 def _dispatch_github_workflow(repo_slug: str, token: str, script_text: str) -> dict:
     tok = str(token or "").strip()
     if not tok:
-        return {"ok": False, "error": "GitHub Token सेट नहीं है (Menu से डालें)"}
+        return {"ok": False, "error": "GitHub Token सेट नहीं है (Menu -> GitHub Token से डालें)"}
     url = f"https://api.github.com/repos/{repo_slug}/actions/workflows/{GITHUB_WORKFLOW_FILE}/dispatches"
     headers = {
         "Authorization": f"Bearer {tok}",
@@ -415,6 +415,7 @@ def _dispatch_github_workflow(repo_slug: str, token: str, script_text: str) -> d
             "ref": branch,
             "inputs": {
                 "script_text": str(script_text or "")[:3900],
+                "skip_apk": "true",
             },
         }
         try:
@@ -1688,7 +1689,7 @@ class RedxSequentialBrain:
                 dispatch_err = str(res_gh.get("error") or dispatch_err or "")
 
         reply = f"GitHub रेंडर शुरू ({total_p} पार्ट्स)।" if dispatched else (
-            f"GitHub रेंडर चेक हो रहा है ({total_p} पार्ट्स)।" + (f"\n{dispatch_err}" if dispatch_err else "")
+            f"GitHub dispatch नहीं हो पाया ({total_p} पार्ट्स)।" + (f"\n{dispatch_err}" if dispatch_err else "")
         )
 
         with self._lock:
@@ -2430,7 +2431,6 @@ class RedxScreen(FloatLayout):
             size=lambda *_: setattr(self._main_bg, "size", self.main_col.size),
         )
 
-        # Clean top header (Menu + RED X)
         top = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
         menu_btn = IconActionButton(kind="menu", size_dp=38, bg=(0.08, 0.09, 0.11, 1), border=(0.28, 0.30, 0.36, 0.7))
         menu_btn.bind(on_release=self._open_history_drawer)
@@ -2479,7 +2479,6 @@ class RedxScreen(FloatLayout):
         self.scroll.add_widget(self.feed)
         self.main_col.add_widget(self.scroll)
 
-        # Bottom pill input bar (no '+' button; mic on left, yellow circle + white upward arrow on right)
         composer = RoundedCard(
             bg_color=(0.09, 0.09, 0.11, 1),
             border_color=(0.24, 0.25, 0.29, 0.7),

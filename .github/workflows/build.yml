@@ -49,13 +49,17 @@ jobs:
         run: |
           python3 - << 'PY'
           import ast, glob
+          failed = False
           for f in sorted(glob.glob("*.py")):
               try:
                   with open(f, "r", encoding="utf-8") as fh:
                       ast.parse(fh.read(), filename=f)
                   print("OK:", f)
               except SyntaxError as e:
-                  print("WARN SYNTAX:", f, e)
+                  print("ERROR SYNTAX:", f, e)
+                  failed = True
+          if failed:
+              raise SystemExit(1)
           PY
 
       - name: Verify buildozer.spec includes fonts, assets and SSL deps
@@ -93,9 +97,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v20-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/render.yml') }}
+          key: redx-apk-v21-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
           restore-keys: |
-            redx-apk-v20-${{ runner.os }}-
+            redx-apk-v21-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -208,7 +212,7 @@ jobs:
           }
           EOF
 
-          SYS_HI="$(find /usr/share/fonts -name '*Devanagari*Regular*.ttf' -o -name '*NotoSansDevanagari*.ttf' 2>/dev/null | head -n 1 || true)"
+          SYS_HI="$(find /usr/share/fonts -name '*Devanagari*Bold*.ttf' -o -name '*Devanagari*Regular*.ttf' -o -name '*NotoSansDevanagari*.ttf' 2>/dev/null | head -n 1 || true)"
           if [ -n "$SYS_HI" ] && [ -f "$SYS_HI" ]; then
             cp -f "$SYS_HI" assets/hindi.ttf
           fi
@@ -408,15 +412,12 @@ jobs:
               else:
                   coat = (30, 36, 52)
 
-              # Legs
               draw.rounded_rectangle([cx - 34, gy - 118, cx - 4, gy], radius=12, fill=coat, outline=(14, 16, 22), width=3)
               draw.rounded_rectangle([cx + 4, gy - 118, cx + 34, gy], radius=12, fill=coat, outline=(14, 16, 22), width=3)
-              # Torso
               torso_top = gy - 242
               draw.rounded_rectangle([cx - 58, torso_top, cx + 58, gy - 108], radius=26, fill=coat, outline=(14, 16, 22), width=3)
               draw.polygon([(cx - 18, torso_top), (cx + 18, torso_top), (cx, torso_top + 56)], fill=accent)
 
-              # Left & Right Arms + Hands (animated gestures)
               sh_y = torso_top + 22
               lx = cx - 96 + int(gesture * 0.45)
               ly = sh_y + 92
@@ -428,17 +429,14 @@ jobs:
               draw.line([(cx + 52, sh_y), (rx, ry)], fill=coat, width=22)
               draw.ellipse([rx - 13, ry - 13, rx + 13, ry + 13], fill=skin, outline=(14, 16, 22), width=2)
 
-              # Neck & Original Oval Head
               head_y = gy - 308
               draw.rectangle([cx - 16, head_y + 42, cx + 16, torso_top + 8], fill=skin)
               draw.ellipse([cx - 54, head_y - 58, cx + 54, head_y + 56], fill=skin, outline=(14, 16, 22), width=3)
 
-              # Swept original hair + red headband for REDX
               draw.pieslice([cx - 58, head_y - 66, cx + 58, head_y + 12], 185, 355, fill=hair)
               if is_lead:
                   draw.rectangle([cx - 52, head_y - 26, cx + 52, head_y - 12], fill=accent)
 
-              # Eyes + blink + brows
               blink = (0.18 < (t % 1.0) < 0.23)
               eye_h = 2 if blink else 12
               for ex in (cx - 22, cx + 22):
@@ -447,7 +445,6 @@ jobs:
                       draw.ellipse([ex - 4, head_y - 3, ex + 4, head_y + 4], fill=(16, 18, 24))
                   draw.line([(ex - 12, head_y - 14), (ex + 12, head_y - 16)], fill=hair, width=4)
 
-              # Mouth lip-sync
               mouth_open = int(abs(math.sin(t * math.pi * 8.0)) * 9) if active else 2
               draw.rounded_rectangle([cx - 14, head_y + 22, cx + 14, head_y + 26 + mouth_open], radius=4, fill=(132, 36, 44))
 
@@ -521,13 +518,11 @@ jobs:
                       )
                       draw.rectangle([0, y, W, y + 12], fill=col)
 
-                  # Distant hills
                   for hi in range(6):
                       hx = hi * (W // 5) - 40
                       hh = horizon - (45 + (hi % 3) * 28)
                       draw.ellipse([hx, hh, hx + 340, horizon + 120], fill=(28, 42, 48))
 
-                  # Ground
                   ground_c = (36, 56, 38) if setting == "village" else (24, 28, 36)
                   draw.rectangle([0, horizon, W, H], fill=ground_c)
 
@@ -539,7 +534,6 @@ jobs:
                           ry = (r_i * 47 + k * 41) % horizon
                           draw.line([rx, ry, rx - 6, ry + 22], fill=(120, 165, 210), width=2)
 
-                  # Crowd silhouettes when script mentions crowd/people
                   for ci in range(crowd_n):
                       sway = int(math.sin(t * math.pi * 2.0 + ci) * 3)
                       ccx = int(((ci + 0.5) / max(1, crowd_n)) * W + sway)
@@ -670,9 +664,13 @@ jobs:
             gh release upload redx-latest "redx_render_output/scene_plan.json" --repo "${{ github.repository }}" --clobber || true
           fi
           if [ -n "$NOTIFY_WEBHOOK_URL" ]; then
-            curl -fsS -X POST -H "Content-Type: application/json" \
-              -d "{\"run_id\":\"${{ github.run_id }}\",\"mp4_ready\":${MP4_READY},\"repo\":\"${{ github.repository }}\"}" \
-              "$NOTIFY_WEBHOOK_URL" >/dev/null 2>&1 || true
+            python3 - "$NOTIFY_WEBHOOK_URL" "${{ github.run_id }}" "$MP4_READY" "${{ github.repository }}" << 'PY' || true
+            import json, sys, urllib.request
+            url, run_id, ready, repo = sys.argv[1:5]
+            payload = json.dumps({"run_id": run_id, "mp4_ready": ready == "true", "repo": repo}).encode("utf-8")
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            urllib.request.urlopen(req, timeout=15)
+            PY
           fi
 
       - name: Upload logs on failure

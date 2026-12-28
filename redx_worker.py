@@ -142,11 +142,18 @@ def _synth_tts_segment(text: str, speaker: str, out_wav: str) -> bool:
                 pass
 
 
-def _build_base_bg(w: int, h: int, scene_idx: int, location: str, crowd: int, t: float) -> Image.Image:
+def _build_base_bg(w: int, h: int, scene_idx: int, location: str, crowd: int, t: float, punch: bool = False) -> Image.Image:
     try:
-        bg = render_scene_background(location=location, crowd_density=crowd, t=t, size=(w, h))
+        bg = render_scene_background(location=location, crowd_density=crowd, t=t, size=(w, h), punch=punch)
         if bg is not None:
             return bg.convert("RGBA")
+    except TypeError:
+        try:
+            bg = render_scene_background(location=location, crowd_density=crowd, t=t, size=(w, h))
+            if bg is not None:
+                return bg.convert("RGBA")
+        except Exception:
+            pass
     except Exception:
         pass
 
@@ -187,15 +194,15 @@ def _draw_anime_bg(base_bg: Image.Image, t: float, punch: bool = False) -> Image
     d = ImageDraw.Draw(overlay, "RGBA")
 
     cx, cy = w * 0.5, h * 0.42
-    count = 16 if punch else 14
-    alpha = 78 if punch else 36
+    count = 16 if punch else 12
+    alpha = 42 if punch else 20
     for i in range(count):
         ang = (i / float(count)) * math.tau + (t * (0.20 if punch else 0.15))
-        r_in = 220 + ((i * 37) % 130)
+        r_in = 240 + ((i * 37) % 120)
         r_out = max(w, h)
         x1, y1 = cx + math.cos(ang) * r_in, cy + math.sin(ang) * r_in
         x2, y2 = cx + math.cos(ang) * r_out, cy + math.sin(ang) * r_out
-        d.line([(x1, y1), (x2, y2)], fill=(255, 225, 190, alpha), width=3 if punch else 2)
+        d.line([(x1, y1), (x2, y2)], fill=(255, 225, 190, alpha), width=2)
     return Image.alpha_composite(base_bg.convert("RGBA"), overlay)
 
 
@@ -335,7 +342,7 @@ def main() -> None:
                 local_t = f_i / fps
                 t_now = total_t + local_t
                 prog = f_i / max(1, n_frames - 1)
-                base_bg = _build_base_bg(w, h, seg_i, loc, crowd, t_now)
+                base_bg = _build_base_bg(w, h, seg_i, loc, crowd, t_now, punch=is_punch)
                 bg = _draw_anime_bg(base_bg, t_now, punch=is_punch)
                 char_img = render_character_frame(
                     repo_root=args.repo_root,

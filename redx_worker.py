@@ -10,6 +10,12 @@ from typing import Dict, List, Tuple
 from PIL import Image, ImageDraw, ImageFont
 
 try:
+    from character_presets import resolve_character_preset, resolve_scene_style
+except Exception:
+    resolve_character_preset = None
+    resolve_scene_style = None
+
+try:
     from character_rig import _find_font, build_speaker_badge, render_character_frame, render_scene_background
 except Exception:
     from character_renderer import _find_font, build_speaker_badge, render_character_frame, render_scene_background  # type: ignore
@@ -58,7 +64,7 @@ def _detect_location_and_crowd(text: str) -> Tuple[str, int]:
         loc = "village"
     elif any(k in low for k in ("स्कूल", "क्लास", "school", "classroom")):
         loc = "school"
-    elif any(k in low for k in ("बारिश", "रात", "rain", "night")):
+    elif any(k in low for k in ("बारिश", "रात", "भूत", "ghost", "rain", "night")):
         loc = "rain_night"
     elif any(k in low for k in ("बाज़ार", "मेला", "सड़क", "market", "street")):
         loc = "market"
@@ -67,7 +73,7 @@ def _detect_location_and_crowd(text: str) -> Tuple[str, int]:
 
     if any(k in low for k in ("भीड़", "बहुत लोग", "लोगों", "मेला", "crowd", "everyone")):
         crowd = 10
-    elif any(k in low for k in ("सब", "दोस्त", "गांव वाले", "people")):
+    elif any(k in low for k in ("सब", "दोस्त", "गांव वाले", "गाँव वाले", "people")):
         crowd = 5
     else:
         crowd = 0
@@ -76,7 +82,7 @@ def _detect_location_and_crowd(text: str) -> Tuple[str, int]:
 
 def _detect_emotion(text: str, seg_i: int) -> str:
     low = (text or "").lower()
-    if any(k in low for k in ("चिल्ला", "चीख", "गुस्सा", "shout", "angry")):
+    if "!" in low or any(k in low for k in ("चिल्ला", "चीख", "गुस्सा", "रोस्ट", "shout", "angry", "roast")):
         return "shout"
     if any(k in low for k in ("दर्द", "दुख", "रोना", "आंसू", "sad", "emotional")):
         return "emotional"
@@ -144,12 +150,17 @@ def _build_base_bg(w: int, h: int, scene_idx: int, location: str, crowd: int, t:
     except Exception:
         pass
 
-    palettes = [
-        ((24, 24, 56), (224, 96, 48)),
-        ((16, 34, 58), (242, 148, 52)),
-        ((28, 18, 44), (190, 56, 88)),
-    ]
-    c1, c2 = palettes[scene_idx % len(palettes)]
+    if callable(resolve_scene_style):
+        _, style = resolve_scene_style(location)
+        c1, c2 = style["top"], style["bottom"]
+    else:
+        palettes = [
+            ((36, 28, 34, 255), (72, 54, 48, 255)),
+            ((12, 16, 38, 255), (34, 28, 66, 255)),
+            ((28, 18, 44, 255), (190, 56, 88, 255)),
+        ]
+        c1, c2 = palettes[scene_idx % len(palettes)]
+
     col = Image.new("RGBA", (1, h))
     for y in range(h):
         k = y / max(1, h - 1)
@@ -170,19 +181,21 @@ def _build_base_bg(w: int, h: int, scene_idx: int, location: str, crowd: int, t:
     return bg
 
 
-def _draw_anime_bg(base_bg: Image.Image, t: float) -> Image.Image:
+def _draw_anime_bg(base_bg: Image.Image, t: float, punch: bool = False) -> Image.Image:
     w, h = base_bg.size
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(overlay, "RGBA")
 
     cx, cy = w * 0.5, h * 0.42
-    for i in range(14):
-        ang = (i / 14.0) * math.tau + (t * 0.15)
-        r_in = 260 + ((i * 37) % 140)
+    count = 16 if punch else 14
+    alpha = 78 if punch else 36
+    for i in range(count):
+        ang = (i / float(count)) * math.tau + (t * (0.20 if punch else 0.15))
+        r_in = 220 + ((i * 37) % 130)
         r_out = max(w, h)
         x1, y1 = cx + math.cos(ang) * r_in, cy + math.sin(ang) * r_in
         x2, y2 = cx + math.cos(ang) * r_out, cy + math.sin(ang) * r_out
-        d.line([(x1, y1), (x2, y2)], fill=(255, 225, 190, 36), width=2)
+        d.line([(x1, y1), (x2, y2)], fill=(255, 225, 190, alpha), width=3 if punch else 2)
     return Image.alpha_composite(base_bg.convert("RGBA"), overlay)
 
 
@@ -283,6 +296,13 @@ def main() -> None:
         for seg_i, (speaker, dialogue) in enumerate(segments):
             loc, crowd = _detect_location_and_crowd(dialogue)
             emotion = _detect_emotion(dialogue, seg_i)
+            preset_key = "custom"
+            if callable(resolve_character_preset):
+                try:
+                    preset_key = str(resolve_character_preset(speaker, dialogue).get("preset_key") or "custom")
+                except Exception:
+                    preset_key = "custom"
+
             wav_path = os.path.join(frames_dir, f"seg_{seg_i:02d}.wav")
             has_tts = _synth_tts_segment(dialogue, speaker, wav_path) if voice_enabled else False
             dur = _probe_audio_duration(wav_path) if has_tts else max(2.4, min(6.0, len(dialogue) * 0.12))
@@ -298,6 +318,7 @@ def main() -> None:
             scene_plan.append({
                 "index": seg_i + 1,
                 "speaker": speaker,
+                "preset_key": preset_key,
                 "location": loc,
                 "crowd": crowd,
                 "emotion": emotion,
@@ -308,13 +329,14 @@ def main() -> None:
             badge = _safe_speaker_badge(speaker, height=54)
             n_frames = max(10, int(round(dur * fps)))
             shot_mode = seg_i % 3  # 0: center, 1: left offset, 2: right offset
+            is_punch = emotion == "shout"
 
             for f_i in range(n_frames):
                 local_t = f_i / fps
                 t_now = total_t + local_t
                 prog = f_i / max(1, n_frames - 1)
                 base_bg = _build_base_bg(w, h, seg_i, loc, crowd, t_now)
-                bg = _draw_anime_bg(base_bg, t_now)
+                bg = _draw_anime_bg(base_bg, t_now, punch=is_punch)
                 char_img = render_character_frame(
                     repo_root=args.repo_root,
                     speaker=speaker,
@@ -335,11 +357,13 @@ def main() -> None:
                     cy = h - char_rgba.height - 92
                     bg = Image.alpha_composite(bg, _place_rgba(w, h, char_rgba, cx, cy))
 
-                # Subtle camera zoom-in per scene
-                zoom = 1.0 + 0.05 * prog
+                punch_pop = 1.10 if (is_punch and f_i < 4) else 1.0
+                zoom = (1.0 + 0.05 * prog) * punch_pop
                 zw, zh = max(1, int(w / zoom)), max(1, int(h / zoom))
-                zx = max(0, min(w - zw, (w - zw) // 2))
-                zy = max(0, min(h - zh, (h - zh) // 2))
+                shake_x = int(math.sin(t_now * 48.0) * 10) if (is_punch and f_i < 6) else 0
+                shake_y = int(math.cos(t_now * 44.0) * 7) if (is_punch and f_i < 6) else 0
+                zx = max(0, min(w - zw, (w - zw) // 2 + shake_x))
+                zy = max(0, min(h - zh, (h - zh) // 2 + shake_y))
                 framed = bg.crop((zx, zy, zx + zw, zy + zh)).resize((w, h), Image.Resampling.BILINEAR)
 
                 if badge is not None:

@@ -262,7 +262,7 @@ class RedxBridge:
         self,
         script_text: str = "",
         character_key: str = "main_lead",
-        workflow_file: str = "render.yml",
+        workflow_file: str = "build.yml",
         part_minutes: int = 1,
         skip_apk: str = "true",
     ) -> Dict[str, Any]:

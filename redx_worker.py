@@ -228,7 +228,7 @@ def _draw_subtitle_box(frame: Image.Image, text: str) -> None:
         d.text((lx, ly), ln, font=font, fill=(255, 250, 235, 255))
 
     composited = Image.alpha_composite(frame.convert("RGBA"), overlay)
-    frame.paste(composited)
+    frame.paste(composited.convert(frame.mode))
 
 
 def _write_progress(out_dir: str, run_id: str, percent: int, mp4_ready: bool, message: str) -> None:
@@ -243,6 +243,13 @@ def _write_progress(out_dir: str, run_id: str, percent: int, mp4_ready: bool, me
     p = os.path.join(out_dir, "progress.json")
     with open(p, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+def _safe_speaker_badge(speaker: str, height: int = 54):
+    try:
+        return build_speaker_badge(speaker, height=height)
+    except Exception:
+        return None
 
 
 def main() -> None:
@@ -298,7 +305,7 @@ def main() -> None:
                 "line": dialogue[:240],
             })
 
-            badge = build_speaker_badge(speaker, height=54)
+            badge = _safe_speaker_badge(speaker, height=54)
             n_frames = max(10, int(round(dur * fps)))
             shot_mode = seg_i % 3  # 0: center, 1: left offset, 2: right offset
 

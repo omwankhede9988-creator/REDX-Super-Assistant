@@ -50,7 +50,7 @@ def draw_hair_layer(
     outline = (12, 13, 20, 255)
     ow = max(4, int(outline_width))
 
-    sway = math.sin(t * 3.2) * 3.5
+    sway = math.sin(t * 2.8) * 2.2
     shadow_col = _shade(hair_rgba, 0.74)
     rim_col = (
         max(70, min(225, int(hair_rgba[0] * 1.7 + 36))),
@@ -60,42 +60,42 @@ def draw_hair_layer(
     )
 
     if is_lead or hair_style == "spiky_lead":
-        # पीछे की हल्की वॉल्यूम लेयर
+        # पीछे की वॉल्यूम लेयर (सिर के अंदर से एंकर)
         back_layer = [
-            (head_cx - 80, head_cy - 8),
-            (head_cx - 66, head_cy - 82 + sway * 0.7),
-            (head_cx - 38, head_cy - 54),
-            (head_cx - 20, head_cy - 96 + sway),
-            (head_cx + 8, head_cy - 60),
-            (head_cx + 34, head_cy - 94 + sway),
-            (head_cx + 66, head_cy - 54),
-            (head_cx + 80, head_cy - 8),
+            (head_cx - 74, head_cy - 10),
+            (head_cx - 60, head_cy - 70 + sway * 0.6),
+            (head_cx - 32, head_cy - 52),
+            (head_cx - 12, head_cy - 84 + sway),
+            (head_cx + 12, head_cy - 58),
+            (head_cx + 36, head_cy - 82 + sway),
+            (head_cx + 60, head_cy - 52),
+            (head_cx + 74, head_cy - 10),
         ]
-        _draw_outlined_poly(d, back_layer, shadow_col, outline, ow + 1)
+        _draw_outlined_poly(d, back_layer, shadow_col, outline, ow)
 
         # मुख्य क्राउन
         crown_poly = [
-            (head_cx - 76, head_cy - 22),
-            (head_cx - 52, head_cy - 72 + sway * 0.5),
-            (head_cx - 12, head_cy - 80 + sway * 0.5),
-            (head_cx + 24, head_cy - 78 + sway * 0.5),
-            (head_cx + 60, head_cy - 68 + sway * 0.5),
-            (head_cx + 76, head_cy - 22),
+            (head_cx - 72, head_cy - 18),
+            (head_cx - 48, head_cy - 66 + sway * 0.4),
+            (head_cx - 10, head_cy - 74 + sway * 0.4),
+            (head_cx + 22, head_cy - 72 + sway * 0.4),
+            (head_cx + 54, head_cy - 64 + sway * 0.4),
+            (head_cx + 72, head_cy - 18),
         ]
         _draw_outlined_poly(d, crown_poly, hair_rgba, outline, ow)
 
-        # माथे पर नेचुरल लटें (आँखों के ऊपर रुकती हुई)
+        # माथे पर साफ़ लटें (आँखों के ऊपर रुकती हुई)
         bangs = [
-            [(head_cx - 64, head_cy - 18), (head_cx - 40, head_cy + 12 + sway * 0.25), (head_cx - 18, head_cy - 18)],
-            [(head_cx - 12, head_cy - 18), (head_cx + 12, head_cy + 6 + sway * 0.25), (head_cx + 34, head_cy - 18)],
-            [(head_cx + 36, head_cy - 18), (head_cx + 58, head_cy + 14 + sway * 0.25), (head_cx + 70, head_cy - 18)],
+            [(head_cx - 60, head_cy - 16), (head_cx - 38, head_cy + 8 + sway * 0.2), (head_cx - 16, head_cy - 16)],
+            [(head_cx - 12, head_cy - 16), (head_cx + 10, head_cy + 4 + sway * 0.2), (head_cx + 32, head_cy - 16)],
+            [(head_cx + 34, head_cy - 16), (head_cx + 54, head_cy + 10 + sway * 0.2), (head_cx + 66, head_cy - 16)],
         ]
         for b in bangs:
             _draw_outlined_poly(d, b, hair_rgba, outline, max(3, ow - 1))
 
         # हल्की रिम लाइट
         d.line(
-            [(int(head_cx - 48), int(head_cy - 62 + sway * 0.4)), (int(head_cx + 44), int(head_cy - 60 + sway * 0.4))],
+            [(int(head_cx - 44), int(head_cy - 58 + sway * 0.3)), (int(head_cx + 42), int(head_cy - 56 + sway * 0.3))],
             fill=rim_col,
             width=3,
         )
@@ -103,7 +103,7 @@ def draw_hair_layer(
 
     if hair_style == "long_side_sweep":
         d.pieslice(
-            [int(head_cx - 82), int(head_cy - 96), int(head_cx + 82), int(head_cy + 22)],
+            [int(head_cx - 76), int(head_cy - 88), int(head_cx + 76), int(head_cy + 18)],
             start=180,
             end=360,
             fill=hair_rgba,
@@ -112,16 +112,16 @@ def draw_hair_layer(
         )
         for side in (-1, 1):
             strand = [
-                (head_cx + side * 62, head_cy - 20),
-                (head_cx + side * 84, head_cy + 82 + sway),
-                (head_cx + side * 42, head_cy + 58),
+                (head_cx + side * 56, head_cy - 18),
+                (head_cx + side * 74, head_cy + 74 + sway),
+                (head_cx + side * 38, head_cy + 52),
             ]
             _draw_outlined_poly(d, strand, shadow_col if side < 0 else hair_rgba, outline, ow)
         return
 
     if hair_style == "receding_wispy":
         d.pieslice(
-            [int(head_cx - 70), int(head_cy - 84), int(head_cx + 70), int(head_cy + 8)],
+            [int(head_cx - 68), int(head_cy - 80), int(head_cx + 68), int(head_cy + 8)],
             start=200,
             end=340,
             fill=shadow_col,
@@ -129,7 +129,7 @@ def draw_hair_layer(
             width=ow,
         )
         d.arc(
-            [int(head_cx - 76), int(head_cy - 32), int(head_cx + 76), int(head_cy + 20)],
+            [int(head_cx - 72), int(head_cy - 30), int(head_cx + 72), int(head_cy + 18)],
             start=165,
             end=220,
             fill=rim_col,
@@ -139,7 +139,7 @@ def draw_hair_layer(
 
     # साफ़ शॉर्ट नेचुरल कट
     d.pieslice(
-        [int(head_cx - 78), int(head_cy - 90), int(head_cx + 78), int(head_cy + 16)],
+        [int(head_cx - 74), int(head_cy - 84), int(head_cx + 74), int(head_cy + 14)],
         start=180,
         end=360,
         fill=hair_rgba,
@@ -147,13 +147,13 @@ def draw_hair_layer(
         width=ow,
     )
     bangs = [
-        [(head_cx - 56, head_cy - 18), (head_cx - 32, head_cy + 6), (head_cx - 10, head_cy - 18)],
-        [(head_cx - 4, head_cy - 18), (head_cx + 20, head_cy + 8), (head_cx + 44, head_cy - 18)],
+        [(head_cx - 52, head_cy - 16), (head_cx - 30, head_cy + 4), (head_cx - 10, head_cy - 16)],
+        [(head_cx - 4, head_cy - 16), (head_cx + 18, head_cy + 6), (head_cx + 40, head_cy - 16)],
     ]
     for b in bangs:
         _draw_outlined_poly(d, b, shadow_col, outline, max(3, ow - 1))
     d.arc(
-        [int(head_cx - 66), int(head_cy - 76), int(head_cx + 66), int(head_cy + 6)],
+        [int(head_cx - 62), int(head_cy - 72), int(head_cx + 62), int(head_cy + 6)],
         start=205,
         end=330,
         fill=rim_col,

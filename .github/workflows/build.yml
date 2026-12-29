@@ -17,6 +17,10 @@ on:
         description: "Optional script to render directly via workflow_dispatch"
         required: false
         default: ""
+      enable_voice:
+        description: "Enable TTS voice synthesis in worker (true/false)"
+        required: false
+        default: "false"
       skip_apk:
         description: "Skip APK build and only render video + release (true/false)"
         required: false
@@ -101,9 +105,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v24-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml', 'layers/*.py') }}
+          key: redx-apk-v25-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml', 'layers/*.py', 'redx_worker.py') }}
           restore-keys: |
-            redx-apk-v24-${{ runner.os }}-
+            redx-apk-v25-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -141,6 +145,7 @@ jobs:
         env:
           DISPATCH_SCRIPT: ${{ github.event.inputs.script_text }}
           PART_MIN_ENV: ${{ github.event.inputs.part_minutes }}
+          ENABLE_VOICE_ENV: ${{ github.event.inputs.enable_voice }}
         run: |
           export PYTHONPATH="$PWD"
           mkdir -p assets redx_state redx_render_output/frames
@@ -150,22 +155,31 @@ jobs:
             : > assets/gemini_key.txt
           fi
 
-          PART_MIN="${PART_MIN_ENV:-5}"
-          [ -n "$PART_MIN" ] || PART_MIN="5"
+          VOICE_BOOL="false"
+          if [ "${ENABLE_VOICE_ENV:-false}" = "true" ]; then
+            VOICE_BOOL="true"
+          fi
+
+          PART_MIN="$(python3 - "${PART_MIN_ENV:-5}" << 'PY'
+          import re, sys
+          m = re.search(r"\d+(?:\.\d+)?", sys.argv[1] or "")
+          val = float(m.group(0)) if m else 5.0
+          print(max(0.5, min(60.0, val)))
+          PY
+          )"
 
           if [ -n "$DISPATCH_SCRIPT" ]; then
-            python3 - "$DISPATCH_SCRIPT" "$PART_MIN" "github_animation_job.json" << 'PY'
+            python3 - "$DISPATCH_SCRIPT" "$PART_MIN" "$VOICE_BOOL" "github_animation_job.json" << 'PY'
           import json, sys, unicodedata
           txt = unicodedata.normalize("NFC", sys.argv[1])
-          try:
-              part_min = float(sys.argv[2])
-          except Exception:
-              part_min = 5.0
-          with open(sys.argv[3], "w", encoding="utf-8") as f:
+          part_min = float(sys.argv[2])
+          voice_on = sys.argv[3].lower() == "true"
+          with open(sys.argv[4], "w", encoding="utf-8") as f:
               json.dump(
                   {
                       "script": txt,
                       "part_minutes": part_min,
+                      "voice_enabled": voice_on,
                       "mode": "story",
                       "style": "redx_original_2d",
                   },
@@ -182,7 +196,7 @@ jobs:
             "part_duration_target_min": ${PART_MIN},
             "persistent_state": true,
             "animation_style": "redx_original_2d",
-            "voice_generation_enabled": false,
+            "voice_generation_enabled": ${VOICE_BOOL},
             "photo_upload_enabled": false,
             "auto_character_generation": true,
             "character_lock_by_name": true,
@@ -209,7 +223,7 @@ jobs:
             "pipeline": "REDX_ANIMATION_ONLY_WORKER",
             "run_id": "${{ github.run_id }}",
             "animation_style": "redx_original_2d",
-            "voice_generation_enabled": false,
+            "voice_generation_enabled": ${VOICE_BOOL},
             "photo_upload_enabled": false,
             "auto_character_generation": true,
             "character_lock_by_name": true,
@@ -245,13 +259,11 @@ jobs:
           done
 
           if [ -n "$JOB_SRC" ]; then
-            python3 - "$JOB_SRC" "redx_state/clean_animation_job.json" "$PART_MIN" << 'PY'
+            python3 - "$JOB_SRC" "redx_state/clean_animation_job.json" "$PART_MIN" "$VOICE_BOOL" << 'PY'
           import json, re, sys, unicodedata
           src, dst = sys.argv[1], sys.argv[2]
-          try:
-              part_min = float(sys.argv[3])
-          except Exception:
-              part_min = 5.0
+          part_min = float(sys.argv[3])
+          voice_on = sys.argv[4].lower() == "true"
           with open(src, "r", encoding="utf-8", errors="ignore") as f:
               raw = unicodedata.normalize("NFC", f.read())
           replacements = {
@@ -280,9 +292,9 @@ jobs:
                   mode = str(data.get("mode", data.get("tone", "story"))).lower()
                   data.setdefault("style", "redx_original_2d")
                   data.setdefault("camera_zoom", True)
-                  data.setdefault("part_minutes", part_min)
+                  data["part_minutes"] = part_min
                   data["allow_comedy_jokes"] = ("comedy" in mode or "funny" in mode)
-                  data["voice_enabled"] = False
+                  data["voice_enabled"] = voice_on
                   data["photo_upload_enabled"] = False
                   data["character_lock_by_name"] = True
               with open(dst, "w", encoding="utf-8") as out:
@@ -430,7 +442,6 @@ jobs:
                   img = Image.new("RGB", (W, H), bg)
                   draw = ImageDraw.Draw(img)
 
-                  # हल्का सीन-कट बार और कैरेक्टर सिल्हूट (कंधे-कमर टेपर)
                   cx = W // 2 + int(math.sin(t * 1.4) * 28)
                   cy = 340 + int(bob)
                   torso = [
@@ -442,7 +453,6 @@ jobs:
                   draw.polygon(torso, fill=(38, 42, 62), outline=(10, 11, 18))
                   draw.ellipse([cx - 56, cy - 110, cx + 56, cy + 12], fill=(214, 168, 138), outline=(10, 11, 18))
 
-                  # स्पीकर बैज + डायलॉग बॉक्स (पूरी लाइन रैप होकर)
                   draw.rounded_rectangle([64, 520, W - 64, 686], radius=18, fill=(10, 12, 18), outline=accent, width=3)
                   draw.text((92, 532), sc["speaker"], fill=accent, font=font_speaker)
                   y_txt = 572

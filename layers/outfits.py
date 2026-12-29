@@ -34,9 +34,19 @@ def _draw_outlined_poly(d, pts, fill, outline, width: int) -> None:
 
 
 def pick_outfit_color(profile: Dict, location: str) -> Tuple[int, int, int, int]:
-    # कैरेक्टर लॉक रखने के लिए लोकेशन के हिसाब से कपड़े नहीं बदलेंगे
-    _ = location
-    return _clamp_rgba(profile.get("outfit_room", (36, 32, 54, 255)))
+    loc = (location or "room").strip().lower()
+    key_map = {
+        "room": "outfit_room",
+        "village": "outfit_village",
+        "school": "outfit_school",
+        "market": "outfit_street",
+        "street": "outfit_street",
+        "rain_night": "outfit_night",
+        "night": "outfit_night",
+    }
+    key = key_map.get(loc, "outfit_room")
+    chosen = profile.get(key) or profile.get("outfit_room") or (36, 32, 54, 255)
+    return _clamp_rgba(chosen)
 
 
 def draw_outfit_layer(
@@ -76,7 +86,7 @@ def draw_outfit_layer(
         fill=_shade(outfit_rgba, 0.78, 160),
     )
 
-    # 3. सिंपल राउंड/क्रू कॉलर (कोई कॉस्ट्यूम या बैज नहीं)
+    # 3. सिंपल राउंड/क्रू कॉलर
     collar_pts = [
         (w * 0.43, torso_top + 2),
         (w * 0.50, torso_top + 32),

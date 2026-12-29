@@ -40,17 +40,19 @@ jobs:
       GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx3g"
       PYTHONIOENCODING: "utf-8"
       LC_ALL: "C.UTF-8"
+      PYTHONPATH: "."
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check Python files syntax
+      - name: Check Python files syntax (root + layers)
         run: |
           python3 - << 'PY'
           import ast, glob
           failed = False
-          for f in sorted(glob.glob("*.py")):
+          files = sorted(glob.glob("*.py")) + sorted(glob.glob("layers/*.py"))
+          for f in files:
               try:
                   with open(f, "r", encoding="utf-8") as fh:
                       ast.parse(fh.read(), filename=f)
@@ -77,6 +79,8 @@ jobs:
                   print("WARN: missing ext in buildozer.spec:", ext)
           if "certifi" not in txt:
               print("WARN: certifi missing in requirements")
+          if not os.path.isdir("layers"):
+              print("WARN: layers/ directory missing in repo root")
           print("Spec check done.")
           PY
 
@@ -97,9 +101,9 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: redx-apk-v23-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml') }}
+          key: redx-apk-v24-${{ runner.os }}-${{ hashFiles('buildozer.spec', '.github/workflows/*.yml', 'layers/*.py') }}
           restore-keys: |
-            redx-apk-v23-${{ runner.os }}-
+            redx-apk-v24-${{ runner.os }}-
 
       - name: Install system packages
         run: |
@@ -137,6 +141,7 @@ jobs:
         env:
           DISPATCH_SCRIPT: ${{ github.event.inputs.script_text }}
         run: |
+          export PYTHONPATH="$PWD"
           mkdir -p assets redx_state redx_render_output/frames
           if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
             printf "%s" "${{ secrets.GEMINI_API_KEY }}" > assets/gemini_key.txt
@@ -269,6 +274,11 @@ jobs:
           PY
           fi
 
+          TRACE_LOG="redx_render_output/worker_trace.log"
+          : > "$TRACE_LOG"
+          echo "PWD=$PWD" >>"$TRACE_LOG"
+          ls -la layers >>"$TRACE_LOG" 2>&1 || echo "WARN: layers dir missing" >>"$TRACE_LOG"
+
           WORKER_OK=0
           WORKER_PATH=""
           for w in "redx_worker.py" "scripts/redx_worker.py" "worker/redx_worker.py"; do
@@ -278,8 +288,6 @@ jobs:
             fi
           done
 
-          TRACE_LOG="redx_render_output/worker_trace.log"
-          : > "$TRACE_LOG"
           if [ -n "$WORKER_PATH" ]; then
             echo "Running worker: $WORKER_PATH"
             JOB_ARG=""
@@ -310,7 +318,10 @@ jobs:
             fi
             set -e
 
-            tail -n 35 "$TRACE_LOG" || true
+            echo "=== WORKER TRACE START ==="
+            cat "$TRACE_LOG" || true
+            echo "=== WORKER TRACE END ==="
+
             if [ "$RC" -eq 0 ]; then
               WORKER_OK=1
             else
@@ -326,7 +337,7 @@ jobs:
           fi
 
           if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 50000 ]; then
-            echo "Running REDX original 2D animation renderer (arms, poses, scenes, crowd)..."
+            echo "Running REDX fallback renderer..."
             python3 - "redx_state/clean_animation_job.json" "redx_render_output/scene_plan.json" "redx_render_output/frames" << 'PY'
           import hashlib, json, math, os, re, sys, textwrap
           from PIL import Image, ImageDraw, ImageFont
@@ -359,207 +370,35 @@ jobs:
                           pass
               return ImageFont.load_default()
 
-          def detect_setting(text: str) -> str:
-              low = (text or "").lower()
-              if any(k in low for k in ("गांव", "गाँव", "खेत", "village", "farm")):
-                  return "village"
-              if any(k in low for k in ("स्कूल", "क्लास", "मास्टर", "school", "classroom")):
-                  return "school"
-              if any(k in low for k in ("बचपन", "छोटा", "childhood", "flashback")):
-                  return "childhood"
-              if any(k in low for k in ("बारिश", "रात", "rain", "night")):
-                  return "rain_night"
-              if any(k in low for k in ("बाज़ार", "मेला", "सड़क", "market", "street")):
-                  return "market"
-              return "room"
-
-          def detect_crowd(text: str) -> int:
-              low = (text or "").lower()
-              if any(k in low for k in ("भीड़", "बहुत लोग", "लोगों", "मेला", "बाज़ार", "crowd", "everyone")):
-                  return 10
-              if any(k in low for k in ("सब", "दोस्त", "गांव वाले", "गाँव वाले", "people")):
-                  return 5
-              return 0
-
-          def char_palette(name: str):
-              key = re.sub(r"\s+", " ", (name or "REDX").strip().lower())
-              is_lead = any(tok in key for tok in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"))
-              if is_lead:
-                  return (22, 24, 34), (228, 178, 145), (225, 58, 72), True
-              h = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16)
-              hair = (24 + h % 34, 22 + (h >> 4) % 28, 32 + (h >> 8) % 30)
-              skins = [(234, 188, 158), (210, 160, 128), (186, 138, 110)]
-              accents = [(56, 189, 248), (245, 158, 11), (168, 85, 247), (34, 197, 94)]
-              return hair, skins[h % len(skins)], accents[(h >> 9) % len(accents)], False
-
-          def draw_character(draw, cx, ground_y, speaker, setting, t, active):
-              hair, skin, accent, is_lead = char_palette(speaker)
-              bob = int(math.sin(t * math.pi * 2.0) * (7 if active else 2))
-              gesture = math.sin(t * math.pi * 4.0) * (20 if active else 4)
-              gy = ground_y + bob
-
-              if setting == "school":
-                  coat = (34, 56, 92)
-              elif setting == "childhood":
-                  coat = (156, 118, 62)
-              elif setting == "village":
-                  coat = (68, 86, 62) if is_lead else (118, 92, 58)
-              else:
-                  coat = (30, 36, 52)
-
-              draw.rounded_rectangle([cx - 34, gy - 118, cx - 4, gy], radius=12, fill=coat, outline=(14, 16, 22), width=3)
-              draw.rounded_rectangle([cx + 4, gy - 118, cx + 34, gy], radius=12, fill=coat, outline=(14, 16, 22), width=3)
-              torso_top = gy - 242
-              draw.rounded_rectangle([cx - 58, torso_top, cx + 58, gy - 108], radius=26, fill=coat, outline=(14, 16, 22), width=3)
-              draw.polygon([(cx - 18, torso_top), (cx + 18, torso_top), (cx, torso_top + 56)], fill=accent)
-
-              sh_y = torso_top + 22
-              lx = cx - 96 + int(gesture * 0.45)
-              ly = sh_y + 92
-              draw.line([(cx - 52, sh_y), (lx, ly)], fill=coat, width=22)
-              draw.ellipse([lx - 13, ly - 13, lx + 13, ly + 13], fill=skin, outline=(14, 16, 22), width=2)
-
-              rx = cx + 96 - int(gesture * 0.55)
-              ry = sh_y + (58 if active else 92)
-              draw.line([(cx + 52, sh_y), (rx, ry)], fill=coat, width=22)
-              draw.ellipse([rx - 13, ry - 13, rx + 13, ry + 13], fill=skin, outline=(14, 16, 22), width=2)
-
-              head_y = gy - 308
-              draw.rectangle([cx - 16, head_y + 42, cx + 16, torso_top + 8], fill=skin)
-              draw.ellipse([cx - 54, head_y - 58, cx + 54, head_y + 56], fill=skin, outline=(14, 16, 22), width=3)
-
-              draw.pieslice([cx - 58, head_y - 66, cx + 58, head_y + 12], 185, 355, fill=hair)
-              if is_lead:
-                  draw.rectangle([cx - 52, head_y - 26, cx + 52, head_y - 12], fill=accent)
-
-              blink = (0.18 < (t % 1.0) < 0.23)
-              eye_h = 2 if blink else 12
-              for ex in (cx - 22, cx + 22):
-                  draw.ellipse([ex - 9, head_y - 6, ex + 9, head_y - 6 + eye_h], fill=(255, 255, 255))
-                  if not blink:
-                      draw.ellipse([ex - 4, head_y - 3, ex + 4, head_y + 4], fill=(16, 18, 24))
-                  draw.line([(ex - 12, head_y - 14), (ex + 12, head_y - 16)], fill=hair, width=4)
-
-              mouth_open = int(abs(math.sin(t * math.pi * 8.0)) * 9) if active else 2
-              draw.rounded_rectangle([cx - 14, head_y + 22, cx + 14, head_y + 26 + mouth_open], radius=4, fill=(132, 36, 44))
-
           font_speaker = load_font(28)
           font_dialogue = load_font(34)
 
           scenes = []
-          cur_speaker = "रेडिक्स"
-          known_speakers = {"रेडिक्स": "रेडिक्स"}
           for i, ln in enumerate(raw_lines):
-              dialogue = ln
-              m = re.match(r"^([^:\-–—]{1,24})\s*[:：\-–—]\s*(.+)$", ln)
-              if m and len(m.group(1).strip().split()) <= 3:
-                  cand = m.group(1).strip()
-                  if cand.lower() not in ("सीन", "scene", "पार्ट", "part", "संवाद", "dialogue"):
-                      norm = re.sub(r"\s+", " ", cand.lower())
-                      if norm in ("redx", "redex", "redix", "redux", "रेडिक्स", "रेडक्स"):
-                          cur_speaker = "रेडिक्स"
-                      else:
-                          known_speakers.setdefault(norm, cand)
-                          cur_speaker = known_speakers[norm]
-                  dialogue = m.group(2).strip()
-              dur = max(3.0, min(8.0, len(dialogue) * 0.085))
               scenes.append({
                   "index": i + 1,
-                  "speaker": cur_speaker,
-                  "setting": detect_setting(dialogue),
-                  "crowd": detect_crowd(dialogue),
-                  "line": dialogue[:240],
-                  "duration": round(dur, 2),
+                  "speaker": "रेडिक्स",
+                  "line": ln[:240],
+                  "duration": round(max(2.5, min(6.0, len(ln) * 0.09)), 2),
               })
-
           with open(plan_dst, "w", encoding="utf-8") as f:
               json.dump({"scenes": scenes}, f, ensure_ascii=False, indent=2)
 
           W, H = 1280, 720
-          fps = 24
+          fps = 16
           frame_idx = 0
-
-          bg_palettes = {
-              "village": ((46, 118, 168), (146, 178, 102)),
-              "school": ((24, 34, 52), (48, 66, 94)),
-              "childhood": ((54, 42, 30), (112, 84, 54)),
-              "rain_night": ((10, 14, 28), (28, 38, 62)),
-              "market": ((36, 72, 118), (112, 92, 74)),
-              "room": ((22, 26, 38), (46, 52, 68)),
-          }
-
           for sc in scenes:
-              n_frames = max(12, int(sc["duration"] * fps))
-              sp_label = sc["speaker"]
-              setting = sc["setting"]
-              crowd_n = int(sc.get("crowd") or 0)
-              bg_top, bg_bot = bg_palettes.get(setting, bg_palettes["room"])
-              _, _, accent, _ = char_palette(sp_label)
-              horizon = int(H * 0.68)
-
+              n_frames = max(10, int(sc["duration"] * fps))
               for k in range(n_frames):
-                  t = k / max(1, n_frames - 1)
-                  ease = t * t * (3.0 - 2.0 * t)
-
-                  base = Image.new("RGB", (W, H), bg_top)
-                  draw = ImageDraw.Draw(base)
-                  for y in range(0, H, 12):
-                      r_t = y / float(H)
-                      col = (
-                          int(bg_top[0] * (1 - r_t) + bg_bot[0] * r_t),
-                          int(bg_top[1] * (1 - r_t) + bg_bot[1] * r_t),
-                          int(bg_top[2] * (1 - r_t) + bg_bot[2] * r_t),
-                      )
-                      draw.rectangle([0, y, W, y + 12], fill=col)
-
-                  for hi in range(6):
-                      hx = hi * (W // 5) - 40
-                      hh = horizon - (45 + (hi % 3) * 28)
-                      draw.ellipse([hx, hh, hx + 340, horizon + 120], fill=(28, 42, 48))
-
-                  ground_c = (36, 56, 38) if setting == "village" else (24, 28, 36)
-                  draw.rectangle([0, horizon, W, H], fill=ground_c)
-
-                  if setting == "school":
-                      draw.rectangle([160, 120, W - 160, 360], fill=(22, 42, 36), outline=(72, 92, 86), width=4)
-                  elif setting == "rain_night":
-                      for r_i in range(28):
-                          rx = (r_i * 73 + k * 29) % W
-                          ry = (r_i * 47 + k * 41) % horizon
-                          draw.line([rx, ry, rx - 6, ry + 22], fill=(120, 165, 210), width=2)
-
-                  for ci in range(crowd_n):
-                      sway = int(math.sin(t * math.pi * 2.0 + ci) * 3)
-                      ccx = int(((ci + 0.5) / max(1, crowd_n)) * W + sway)
-                      ccy = horizon - 16
-                      draw.ellipse([ccx - 14, ccy - 56, ccx + 14, ccy - 28], fill=(20, 24, 34))
-                      draw.rounded_rectangle([ccx - 22, ccy - 28, ccx + 22, ccy + 28], radius=10, fill=(24, 30, 42))
-
-                  draw_character(draw, int(W * 0.50), H - 140, sp_label, setting, t, True)
-
-                  zoom = 1.0 + 0.05 * ease
-                  zw, zh = int(W / zoom), int(H / zoom)
-                  zx = max(0, min(W - zw, (W - zw) // 2 + int((ease - 0.5) * 18)))
-                  zy = max(0, min(H - zh, (H - zh) // 2))
-                  frame = base.crop((zx, zy, zx + zw, zy + zh)).resize((W, H), Image.Resampling.BILINEAR)
-                  draw = ImageDraw.Draw(frame)
-
-                  draw.rounded_rectangle([64, 548, W - 64, 684], radius=18, fill=(10, 12, 18), outline=accent, width=3)
-                  draw.rounded_rectangle([88, 524, 320, 566], radius=10, fill=accent)
-                  draw.text((104, 530), sp_label[:18], fill=(10, 12, 18), font=font_speaker)
-
-                  wrapped = textwrap.wrap(sc["line"], width=46)[:2]
-                  y_txt = 582
-                  for wl in wrapped:
-                      draw.text((92, y_txt), wl, fill=(248, 250, 255), font=font_dialogue)
-                      y_txt += 46
-
-                  fp = os.path.join(frames_dir, f"frame_{frame_idx:05d}.png")
-                  frame.save(fp, optimize=True)
+                  img = Image.new("RGB", (W, H), (22, 18, 32))
+                  draw = ImageDraw.Draw(img)
+                  draw.rounded_rectangle([64, 548, W - 64, 684], radius=18, fill=(10, 12, 18), outline=(225, 58, 72), width=3)
+                  draw.text((92, 582), textwrap.shorten(sc["line"], width=70), fill=(248, 250, 255), font=font_dialogue)
+                  img.save(os.path.join(frames_dir, f"frame_{frame_idx:05d}.png"))
                   frame_idx += 1
           PY
 
-            ffmpeg -y -framerate 24 -i redx_render_output/frames/frame_%05d.png -f lavfi -i "anullsrc=r=44100:cl=mono" -shortest \
+            ffmpeg -y -framerate 16 -i redx_render_output/frames/frame_%05d.png -f lavfi -i "anullsrc=r=44100:cl=mono" -shortest \
               -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart "$VIDEO_FILE" || true
           fi
 

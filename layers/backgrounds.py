@@ -1,5 +1,5 @@
 import math
-from typing import Dict, Tuple
+from typing import Tuple
 
 try:
     from PIL import Image, ImageDraw
@@ -28,7 +28,7 @@ def render_bg_layer(
         scene_key, style = resolve_scene_style(location)
         top_c, bot_c = style["top"], style["bottom"]
     else:
-        scene_key = "room"
+        scene_key = (location or "room").strip().lower()
         top_c, bot_c = (36, 28, 34, 255), (72, 54, 48, 255)
 
     grad = Image.new("RGBA", (1, h))
@@ -73,6 +73,11 @@ def render_bg_layer(
             d.line([(rx, ry), (rx - 8, ry + 26)], fill=(150, 175, 240, 150), width=2)
     elif scene_key == "school":
         d.rounded_rectangle([180, 110, w - 180, 340], radius=12, fill=(24, 46, 40, 235), outline=(86, 106, 98, 255), width=5)
+    elif scene_key in ("market", "street"):
+        for idx, sx in enumerate((120, 440, 760, 1020)):
+            awning = (210, 68, 72, 210) if idx % 2 == 0 else (235, 168, 52, 210)
+            d.polygon([(sx, horizon - 190), (sx + 180, horizon - 190), (sx + 205, horizon - 110), (sx - 25, horizon - 110)], fill=awning, outline=(14, 15, 22, 255))
+            d.rectangle([sx + 12, horizon - 110, sx + 168, horizon], fill=(34, 30, 46, 225), outline=(14, 15, 22, 255), width=3)
 
     n_crowd = max(0, min(14, int(crowd_density or 0)))
     for i in range(n_crowd):
@@ -82,9 +87,11 @@ def render_bg_layer(
         d.ellipse([cx - 14, cy - 58, cx + 14, cy - 30], fill=(18, 22, 32, 220))
         d.rounded_rectangle([cx - 22, cy - 30, cx + 22, cy + 28], radius=10, fill=(22, 28, 40, 220))
 
-    # Not Your Type speed-lines overlay
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     od = ImageDraw.Draw(overlay, "RGBA")
+    if punch:
+        od.rectangle([0, 0, w, h], fill=(255, 235, 210, 26))
+
     cx, cy = w * 0.5, h * 0.42
     count = 16 if punch else 14
     alpha = 78 if punch else 36

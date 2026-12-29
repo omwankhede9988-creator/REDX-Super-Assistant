@@ -9,7 +9,7 @@ import sys
 import tempfile
 from typing import Dict, List, Tuple
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 try:
     from character_presets import resolve_character_preset, resolve_scene_style
@@ -72,7 +72,7 @@ def _parse_lines(script_text: str) -> List[Tuple[str, str]]:
 
 def _detect_location_and_crowd(text: str) -> Tuple[str, int]:
     low = (text or "").lower()
-    if any(k in low for k in ("गांव", "गाँव", "खेत", "village", "farm")):
+    if any(k in low for k in ("गांव", "गाँव", "खेत", "कुआं", "कुएँ", "village", "farm")):
         loc = "village"
     elif any(k in low for k in ("स्कूल", "क्लास", "school", "classroom")):
         loc = "school"
@@ -94,7 +94,7 @@ def _detect_location_and_crowd(text: str) -> Tuple[str, int]:
 
 def _detect_emotion(text: str, seg_i: int) -> str:
     low = (text or "").lower()
-    if "!" in low or any(k in low for k in ("चिल्ला", "चीख", "गुस्सा", "रोस्ट", "shout", "angry", "roast")):
+    if "!" in low or any(k in low for k in ("चिल्ला", "चीख", "गुस्सा", "रोस्ट", "साले", "shout", "angry", "roast")):
         return "shout"
     if any(k in low for k in ("दर्द", "दुख", "रोना", "आंसू", "sad", "emotional")):
         return "emotional"
@@ -240,7 +240,7 @@ def _draw_anime_bg(base_bg: Image.Image, t: float, punch: bool = False) -> Image
 
 def _draw_subtitle_box(frame: Image.Image, text: str) -> None:
     w, h = frame.size
-    font = _safe_font(36)
+    font = _safe_font(34)
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(overlay, "RGBA")
 
@@ -257,10 +257,10 @@ def _draw_subtitle_box(frame: Image.Image, text: str) -> None:
             cur = test
     if cur:
         lines.append(cur)
-    lines = lines[-2:]
+    lines = lines[:3]
 
-    box_h = 48 * len(lines) + 26
-    y0 = h - box_h - 36
+    box_h = 44 * len(lines) + 24
+    y0 = h - box_h - 28
     x0 = 70
     x1 = w - 70
     d.rounded_rectangle(
@@ -275,7 +275,7 @@ def _draw_subtitle_box(frame: Image.Image, text: str) -> None:
         bbox = d.textbbox((0, 0), ln, font=font)
         lw = bbox[2] - bbox[0]
         lx = (w - lw) // 2
-        ly = y0 + 13 + idx * 48
+        ly = y0 + 12 + idx * 44
         d.text((lx + 2, ly + 2), ln, font=font, fill=(0, 0, 0, 255))
         d.text((lx, ly), ln, font=font, fill=(255, 250, 235, 255))
 
@@ -329,7 +329,7 @@ def main() -> None:
         job_data = json.load(f)
     script_text = str(job_data.get("script") or "REDX: आज कहानी शुरू होती है।")
     voice_enabled = bool(job_data.get("voice_enabled", False))
-    segments = _parse_lines(script_text)[:40]
+    segments = _parse_lines(script_text)[:80]
 
     fps = 16
     w, h = 1280, 720
@@ -352,9 +352,9 @@ def main() -> None:
                 except Exception:
                     preset_key = "custom"
 
-            wav_path = os.path.join(frames_dir, f"seg_{seg_i:02d}.wav")
+            wav_path = os.path.join(frames_dir, f"seg_{seg_i:03d}.wav")
             has_tts = _synth_tts_segment(dialogue, speaker, wav_path) if voice_enabled else False
-            dur = _probe_audio_duration(wav_path) if has_tts else max(2.4, min(6.0, len(dialogue) * 0.12))
+            dur = _probe_audio_duration(wav_path) if has_tts else max(2.8, min(8.0, len(dialogue) * 0.14))
             if not has_tts:
                 subprocess.run(
                     [
@@ -388,9 +388,10 @@ def main() -> None:
             )
 
             badge = _safe_speaker_badge(speaker, height=54)
-            n_frames = max(10, int(round(dur * fps)))
+            n_frames = max(12, int(round(dur * fps)))
             shot_mode = seg_i % 3
             is_punch = emotion == "shout"
+            facing_right = (seg_i % 2 == 0)
 
             for f_i in range(n_frames):
                 local_t = f_i / fps
@@ -409,20 +410,23 @@ def main() -> None:
                 )
                 if char_img is not None:
                     char_rgba = char_img.convert("RGBA")
+                    if not facing_right:
+                        char_rgba = ImageOps.mirror(char_rgba)
                     if shot_mode == 1:
-                        cx = int(w * 0.18)
+                        cx = int(w * 0.16)
                     elif shot_mode == 2:
-                        cx = int(w - char_rgba.width - w * 0.18)
+                        cx = int(w - char_rgba.width - w * 0.16)
                     else:
                         cx = (w - char_rgba.width) // 2
-                    cy = h - char_rgba.height - 92
+                    walk_bob = int(math.sin(t_now * 6.0) * 6)
+                    cy = h - char_rgba.height - 96 + walk_bob
                     bg = Image.alpha_composite(bg, _place_rgba(w, h, char_rgba, cx, cy))
 
-                punch_pop = 1.10 if (is_punch and f_i < 4) else 1.0
-                zoom = (1.0 + 0.05 * prog) * punch_pop
+                punch_pop = 1.07 if (is_punch and f_i < 4) else 1.0
+                zoom = (1.0 + 0.04 * prog) * punch_pop
                 zw, zh = max(1, int(w / zoom)), max(1, int(h / zoom))
-                shake_x = int(math.sin(t_now * 48.0) * 10) if (is_punch and f_i < 6) else 0
-                shake_y = int(math.cos(t_now * 44.0) * 7) if (is_punch and f_i < 6) else 0
+                shake_x = int(math.sin(t_now * 44.0) * 7) if (is_punch and f_i < 6) else 0
+                shake_y = int(math.cos(t_now * 40.0) * 5) if (is_punch and f_i < 6) else 0
                 zx = max(0, min(w - zw, (w - zw) // 2 + shake_x))
                 zy = max(0, min(h - zh, (h - zh) // 2 + shake_y))
                 framed = bg.crop((zx, zy, zx + zw, zy + zh)).resize((w, h), Image.Resampling.BILINEAR)

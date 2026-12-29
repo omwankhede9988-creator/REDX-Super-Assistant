@@ -34,7 +34,7 @@ def _draw_outlined_poly(d, pts, fill, outline, width: int) -> None:
 
 
 def pick_outfit_color(profile: Dict, location: str) -> Tuple[int, int, int, int]:
-    # कैरेक्टर लॉक रखने के लिए डिफ़ॉल्ट आउटफ़िट फिक्स्ड रखें (लोकेशन बदलने पर कपड़ा न बदले)
+    # कैरेक्टर लॉक रखने के लिए लोकेशन के हिसाब से कपड़े नहीं बदलेंगे
     _ = location
     return _clamp_rgba(profile.get("outfit_room", (36, 32, 54, 255)))
 
@@ -50,46 +50,46 @@ def draw_outfit_layer(
 ) -> None:
     outfit_rgba = _clamp_rgba(outfit)
     accent_rgba = _clamp_rgba(accent)
-    outline = (10, 11, 18, 255)
+    outline = (12, 13, 20, 255)
     ow = max(4, int(outline_width))
 
-    # 1. कंधे-से-कमर टेपर वाली जैकेट/टॉर्सो शेप (बॉक्स नहीं)
+    # 1. कंधे-से-कमर नेचुरल टेपर
     torso_pts = [
-        (w * 0.33, torso_top + 10),   # बायाँ कंधा
-        (w * 0.50, torso_top - 4),    # गर्दन के पास
-        (w * 0.67, torso_top + 10),   # दायाँ कंधा
-        (w * 0.63, torso_bot - 16),   # दाईं कमर/हिप
-        (w * 0.50, torso_bot),        # निचला किनारा
-        (w * 0.37, torso_bot - 16),   # बाईं कमर/हिप
+        (w * 0.33, torso_top + 10),
+        (w * 0.50, torso_top - 2),
+        (w * 0.67, torso_top + 10),
+        (w * 0.63, torso_bot - 14),
+        (w * 0.50, torso_bot),
+        (w * 0.37, torso_bot - 14),
     ]
     _draw_outlined_poly(d, torso_pts, outfit_rgba, outline, ow)
 
-    # 2. बाईं तरफ़ हल्का शेडिंग पैनल (गहराई के लिए)
+    # 2. बाईं तरफ़ साफ़ शेडिंग
     shade_panel = [
         (w * 0.34, torso_top + 14),
         (w * 0.43, torso_top + 12),
         (w * 0.42, torso_bot - 22),
-        (w * 0.375, torso_bot - 18),
+        (w * 0.375, torso_bot - 16),
     ]
     d.polygon(
         [(int(x), int(y)) for x, y in shade_panel],
-        fill=_shade(outfit_rgba, 0.76, 170),
+        fill=_shade(outfit_rgba, 0.78, 160),
     )
 
-    # 3. कॉलर / V-नेक एक्सेंट (साफ़ आउटलाइन के साथ)
+    # 3. सिंपल राउंड/क्रू कॉलर (कोई कॉस्ट्यूम या बैज नहीं)
     collar_pts = [
-        (w * 0.42, torso_top + 2),
-        (w * 0.50, torso_top + 66),
-        (w * 0.58, torso_top + 2),
-        (w * 0.53, torso_top + 2),
-        (w * 0.50, torso_top + 38),
-        (w * 0.47, torso_top + 2),
+        (w * 0.43, torso_top + 2),
+        (w * 0.50, torso_top + 32),
+        (w * 0.57, torso_top + 2),
+        (w * 0.535, torso_top + 2),
+        (w * 0.50, torso_top + 20),
+        (w * 0.465, torso_top + 2),
     ]
-    _draw_outlined_poly(d, collar_pts, accent_rgba, outline, max(3, ow - 1))
+    _draw_outlined_poly(d, collar_pts, _shade(accent_rgba, 0.72), outline, max(3, ow - 1))
 
-    # 4. बीच की ज़िप / सिलाई लाइन
+    # 4. हल्की सेंटर सीम लाइन
     d.line(
-        [(int(w * 0.50), int(torso_top + 64)), (int(w * 0.50), int(torso_bot - 8))],
+        [(int(w * 0.50), int(torso_top + 32)), (int(w * 0.50), int(torso_bot - 10))],
         fill=outline,
         width=max(2, ow // 2),
     )

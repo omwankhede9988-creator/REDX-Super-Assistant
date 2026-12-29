@@ -5,8 +5,10 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from typing import Dict, List, Tuple
+
 from PIL import Image, ImageDraw, ImageFont
 
 try:
@@ -16,9 +18,19 @@ except Exception:
     resolve_scene_style = None
 
 try:
-    from character_rig import _find_font, build_speaker_badge, render_character_frame, render_scene_background
+    from character_rig import (
+        _find_font,
+        build_speaker_badge,
+        render_character_frame,
+        render_scene_background,
+    )
 except Exception:
-    from character_renderer import _find_font, build_speaker_badge, render_character_frame, render_scene_background  # type: ignore
+    from character_renderer import (  # type: ignore
+        _find_font,
+        build_speaker_badge,
+        render_character_frame,
+        render_scene_background,
+    )
 
 
 def _safe_font(size: int):
@@ -97,8 +109,14 @@ def _probe_audio_duration(audio_path: str) -> float:
     try:
         out = subprocess.check_output(
             [
-                "ffprobe", "-v", "error", "-show_entries", "format=duration",
-                "-of", "default=noprint_wrappers=1:nokey=1", audio_path,
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                audio_path,
             ],
             stderr=subprocess.DEVNULL,
             text=True,
@@ -142,9 +160,23 @@ def _synth_tts_segment(text: str, speaker: str, out_wav: str) -> bool:
                 pass
 
 
-def _build_base_bg(w: int, h: int, scene_idx: int, location: str, crowd: int, t: float, punch: bool = False) -> Image.Image:
+def _build_base_bg(
+    w: int,
+    h: int,
+    scene_idx: int,
+    location: str,
+    crowd: int,
+    t: float,
+    punch: bool = False,
+) -> Image.Image:
     try:
-        bg = render_scene_background(location=location, crowd_density=crowd, t=t, size=(w, h), punch=punch)
+        bg = render_scene_background(
+            location=location,
+            crowd_density=crowd,
+            t=t,
+            size=(w, h),
+            punch=punch,
+        )
         if bg is not None:
             return bg.convert("RGBA")
     except TypeError:
@@ -272,12 +304,22 @@ def _safe_speaker_badge(speaker: str, height: int = 54):
         return None
 
 
+def _place_rgba(canvas_w: int, canvas_h: int, layer: Image.Image, x: int, y: int) -> Image.Image:
+    out = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    out.paste(layer, (int(x), int(y)), layer)
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--repo-root", default=".")
     args = ap.parse_args()
+
+    repo_abs = os.path.abspath(args.repo_root)
+    if repo_abs not in sys.path:
+        sys.path.insert(0, repo_abs)
 
     os.makedirs(args.out_dir, exist_ok=True)
     run_id = os.environ.get("GITHUB_RUN_ID", "")
@@ -315,27 +357,39 @@ def main() -> None:
             dur = _probe_audio_duration(wav_path) if has_tts else max(2.4, min(6.0, len(dialogue) * 0.12))
             if not has_tts:
                 subprocess.run(
-                    ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", f"{dur:.2f}", wav_path],
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "anullsrc=r=44100:cl=stereo",
+                        "-t",
+                        f"{dur:.2f}",
+                        wav_path,
+                    ],
                     check=True,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
             audio_parts.append(wav_path)
 
-            scene_plan.append({
-                "index": seg_i + 1,
-                "speaker": speaker,
-                "preset_key": preset_key,
-                "location": loc,
-                "crowd": crowd,
-                "emotion": emotion,
-                "duration": round(dur, 2),
-                "line": dialogue[:240],
-            })
+            scene_plan.append(
+                {
+                    "index": seg_i + 1,
+                    "speaker": speaker,
+                    "preset_key": preset_key,
+                    "location": loc,
+                    "crowd": crowd,
+                    "emotion": emotion,
+                    "duration": round(dur, 2),
+                    "line": dialogue[:240],
+                }
+            )
 
             badge = _safe_speaker_badge(speaker, height=54)
             n_frames = max(10, int(round(dur * fps)))
-            shot_mode = seg_i % 3  # 0: center, 1: left offset, 2: right offset
+            shot_mode = seg_i % 3
             is_punch = emotion == "shout"
 
             for f_i in range(n_frames):
@@ -399,7 +453,19 @@ def main() -> None:
                     safe_p = os.path.abspath(p).replace("'", "'\\''")
                     af.write(f"file '{safe_p}'\n")
             subprocess.run(
-                ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list, "-c:a", "pcm_s16le", merged_wav],
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    concat_list,
+                    "-c:a",
+                    "pcm_s16le",
+                    merged_wav,
+                ],
                 check=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -408,15 +474,24 @@ def main() -> None:
         final_mp4 = os.path.join(args.out_dir, "redx_final.mp4")
         subprocess.run(
             [
-                "ffmpeg", "-y",
-                "-framerate", str(fps),
-                "-i", os.path.join(frames_dir, "frame_%05d.png"),
-                "-i", merged_wav,
-                "-c:v", "libx264",
-                "-preset", "veryfast",
-                "-pix_fmt", "yuv420p",
-                "-c:a", "aac",
-                "-b:a", "128k",
+                "ffmpeg",
+                "-y",
+                "-framerate",
+                str(fps),
+                "-i",
+                os.path.join(frames_dir, "frame_%05d.png"),
+                "-i",
+                merged_wav,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
                 "-shortest",
                 final_mp4,
             ],
@@ -435,12 +510,6 @@ def main() -> None:
         )
     finally:
         shutil.rmtree(frames_dir, ignore_errors=True)
-
-
-def _place_rgba(canvas_w: int, canvas_h: int, layer: Image.Image, x: int, y: int) -> Image.Image:
-    out = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
-    out.paste(layer, (int(x), int(y)), layer)
-    return out
 
 
 if __name__ == "__main__":

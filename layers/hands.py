@@ -41,54 +41,62 @@ def draw_hand_layer(
     ow = max(4, int(outline_width))
     side_sign = -1.0 if side < 0 else 1.0
 
-    # 1. कंधे से कलाई तक जुड़ा हुआ फोरआर्म (ताकि हाथ हवा में तैरता न दिखे)
+    # 1. कोहनी/कंधे से कलाई तक जुड़ा हुआ फोरआर्म
     if shoulder is not None:
         sx, sy = float(shoulder[0]), float(shoulder[1])
-        arm_w = max(14, ow * 3)
+        arm_w = int(max(14, ow * 3))
         d.line([(sx, sy), (hx, hy)], fill=outline, width=arm_w + ow)
         d.line([(sx, sy), (hx, hy)], fill=skin_shadow, width=arm_w)
 
-    # 2. मुट्ठी वाला पोज़ (जुड़ा हुआ, बिना अलग चिपके बॉक्स के)
+    # 2. मुट्ठी वाला पोज़
     if punch_pose and side_sign > 0:
-        r = max(16, ow * 4)
+        r = int(max(16, ow * 4))
+        inset = int(round(ow * 0.6))
         d.ellipse([hx - r, hy - r, hx + r, hy + r], fill=outline)
-        d.ellipse([hx - r + ow * 0.6, hy - r + ow * 0.6, hx + r - ow * 0.6, hy + r - ow * 0.6], fill=skin_rgba)
-        # नकल्स की हल्की लकीर
+        d.ellipse([hx - r + inset, hy - r + inset, hx + r - inset, hy + r - inset], fill=skin_rgba)
         for k in (-1, 0, 1):
             ky = hy + k * (r * 0.35)
             d.line([(hx + r * 0.1, ky), (hx + r * 0.72, ky)], fill=outline, width=max(2, ow // 2))
         return
 
-    # 3. हथेली का बेस (कलाई के पास थोड़ा चौड़ा)
-    palm_rx = max(13, ow * 3)
-    palm_ry = max(11, ow * 2.5)
+    # 3. हथेली का बेस
+    palm_rx = int(max(13, ow * 3))
+    palm_ry = int(max(11, ow * 2.5))
+    inset_x = int(round(ow * 0.55))
+    inset_y = int(round(ow * 0.55))
     d.ellipse([hx - palm_rx, hy - palm_ry, hx + palm_rx, hy + palm_ry], fill=outline)
     d.ellipse(
-        [hx - palm_rx + ow * 0.55, hy - palm_ry + ow * 0.55, hx + palm_rx - ow * 0.55, hy + palm_ry - ow * 0.55],
+        [hx - palm_rx + inset_x, hy - palm_ry + inset_y, hx + palm_rx - inset_x, hy + palm_ry - inset_y],
         fill=skin_rgba,
     )
 
-    # 4. उँगलियाँ (मोड़ने/बोलने पर नेचुरल स्प्रेड)
-    base_angle = (math.pi * 0.5) + side_sign * 0.22
-    spread = (0.28 + 0.16 * math.sin(t * 7.5)) if speaking else 0.14
-    finger_len = max(14, ow * 3.2)
+    # 4. उँगलियाँ (हथेली के किनारे से जुड़ी हुई)
+    base_angle = (math.pi * 0.5) + side_sign * 0.20
+    spread = (0.24 + 0.12 * math.sin(t * 7.5)) if speaking else 0.12
+    finger_len = max(12, ow * 2.6)
+    f_out_w = int(max(8, ow * 2))
+    f_in_w = int(max(4, ow))
 
     for idx in range(-1, 3):
         ang = base_angle + idx * spread
+        fx0 = hx + math.cos(ang) * (palm_ry * 0.55)
+        fy0 = hy + math.sin(ang) * (palm_ry * 0.55)
         fx = hx + math.cos(ang) * finger_len
         fy = hy + math.sin(ang) * finger_len
 
-        d.line([(hx, hy), (fx, fy)], fill=outline, width=max(8, ow * 2))
-        d.line([(hx, hy), (fx, fy)], fill=skin_rgba, width=max(4, ow))
+        d.line([(fx0, fy0), (fx, fy)], fill=outline, width=f_out_w)
+        d.line([(fx0, fy0), (fx, fy)], fill=skin_rgba, width=f_in_w)
 
         if speaking:
-            nx = hx + math.cos(ang) * (finger_len + 2)
-            ny = hy + math.sin(ang) * (finger_len + 2)
-            d.ellipse([nx - 2.5, ny - 2.5, nx + 2.5, ny + 2.5], fill=nail_col)
+            nx = hx + math.cos(ang) * (finger_len + 1.5)
+            ny = hy + math.sin(ang) * (finger_len + 1.5)
+            d.ellipse([nx - 2.2, ny - 2.2, nx + 2.2, ny + 2.2], fill=nail_col)
 
-    # 5. अंगूठा (साइड के हिसाब से अंदर की तरफ)
+    # 5. अंगूठा
     thumb_ang = (math.pi * 0.35) - side_sign * 0.65
-    tx = hx + math.cos(thumb_ang) * (finger_len * 0.72)
-    ty = hy + math.sin(thumb_ang) * (finger_len * 0.72)
-    d.line([(hx, hy), (tx, ty)], fill=outline, width=max(8, ow * 2))
-    d.line([(hx, hy), (tx, ty)], fill=skin_shadow, width=max(4, ow))
+    tx0 = hx + side_sign * (palm_rx * 0.55)
+    ty0 = hy
+    tx = hx + math.cos(thumb_ang) * (finger_len * 0.68)
+    ty = hy + math.sin(thumb_ang) * (finger_len * 0.68)
+    d.line([(tx0, ty0), (tx, ty)], fill=outline, width=f_out_w)
+    d.line([(tx0, ty0), (tx, ty)], fill=skin_shadow, width=f_in_w)

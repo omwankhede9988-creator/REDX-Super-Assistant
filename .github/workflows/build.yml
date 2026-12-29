@@ -140,6 +140,7 @@ jobs:
       - name: Prepare assets, style rules, manifest and run worker
         env:
           DISPATCH_SCRIPT: ${{ github.event.inputs.script_text }}
+          PART_MIN_ENV: ${{ github.event.inputs.part_minutes }}
         run: |
           export PYTHONPATH="$PWD"
           mkdir -p assets redx_state redx_render_output/frames
@@ -149,15 +150,29 @@ jobs:
             : > assets/gemini_key.txt
           fi
 
-          PART_MIN="${{ github.event.inputs.part_minutes }}"
+          PART_MIN="${PART_MIN_ENV:-5}"
           [ -n "$PART_MIN" ] || PART_MIN="5"
 
           if [ -n "$DISPATCH_SCRIPT" ]; then
-            python3 - "$DISPATCH_SCRIPT" "github_animation_job.json" << 'PY'
+            python3 - "$DISPATCH_SCRIPT" "$PART_MIN" "github_animation_job.json" << 'PY'
           import json, sys, unicodedata
           txt = unicodedata.normalize("NFC", sys.argv[1])
-          with open(sys.argv[2], "w", encoding="utf-8") as f:
-              json.dump({"script": txt, "mode": "story", "style": "redx_original_2d"}, f, ensure_ascii=False, indent=2)
+          try:
+              part_min = float(sys.argv[2])
+          except Exception:
+              part_min = 5.0
+          with open(sys.argv[3], "w", encoding="utf-8") as f:
+              json.dump(
+                  {
+                      "script": txt,
+                      "part_minutes": part_min,
+                      "mode": "story",
+                      "style": "redx_original_2d",
+                  },
+                  f,
+                  ensure_ascii=False,
+                  indent=2,
+              )
           PY
           fi
 
@@ -230,9 +245,13 @@ jobs:
           done
 
           if [ -n "$JOB_SRC" ]; then
-            python3 - "$JOB_SRC" "redx_state/clean_animation_job.json" << 'PY'
+            python3 - "$JOB_SRC" "redx_state/clean_animation_job.json" "$PART_MIN" << 'PY'
           import json, re, sys, unicodedata
           src, dst = sys.argv[1], sys.argv[2]
+          try:
+              part_min = float(sys.argv[3])
+          except Exception:
+              part_min = 5.0
           with open(src, "r", encoding="utf-8", errors="ignore") as f:
               raw = unicodedata.normalize("NFC", f.read())
           replacements = {
@@ -261,6 +280,7 @@ jobs:
                   mode = str(data.get("mode", data.get("tone", "story"))).lower()
                   data.setdefault("style", "redx_original_2d")
                   data.setdefault("camera_zoom", True)
+                  data.setdefault("part_minutes", part_min)
                   data["allow_comedy_jokes"] = ("comedy" in mode or "funny" in mode)
                   data["voice_enabled"] = False
                   data["photo_upload_enabled"] = False
@@ -318,14 +338,14 @@ jobs:
             fi
             set -e
 
-            echo "=== WORKER TRACE START ==="
-            cat "$TRACE_LOG" || true
+            echo "=== WORKER TRACE TAIL (last 60 lines) ==="
+            tail -n 60 "$TRACE_LOG" || true
             echo "=== WORKER TRACE END ==="
 
             if [ "$RC" -eq 0 ]; then
               WORKER_OK=1
             else
-              echo "WARN: redx_worker.py exited with code $RC; falling back to REDX original 2D renderer."
+              echo "WARN: redx_worker.py exited with code $RC; falling back to REDX multi-scene renderer."
             fi
           fi
           echo "WORKER_OK=$WORKER_OK"
@@ -337,9 +357,9 @@ jobs:
           fi
 
           if [ "$WORKER_OK" -ne 1 ] || [ "$VIDEO_SIZE" -lt 50000 ]; then
-            echo "Running REDX fallback renderer..."
+            echo "Running REDX multi-scene fallback renderer..."
             python3 - "redx_state/clean_animation_job.json" "redx_render_output/scene_plan.json" "redx_render_output/frames" << 'PY'
-          import hashlib, json, math, os, re, sys, textwrap
+          import json, math, os, re, sys, textwrap
           from PIL import Image, ImageDraw, ImageFont
 
           src, plan_dst, frames_dir = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -371,15 +391,28 @@ jobs:
               return ImageFont.load_default()
 
           font_speaker = load_font(28)
-          font_dialogue = load_font(34)
+          font_dialogue = load_font(32)
+
+          palettes = [
+              ((24, 20, 38), (225, 58, 72)),
+              ((18, 30, 44), (48, 175, 210)),
+              ((36, 22, 34), (242, 148, 44)),
+          ]
 
           scenes = []
           for i, ln in enumerate(raw_lines):
+              speaker = "रेडिक्स"
+              body = ln
+              m = re.match(r"^([^:：]{1,24})[:：]\s*(.+)$", ln)
+              if m:
+                  speaker = m.group(1).strip()
+                  body = m.group(2).strip()
+              dur = round(max(3.0, min(9.0, len(body) * 0.11)), 2)
               scenes.append({
                   "index": i + 1,
-                  "speaker": "रेडिक्स",
-                  "line": ln[:240],
-                  "duration": round(max(2.5, min(6.0, len(ln) * 0.09)), 2),
+                  "speaker": speaker,
+                  "line": body,
+                  "duration": dur,
               })
           with open(plan_dst, "w", encoding="utf-8") as f:
               json.dump({"scenes": scenes}, f, ensure_ascii=False, indent=2)
@@ -387,13 +420,36 @@ jobs:
           W, H = 1280, 720
           fps = 16
           frame_idx = 0
-          for sc in scenes:
-              n_frames = max(10, int(sc["duration"] * fps))
+          for s_idx, sc in enumerate(scenes):
+              bg, accent = palettes[s_idx % len(palettes)]
+              n_frames = max(12, int(sc["duration"] * fps))
+              wrapped = textwrap.wrap(sc["line"], width=48)[:3]
               for k in range(n_frames):
-                  img = Image.new("RGB", (W, H), (22, 18, 32))
+                  t = k / max(1, fps)
+                  bob = math.sin(t * 4.2) * 8.0
+                  img = Image.new("RGB", (W, H), bg)
                   draw = ImageDraw.Draw(img)
-                  draw.rounded_rectangle([64, 548, W - 64, 684], radius=18, fill=(10, 12, 18), outline=(225, 58, 72), width=3)
-                  draw.text((92, 582), textwrap.shorten(sc["line"], width=70), fill=(248, 250, 255), font=font_dialogue)
+
+                  # हल्का सीन-कट बार और कैरेक्टर सिल्हूट (कंधे-कमर टेपर)
+                  cx = W // 2 + int(math.sin(t * 1.4) * 28)
+                  cy = 340 + int(bob)
+                  torso = [
+                      (cx - 110, cy + 20),
+                      (cx + 110, cy + 20),
+                      (cx + 76, cy + 210),
+                      (cx - 76, cy + 210),
+                  ]
+                  draw.polygon(torso, fill=(38, 42, 62), outline=(10, 11, 18))
+                  draw.ellipse([cx - 56, cy - 110, cx + 56, cy + 12], fill=(214, 168, 138), outline=(10, 11, 18))
+
+                  # स्पीकर बैज + डायलॉग बॉक्स (पूरी लाइन रैप होकर)
+                  draw.rounded_rectangle([64, 520, W - 64, 686], radius=18, fill=(10, 12, 18), outline=accent, width=3)
+                  draw.text((92, 532), sc["speaker"], fill=accent, font=font_speaker)
+                  y_txt = 572
+                  for wline in wrapped:
+                      draw.text((92, y_txt), wline, fill=(248, 250, 255), font=font_dialogue)
+                      y_txt += 36
+
                   img.save(os.path.join(frames_dir, f"frame_{frame_idx:05d}.png"))
                   frame_idx += 1
           PY

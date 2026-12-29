@@ -234,21 +234,45 @@ def render_character_frame(
     else:
         d.rounded_rectangle([int(w * 0.30), torso_top, int(w * 0.70), torso_bot], radius=44, fill=outfit, outline=outline, width=outline_w)
 
-    # 3. Arms + hands layer
-    shoulder_y = torso_top + 26
+    # 3. Arms + hands layer (कंधे से जुड़ा हुआ मोशन)
+    shoulder_y = torso_top + 18
+    l_shoulder = (w * 0.32, shoulder_y)
     l_hand_x = w * 0.21 + (gesture * 0.35 if speaking else 0)
     l_hand_y = shoulder_y + (95 if emo in ("angry", "shout", "serious_rough") else 120)
-    d.line([(int(w * 0.32), shoulder_y), (int(l_hand_x), int(l_hand_y))], fill=outline, width=38)
-    d.line([(int(w * 0.32), shoulder_y), (int(l_hand_x), int(l_hand_y))], fill=outfit, width=30)
+    d.line([(int(l_shoulder[0]), int(l_shoulder[1])), (int(l_hand_x), int(l_hand_y))], fill=outline, width=38)
+    d.line([(int(l_shoulder[0]), int(l_shoulder[1])), (int(l_hand_x), int(l_hand_y))], fill=outfit, width=30)
     if callable(draw_hand_layer):
-        draw_hand_layer(d, l_hand_x, l_hand_y, skin, t, side=-1, speaking=speaking, punch_pose=False, outline_width=outline_w)
+        draw_hand_layer(
+            d,
+            l_hand_x,
+            l_hand_y,
+            skin,
+            t,
+            side=-1,
+            speaking=speaking,
+            punch_pose=False,
+            outline_width=outline_w,
+            shoulder=(l_hand_x + 8, l_hand_y - 18),
+        )
 
+    r_shoulder = (w * 0.68, shoulder_y)
     r_hand_x = w * 0.79 - (gesture * 0.45 if speaking else 0)
     r_hand_y = shoulder_y - (42 if punch_pose else (72 if speaking else 120))
-    d.line([(int(w * 0.68), shoulder_y), (int(r_hand_x), int(r_hand_y))], fill=outline, width=38)
-    d.line([(int(w * 0.68), shoulder_y), (int(r_hand_x), int(r_hand_y))], fill=outfit, width=30)
+    d.line([(int(r_shoulder[0]), int(r_shoulder[1])), (int(r_hand_x), int(r_hand_y))], fill=outline, width=38)
+    d.line([(int(r_shoulder[0]), int(r_shoulder[1])), (int(r_hand_x), int(r_hand_y))], fill=outfit, width=30)
     if callable(draw_hand_layer):
-        draw_hand_layer(d, r_hand_x, r_hand_y, skin, t + 0.4, side=1, speaking=speaking, punch_pose=punch_pose, outline_width=outline_w)
+        draw_hand_layer(
+            d,
+            r_hand_x,
+            r_hand_y,
+            skin,
+            t + 0.4,
+            side=1,
+            speaking=speaking,
+            punch_pose=punch_pose,
+            outline_width=outline_w,
+            shoulder=(r_hand_x - 8, r_hand_y - 18),
+        )
 
     # 4. Head + face
     head_cx = w * 0.50
